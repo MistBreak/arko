@@ -1,4 +1,5 @@
 import { execFileSync } from 'child_process'
+import { createHash } from 'crypto'
 import fs from 'fs'
 import { createRequire } from 'module'
 import os from 'os'
@@ -748,6 +749,33 @@ function getCandidatePaths(browserId: ImportBrowserId): string[] {
   }
 
   return []
+}
+
+/**
+ * Identifies the source browser profile an imported Space is bound to.
+ * The stable channel keeps the bare `browserId:profileDir` key so earlier imports still match;
+ * other channels (Canary, Beta, Opera GX, custom folders) get a data-root hash so they never
+ * share a session partition with the stable install.
+ */
+export function importSourceProfileIdentity(
+  browserId: ImportBrowserId,
+  profileDir: string,
+  profileDirPath?: string | null
+): { key: string; channelTag: string } {
+  const base = `${browserId}:${profileDir}`
+  if (!profileDirPath || browserId === 'arc' || browserId === 'dia') {
+    return { key: base, channelTag: '' }
+  }
+  const resolved = path.resolve(profileDirPath)
+  const stableRoot = getCandidatePaths(browserId)[0]
+  if (stableRoot) {
+    const root = path.resolve(stableRoot)
+    if (resolved === root || resolved.startsWith(root + path.sep)) {
+      return { key: base, channelTag: '' }
+    }
+  }
+  const channelTag = createHash('sha1').update(resolved).digest('hex').slice(0, 8)
+  return { key: `${base}@${channelTag}`, channelTag }
 }
 
 // ==================== Arc StorableSidebar.json & Space Order Parser ====================

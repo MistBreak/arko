@@ -97,6 +97,7 @@ import {
 } from './coding-harness'
 import {
   detectAllBrowsers,
+  importSourceProfileIdentity,
   inspectBrowserAtPath,
   parseBrowserDataForImport,
   querySqliteSafely
@@ -4777,17 +4778,31 @@ export class BrowserManager {
     // Preserve Arc's M-Spaces-to-N-Profiles cookie/session/extension sharing:
     // Spaces bound to the same source Chromium Profile share one deterministic Electron session partition.
     const partitionBySourceProfile = new Map<string, string>()
+    const sourceKeyByProfileDir = new Map<string, string>()
+    for (const res of parsed.profileResources) {
+      sourceKeyByProfileDir.set(
+        res.profileDir,
+        importSourceProfileIdentity(request.browserId, res.profileDir, res.profileDirPath).key
+      )
+    }
+    const sourceKeyFor = (profileDir: string): string =>
+      sourceKeyByProfileDir.get(profileDir) || `${request.browserId}:${profileDir}`
 
     // Pre-assign clean partitions for each source Chromium Profile BEFORE touching `session.fromPartition`
     // so LocalStorage / IndexedDB / Extension Settings can be copied onto disk lock-free!
     if (request.createSpacesFromProfiles) {
       for (const res of parsed.profileResources) {
-        const sourceProfileKey = `${request.browserId}:${res.profileDir}`
-        const safeSlug =
+        const { key: sourceProfileKey, channelTag } = importSourceProfileIdentity(
+          request.browserId,
+          res.profileDir,
+          res.profileDirPath
+        )
+        const dirSlug =
           res.profileDir
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '-')
             .replace(/^-+|-+$/g, '') || 'default'
+        const safeSlug = channelTag ? `${dirSlug}-${channelTag}` : dirSlug
         let chosenPartition = `persist:arko-${request.browserId}-${safeSlug}`
 
         // Check if any existing profile already uses this sourceProfileKey
@@ -4801,13 +4816,20 @@ export class BrowserManager {
         // If user explicitly requested session/storage migration and this partition was already opened in memory,
         // rotate to a fresh partition generation after closing views so LevelDB loads the newly copied storage immediately!
         if (wantSessions && BrowserManager.configuredPartitions.has(chosenPartition)) {
+          const stalePartition = chosenPartition
           for (const t of this.tabs) {
             const prof = this.store.profiles.find((p) => p.id === t.profileId)
-            if (prof?.partition === chosenPartition) {
+            if (prof?.partition === stalePartition) {
               this.destroyTabView(t.id)
             }
           }
           chosenPartition = `persist:arko-${request.browserId}-${safeSlug}-${Date.now().toString(36)}`
+          // Spaces sharing this source profile must move together or their logins split
+          for (const p of this.store.profiles) {
+            if (p.sourceProfileKey === sourceProfileKey && p.partition === stalePartition) {
+              p.partition = chosenPartition
+            }
+          }
         }
 
         partitionBySourceProfile.set(sourceProfileKey, chosenPartition)
@@ -4819,7 +4841,7 @@ export class BrowserManager {
         this.store.profiles[0]
       if (activeProf) {
         for (const res of parsed.profileResources) {
-          partitionBySourceProfile.set(`${request.browserId}:${res.profileDir}`, activeProf.partition)
+          partitionBySourceProfile.set(sourceKeyFor(res.profileDir), activeProf.partition)
         }
       }
     }
@@ -4850,13 +4872,22 @@ export class BrowserManager {
       )
       const copiedPartitions = new Set<string>()
       for (const res of parsed.profileResources) {
-        const sourceKey = `${request.browserId}:${res.profileDir}`
+        const sourceKey = sourceKeyFor(res.profileDir)
         const targetPartition = partitionBySourceProfile.get(sourceKey)
         if (!targetPartition || copiedPartitions.has(targetPartition)) continue
         copiedPartitions.add(targetPartition)
 
         // Only write LevelDB files directly if Electron hasn't locked the partition yet
-        if (!BrowserManager.configuredPartitions.has(targetPartition)) {
+        if (BrowserManager.configuredPartitions.has(targetPartition)) {
+          if (wantSessions) {
+            const w = tr(
+              this.store.settings.language,
+              'Site storage (Local Storage & IndexedDB) was skipped because the target Space is already open. Re-import with "Create dedicated Spaces" checked to bring it over.',
+              '目标空间正在使用中，已跳过站点存储（LocalStorage 与 IndexedDB）。如需迁移，请勾选「按原浏览器的空间顺序创建对应的独立空间」后重新导入。'
+            )
+            if (!warnings.includes(w)) warnings.push(w)
+          }
+        } else {
           if (wantSessions) {
             const copied = copyChromiumSiteStorageToPartition(
               res.profileDirPath,
@@ -4885,7 +4916,7 @@ export class BrowserManager {
     parsed.spaces.forEach((spacePayload, spaceIdx) => {
       let targetProfileId = this.store.activeProfileId
       const sourceProfileKey = spacePayload.profileDir
-        ? `${request.browserId}:${spacePayload.profileDir}`
+        ? sourceKeyFor(spacePayload.profileDir)
         : undefined
       const profileLabel = spacePayload.profileName || spacePayload.profileDir
 
@@ -5328,7 +5359,7 @@ export class BrowserManager {
       const processedCookiePartitions = new Set<string>()
 
       for (const res of parsed.profileResources) {
-        const sourceKey = `${request.browserId}:${res.profileDir}`
+        const sourceKey = sourceKeyFor(res.profileDir)
         const targetPartition = partitionBySourceProfile.get(sourceKey)
         if (!targetPartition || processedCookiePartitions.has(targetPartition)) continue
         processedCookiePartitions.add(targetPartition)
@@ -5361,7 +5392,7 @@ export class BrowserManager {
       const partitionsToLoad = new Set<string>()
 
       for (const res of parsed.profileResources) {
-        const sourceKey = `${request.browserId}:${res.profileDir}`
+        const sourceKey = sourceKeyFor(res.profileDir)
         const targetPartition = partitionBySourceProfile.get(sourceKey)
         const partList = targetPartition ? [targetPartition] : ['*']
         if (targetPartition) partitionsToLoad.add(targetPartition)
