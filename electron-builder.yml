@@ -2,6 +2,7 @@ appId: com.mistbreak.arko
 productName: Arko
 copyright: Copyright © 2026 MistBreak
 asar: true
+afterPack: scripts/adhoc-sign-mac.cjs
 
 directories:
   buildResources: resources

@@ -9,6 +9,12 @@ English | [简体中文](./README.zh-CN.md)
 [![Engine](https://img.shields.io/badge/Engine-Chromium%20(Electron%2035)-0ea5e9?style=flat-square)](https://www.electronjs.org/)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-64748b?style=flat-square)](https://github.com/MistBreak/arko/releases)
 
+<p align="center">
+  <img src="./docs/screenshot.png" width="920" alt="Arko: a Work space with Favorites, pinned folders, Today tabs, and a Chat sidebar citing those tabs">
+</p>
+
+A Work space on the left, the page in the middle, and Chat on the right — citing the tabs that are already open.
+
 ---
 
 ## Why Arko?

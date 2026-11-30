@@ -9,6 +9,12 @@
 [![Engine](https://img.shields.io/badge/Engine-Chromium%20(Electron%2035)-0ea5e9?style=flat-square)](https://www.electronjs.org/)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-64748b?style=flat-square)](https://github.com/MistBreak/arko/releases)
 
+<p align="center">
+  <img src="./docs/screenshot.png" width="920" alt="Arko：Work 空间里的常驻收藏、固定文件夹、今日标签，以及引用这些标签的对话侧栏">
+</p>
+
+左侧是一个 Work 空间，中间是正在看的网页，右侧对话可以直接引用已经打开的标签。
+
 ---
 
 ## 为什么做 Arko？

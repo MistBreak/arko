@@ -56,7 +56,6 @@ jobs:
       - name: Package & Publish to GitHub Releases (MistBreak/arko)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Optional Apple Developer Code Signing & Notarization Secrets (falls back cleanly to ad-hoc unsigned builds)
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -69,6 +68,9 @@ jobs:
             if [ -z "${!var}" ]; then unset "$var"; fi
           done
           if [ "${{ runner.os }}" = "macOS" ] && [ -z "${CSC_LINK:-}" ]; then
+            # No Developer ID. Skip electron-builder signing so the afterPack hook
+            # can ad-hoc seal the bundle. A browser download can then be allowed
+            # from Privacy & Security instead of being reported as damaged.
             export CSC_IDENTITY_AUTO_DISCOVERY=false
           fi
           pnpm exec electron-builder ${{ matrix.platform_flag }} --publish always
