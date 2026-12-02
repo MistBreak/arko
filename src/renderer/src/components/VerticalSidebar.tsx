@@ -1731,6 +1731,11 @@ const VerticalSidebarInner: React.FC<Props> = ({
               )
             }
           }}
+          onMouseEnter={() => {
+            if (!tab.isLoaded && !isInternalArkoUrl(tab.url)) {
+              window.arko.preconnectUrl?.(tab.url)
+            }
+          }}
           onClick={() => onSelectTab(tab.id)}
           onAuxClick={(e) => {
             if (e.button === 1) {
@@ -2561,6 +2566,11 @@ const VerticalSidebarInner: React.FC<Props> = ({
                       resetAllDragPreviews()
                       onTabDragStateChange?.(null)
                     }}
+                    onMouseEnter={() => {
+                      if (!tab.isLoaded && !isInternalArkoUrl(tab.url)) {
+                        window.arko.preconnectUrl?.(tab.url)
+                      }
+                    }}
                     onClick={() => onSelectTab(tab.id)}
                     onDoubleClick={() => {
                       if (drifted) onResetPinnedTab(tab.id)
@@ -2901,16 +2911,22 @@ const VerticalSidebarInner: React.FC<Props> = ({
             </button>
           )}
 
-          {isPeekOverlay && (
-            <button
-              type="button"
-              onClick={onCollapseSidebar}
-              title={tr(lang, 'Pin Sidebar Open (⇧⌘S)', '固定展开侧边栏 (⇧⌘S)')}
-              className="arc-pressable p-1.5 rounded-lg opacity-65 hover:opacity-100 hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
-            >
-              <PanelLeft size={14} />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onCollapseSidebar}
+            title={
+              isPeekOverlay
+                ? tr(lang, 'Pin Sidebar Open (⌘S)', '固定展开侧边栏 (⌘S)')
+                : tr(lang, 'Hide Sidebar (⌘S)', '收起侧边栏 (⌘S)')
+            }
+            className={`arc-pressable rounded-md ${
+              isPeekOverlay
+                ? 'p-1.5 opacity-70 hover:opacity-100'
+                : 'p-1 opacity-0 group-hover/spacehdr:opacity-65 hover:!opacity-100 transition-opacity duration-150'
+            } ${isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.06]'}`}
+          >
+            <PanelLeft size={isPeekOverlay ? 14 : 13.5} strokeWidth={1.7} />
+          </button>
         </div>
       </div>
 
@@ -3251,6 +3267,25 @@ const VerticalSidebarInner: React.FC<Props> = ({
               <SlidersHorizontal size={12.5} className="opacity-60" />
               <span>{tr(lang, 'Profile Settings…', '个人资料设置…')}</span>
             </button>
+
+            {!isPeekOverlay && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFooterMenuOpen(false)
+                  onCollapseSidebar()
+                }}
+                className={`arc-pressable w-full flex items-center justify-between px-2.5 py-1.5 rounded-xl ${
+                  isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-black/[0.05]'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <PanelLeft size={13} className="opacity-60" />
+                  <span>{tr(lang, 'Hide Sidebar', '收起左侧标签栏')}</span>
+                </span>
+                <span className="text-[10.5px] opacity-40 font-mono">⌘S</span>
+              </button>
+            )}
 
             <button
               type="button"

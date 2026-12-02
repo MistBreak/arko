@@ -36,6 +36,7 @@ import type {
   ConnectedToolItem,
   HistoryItem,
   InputIntentType,
+  SearchEngineId,
   SlashSkill,
   TabState
 } from '@shared/types'
@@ -79,6 +80,7 @@ interface Props {
   focusTrigger?: number
   isDark: boolean
   lang?: AppLanguage
+  searchEngine?: SearchEngineId
   activeTabId?: string | null
   initialUrl?: string
   memoryCount?: number
@@ -197,6 +199,7 @@ export const CommandOmniboxModal: React.FC<Props> = ({
   focusTrigger = 0,
   isDark,
   lang,
+  searchEngine = 'google',
   activeTabId,
   initialUrl,
   memoryCount = 0,
@@ -653,6 +656,43 @@ export const CommandOmniboxModal: React.FC<Props> = ({
   useEffect(() => {
     setSelectedIdx(0)
   }, [trimmedQuery, effectiveIntent, subView, mode])
+
+  // Speculative DNS + TCP/TLS preconnect for highlighted suggestion, typed URL, or search engine
+  useEffect(() => {
+    if (showMentionMenu) return
+    const activeItem = shouldShowSuggestions ? suggestions[selectedIdx] : undefined
+    let target = ''
+    if (activeItem?.url && !isInternalArkoUrl(activeItem.url)) {
+      target = activeItem.url
+    } else if (activeItem?.kind === 'action-url' || (!isUnchangedInitialUrl && effectiveIntent === 'url' && trimmedQuery)) {
+      target = trimmedQuery
+    } else if (
+      (activeItem?.kind === 'action-search' || effectiveIntent === 'search') &&
+      trimmedQuery.length >= 2 &&
+      !trimmedQuery.startsWith('/')
+    ) {
+      target =
+        searchEngine === 'bing'
+          ? 'https://www.bing.com'
+          : searchEngine === 'duckduckgo'
+            ? 'https://duckduckgo.com'
+            : 'https://www.google.com'
+    }
+    if (!target) return
+    const timer = window.setTimeout(() => {
+      window.arko.preconnectUrl?.(target)
+    }, 55)
+    return () => window.clearTimeout(timer)
+  }, [
+    showMentionMenu,
+    shouldShowSuggestions,
+    suggestions,
+    selectedIdx,
+    isUnchangedInitialUrl,
+    effectiveIntent,
+    trimmedQuery,
+    searchEngine
+  ])
 
   const handleInputChange = (val: string): void => {
     setQuery(val)

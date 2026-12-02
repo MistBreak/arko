@@ -32,6 +32,7 @@
 - `src/main/index.ts`：`app.setName('Arko')`、根据 `settings.language` 实时重建中英双语原生菜单（含 `Check for Updates…`）及全量 `arko:*` IPC 注册。
 - `src/preload/index.ts` & `src/preload/web-preload.ts`：暴露 `window.arko`（及兼容别名 `window.dia`）；网页内 Isolated World + Closed Shadow DOM `<arko-browser-layer>` 划词工具条与 `⌘J` 微标支持中英双语动态渲染。
 - `src/main/browser-manager.ts`、`src/main/ai-service.ts`、`src/main/inline-write.ts`、`src/main/browser-harness.ts`、`src/main/coding-harness.ts`：多标签 `WebContentsView` 管理、Arc 分屏/分组、阅读器、Agent 工具流式闭环（`<arko-followups>` 延伸追问解析）及双语提示词适配。
+- `src/main/control-server.ts`、`resources/cli/arko-cli.cjs`、`resources/skills/arko-browser/SKILL.md`：**外部 AI 安全操控桥接（CLI + MCP）**：默认随主进程监听 `127.0.0.1`（`43915` 或动态回退端口），写入 `0600` 权限 `~/.arko/control-endpoint.json` 并拦截携带浏览器 `Origin` 头的跨站请求；同步提供零依赖 `arko` CLI（支持自动唤起客户端、全量标签/空间/分屏/`[e1]..[e95]` DOM 操控、截图落盘、`eval`）与 `arko mcp` stdio / `/v1/mcp` Streamable HTTP 双模式 MCP Server。
 
 ### React 渲染层 (`src/renderer/src/`)
 - 默认英文（`en`），支持在 `SettingsModal.tsx` 顶栏一键切换 `EN / 中文`，并包含独立的 **Updates & License（更新与协议）** 面板与 `VerticalSidebar.tsx` 底部 Arc 风格一键更新胶囊提示。

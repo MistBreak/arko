@@ -1,22 +1,98 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
   <defs>
-    <linearGradient id="arc" x1="321" y1="730" x2="730" y2="311" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4338CA"/>
-      <stop offset="46%" stop-color="#6366F1"/>
-      <stop offset="100%" stop-color="#8B5CF6"/>
-    </linearGradient>
-    <filter id="lift" x="-120%" y="-120%" width="340%" height="340%">
-      <feDropShadow dx="0" dy="10.5" stdDeviation="8.4" flood-color="#5C564C" flood-opacity="0.18"/>
+    <filter id="dock-shadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="14" stdDeviation="15" flood-color="#120D33" flood-opacity="0.28"/>
+      <feDropShadow dx="0" dy="2.5" stdDeviation="3.5" flood-color="#120D33" flood-opacity="0.14"/>
     </filter>
-    <clipPath id="tile">
-      <rect x="84" y="84" width="856" height="856" rx="191"/>
+
+    <linearGradient id="tile-aurora" x1="210" y1="910" x2="814" y2="114" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#29248F"/>
+      <stop offset="44%" stop-color="#4B44E2"/>
+      <stop offset="80%" stop-color="#6B53FF"/>
+      <stop offset="100%" stop-color="#9668FF"/>
+    </linearGradient>
+    <radialGradient id="tile-zenith" cx="500" cy="128" r="620" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0E7FF" stop-opacity="0.52"/>
+      <stop offset="52%" stop-color="#818CF8" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#312E81" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="tile-orchid" cx="848" cy="172" r="470" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F472B6" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#7C3AED" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tile-bevel" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62"/>
+      <stop offset="45%" stop-color="#C7D2FE" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#17124A" stop-opacity="0.36"/>
+    </linearGradient>
+
+    <linearGradient id="wing-cross" x1="748" y1="760" x2="375" y2="545" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A5B4FC"/>
+      <stop offset="52%" stop-color="#C7D2FE"/>
+      <stop offset="100%" stop-color="#E0F2FE"/>
+    </linearGradient>
+    <linearGradient id="pillar-right" x1="520" y1="215" x2="775" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F1F5FF"/>
+      <stop offset="54%" stop-color="#DAE3FF"/>
+      <stop offset="100%" stop-color="#B8C7FF"/>
+    </linearGradient>
+    <linearGradient id="ribbon-left" x1="238" y1="794" x2="648" y2="204" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0E7FF"/>
+      <stop offset="36%" stop-color="#F8FAFC"/>
+      <stop offset="78%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="mark-rim" x1="512" y1="204" x2="512" y2="794" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
+      <stop offset="55%" stop-color="#EEF2FF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <filter id="mark-elevation" x="-25%" y="-20%" width="150%" height="155%">
+      <feDropShadow dx="0" dy="22" stdDeviation="18" flood-color="#140D47" flood-opacity="0.42"/>
+      <feDropShadow dx="0" dy="5" stdDeviation="4.5" flood-color="#140D47" flood-opacity="0.24"/>
+    </filter>
+    <filter id="heel-occlusion" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="-8" dy="8" stdDeviation="11" flood-color="#1F166E" flood-opacity="0.34"/>
+    </filter>
+    <filter id="crown-occlusion" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="12" dy="10" stdDeviation="12" flood-color="#1F166E" flood-opacity="0.38"/>
+    </filter>
+
+    <clipPath id="tile-clip">
+      <path d="M 381.79 100.00 L 642.21 100.00 C 723.35 100.00, 763.92 100.00, 807.59 113.81 C 855.28 131.16, 892.84 168.72, 910.19 216.41 C 924.00 260.08, 924.00 300.65, 924.00 381.79 L 924.00 642.21 C 924.00 723.35, 924.00 763.92, 910.19 807.59 C 892.84 855.28, 855.28 892.84, 807.59 910.19 C 763.92 924.00, 723.35 924.00, 642.21 924.00 L 381.79 924.00 C 300.65 924.00, 260.08 924.00, 216.41 910.19 C 168.72 892.84, 131.16 855.28, 113.81 807.59 C 100.00 763.92, 100.00 723.35, 100.00 642.21 L 100.00 381.79 C 100.00 300.65, 100.00 260.08, 113.81 216.41 C 131.16 168.72, 168.72 131.16, 216.41 113.81 C 260.08 100.00, 300.65 100.00, 381.79 100.00 Z"/>
+    </clipPath>
+    <clipPath id="mark-clip">
+      <path fill-rule="evenodd" d="M 214 726 C 242 482, 322 204, 512 204 C 702 204, 782 482, 810 726 C 816 774, 780 800, 730 792 C 704 788, 678 776, 652 762 L 400 628 Q 385 620, 383 637 L 376 728 C 372 769, 348 794, 308 794 L 280 794 C 235 794, 208 768, 214 726 Z M 512 358 C 450 358, 415 426, 401 492 Q 397 510, 413 519 L 617 627 Q 634 636, 631 617 C 610 472, 574 358, 512 358 Z"/>
     </clipPath>
   </defs>
-  <g clip-path="url(#tile)">
-    <rect x="84" y="84" width="856" height="856" rx="191" fill="#F6F3EC"/>
-    <g filter="url(#lift)">
-      <path d="M297.3 651.9 A222.3 222.3 0 1 1 726.7 651.9" stroke="url(#arc)" stroke-width="184.6" stroke-linecap="round"/>
+
+  <g filter="url(#dock-shadow)">
+    <path d="M 381.79 100.00 L 642.21 100.00 C 723.35 100.00, 763.92 100.00, 807.59 113.81 C 855.28 131.16, 892.84 168.72, 910.19 216.41 C 924.00 260.08, 924.00 300.65, 924.00 381.79 L 924.00 642.21 C 924.00 723.35, 924.00 763.92, 910.19 807.59 C 892.84 855.28, 855.28 892.84, 807.59 910.19 C 763.92 924.00, 723.35 924.00, 642.21 924.00 L 381.79 924.00 C 300.65 924.00, 260.08 924.00, 216.41 910.19 C 168.72 892.84, 131.16 855.28, 113.81 807.59 C 100.00 763.92, 100.00 723.35, 100.00 642.21 L 100.00 381.79 C 100.00 300.65, 100.00 260.08, 113.81 216.41 C 131.16 168.72, 168.72 131.16, 216.41 113.81 C 260.08 100.00, 300.65 100.00, 381.79 100.00 Z" fill="url(#tile-aurora)"/>
+  </g>
+
+  <g clip-path="url(#tile-clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#tile-zenith)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#tile-orchid)"/>
+
+    <g filter="url(#mark-elevation)">
+      <g clip-path="url(#mark-clip)">
+        <rect x="190" y="190" width="650" height="630" fill="url(#wing-cross)"/>
+
+        <g filter="url(#heel-occlusion)">
+          <path d="M 490 180 L 850 180 L 850 800 L 802 786 C 750 740, 690 684, 630 628 C 610 472, 574 358, 512 358 L 490 358 Z" fill="url(#pillar-right)"/>
+        </g>
+        <path d="M 798 782 C 748 738, 689 683, 630 628" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="3.2" stroke-linecap="round"/>
+
+        <g filter="url(#crown-occlusion)">
+          <path d="M 170 830 L 170 180 L 700 180 L 684 282 C 618 295, 560 324, 512 358 C 450 358, 415 426, 401 492 C 392 536, 387 586, 383 637 L 372 830 Z" fill="url(#ribbon-left)"/>
+        </g>
+        <path d="M 684 282 C 618 295, 560 324, 512 358" stroke="#FFFFFF" stroke-opacity="0.95" stroke-width="3.8" stroke-linecap="round"/>
+
+        <path fill-rule="evenodd" d="M 214 726 C 242 482, 322 204, 512 204 C 702 204, 782 482, 810 726 C 816 774, 780 800, 730 792 C 704 788, 678 776, 652 762 L 400 628 Q 385 620, 383 637 L 376 728 C 372 769, 348 794, 308 794 L 280 794 C 235 794, 208 768, 214 726 Z M 512 358 C 450 358, 415 426, 401 492 Q 397 510, 413 519 L 617 627 Q 634 636, 631 617 C 610 472, 574 358, 512 358 Z" stroke="url(#mark-rim)" stroke-width="4.5"/>
+      </g>
     </g>
-    <path d="M393.1 339.4 A281.3 281.3 0 0 1 630.9 339.4" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="14.7" stroke-linecap="round"/>
+
+    <path d="M 381.79 100.00 L 642.21 100.00 C 723.35 100.00, 763.92 100.00, 807.59 113.81 C 855.28 131.16, 892.84 168.72, 910.19 216.41 C 924.00 260.08, 924.00 300.65, 924.00 381.79 L 924.00 642.21 C 924.00 723.35, 924.00 763.92, 910.19 807.59 C 892.84 855.28, 855.28 892.84, 807.59 910.19 C 763.92 924.00, 723.35 924.00, 642.21 924.00 L 381.79 924.00 C 300.65 924.00, 260.08 924.00, 216.41 910.19 C 168.72 892.84, 131.16 855.28, 113.81 807.59 C 100.00 763.92, 100.00 723.35, 100.00 642.21 L 100.00 381.79 C 100.00 300.65, 100.00 260.08, 113.81 216.41 C 131.16 168.72, 168.72 131.16, 216.41 113.81 C 260.08 100.00, 300.65 100.00, 381.79 100.00 Z" stroke="url(#tile-bevel)" stroke-width="5"/>
   </g>
 </svg>

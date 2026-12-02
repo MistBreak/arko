@@ -5,6 +5,7 @@ import { PersistenceStore } from './store'
 import { AIService } from './ai-service'
 import { AccountService } from './account-service'
 import { BrowserManager } from './browser-manager'
+import { ExternalControlServer } from './control-server'
 import { UpdateManager } from './updater'
 import { NEW_TAB_URL } from '@shared/constants'
 import { tr } from '@shared/i18n'
@@ -30,6 +31,7 @@ import type {
 let mainWindow: BrowserWindow | null = null
 let browserManager: BrowserManager | null = null
 let updateManager: UpdateManager | null = null
+let controlServer: ExternalControlServer | null = null
 
 function resolveAppIconPath(): string | null {
   const candidates = [
@@ -250,6 +252,13 @@ function buildAppMenu(lang?: AppLanguage): void {
         },
         { type: 'separator' },
         {
+          label: tr(lang, 'Save Page As…', '网页另存为…'),
+          accelerator: 'Alt+CmdOrCtrl+S',
+          click: () => {
+            void browserManager?.saveActivePage()
+          }
+        },
+        {
           label: tr(lang, 'Export Page as Markdown (/markdown)', '导出当前网页为 Markdown (/markdown)'),
           click: () => {
             void browserManager?.executeLocalSkill('/markdown')
@@ -316,9 +325,9 @@ function buildAppMenu(lang?: AppLanguage): void {
           accelerator: 'CmdOrCtrl+E',
           click: () => {
             if (!browserManager) return
+            browserManager.emitShortcut('toggle-ai-sidebar')
             const snap = browserManager.getSnapshot()
             browserManager.setAISidebarOpen(!snap.aiSidebarOpen)
-            browserManager.emitShortcut('toggle-ai-sidebar')
           }
         },
         {
@@ -353,16 +362,10 @@ function buildAppMenu(lang?: AppLanguage): void {
           }
         },
         {
-          label: tr(lang, 'Focus Mode (Collapse Chrome)', '无感沉浸顶栏 / 折叠侧栏 (Focus Mode)'),
-          accelerator: 'Shift+CmdOrCtrl+S',
+          label: tr(lang, 'Toggle Sidebar / Focus Mode', '收起 / 展开左侧标签栏 (Focus Mode)'),
+          accelerator: 'CmdOrCtrl+S',
           click: () => {
-            if (!browserManager) return
-            const s = browserManager.store.settings
-            if (s.layoutMode === 'vertical') {
-              browserManager.updateSettings({ sidebarCollapsed: !s.sidebarCollapsed })
-            } else {
-              browserManager.updateSettings({ compactTopBar: !s.compactTopBar })
-            }
+            browserManager?.toggleFocusChrome()
           }
         },
         { type: 'separator' },
@@ -437,7 +440,11 @@ function registerIpcHandlers(
   accountService: AccountService
 ): void {
   ipcMain.handle('arko:get-initial-state', () => {
-    return browserManager!.getSnapshot()
+    return browserManager!.getSnapshot(true)
+  })
+
+  ipcMain.on('arko:preconnect-url', (_e, urlOrInput: string) => {
+    browserManager?.preconnectUrl(urlOrInput)
   })
 
   // One-Click Update IPC
@@ -568,12 +575,29 @@ function registerIpcHandlers(
     }
   })
 
+  ipcMain.on(
+    'arko:update-viewport-bounds',
+    (_e, bounds: ViewportBounds | DualViewportBounds) => {
+      browserManager?.updateViewportBounds(bounds)
+    }
+  )
+
   ipcMain.handle(
     'arko:update-viewport-bounds',
     (_e, bounds: ViewportBounds | DualViewportBounds) => {
       browserManager?.updateViewportBounds(bounds)
     }
   )
+
+  ipcMain.handle('arko:capture-overlay-snapshots', async () => {
+    return (
+      (await browserManager?.captureOverlaySnapshots()) ?? { primary: null, secondary: null }
+    )
+  })
+
+  ipcMain.on('arko:set-overlay-visibility', (_e, hidden: boolean, focusShell?: boolean) => {
+    browserManager?.setOverlayVisibility(Boolean(hidden), Boolean(focusShell))
+  })
 
   ipcMain.handle('arko:set-overlay-active', async (_e, active: boolean) => {
     return (await browserManager?.setOverlayActive(active)) ?? { primary: null, secondary: null }
@@ -839,13 +863,56 @@ function registerIpcHandlers(
     browserManager?.deleteMemory(memoryId)
   })
 
-  ipcMain.handle('arko:update-settings', (_e, partial: Partial<AppSettings>) => {
+  ipcMain.handle('arko:update-settings', async (_e, partial: Partial<AppSettings>) => {
     const prevLang = browserManager?.store.settings.language
     const updated = browserManager!.updateSettings(partial)
     if (partial.language && partial.language !== prevLang) {
       buildAppMenu(updated.language)
     }
+    if (partial.externalControlEnabled !== undefined) {
+      await controlServer?.setEnabled(Boolean(partial.externalControlEnabled))
+    }
     return updated
+  })
+
+  ipcMain.handle('arko:get-external-control-state', () => {
+    return (
+      controlServer?.getState() ?? {
+        enabled: false,
+        running: false,
+        host: '127.0.0.1',
+        port: null,
+        url: null,
+        mcpHttpUrl: null,
+        endpointFile: '',
+        cliInstalled: false,
+        cliLauncherPath: '',
+        cliScriptPath: '',
+        skillInstalled: false,
+        skillPath: '',
+        mcpStdioCommand: 'arko',
+        mcpStdioArgs: ['mcp']
+      }
+    )
+  })
+
+  ipcMain.handle('arko:set-external-control-enabled', async (_e, enabled: boolean) => {
+    browserManager?.updateSettings({ externalControlEnabled: Boolean(enabled) })
+    return await controlServer!.setEnabled(Boolean(enabled))
+  })
+
+  ipcMain.handle('arko:install-external-cli-skill', () => {
+    return (
+      controlServer?.installCliAndSkill() ?? {
+        ok: false,
+        state: controlServer!.getState(),
+        error: 'Control server not initialized'
+      }
+    )
+  })
+
+  ipcMain.handle('arko:rotate-external-control-token', async () => {
+    return await controlServer!.rotateToken()
   })
 
   ipcMain.handle('arko:select-coding-workspace', async () => {
@@ -1150,6 +1217,30 @@ function registerIpcHandlers(
 
 app.setName('Arko')
 
+// Enable Chromium engine speedups before app ready:
+// - BackForwardCache: instant 0ms Back/Forward navigation like Arc & Dia
+// - SpareRendererForSitePerProcess: pre-warmed spare renderer for cross-origin navigations
+// - ParallelDownloading & CanvasOopRasterization: faster network streams & GPU raster
+// - QUIC (HTTP/3), GPU rasterization & zero-copy tile compositing
+;(() => {
+  const perfFeatures = [
+    'BackForwardCache',
+    'SpareRendererForSitePerProcess',
+    'CanvasOopRasterization',
+    'ParallelDownloading'
+  ]
+  const existingFeatures = app.commandLine
+    .getSwitchValue('enable-features')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const mergedFeatures = Array.from(new Set([...existingFeatures, ...perfFeatures]))
+  app.commandLine.appendSwitch('enable-features', mergedFeatures.join(','))
+  app.commandLine.appendSwitch('enable-quic')
+  app.commandLine.appendSwitch('enable-gpu-rasterization')
+  app.commandLine.appendSwitch('enable-zero-copy')
+})()
+
 app.whenReady().then(() => {
   const store = new PersistenceStore()
   const accountService = new AccountService(store.legacyCloudApiKey)
@@ -1176,6 +1267,16 @@ app.whenReady().then(() => {
   buildAppMenu(store.settings.language)
   mainWindow = createMainWindow(store, aiService, updateManager, accountService)
 
+  controlServer = new ExternalControlServer({
+    enabled: store.settings.externalControlEnabled !== false,
+    getBrowserManager: () => browserManager
+  })
+  void controlServer.start().then((st) => {
+    if (st.enabled && (!st.cliInstalled || !st.skillInstalled)) {
+      controlServer?.installCliAndSkill()
+    }
+  })
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createMainWindow(store, aiService, updateManager!, accountService)
@@ -1183,6 +1284,7 @@ app.whenReady().then(() => {
   })
 
   app.on('before-quit', () => {
+    void controlServer?.stop()
     store.flushSync()
   })
 })

@@ -477,7 +477,7 @@ export const OnboardingImportModal: React.FC<Props> = ({
           }`}
         >
           <div className="flex items-center gap-4">
-            <AppIcon size={48} className="shrink-0 rounded-2xl shadow-sm" />
+            <AppIcon size={48} className="shrink-0 drop-shadow-sm" />
             <div>
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/12 text-indigo-500 mb-1">
                 <Sparkles size={11} />
@@ -697,7 +697,7 @@ export const OnboardingImportModal: React.FC<Props> = ({
                         strokeDasharray="10 8"
                       />
                     </svg>
-                    <AppIcon size={48} className="relative z-10 rounded-2xl shadow-md" />
+                    <AppIcon size={48} className="relative z-10 drop-shadow-md" />
                     {celebrating && (
                       <div className="arko-celebrate-pop absolute -right-1.5 -bottom-1.5 z-20 w-6 h-6 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-md">
                         <Check size={14} strokeWidth={3} />

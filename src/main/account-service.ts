@@ -99,7 +99,7 @@ export function sanitizeCloudBranding(input?: string | null): string {
     .replace(/https?:\/\/([a-z0-9-]+\.)*711token\.[a-z]+(\/[^\s"'<>)]*)?/gi, 'Arko Cloud')
     .replace(/\b([a-z0-9-]+\.)*711token\.[a-z]+(\/[^\s"'<>)]*)?/gi, 'Arko Cloud')
     .replace(/711\s*[-_]?\s*token(\s*switch|\s*image)?/gi, 'Arko Cloud')
-    .replace(/\bnew[-_\s]?api\b/gi, 'Arko Cloud')
+    .replace(/new[-_\s]?api(?:[-_][a-z0-9]+)*/gi, 'Arko Cloud')
     .trim()
 }
 
@@ -158,10 +158,23 @@ function deriveSafeUsernameFromEmail(email: string, explicitUsername?: string): 
   return `${prefix}_${hash4}`.slice(0, 20)
 }
 
+function isImageGenerationOnlyModel(id: string): boolean {
+  const lower = id.trim().toLowerCase()
+  if (!lower) return true
+  if (/^(gpt-image-|dall-e-|imagen-|flux-|midjourney|stable-diffusion)/.test(lower)) {
+    return true
+  }
+  if (/-(image|image-preview)$/.test(lower)) {
+    return true
+  }
+  return false
+}
+
 function formatModelLabel(id: string): string {
   const preset = PRESET_ARKO_CLOUD_MODELS.find((m) => m.id === id)
   if (preset) return preset.label
-  return id
+  const normalizedVersion = id.replace(/-(\d+)-(\d+)(?=-|$)/g, '-$1.$2')
+  return normalizedVersion
     .split(/[-_/]+/)
     .map((part) => {
       if (/^gpt$/i.test(part)) return 'GPT'
@@ -1030,7 +1043,8 @@ export class AccountService {
   }
 
   private prioritizeCloudModels(ids: string[]): AIModelItem[] {
-    const unique = Array.from(new Set(ids))
+    const filtered = ids.filter((id) => !isImageGenerationOnlyModel(id))
+    const unique = Array.from(new Set(filtered.length > 0 ? filtered : ids))
     const presetOrder = new Map(PRESET_ARKO_CLOUD_MODELS.map((m, idx) => [m.id, idx]))
     unique.sort((a, b) => {
       const pa = presetOrder.has(a) ? presetOrder.get(a)! : 999

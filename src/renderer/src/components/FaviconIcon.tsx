@@ -21,13 +21,15 @@ export const FaviconIcon: React.FC<Props> = React.memo(
           className={`inline-flex items-center justify-center shrink-0 opacity-65 ${className}`}
         >
           <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden>
-            <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeOpacity="0.45" strokeWidth="1.3" />
             <path
-              d="M3.2 10.2C4.3 8.1 6.1 7 8 7C9.9 7 11.7 8.1 12.8 10.2"
-              stroke="currentColor"
-              strokeOpacity="0.75"
-              strokeWidth="1.3"
-              strokeLinecap="round"
+              d="M2.65 12.6L3.42 8.15a4.65 4.65 0 0 1 9.16 0l.77 4.45c.1.6-.22 1-.82 1h-1.15c-.45 0-.75-.26-.81-.7l-.42-3.35a2.2 2.2 0 0 0-4.3 0l-.42 3.35c-.06.44-.36.7-.81.7H3.47c-.6 0-.92-.4-.82-1Z"
+              fill="currentColor"
+              fillOpacity="0.48"
+            />
+            <path
+              d="M2.65 12.6L3.42 8.15A4.65 4.65 0 0 1 11.62 5.2C10.45 5.45 9.38 6.28 8.65 7.45A2.2 2.2 0 0 0 5.85 9.55l-.42 3.35c-.06.44-.36.7-.81.7H3.47c-.6 0-.92-.4-.82-1Z"
+              fill="currentColor"
+              fillOpacity="0.88"
             />
           </svg>
         </span>

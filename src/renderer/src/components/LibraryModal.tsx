@@ -149,6 +149,7 @@ export const LibraryModal: React.FC<Props> = ({
               filteredBookmarks.map((b) => (
                 <div
                   key={b.id}
+                  onMouseEnter={() => window.arko.preconnectUrl?.(b.url)}
                   onClick={() => {
                     onOpenUrl(b.url)
                     onClose()
@@ -183,6 +184,7 @@ export const LibraryModal: React.FC<Props> = ({
             filteredHistory.map((h) => (
               <div
                 key={h.id}
+                onMouseEnter={() => window.arko.preconnectUrl?.(h.url)}
                 onClick={() => {
                   onOpenUrl(h.url)
                   onClose()

@@ -134,7 +134,6 @@ export const PRESET_ANTHROPIC_MODELS: AIModelItem[] = [
 
 export const PRESET_GEMINI_MODELS: AIModelItem[] = [
   { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
-  { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' }
 ]
 
@@ -146,7 +145,6 @@ export const PRESET_OLLAMA_MODELS: AIModelItem[] = [
 
 export const PRESET_ARKO_CLOUD_MODELS: AIModelItem[] = [
   { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
-  { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
   { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
   { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' },
@@ -173,6 +171,7 @@ export const LEGACY_DEPRECATED_MODEL_IDS = new Set<string>([
   'gemini-2.5-flash',
   'gemini-3.8-flash',
   'gemini-4-argon',
+  'gemini-4-neon',
   'qwen3:8b',
   'llama3.3:latest'
 ])
@@ -274,6 +273,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   compactTopBar: false,
   aiSidebarWidth: 380,
   agentModeEnabled: true,
+  externalControlEnabled: true,
   theme: 'system',
   searchEngine: 'google',
   activeProviderId: ARKO_CLOUD_PROVIDER_ID,

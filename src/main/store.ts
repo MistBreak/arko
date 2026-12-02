@@ -61,6 +61,11 @@ export class PersistenceStore {
   public threads: ChatThread[] = []
   public extensions: InstalledExtensionItem[] = []
   public favicons: Record<string, string> = {}
+  public bookmarksRev = 1
+  public historyRev = 1
+  public memoriesRev = 1
+  public threadsRev = 1
+  public extensionsRev = 1
   public savedSession: SessionsFile = {
     activeProfileId: 'work',
     activeTabByProfile: {},
@@ -280,6 +285,7 @@ export class PersistenceStore {
         : systemDefaultLang,
       onboardingCompleted: Boolean(rawSettings.onboardingCompleted),
       autoCheckUpdates: rawSettings.autoCheckUpdates !== false,
+      externalControlEnabled: rawSettings.externalControlEnabled !== false,
       activeProviderId: nextActiveProviderId,
       activeModelId: nextActiveModelId,
       providers: mergedProviders,
@@ -473,6 +479,7 @@ export class PersistenceStore {
   }
 
   public saveExtensions(): void {
+    this.extensionsRev++
     this.scheduleWrite('extensions', () => this.extensions, true)
   }
 
@@ -480,6 +487,7 @@ export class PersistenceStore {
     if (this.bookmarks.length > 5000) {
       this.bookmarks.length = 5000
     }
+    this.bookmarksRev++
     this.scheduleWrite('bookmarks', () => this.bookmarks)
   }
 
@@ -487,6 +495,7 @@ export class PersistenceStore {
     if (this.memories.length > 200) {
       this.memories.length = 200
     }
+    this.memoriesRev++
     this.scheduleWrite('memories', () => this.memories)
   }
 
@@ -520,6 +529,7 @@ export class PersistenceStore {
     if (this.history.length > 2000) {
       this.history.length = 2000
     }
+    this.historyRev++
     this.scheduleWrite('history', () => this.history)
   }
 
@@ -529,6 +539,7 @@ export class PersistenceStore {
     } else {
       this.history = []
     }
+    this.historyRev++
     this.scheduleWrite('history', () => this.history)
   }
 
@@ -536,6 +547,7 @@ export class PersistenceStore {
     if (this.history.length > 2000) {
       this.history.length = 2000
     }
+    this.historyRev++
     this.scheduleWrite('history', () => this.history)
   }
 
@@ -561,6 +573,7 @@ export class PersistenceStore {
         }
       })
     })
+    this.threadsRev++
     this.scheduleWrite('threads', () => this.threads)
   }
 

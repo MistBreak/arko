@@ -8,6 +8,12 @@ directories:
   buildResources: resources
   output: dist
 
+extraResources:
+  - from: resources/cli
+    to: cli
+  - from: resources/skills
+    to: skills
+
 files:
   - "!**/.vscode/*"
   - "!src/*"

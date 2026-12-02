@@ -410,6 +410,11 @@ const HorizontalChromeInner: React.FC<Props> = ({
             onReorderTab?.(srcId, tab.id, pos, 'unpinned')
           }
         }}
+        onMouseEnter={() => {
+          if (!tab.isLoaded && !isInternalArkoUrl(tab.url)) {
+            window.arko.preconnectUrl?.(tab.url)
+          }
+        }}
         onClick={() => onSelectTab(tab.id)}
         onAuxClick={(e) => {
           if (e.button === 1) onCloseTab(tab.id)
@@ -805,6 +810,11 @@ const HorizontalChromeInner: React.FC<Props> = ({
                       setDragOverHint(null)
                       onTabDragStateChange?.(null)
                     }}
+                    onMouseEnter={() => {
+                      if (!tab.isLoaded && !isInternalArkoUrl(tab.url)) {
+                        window.arko.preconnectUrl?.(tab.url)
+                      }
+                    }}
                     onClick={() => onSelectTab(tab.id)}
                     onAuxClick={(e) => {
                       if (e.button === 1) onPinTab(tab.id, false)
@@ -892,7 +902,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
           <div className="app-no-drag flex items-center gap-1 shrink-0">
             <button
               onClick={onToggleCompactBar}
-              title={tr(lang, 'Expand Smart Bar (⇧⌘S)', '展开完整智能地址栏 (⇧⌘S)')}
+              title={tr(lang, 'Expand Smart Bar (⌘S)', '展开完整智能地址栏 (⌘S)')}
               className="p-1.5 rounded-lg opacity-65 hover:opacity-100"
             >
               <Maximize2 size={13} />
@@ -928,23 +938,25 @@ const HorizontalChromeInner: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Row 2: Dia-Style Adaptive Address Bar */}
-      {!compactTopBar && (() => {
-        const isBarDark =
-          !activeTab || isInternalArkoUrl(activeTab.url)
-            ? isDark
-            : (activeTab.pageTone ?? (isDark ? 'dark' : 'light')) === 'dark'
-        const enabledExts = extensions.filter((x) => x.enabled)
-        return (
-          <div
-            style={{
-              backgroundColor: isBarDark ? '#111113' : '#FFFFFF',
-              borderTopColor: isBarDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.06)'
-            }}
-            className={`h-[38px] px-2.5 border-t flex items-center gap-1 transition-colors duration-200 ${
-              isBarDark ? 'text-[#F4F4F5]' : 'text-[#18181B]'
-            }`}
-          >
+      {/* Row 2: Dia-Style Adaptive Address Bar (Smooth 0fr <-> 1fr collapse) */}
+      <div className="arc-collapse-grid" data-open={!compactTopBar}>
+        <div className="arc-collapse-inner">
+          {(() => {
+            const isBarDark =
+              !activeTab || isInternalArkoUrl(activeTab.url)
+                ? isDark
+                : (activeTab.pageTone ?? (isDark ? 'dark' : 'light')) === 'dark'
+            const enabledExts = extensions.filter((x) => x.enabled)
+            return (
+              <div
+                style={{
+                  backgroundColor: isBarDark ? '#111113' : '#FFFFFF',
+                  borderTopColor: isBarDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.06)'
+                }}
+                className={`h-[38px] px-2.5 border-t flex items-center gap-1 transition-colors duration-200 ${
+                  isBarDark ? 'text-[#F4F4F5]' : 'text-[#18181B]'
+                }`}
+              >
             <div className="flex items-center gap-0.5 shrink-0">
               <button
                 onClick={onBack}
@@ -1265,7 +1277,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
 
               <button
                 onClick={onToggleCompactBar}
-                title={tr(lang, 'Compact Single-Row Bar (⇧⌘S)', '切换单栏极简融合顶栏 (⇧⌘S)')}
+                title={tr(lang, 'Compact Single-Row Bar (⌘S)', '切换单栏极简融合顶栏 (⌘S)')}
                 className={`w-[26px] h-[26px] rounded-[6px] flex items-center justify-center transition ${
                   isBarDark
                     ? 'hover:bg-white/8 text-zinc-400 hover:text-zinc-100'
@@ -1359,9 +1371,11 @@ const HorizontalChromeInner: React.FC<Props> = ({
                 <span>Chat</span>
               </button>
             </div>
-          </div>
-        )
-      })()}
+              </div>
+            )
+          })()}
+        </div>
+      </div>
 
       {activeTab?.isLoading && <div className="dia-loading-bar" />}
     </header>

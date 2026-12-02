@@ -72,20 +72,41 @@ import { OnboardingImportModal } from './components/OnboardingImportModal'
 import { ExtensionsPopover } from './components/ExtensionsPopover'
 
 /**
- * Keeps boolean-controlled overlays mounted briefly during their CSS exit animation
- * so popups dissolve smoothly instead of vanishing in 1 frame.
+ * Keeps boolean-controlled overlays mounted across their enter & exit animations:
+ * - `active` flips true on double-rAF after mount so inline CSS transitions animate smoothly on open,
+ *   and flips false on frame 0 when closing.
+ * - `mounted` stays true during `exitMs` so exit animations complete before unmounting.
  */
-function useAnimatedBool(open: boolean, exitMs = 135): { mounted: boolean; isClosing: boolean } {
+function useAnimatedBool(
+  open: boolean,
+  exitMs = 135
+): { mounted: boolean; active: boolean; isClosing: boolean } {
   const [mounted, setMounted] = useState(open)
+  const [active, setActive] = useState(open)
   const [isClosing, setIsClosing] = useState(false)
 
   useEffect(() => {
     if (open) {
       setMounted(true)
       setIsClosing(false)
+      let raf2 = 0
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setActive(true)
+        })
+      })
+      return () => {
+        window.cancelAnimationFrame(raf1)
+        if (raf2) window.cancelAnimationFrame(raf2)
+      }
+    }
+    setActive(false)
+    if (!mounted) return
+    if (exitMs <= 0) {
+      setMounted(false)
+      setIsClosing(false)
       return
     }
-    if (!mounted) return
     setIsClosing(true)
     const timer = window.setTimeout(() => {
       setMounted(false)
@@ -94,7 +115,11 @@ function useAnimatedBool(open: boolean, exitMs = 135): { mounted: boolean; isClo
     return () => window.clearTimeout(timer)
   }, [open, mounted, exitMs])
 
-  return { mounted: open || mounted, isClosing: !open && isClosing }
+  return {
+    mounted: exitMs <= 0 ? open : open || mounted,
+    active: open && active,
+    isClosing: exitMs <= 0 ? false : !open && isClosing
+  }
 }
 
 /**
@@ -193,6 +218,7 @@ export const App: React.FC = () => {
 
   // Overlays that sit above WebContentsView
   const [omniboxOpen, setOmniboxOpen] = useState(false)
+  const [omniboxInstantClose, setOmniboxInstantClose] = useState(false)
   const [omniboxMode, setOmniboxMode] = useState<OmniboxMode>('current-tab')
   const [omniboxFocusSeq, setOmniboxFocusSeq] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -201,6 +227,7 @@ export const App: React.FC = () => {
   const [importModalMode, setImportModalMode] = useState<'onboarding' | 'standalone' | null>(null)
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('ai')
   const [libraryOpen, setLibraryOpen] = useState(false)
+  const [libraryInstantClose, setLibraryInstantClose] = useState(false)
   const [downloadsOpen, setDownloadsOpen] = useState(false)
   const [readerArticle, setReaderArticle] = useState<ReaderArticle | null>(null)
   const [tabMenuState, setTabMenuState] = useState<{
@@ -272,24 +299,33 @@ export const App: React.FC = () => {
   const hasStateRef = useRef(false)
   const splitEnabledRef = useRef(false)
   const lastSentBoundsKeyRef = useRef('')
+  const lockedSlideWidthRef = useRef<number | null>(null)
+  const prevChromeLayoutRef = useRef<{
+    sidebarCollapsed: boolean
+    layoutMode: string
+    compactTopBar: boolean
+    aiSidebarOpen: boolean
+  } | null>(null)
+  const [chromeSnapshotTransition, setChromeSnapshotTransition] = useState(false)
 
   hasStateRef.current = Boolean(state)
   splitEnabledRef.current = Boolean(state?.splitView.enabled)
 
   // Animated overlay presence hooks
-  const omniboxAnim = useAnimatedBool(omniboxOpen, 130)
-  const settingsAnim = useAnimatedBool(settingsOpen, 140)
-  const connectToolsAnim = useAnimatedBool(connectToolsOpen, 140)
-  const extensionsAnim = useAnimatedValue(extensionsAnchor, 130)
-  const importModalAnim = useAnimatedValue(importModalMode, 140)
-  const libraryAnim = useAnimatedBool(libraryOpen, 140)
-  const downloadsAnim = useAnimatedBool(downloadsOpen, 125)
-  const readerAnim = useAnimatedValue(readerArticle, 140)
-  const tabMenuAnim = useAnimatedValue(tabMenuState, 120)
-  const spacePopoverAnim = useAnimatedValue(spacePopoverReq, 125)
-  const inlineWriteAnim = useAnimatedValue(inlineWriteTarget, 130)
-  const peekSidebarAnim = useAnimatedBool(sidebarPeekOpen, 200)
-  const aiSidebarAnim = useAnimatedBool(Boolean(state?.aiSidebarOpen), 240)
+  const omniboxAnim = useAnimatedBool(omniboxOpen, omniboxInstantClose ? 0 : 125)
+  const settingsAnim = useAnimatedBool(settingsOpen, 135)
+  const connectToolsAnim = useAnimatedBool(connectToolsOpen, 135)
+  const extensionsAnim = useAnimatedValue(extensionsAnchor, 120)
+  const importModalAnim = useAnimatedValue(importModalMode, 135)
+  const libraryAnim = useAnimatedBool(libraryOpen, libraryInstantClose ? 0 : 135)
+  const downloadsAnim = useAnimatedBool(downloadsOpen, 120)
+  const readerAnim = useAnimatedValue(readerArticle, 135)
+  const tabMenuAnim = useAnimatedValue(tabMenuState, 115)
+  const spacePopoverAnim = useAnimatedValue(spacePopoverReq, 120)
+  const inlineWriteAnim = useAnimatedValue(inlineWriteTarget, 125)
+  const peekSidebarAnim = useAnimatedBool(sidebarPeekOpen, 190)
+  const dockedSidebarAnim = useAnimatedBool(!Boolean(state?.settings.sidebarCollapsed), 230)
+  const aiSidebarAnim = useAnimatedBool(Boolean(state?.aiSidebarOpen), 230)
 
   const showToast = useCallback((msg: string) => {
     if (toastLeaveTimerRef.current !== null) window.clearTimeout(toastLeaveTimerRef.current)
@@ -449,10 +485,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     const unsubShortcut = window.arko.onShortcut((cmd) => {
       if (cmd === 'new-tab') {
+        setOmniboxInstantClose(false)
         setOmniboxMode('new-tab')
         setOmniboxOpen(true)
         setOmniboxFocusSeq((n) => n + 1)
       } else if (cmd === 'focus-omnibox') {
+        setOmniboxInstantClose(false)
         setOmniboxMode('current-tab')
         setOmniboxOpen(true)
         setOmniboxFocusSeq((n) => n + 1)
@@ -493,6 +531,8 @@ export const App: React.FC = () => {
       } else if (cmd === 'find-in-page') {
         setFindBarOpen(true)
         setTimeout(() => findInputRef.current?.focus(), 40)
+      } else if (cmd === 'toggle-focus-sidebar') {
+        setSidebarPeekOpen(false)
       } else if (cmd === 'switch-profile-prev') {
         pendingSpaceDirRef.current = 'left'
       } else if (cmd === 'switch-profile-next') {
@@ -516,7 +556,7 @@ export const App: React.FC = () => {
     return unsubShortcut
   }, [showToast, handleOpenReader, lang])
 
-  // Stay active across the entire animated lifecycle (including 130ms exit animation!)
+  // Stay active across the entire animated lifecycle (including exit & right-edge layout transitions)
   const anyOverlayOpen =
     omniboxAnim.mounted ||
     settingsAnim.mounted ||
@@ -530,37 +570,13 @@ export const App: React.FC = () => {
     Boolean(spacePopoverAnim.rendered) ||
     Boolean(inlineWriteAnim.rendered) ||
     peekSidebarAnim.mounted ||
+    chromeSnapshotTransition ||
     draggingSplit ||
     draggingSidebarSash ||
     draggingAiSash ||
     Boolean(draggingTabId)
 
-  // Zero-flash WebContentsView snapshot handoff
-  useEffect(() => {
-    let cancelled = false
-    let rafId: number | null = null
-    if (anyOverlayOpen) {
-      void window.arko.setOverlayActive(true).then((snaps) => {
-        if (!cancelled && (snaps.primary || snaps.secondary)) {
-          setSnapshots(snaps)
-        }
-      })
-    } else {
-      void window.arko.setOverlayActive(false).then(() => {
-        if (cancelled) return
-        // Wait one animation frame after native WebContentsView becomes visible before clearing img
-        rafId = window.requestAnimationFrame(() => {
-          if (!cancelled) {
-            setSnapshots({ primary: null, secondary: null })
-          }
-        })
-      })
-    }
-    return () => {
-      cancelled = true
-      if (rafId !== null) window.cancelAnimationFrame(rafId)
-    }
-  }, [anyOverlayOpen])
+  const shouldFocusShellOnOverlay = anyOverlayOpen && !chromeSnapshotTransition
 
   const syncBounds = useCallback(() => {
     if (!hasStateRef.current) return
@@ -591,7 +607,9 @@ export const App: React.FC = () => {
       const rect = el.getBoundingClientRect()
       const x = Math.round(rect.left)
       const y = Math.round(rect.top)
-      const width = Math.round(rect.width)
+      const rawW = Math.round(rect.width)
+      const lockedW = lockedSlideWidthRef.current
+      const width = lockedW !== null ? Math.max(rawW, lockedW) : rawW
       const height = Math.round(rect.height)
       const key = `single:${x},${y},${width},${height}`
       if (lastSentBoundsKeyRef.current === key) return
@@ -603,20 +621,69 @@ export const App: React.FC = () => {
     }
   }, [])
 
+  // Zero-blink two-phase WebContentsView snapshot handoff:
+  // 1) Capture snapshot while WebContentsView is still visible
+  // 2) Commit <img> in React DOM, wait 1 rAF for paint, THEN hide WebContentsView
+  useEffect(() => {
+    let cancelled = false
+    let raf1: number | null = null
+    let raf2: number | null = null
+    if (anyOverlayOpen) {
+      void window.arko.captureOverlaySnapshots().then((snaps) => {
+        if (cancelled) return
+        if (snaps.primary || snaps.secondary) {
+          setSnapshots(snaps)
+          raf1 = window.requestAnimationFrame(() => {
+            if (!cancelled) {
+              window.arko.setOverlayVisibility(true, shouldFocusShellOnOverlay)
+            }
+          })
+        } else {
+          window.arko.setOverlayVisibility(true, shouldFocusShellOnOverlay)
+        }
+      })
+    } else {
+      lastSentBoundsKeyRef.current = ''
+      syncBounds()
+      window.arko.setOverlayVisibility(false, false)
+      // Wait two animation frames after native WebContentsView becomes visible before clearing img
+      raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          if (!cancelled) {
+            setSnapshots({ primary: null, secondary: null })
+          }
+        })
+      })
+    }
+    return () => {
+      cancelled = true
+      if (raf1 !== null) window.cancelAnimationFrame(raf1)
+      if (raf2 !== null) window.cancelAnimationFrame(raf2)
+    }
+  }, [anyOverlayOpen, shouldFocusShellOnOverlay, syncBounds])
+
   const hasLoadedState = Boolean(state)
 
   useEffect(() => {
     if (!hasLoadedState) return
     lastSentBoundsKeyRef.current = ''
     syncBounds()
-    const observer = new ResizeObserver(() => syncBounds())
+    const observer = new ResizeObserver(() => {
+      if (lockedSlideWidthRef.current === null) {
+        syncBounds()
+      }
+    })
     if (singleViewportRef.current) observer.observe(singleViewportRef.current)
     if (leftViewportRef.current) observer.observe(leftViewportRef.current)
     if (rightViewportRef.current) observer.observe(rightViewportRef.current)
-    window.addEventListener('resize', syncBounds)
+    const handleWinResize = (): void => {
+      lockedSlideWidthRef.current = null
+      syncBounds()
+    }
+    window.addEventListener('resize', handleWinResize)
     return () => {
       observer.disconnect()
-      window.removeEventListener('resize', syncBounds)
+      window.removeEventListener('resize', handleWinResize)
     }
   }, [hasLoadedState, state?.splitView.enabled, syncBounds])
 
@@ -639,19 +706,80 @@ export const App: React.FC = () => {
     findBarOpen
   ])
 
-  // High-frame-rate bounds tracking ONLY during sidebar collapse/expand & AI sidebar slide animations
+  // Zero-reflow 120fps WebContentsView motion during sidebar & chrome transitions:
+  // - Pure left-sidebar toggle (no right AI sidebar / split): locks WebContentsView width to full rested width
+  //   and glides `x` at 120fps with ZERO Blink page reflows during motion!
+  // - Right AI sidebar / compact bar / layout transitions: uses zero-blink snapshot for 230ms and resizes once at rest.
   useEffect(() => {
-    let rafId = 0
-    const start = performance.now()
-    const tick = (now: number): void => {
+    if (!hasLoadedState || !state) return
+    const cur = {
+      sidebarCollapsed: Boolean(state.settings.sidebarCollapsed),
+      layoutMode: state.settings.layoutMode,
+      compactTopBar: Boolean(state.settings.compactTopBar),
+      aiSidebarOpen: Boolean(state.aiSidebarOpen)
+    }
+    const prev = prevChromeLayoutRef.current
+    if (!prev) {
+      prevChromeLayoutRef.current = cur
+      return
+    }
+    const sidebarChanged = prev.sidebarCollapsed !== cur.sidebarCollapsed
+    const layoutChanged = prev.layoutMode !== cur.layoutMode
+    const compactChanged = prev.compactTopBar !== cur.compactTopBar
+    const aiChanged = prev.aiSidebarOpen !== cur.aiSidebarOpen
+    if (!sidebarChanged && !layoutChanged && !compactChanged && !aiChanged) {
+      return
+    }
+    prevChromeLayoutRef.current = cur
+
+    if (
+      sidebarChanged &&
+      !layoutChanged &&
+      !compactChanged &&
+      !aiChanged &&
+      cur.layoutMode === 'vertical' &&
+      !cur.aiSidebarOpen &&
+      !state.splitView.enabled
+    ) {
+      lockedSlideWidthRef.current = Math.max(20, Math.round(window.innerWidth - 12))
+      lastSentBoundsKeyRef.current = ''
       syncBounds()
-      if (now - start < 300) {
-        rafId = window.requestAnimationFrame(tick)
+
+      let rafId = 0
+      const start = performance.now()
+      const tick = (now: number): void => {
+        syncBounds()
+        if (now - start < 245) {
+          rafId = window.requestAnimationFrame(tick)
+        } else {
+          lockedSlideWidthRef.current = null
+          lastSentBoundsKeyRef.current = ''
+          syncBounds()
+        }
+      }
+      rafId = window.requestAnimationFrame(tick)
+      return () => {
+        window.cancelAnimationFrame(rafId)
+        lockedSlideWidthRef.current = null
       }
     }
-    rafId = window.requestAnimationFrame(tick)
-    return () => window.cancelAnimationFrame(rafId)
-  }, [state?.settings.sidebarCollapsed, state?.settings.layoutMode, state?.aiSidebarOpen, syncBounds])
+
+    setChromeSnapshotTransition(true)
+    const timer = window.setTimeout(() => {
+      setChromeSnapshotTransition(false)
+    }, 235)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [
+    hasLoadedState,
+    state?.settings.sidebarCollapsed,
+    state?.settings.layoutMode,
+    state?.settings.compactTopBar,
+    state?.aiSidebarOpen,
+    state?.splitView.enabled,
+    syncBounds
+  ])
 
   const [prefersDark, setPrefersDark] = useState<boolean>(
     () => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
@@ -745,7 +873,24 @@ export const App: React.FC = () => {
   const isSidebarCollapsed = Boolean(state.settings.sidebarCollapsed)
 
   const handleUpdateSettings = async (partial: Partial<AppSettings>): Promise<AppSettings> => {
+    // Optimistically apply UI settings on Frame 0 so transitions begin with 0ms IPC latency
+    setState((prev) =>
+      prev
+        ? {
+            ...prev,
+            settings: {
+              ...prev.settings,
+              ...partial
+            }
+          }
+        : prev
+    )
     return await window.arko.updateSettings(partial)
+  }
+
+  const handleSetAISidebarOpen = (open: boolean): void => {
+    setState((prev) => (prev ? { ...prev, aiSidebarOpen: open } : prev))
+    void window.arko.setAISidebarOpen(open)
   }
 
   const handleToggleLanguage = (): void => {
@@ -974,15 +1119,22 @@ export const App: React.FC = () => {
   }
 
   const handleOpenOmniboxNewTab = (): void => {
+    setOmniboxInstantClose(false)
     setOmniboxMode('new-tab')
     setOmniboxOpen(true)
     setOmniboxFocusSeq((n) => n + 1)
   }
 
   const handleOpenOmniboxCurrentTab = (): void => {
+    setOmniboxInstantClose(false)
     setOmniboxMode('current-tab')
     setOmniboxOpen(true)
     setOmniboxFocusSeq((n) => n + 1)
+  }
+
+  const closeOmniboxImmediately = (): void => {
+    setOmniboxInstantClose(true)
+    setOmniboxOpen(false)
   }
 
   const handleOpenInputInNewTab = (input: string): void => {
@@ -1268,7 +1420,7 @@ export const App: React.FC = () => {
         <img
           src={snapshotUrl}
           alt=""
-          className="w-full h-full object-fill select-none pointer-events-none"
+          className="w-full h-full object-cover object-left-top select-none pointer-events-none"
         />
       )
     }
@@ -1395,12 +1547,15 @@ export const App: React.FC = () => {
     onReload: () => void window.arko.reload(),
     onOpenOmnibox: handleOpenOmniboxCurrentTab,
     onToggleBookmark: handleToggleBookmarkCurrent,
-    onOpenLibrary: () => setLibraryOpen(true),
+    onOpenLibrary: () => {
+      setLibraryInstantClose(false)
+      setLibraryOpen(true)
+    },
     onOpenDownloads: () => setDownloadsOpen(true),
     onOpenSettings: () => handleOpenSettingsAt('ai'),
     onOpenAccount: () => handleOpenSettingsAt('account'),
     onOpenUpdatePanel: () => handleOpenSettingsAt('updates'),
-    onToggleAISidebar: () => void window.arko.setAISidebarOpen(!state.aiSidebarOpen)
+    onToggleAISidebar: () => handleSetAISidebarOpen(!state.aiSidebarOpen)
   }
 
   const popoverTargetId = spacePopoverAnim.rendered?.profileId || activeProfile.id
@@ -1500,12 +1655,15 @@ export const App: React.FC = () => {
           onReload={() => void window.arko.reload()}
           onOpenOmnibox={handleOpenOmniboxCurrentTab}
           onToggleBookmark={handleToggleBookmarkCurrent}
-          onOpenLibrary={() => setLibraryOpen(true)}
+          onOpenLibrary={() => {
+            setLibraryInstantClose(false)
+            setLibraryOpen(true)
+          }}
           onOpenDownloads={() => setDownloadsOpen(true)}
           onOpenSettings={() => handleOpenSettingsAt('ai')}
           onOpenAccount={() => handleOpenSettingsAt('account')}
           onOpenUpdatePanel={() => handleOpenSettingsAt('updates')}
-          onToggleAISidebar={() => void window.arko.setAISidebarOpen(!state.aiSidebarOpen)}
+          onToggleAISidebar={() => handleSetAISidebarOpen(!state.aiSidebarOpen)}
         />
       )}
 
@@ -1516,10 +1674,10 @@ export const App: React.FC = () => {
           <div
             style={{
               width: isSidebarCollapsed ? 0 : sidebarWidth,
-              opacity: isSidebarCollapsed ? 0 : 1,
+              contain: 'layout paint style',
               transition: draggingSidebarSash
                 ? 'none'
-                : 'width 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 190ms ease'
+                : 'width 220ms cubic-bezier(0.22, 1, 0.36, 1)'
             }}
             className={`shrink-0 h-full overflow-hidden ${
               isSidebarCollapsed ? 'pointer-events-none' : ''
@@ -1528,10 +1686,16 @@ export const App: React.FC = () => {
             <div
               style={{
                 width: sidebarWidth,
-                transform: isSidebarCollapsed ? 'translate3d(-14px, 0, 0)' : 'translate3d(0, 0, 0)',
+                opacity: isSidebarCollapsed ? 0 : 1,
+                visibility: dockedSidebarAnim.mounted ? 'visible' : 'hidden',
+                transform: isSidebarCollapsed
+                  ? 'translate3d(-24px, 0, 0) scale(0.985)'
+                  : 'translate3d(0, 0, 0) scale(1)',
+                transformOrigin: 'left center',
+                willChange: 'transform, opacity',
                 transition: draggingSidebarSash
                   ? 'none'
-                  : 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1)'
+                  : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 165ms ease'
               }}
               className="h-full"
             >
@@ -1553,7 +1717,7 @@ export const App: React.FC = () => {
                 }
                 peekEnterTimerRef.current = window.setTimeout(() => {
                   setSidebarPeekOpen(true)
-                }, 75)
+                }, 65)
               }}
               onMouseLeave={() => {
                 if (peekEnterTimerRef.current !== null) {
@@ -1574,15 +1738,18 @@ export const App: React.FC = () => {
                   if (tabMenuState || spacePopoverReq) return
                   peekLeaveTimerRef.current = window.setTimeout(() => {
                     setSidebarPeekOpen(false)
-                  }, 150)
+                  }, 140)
                 }}
                 style={{
-                  transform: peekSidebarAnim.isClosing
-                    ? 'translate3d(-106%, 0, 0)'
-                    : 'translate3d(0, 0, 0)',
-                  opacity: peekSidebarAnim.isClosing ? 0 : 1,
-                  transition:
-                    'transform 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease'
+                  transform: peekSidebarAnim.active
+                    ? 'translate3d(0, 0, 0) scale(1)'
+                    : 'translate3d(-104%, 0, 0) scale(0.985)',
+                  opacity: peekSidebarAnim.active ? 1 : 0,
+                  transformOrigin: 'left center',
+                  willChange: 'transform, opacity',
+                  transition: peekSidebarAnim.active
+                    ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease'
+                    : 'transform 175ms cubic-bezier(0.32, 0, 0.67, 0), opacity 140ms ease'
                 }}
                 className="fixed left-2 top-[46px] bottom-2.5 z-40"
               >
@@ -1601,7 +1768,10 @@ export const App: React.FC = () => {
 
         {/* Center Browser Canvas inside Arc Space Frame */}
         <main
-          className={`flex-1 flex flex-col min-w-0 min-h-0 transition-[padding] duration-200 ${
+          style={{
+            transition: 'padding 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+          }}
+          className={`flex-1 flex flex-col min-w-0 min-h-0 ${
             isVertical
               ? `${isSidebarCollapsed ? 'pl-[6px]' : 'pl-0'} ${
                   state.aiSidebarOpen ? 'pr-0' : 'pr-[6px]'
@@ -1641,9 +1811,13 @@ export const App: React.FC = () => {
                   backgroundColor: isTopBarDark ? '#111113' : '#FFFFFF',
                   borderBottomColor: isTopBarDark
                     ? 'rgba(255, 255, 255, 0.08)'
-                    : 'rgba(0, 0, 0, 0.065)'
+                    : 'rgba(0, 0, 0, 0.065)',
+                  paddingLeft: state.platform === 'darwin' && isSidebarCollapsed ? 80 : 8,
+                  paddingRight: state.platform !== 'darwin' && !state.aiSidebarOpen ? 140 : 8,
+                  transition:
+                    'padding-left 220ms cubic-bezier(0.22, 1, 0.36, 1), padding-right 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, border-color 200ms ease'
                 }}
-                className={`relative app-drag h-[38px] border-b flex items-center gap-1 shrink-0 select-none transition-colors duration-200 ${
+                className={`relative app-drag h-[38px] border-b flex items-center gap-1 shrink-0 select-none ${
                   splitView.enabled
                     ? `rounded-[10px] border ${
                         isTopBarDark
@@ -1651,19 +1825,29 @@ export const App: React.FC = () => {
                           : 'border-black/[0.075] shadow-2xs'
                       }`
                     : ''
-                } ${isTopBarDark ? 'text-[#F4F4F5]' : 'text-[#18181B]'} ${
-                  state.platform === 'darwin' && isSidebarCollapsed
-                    ? 'pl-[80px] pr-2'
-                    : state.platform !== 'darwin' && !state.aiSidebarOpen
-                      ? 'pl-2 pr-[140px]'
-                      : 'pl-2 pr-2'
-                }`}
+                } ${isTopBarDark ? 'text-[#F4F4F5]' : 'text-[#18181B]'}`}
               >
-                {/* Left Navigation Cluster: (Profile Pill when collapsed) [◧] [<] [>] [↻] */}
+                {/* Left Navigation Cluster: (Smoothly Animated Profile Pill when collapsed) [◧] [<] [>] [↻] */}
                 <div className="app-no-drag flex items-center gap-0.5 shrink-0">
-                  {isSidebarCollapsed && (
+                  <div
+                    style={{
+                      maxWidth: isSidebarCollapsed ? 108 : 0,
+                      opacity: isSidebarCollapsed ? 1 : 0,
+                      marginRight: isSidebarCollapsed ? 4 : 0,
+                      transform: isSidebarCollapsed
+                        ? 'translate3d(0, 0, 0) scale(1)'
+                        : 'translate3d(-6px, 0, 0) scale(0.94)',
+                      transition:
+                        'max-width 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, margin-right 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+                    }}
+                    aria-hidden={!isSidebarCollapsed}
+                    className={`overflow-hidden shrink-0 flex items-center ${
+                      isSidebarCollapsed ? '' : 'pointer-events-none'
+                    }`}
+                  >
                     <button
                       type="button"
+                      tabIndex={isSidebarCollapsed ? 0 : -1}
                       onClick={(e) => {
                         const rect = e.currentTarget.getBoundingClientRect()
                         setSpacePopoverReq((cur) =>
@@ -1715,7 +1899,7 @@ export const App: React.FC = () => {
                         `${activeProfile.name} — Click to switch Profile · Right-click for Profile Settings`,
                         `${activeProfile.name} — 点击切换个人资料 · 右键打开资料设置`
                       )}
-                      className={`arc-pressable mr-1 h-[24px] max-w-[100px] px-2.5 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium tracking-[-0.01em] leading-none truncate shrink-0 ${
+                      className={`arc-pressable h-[24px] max-w-[100px] px-2.5 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium tracking-[-0.01em] leading-none truncate shrink-0 ${
                         isTopBarDark
                           ? 'bg-white/[0.09] text-zinc-100 hover:bg-white/[0.15]'
                           : 'bg-black/[0.05] text-zinc-800 hover:bg-black/[0.09]'
@@ -1727,7 +1911,7 @@ export const App: React.FC = () => {
                       />
                       <span className="truncate">{activeProfile.name}</span>
                     </button>
-                  )}
+                  </div>
 
                   <button
                     type="button"
@@ -1736,8 +1920,8 @@ export const App: React.FC = () => {
                     }
                     title={
                       isSidebarCollapsed
-                        ? tr(lang, 'Show Sidebar (⇧⌘S)', '展开侧边栏 (⇧⌘S)')
-                        : tr(lang, 'Hide Sidebar (⇧⌘S)', '收起侧边栏 (⇧⌘S)')
+                        ? tr(lang, 'Show Sidebar (⌘S)', '展开侧边栏 (⌘S)')
+                        : tr(lang, 'Hide Sidebar (⌘S)', '收起侧边栏 (⌘S)')
                     }
                     className={`arc-pressable w-7 h-7 flex items-center justify-center rounded-[7px] ${
                       isTopBarDark
@@ -2112,7 +2296,7 @@ export const App: React.FC = () => {
                   {/* Signature Dia Blue Bubble "Chat" Pill */}
                   <button
                     type="button"
-                    onClick={() => void window.arko.setAISidebarOpen(!state.aiSidebarOpen)}
+                    onClick={() => handleSetAISidebarOpen(!state.aiSidebarOpen)}
                     title={tr(lang, 'Toggle Chat Sidebar (⌘E)', '切换右侧对话侧栏 (⌘E)')}
                     className={`arc-pressable ml-0.5 h-[27px] px-2.5 rounded-[8px] text-[12.5px] font-medium tracking-[-0.01em] flex items-center gap-1.5 transition-colors ${
                       state.aiSidebarOpen
@@ -2551,11 +2735,11 @@ export const App: React.FC = () => {
         {aiSidebarAnim.mounted && (
           <div
             style={{
-              width: state.aiSidebarOpen ? aiWidth : 0,
-              opacity: state.aiSidebarOpen ? 1 : 0,
+              width: aiSidebarAnim.active ? aiWidth : 0,
+              contain: 'layout paint style',
               transition: draggingAiSash
                 ? 'none'
-                : 'width 250ms cubic-bezier(0.16, 1, 0.3, 1), opacity 190ms ease'
+                : 'width 220ms cubic-bezier(0.22, 1, 0.36, 1)'
             }}
             className={`shrink-0 h-full overflow-hidden ${
               !state.aiSidebarOpen ? 'pointer-events-none' : ''
@@ -2564,10 +2748,15 @@ export const App: React.FC = () => {
             <div
               style={{
                 width: aiWidth,
-                transform: state.aiSidebarOpen ? 'translate3d(0, 0, 0)' : 'translate3d(18px, 0, 0)',
+                opacity: aiSidebarAnim.active ? 1 : 0,
+                transform: aiSidebarAnim.active
+                  ? 'translate3d(0, 0, 0) scale(1)'
+                  : 'translate3d(20px, 0, 0) scale(0.99)',
+                transformOrigin: 'right center',
+                willChange: 'transform, opacity',
                 transition: draggingAiSash
                   ? 'none'
-                  : 'transform 250ms cubic-bezier(0.16, 1, 0.3, 1)'
+                  : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 165ms ease'
               }}
               className="h-full"
             >
@@ -2599,7 +2788,7 @@ export const App: React.FC = () => {
                 onDeleteThread={(tid) => void window.arko.deleteThread(tid)}
                 onPopOutToTab={(tid) => {
                   void window.arko.openChatAsTab(tid).then(() => {
-                    void window.arko.setAISidebarOpen(false)
+                    handleSetAISidebarOpen(false)
                   })
                 }}
                 settings={state.settings}
@@ -2625,7 +2814,7 @@ export const App: React.FC = () => {
                 onOpenSkillsEditor={() => handleOpenSettingsAt('skills')}
                 pendingSkillCommand={pendingSkillCmd}
                 onConsumePendingSkill={() => setPendingSkillCmd(null)}
-                onClose={() => void window.arko.setAISidebarOpen(false)}
+                onClose={() => handleSetAISidebarOpen(false)}
               />
             </div>
           </div>
@@ -2813,6 +3002,7 @@ export const App: React.FC = () => {
           focusTrigger={omniboxFocusSeq}
           isDark={omniboxMode === 'current-tab' ? isTopBarDark : isDark}
           lang={lang}
+          searchEngine={state.settings.searchEngine}
           isClosing={omniboxAnim.isClosing}
           activeTabId={state.activeTabId}
           initialUrl={activeTab?.url}
@@ -2822,10 +3012,22 @@ export const App: React.FC = () => {
           bookmarks={state.bookmarks}
           history={state.history}
           customSkills={state.settings.customSkills}
-          onNavigate={(q) => void window.arko.navigate(q)}
-          onOpenInNewTab={handleOpenInputInNewTab}
-          onSwitchTab={(tid) => void window.arko.switchTab(tid)}
-          onOpenTabInSplit={(tid) => void window.arko.openSplitView(tid)}
+          onNavigate={(q) => {
+            closeOmniboxImmediately()
+            void window.arko.navigate(q)
+          }}
+          onOpenInNewTab={(q) => {
+            closeOmniboxImmediately()
+            handleOpenInputInNewTab(q)
+          }}
+          onSwitchTab={(tid) => {
+            closeOmniboxImmediately()
+            void window.arko.switchTab(tid)
+          }}
+          onOpenTabInSplit={(tid) => {
+            closeOmniboxImmediately()
+            void window.arko.openSplitView(tid)
+          }}
           onAskAI={(p, inNewTab, mentions) => void handleAskAIFromOmnibox(p, inNewTab, mentions)}
           onOrganizeTabs={() => void handleOrganizeTabs()}
           onShowToast={showToast}
@@ -3058,7 +3260,11 @@ export const App: React.FC = () => {
           isClosing={libraryAnim.isClosing}
           bookmarks={state.bookmarks}
           history={state.history}
-          onOpenUrl={(url) => void window.arko.createTab(url)}
+          onOpenUrl={(url) => {
+            setLibraryInstantClose(true)
+            setLibraryOpen(false)
+            void window.arko.createTab(url)
+          }}
           onRemoveBookmark={(id) => void window.arko.removeBookmark(id)}
           onClearHistory={() => void window.arko.clearHistory()}
           onClose={() => setLibraryOpen(false)}

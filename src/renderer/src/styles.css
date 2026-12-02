@@ -51,37 +51,37 @@
 }
 
 :root {
-  --arc-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --arc-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --arc-spring-bouncy: cubic-bezier(0.22, 1.12, 0.36, 1);
-  --arc-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --arc-glide: cubic-bezier(0.2, 0, 0, 1);
   --arc-exit: cubic-bezier(0.32, 0, 0.67, 0);
 }
 
 /* Top loading progress shimmer line */
 @keyframes diaLoadingSlide {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(250%); }
+  0% { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(250%, 0, 0); }
 }
 
-/* Arc Space Switch directional viewport glide & HUD pill */
+/* Arc Space Switch directional viewport glide & HUD pill (100% GPU transform + opacity, zero blur repaint) */
 @keyframes diaSlideInFromRight {
-  0% { opacity: 0.76; transform: translate3d(16px, 0, 0) scale(0.995); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  0% { opacity: 0.82; transform: translate3d(12px, 0, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @keyframes diaSlideInFromLeft {
-  0% { opacity: 0.76; transform: translate3d(-16px, 0, 0) scale(0.995); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  0% { opacity: 0.82; transform: translate3d(-12px, 0, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
 @keyframes diaSpaceHudPop {
-  0% { opacity: 0; transform: translate3d(-50%, 10px, 0) scale(0.92); filter: blur(3px); }
-  100% { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); filter: blur(0); }
+  0% { opacity: 0; transform: translate3d(-50%, 8px, 0) scale(0.94); }
+  100% { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
 }
 
 @keyframes diaSpaceHudOut {
-  0% { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); filter: blur(0); }
-  100% { opacity: 0; transform: translate3d(-50%, 6px, 0) scale(0.95); filter: blur(2px); }
+  0% { opacity: 1; transform: translate3d(-50%, 0, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(-50%, 5px, 0) scale(0.96); }
 }
 
 /* Arc Backdrop Fade */
@@ -99,13 +99,11 @@
 @keyframes arcOmniboxIn {
   0% {
     opacity: 0;
-    transform: translate3d(0, -10px, 0) scale(0.955);
-    filter: blur(2px);
+    transform: translate3d(0, -8px, 0) scale(0.965);
   }
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
-    filter: blur(0);
   }
 }
 
@@ -116,7 +114,7 @@
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -6px, 0) scale(0.975);
+    transform: translate3d(0, -5px, 0) scale(0.98);
   }
 }
 
@@ -124,7 +122,7 @@
 @keyframes arcModalIn {
   0% {
     opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.96);
+    transform: translate3d(0, 8px, 0) scale(0.97);
   }
   100% {
     opacity: 1;
@@ -139,7 +137,7 @@
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, 6px, 0) scale(0.975);
+    transform: translate3d(0, 5px, 0) scale(0.98);
   }
 }
 
@@ -147,7 +145,7 @@
 @keyframes arcPopoverIn {
   0% {
     opacity: 0;
-    transform: scale(0.93) translate3d(0, -4px, 0);
+    transform: scale(0.94) translate3d(0, -4px, 0);
   }
   100% {
     opacity: 1;
@@ -162,14 +160,14 @@
   }
   100% {
     opacity: 0;
-    transform: scale(0.95) translate3d(0, -3px, 0);
+    transform: scale(0.96) translate3d(0, -2px, 0);
   }
 }
 
 @keyframes arcPopoverUpIn {
   0% {
     opacity: 0;
-    transform: scale(0.93) translate3d(0, 6px, 0);
+    transform: scale(0.94) translate3d(0, 5px, 0);
   }
   100% {
     opacity: 1;
@@ -181,7 +179,7 @@
 @keyframes arcToastIn {
   0% {
     opacity: 0;
-    transform: translate3d(-50%, 12px, 0) scale(0.93);
+    transform: translate3d(-50%, 10px, 0) scale(0.94);
   }
   100% {
     opacity: 1;
@@ -196,7 +194,7 @@
   }
   100% {
     opacity: 0;
-    transform: translate3d(-50%, 8px, 0) scale(0.95);
+    transform: translate3d(-50%, 6px, 0) scale(0.96);
   }
 }
 
@@ -204,44 +202,52 @@
 @keyframes arcBarSlideDown {
   0% {
     opacity: 0;
-    transform: translate3d(0, -8px, 0) scale(0.99);
+    transform: translate3d(0, -6px, 0);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .dia-space-slide-right {
-  animation: diaSlideInFromRight 260ms var(--arc-spring) both;
+  will-change: transform, opacity;
+  animation: diaSlideInFromRight 210ms var(--arc-spring) both;
 }
 
 .dia-space-slide-left {
-  animation: diaSlideInFromLeft 260ms var(--arc-spring) both;
+  will-change: transform, opacity;
+  animation: diaSlideInFromLeft 210ms var(--arc-spring) both;
 }
 
 .dia-space-hud {
-  animation: diaSpaceHudPop 220ms var(--arc-spring) both;
+  will-change: transform, opacity;
+  animation: diaSpaceHudPop 195ms var(--arc-spring) both;
 }
 
 .dia-space-hud-out {
-  animation: diaSpaceHudOut 160ms var(--arc-exit) both;
+  will-change: transform, opacity;
+  animation: diaSpaceHudOut 145ms var(--arc-exit) both;
 }
 
 .arc-backdrop-enter {
-  animation: arcBackdropIn 180ms var(--arc-glide) both;
+  will-change: opacity;
+  animation: arcBackdropIn 160ms var(--arc-glide) both;
 }
 
 .arc-backdrop-exit {
-  animation: arcBackdropOut 135ms var(--arc-exit) both;
+  will-change: opacity;
+  animation: arcBackdropOut 125ms var(--arc-exit) both;
 }
 
 .arc-omnibox-enter {
-  animation: arcOmniboxIn 210ms var(--arc-spring) both;
+  will-change: transform, opacity;
+  animation: arcOmniboxIn 185ms var(--arc-spring) both;
 }
 
 .arc-omnibox-exit {
-  animation: arcOmniboxOut 130ms var(--arc-exit) both;
+  will-change: transform, opacity;
+  animation: arcOmniboxOut 120ms var(--arc-exit) both;
 }
 
 @keyframes diaSmartBarIn {
@@ -267,46 +273,56 @@
 }
 
 .dia-smartbar-enter {
-  animation: diaSmartBarIn 155ms var(--arc-spring) both;
+  will-change: transform, opacity;
+  animation: diaSmartBarIn 145ms var(--arc-spring) both;
 }
 
 .dia-smartbar-exit {
-  animation: diaSmartBarOut 115ms var(--arc-exit) both;
+  will-change: transform, opacity;
+  animation: diaSmartBarOut 105ms var(--arc-exit) both;
 }
 
 .arc-modal-enter {
-  animation: arcModalIn 230ms var(--arc-spring) both;
+  will-change: transform, opacity;
+  animation: arcModalIn 195ms var(--arc-spring) both;
 }
 
 .arc-modal-exit {
-  animation: arcModalOut 135ms var(--arc-exit) both;
+  will-change: transform, opacity;
+  animation: arcModalOut 125ms var(--arc-exit) both;
 }
 
 .arc-popover-enter {
-  animation: arcPopoverIn 185ms var(--arc-spring) both;
+  will-change: transform, opacity;
+  animation: arcPopoverIn 165ms var(--arc-spring) both;
 }
 
 .arc-popover-exit {
-  animation: arcPopoverOut 120ms var(--arc-exit) both;
+  will-change: transform, opacity;
+  animation: arcPopoverOut 110ms var(--arc-exit) both;
 }
 
 .arc-popover-up-enter {
-  animation: arcPopoverUpIn 190ms var(--arc-spring) both;
+  will-change: transform, opacity;
+  animation: arcPopoverUpIn 170ms var(--arc-spring) both;
 }
 
 .arc-toast-enter {
-  animation: arcToastIn 220ms var(--arc-spring) both;
+  will-change: transform, opacity;
+  animation: arcToastIn 195ms var(--arc-spring) both;
 }
 
 .arc-toast-exit {
-  animation: arcToastOut 150ms var(--arc-exit) both;
+  will-change: transform, opacity;
+  animation: arcToastOut 135ms var(--arc-exit) both;
 }
 
 .arc-bar-enter {
-  animation: arcBarSlideDown 190ms var(--arc-spring) both;
+  will-change: transform, opacity;
+  animation: arcBarSlideDown 165ms var(--arc-spring) both;
 }
 
-/* Smooth collapsible folder children using CSS grid 0fr -> 1fr */
+/* Smooth collapsible folder & toolbar children using CSS grid 0fr -> 1fr */
 .arc-collapse-grid {
   display: grid;
   grid-template-rows: 0fr;
@@ -314,9 +330,9 @@
   visibility: hidden;
   pointer-events: none;
   transition:
-    grid-template-rows 220ms var(--arc-spring),
-    opacity 160ms ease,
-    visibility 0s linear 220ms;
+    grid-template-rows 195ms var(--arc-spring),
+    opacity 140ms ease,
+    visibility 0s linear 195ms;
 }
 
 .arc-collapse-grid[data-open="true"] {
@@ -325,14 +341,21 @@
   visibility: visible;
   pointer-events: auto;
   transition:
-    grid-template-rows 220ms var(--arc-spring),
-    opacity 170ms ease,
+    grid-template-rows 195ms var(--arc-spring),
+    opacity 150ms ease,
     visibility 0s linear 0s;
 }
 
 .arc-collapse-inner {
   overflow: hidden;
   min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Tactile Arc press micro-interactions */

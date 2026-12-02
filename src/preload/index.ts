@@ -1,22 +1,183 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type {
-  AppUpdateState,
-  ArkoAPI,
-  BrowserImportProgressPayload,
-  BrowserSnapshotState,
-  FindInPageResultPayload,
-  InlineEditableTargetInfo,
-  InlineWriteStreamPayload,
-  QuotedSelectionPayload,
-  ShortcutCommand,
-  StreamChunkPayload
+import {
+  UNCHANGED_FAVICON_TOKEN,
+  type AgentToolStep,
+  type AppUpdateState,
+  type ArkoAPI,
+  type BrowserImportProgressPayload,
+  type BrowserSnapshotState,
+  type BrowserStateDeltaPayload,
+  type ChatThread,
+  type FindInPageResultPayload,
+  type InlineEditableTargetInfo,
+  type InlineWriteStreamPayload,
+  type QuotedSelectionPayload,
+  type ShortcutCommand,
+  type StreamChunkPayload,
+  type TabState
 } from '@shared/types'
 
+let cachedSnapshot: BrowserSnapshotState | null = null
+let pendingInitialFetch: Promise<BrowserSnapshotState> | null = null
+const prevTabById = new Map<string, TabState>()
+
+function applyStreamChunkToThreads(threads: ChatThread[], chunk: StreamChunkPayload): ChatThread[] {
+  let changed = false
+  const next = threads.map((th) => {
+    if (th.id !== chunk.threadId) return th
+    const nextMessages = th.messages.map((m) => {
+      if (m.id !== chunk.messageId) return m
+      changed = true
+      let mergedSteps: AgentToolStep[] | undefined = m.toolSteps
+      if (chunk.toolStep) {
+        const existing = m.toolSteps ? [...m.toolSteps] : []
+        const hitIdx = existing.findIndex((s) => s.id === chunk.toolStep!.id)
+        if (hitIdx >= 0) existing[hitIdx] = chunk.toolStep
+        else existing.push(chunk.toolStep)
+        mergedSteps = existing
+      }
+      return {
+        ...m,
+        content: m.content + (chunk.deltaContent || ''),
+        reasoning: (m.reasoning || '') + (chunk.deltaReasoning || ''),
+        toolSteps: mergedSteps,
+        referencedUrls: chunk.referencedUrls || m.referencedUrls,
+        followUps: chunk.followUps || m.followUps,
+        error: chunk.error || m.error,
+        isStreaming: chunk.done ? false : true
+      }
+    })
+    return { ...th, messages: nextMessages }
+  })
+  return changed ? next : threads
+}
+
+function isSameTabShallow(a: TabState, b: TabState): boolean {
+  return (
+    a.id === b.id &&
+    a.profileId === b.profileId &&
+    a.url === b.url &&
+    a.title === b.title &&
+    a.favicon === b.favicon &&
+    a.isLoading === b.isLoading &&
+    a.canGoBack === b.canGoBack &&
+    a.canGoForward === b.canGoForward &&
+    a.isPinned === b.isPinned &&
+    a.isFavorite === b.isFavorite &&
+    a.pinnedUrl === b.pinnedUrl &&
+    a.isAudioPlaying === b.isAudioPlaying &&
+    a.isMuted === b.isMuted &&
+    a.isSensitive === b.isSensitive &&
+    a.lastAccessedAt === b.lastAccessedAt &&
+    a.groupId === b.groupId &&
+    a.zoomFactor === b.zoomFactor &&
+    a.isLoaded === b.isLoaded &&
+    a.pageTone === b.pageTone &&
+    a.pageTopColor === b.pageTopColor
+  )
+}
+
+function hydrateSnapshotPayload(
+  incoming: BrowserSnapshotState | BrowserStateDeltaPayload
+): BrowserSnapshotState | null {
+  if (!('isDelta' in incoming) || !incoming.isDelta) {
+    const full = incoming as BrowserSnapshotState
+    prevTabById.clear()
+    for (const t of full.allTabs) {
+      prevTabById.set(t.id, t)
+    }
+    cachedSnapshot = full
+    return full
+  }
+
+  if (!cachedSnapshot) {
+    return null
+  }
+
+  const nextAllTabs: TabState[] = new Array(incoming.allTabs.length)
+  const seenIds = new Set<string>()
+  for (let i = 0; i < incoming.allTabs.length; i++) {
+    const raw = incoming.allTabs[i]
+    const prev = prevTabById.get(raw.id)
+    const resolvedFavicon =
+      raw.favicon === UNCHANGED_FAVICON_TOKEN ? prev?.favicon : raw.favicon
+    const resolvedTab: TabState =
+      raw.favicon === UNCHANGED_FAVICON_TOKEN ? { ...raw, favicon: resolvedFavicon } : raw
+    const finalTab = prev && isSameTabShallow(prev, resolvedTab) ? prev : resolvedTab
+    nextAllTabs[i] = finalTab
+    prevTabById.set(finalTab.id, finalTab)
+    seenIds.add(finalTab.id)
+  }
+  if (prevTabById.size !== seenIds.size) {
+    for (const id of prevTabById.keys()) {
+      if (!seenIds.has(id)) prevTabById.delete(id)
+    }
+  }
+
+  const rawProfileTabs = nextAllTabs.filter((t) => t.profileId === incoming.activeProfileId)
+  const prevProfileTabs = cachedSnapshot.tabs
+  const sameProfileTabs =
+    prevProfileTabs.length === rawProfileTabs.length &&
+    rawProfileTabs.every((t, idx) => t === prevProfileTabs[idx])
+
+  const nextState: BrowserSnapshotState = {
+    platform: incoming.platform,
+    profiles: incoming.profiles,
+    activeProfileId: incoming.activeProfileId,
+    tabs: sameProfileTabs ? prevProfileTabs : rawProfileTabs,
+    tabGroups: incoming.allTabGroups.filter((g) => g.profileId === incoming.activeProfileId),
+    allTabs: nextAllTabs,
+    allTabGroups: incoming.allTabGroups,
+    activeTabByProfile: incoming.activeTabByProfile,
+    splitByProfile: incoming.splitByProfile,
+    activeTabId: incoming.activeTabId,
+    splitView: incoming.splitView,
+    bookmarks: incoming.bookmarks ?? cachedSnapshot.bookmarks,
+    history: incoming.history ?? cachedSnapshot.history,
+    memories: incoming.memories ?? cachedSnapshot.memories,
+    downloads: incoming.downloads,
+    recentlyClosedCount: incoming.recentlyClosedCount,
+    settings: incoming.settings,
+    threads: incoming.threads ?? cachedSnapshot.threads,
+    aiSidebarOpen: incoming.aiSidebarOpen,
+    updateState: incoming.updateState,
+    connectedTools: incoming.connectedTools ?? cachedSnapshot.connectedTools,
+    extensions: incoming.extensions ?? cachedSnapshot.extensions,
+    accountState: incoming.accountState
+  }
+
+  cachedSnapshot = nextState
+  return nextState
+}
+
+const fetchFullInitialState = (): Promise<BrowserSnapshotState> => {
+  if (!pendingInitialFetch) {
+    pendingInitialFetch = (
+      ipcRenderer.invoke('arko:get-initial-state') as Promise<BrowserSnapshotState>
+    )
+      .then((initial) => hydrateSnapshotPayload(initial)!)
+      .finally(() => {
+        pendingInitialFetch = null
+      })
+  }
+  return pendingInitialFetch
+}
+
 const arkoApi: ArkoAPI = {
-  getInitialState: () => ipcRenderer.invoke('arko:get-initial-state'),
+  getInitialState: () => fetchFullInitialState(),
 
   onStateChanged: (cb) => {
-    const handler = (_e: unknown, state: BrowserSnapshotState): void => cb(state)
+    const handler = (
+      _e: unknown,
+      payload: BrowserSnapshotState | BrowserStateDeltaPayload
+    ): void => {
+      const hydrated = hydrateSnapshotPayload(payload)
+      if (hydrated) {
+        cb(hydrated)
+      } else {
+        void fetchFullInitialState().then((full) => cb(full))
+      }
+    }
     ipcRenderer.on('arko:state-changed', handler)
     return () => ipcRenderer.removeListener('arko:state-changed', handler)
   },
@@ -49,7 +210,10 @@ const arkoApi: ArkoAPI = {
     return () => ipcRenderer.removeListener('arko:import-progress', handler)
   },
   completeOnboarding: () => ipcRenderer.invoke('arko:complete-onboarding'),
-  resetOnboardingState: () => ipcRenderer.invoke('arko:reset-onboarding-state'),
+  resetOnboardingState: async () => {
+    const state = (await ipcRenderer.invoke('arko:reset-onboarding-state')) as BrowserSnapshotState
+    return hydrateSnapshotPayload(state)!
+  },
 
   // Browser Extensions Ecosystem
   getExtensions: () => ipcRenderer.invoke('arko:get-extensions'),
@@ -70,7 +234,20 @@ const arkoApi: ArkoAPI = {
   disconnectTool: (toolId) => ipcRenderer.invoke('arko:disconnect-tool', toolId),
   setAutoConnectTools: (enabled) => ipcRenderer.invoke('arko:set-auto-connect-tools', enabled),
 
-  updateViewportBounds: (bounds) => ipcRenderer.invoke('arko:update-viewport-bounds', bounds),
+  // External AI Control (CLI & MCP)
+  getExternalControlState: () => ipcRenderer.invoke('arko:get-external-control-state'),
+  setExternalControlEnabled: (enabled) =>
+    ipcRenderer.invoke('arko:set-external-control-enabled', enabled),
+  installExternalCliAndSkill: () => ipcRenderer.invoke('arko:install-external-cli-skill'),
+  rotateExternalControlToken: () => ipcRenderer.invoke('arko:rotate-external-control-token'),
+
+  updateViewportBounds: (bounds) => {
+    ipcRenderer.send('arko:update-viewport-bounds', bounds)
+  },
+  captureOverlaySnapshots: () => ipcRenderer.invoke('arko:capture-overlay-snapshots'),
+  setOverlayVisibility: (hidden, focusShell) => {
+    ipcRenderer.send('arko:set-overlay-visibility', hidden, Boolean(focusShell))
+  },
   setOverlayActive: (active) => ipcRenderer.invoke('arko:set-overlay-active', active),
 
   // Split View
@@ -95,6 +272,7 @@ const arkoApi: ArkoAPI = {
   pinTab: (tabId, pinned) => ipcRenderer.invoke('arko:pin-tab', tabId, pinned),
   setTabPinState: (tabId, mode) => ipcRenderer.invoke('arko:set-tab-pin-state', tabId, mode),
   resetPinnedTab: (tabId) => ipcRenderer.invoke('arko:reset-pinned-tab', tabId),
+  preconnectUrl: (urlOrInput) => ipcRenderer.send('arko:preconnect-url', urlOrInput),
   navigate: (input, tabId) => ipcRenderer.invoke('arko:navigate', input, tabId),
   goBack: () => ipcRenderer.invoke('arko:go-back'),
   goForward: () => ipcRenderer.invoke('arko:go-forward'),
@@ -193,7 +371,15 @@ const arkoApi: ArkoAPI = {
   abortChatStream: (threadId) => ipcRenderer.invoke('arko:abort-chat-stream', threadId),
 
   onChatStreamChunk: (cb) => {
-    const handler = (_e: unknown, payload: StreamChunkPayload): void => cb(payload)
+    const handler = (_e: unknown, payload: StreamChunkPayload): void => {
+      if (cachedSnapshot) {
+        const updatedThreads = applyStreamChunkToThreads(cachedSnapshot.threads, payload)
+        if (updatedThreads !== cachedSnapshot.threads) {
+          cachedSnapshot = { ...cachedSnapshot, threads: updatedThreads }
+        }
+      }
+      cb(payload)
+    }
     ipcRenderer.on('arko:chat-stream-chunk', handler)
     return () => ipcRenderer.removeListener('arko:chat-stream-chunk', handler)
   },

@@ -74,6 +74,96 @@ function parseFollowUpsBlock(rawTail: string): string[] {
     .slice(0, 3)
 }
 
+/**
+ * Safely extracts and parses a JSON array from LLM output, tolerating Markdown fences,
+ * raw control characters (e.g. unescaped newlines/tabs) inside string literals, and trailing commas.
+ */
+function parseJsonArrayFromModelReply(rawReply: string): any[] {
+  const stripped = String(rawReply || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim()
+
+  const startIdx = stripped.indexOf('[')
+  const endIdx = stripped.lastIndexOf(']')
+  const candidate =
+    startIdx !== -1 && endIdx > startIdx ? stripped.slice(startIdx, endIdx + 1) : stripped
+
+  try {
+    const direct = JSON.parse(candidate)
+    if (Array.isArray(direct)) return direct
+  } catch {
+    // Fall through to string-literal control char & trailing-comma repair
+  }
+
+  let repaired = ''
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < candidate.length; i++) {
+    const ch = candidate[i]
+    const code = candidate.charCodeAt(i)
+    if (inString) {
+      if (escaped) {
+        repaired += ch
+        escaped = false
+      } else if (ch === '\\') {
+        repaired += ch
+        escaped = true
+      } else if (ch === '"') {
+        repaired += ch
+        inString = false
+      } else if (code < 0x20) {
+        if (ch === '\n') repaired += '\\n'
+        else if (ch === '\r') repaired += '\\r'
+        else if (ch === '\t') repaired += '\\t'
+        else repaired += ' '
+      } else {
+        repaired += ch
+      }
+    } else {
+      if (ch === '"') {
+        inString = true
+      }
+      repaired += ch
+    }
+  }
+
+  // Remove trailing commas outside string literals (e.g., `{"a": 1, }` or `[{...}, ]`)
+  let finalJson = ''
+  inString = false
+  escaped = false
+  for (let i = 0; i < repaired.length; i++) {
+    const ch = repaired[i]
+    if (inString) {
+      finalJson += ch
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+      finalJson += ch
+      continue
+    }
+    if (ch === ',') {
+      let j = i + 1
+      while (j < repaired.length && /\s/.test(repaired[j])) j++
+      if (repaired[j] === '}' || repaired[j] === ']') {
+        continue
+      }
+    }
+    finalJson += ch
+  }
+
+  const parsed = JSON.parse(finalJson)
+  if (!Array.isArray(parsed)) {
+    throw new Error('Model reply is not a JSON array')
+  }
+  return parsed
+}
+
 export function rankRelevantHistory(
   history: HistoryItem[],
   query: string,
@@ -309,8 +399,9 @@ export class AIService {
         modelId: targetModel,
         systemPrompt: 'You are a connectivity test responder.',
         userPrompt: 'Reply with OK only.',
-        maxTokens: 32,
-        timeoutMs: 15000
+        maxTokens: 256,
+        timeoutMs: 25000,
+        stopAfterChars: 24
       })
       return {
         ok: true,
@@ -333,6 +424,7 @@ export class AIService {
     userPrompt: string
     maxTokens?: number
     timeoutMs?: number
+    stopAfterChars?: number
   }): Promise<string> {
     const {
       provider,
@@ -340,58 +432,128 @@ export class AIService {
       systemPrompt,
       userPrompt,
       maxTokens = 2048,
-      timeoutMs = 30000
+      timeoutMs = 30000,
+      stopAfterChars
     } = params
 
-    if (provider.protocol === 'anthropic-messages') {
-      const root = normalizeRootBase(provider.baseUrl)
-      const resp = await fetch(`${root}/v1/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': provider.apiKey.trim(),
-          Authorization: `Bearer ${provider.apiKey.trim()}`,
-          'anthropic-version': '2023-06-01'
-        },
-        body: JSON.stringify({
-          model: modelId,
-          max_tokens: maxTokens,
-          system: systemPrompt,
-          messages: [{ role: 'user', content: userPrompt }]
-        }),
-        signal: AbortSignal.timeout(timeoutMs)
-      })
-      if (!resp.ok) {
-        const errText = await resp.text()
-        throw new Error(`HTTP ${resp.status}: ${errText.slice(0, 240)}`)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs)
+
+    try {
+      if (provider.protocol === 'anthropic-messages') {
+        const root = normalizeRootBase(provider.baseUrl)
+        const resp = await fetch(`${root}/v1/messages`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': provider.apiKey.trim(),
+            Authorization: `Bearer ${provider.apiKey.trim()}`,
+            'anthropic-version': '2023-06-01'
+          },
+          body: JSON.stringify({
+            model: modelId,
+            max_tokens: Math.max(256, maxTokens),
+            stream: true,
+            system: systemPrompt,
+            messages: [{ role: 'user', content: userPrompt }]
+          }),
+          signal: controller.signal
+        })
+        if (!resp.ok) {
+          const errText = await resp.text()
+          throw new Error(`HTTP ${resp.status}: ${errText.slice(0, 240)}`)
+        }
+        const ctype = (resp.headers.get('content-type') || '').toLowerCase()
+        if (resp.body && ctype.includes('event-stream')) {
+          let collected = ''
+          try {
+            await this.consumeSSE(resp.body, (dataStr) => {
+              if (dataStr === '[DONE]') return
+              let evt: any
+              try {
+                evt = JSON.parse(dataStr)
+              } catch {
+                return
+              }
+              if (evt?.type === 'error') {
+                throw new Error(evt.error?.message || 'Anthropic stream error')
+              }
+              if (evt?.type === 'content_block_delta' && evt.delta?.type === 'text_delta' && evt.delta.text) {
+                collected += evt.delta.text
+                if (stopAfterChars && collected.trim().length >= stopAfterChars) {
+                  controller.abort()
+                }
+              }
+            })
+          } catch (e: any) {
+            if (!(stopAfterChars && collected.trim().length > 0)) throw e
+          }
+          return collected.trim()
+        }
+        const json = (await resp.json()) as any
+        return json?.content?.find((b: any) => b.type === 'text')?.text || ''
+      } else {
+        const base = normalizeOpenAIBase(provider.baseUrl)
+        const resp = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${provider.apiKey.trim()}`
+          },
+          body: JSON.stringify({
+            model: modelId,
+            stream: true,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt }
+            ]
+          }),
+          signal: controller.signal
+        })
+        if (!resp.ok) {
+          const errText = await resp.text()
+          throw new Error(`HTTP ${resp.status}: ${errText.slice(0, 240)}`)
+        }
+        const ctype = (resp.headers.get('content-type') || '').toLowerCase()
+        if (resp.body && ctype.includes('event-stream')) {
+          let collected = ''
+          try {
+            await this.consumeSSE(resp.body, (dataStr) => {
+              if (dataStr === '[DONE]') return
+              let parsed: any
+              try {
+                parsed = JSON.parse(dataStr)
+              } catch {
+                return
+              }
+              if (parsed?.error) {
+                throw new Error(parsed.error.message || JSON.stringify(parsed.error))
+              }
+              const textDelta: string = parsed?.choices?.[0]?.delta?.content || ''
+              if (textDelta) {
+                collected += textDelta
+                const visible = collected.replace(/<think>[\s\S]*?<\/think>/gi, '')
+                if (
+                  stopAfterChars &&
+                  !visible.includes('<think>') &&
+                  visible.trim().length >= stopAfterChars
+                ) {
+                  controller.abort()
+                }
+              }
+            })
+          } catch (e: any) {
+            const visible = collected.replace(/<think>[\s\S]*?<\/think>/gi, '')
+            if (!(stopAfterChars && visible.trim().length > 0)) throw e
+          }
+          return collected.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+        }
+        const json = (await resp.json()) as any
+        const raw = json?.choices?.[0]?.message?.content || ''
+        return String(raw).replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
       }
-      const json = (await resp.json()) as any
-      return json?.content?.find((b: any) => b.type === 'text')?.text || ''
-    } else {
-      const base = normalizeOpenAIBase(provider.baseUrl)
-      const resp = await fetch(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${provider.apiKey.trim()}`
-        },
-        body: JSON.stringify({
-          model: modelId,
-          max_tokens: maxTokens,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt }
-          ]
-        }),
-        signal: AbortSignal.timeout(timeoutMs)
-      })
-      if (!resp.ok) {
-        const errText = await resp.text()
-        throw new Error(`HTTP ${resp.status}: ${errText.slice(0, 240)}`)
-      }
-      const json = (await resp.json()) as any
-      const raw = json?.choices?.[0]?.message?.content || ''
-      return String(raw).replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -571,37 +733,34 @@ export class AIService {
           modelId,
           systemPrompt,
           userPrompt: JSON.stringify(tabs, null, 2),
-          maxTokens: 1200,
-          timeoutMs: 22000
+          maxTokens: 1500,
+          timeoutMs: 25000
         })
 
-        const arrMatch = raw.match(/\[[\s\S]*\]/)
-        if (arrMatch) {
-          const parsed = JSON.parse(arrMatch[0])
-          if (Array.isArray(parsed)) {
-            const validTabSet = new Set(tabs.map((t) => t.id))
-            const assigned = new Set<string>()
-            const groups: Array<{ title: string; color: TabGroupColor; tabIds: string[] }> = []
+        const parsed = parseJsonArrayFromModelReply(raw)
+        if (Array.isArray(parsed)) {
+          const validTabSet = new Set(tabs.map((t) => t.id))
+          const assigned = new Set<string>()
+          const groups: Array<{ title: string; color: TabGroupColor; tabIds: string[] }> = []
 
-            parsed.forEach((g: any, idx: number) => {
-              const ids = Array.isArray(g?.tabIds)
-                ? g.tabIds.filter((id: string) => validTabSet.has(id) && !assigned.has(id))
-                : []
-              if (ids.length === 0) return
-              ids.forEach((id: string) => assigned.add(id))
-              const color: TabGroupColor = VALID_GROUP_COLORS.includes(g.color)
-                ? g.color
-                : VALID_GROUP_COLORS[idx % VALID_GROUP_COLORS.length]
-              groups.push({
-                title: String(g.title || `分组 ${idx + 1}`).slice(0, 16),
-                color,
-                tabIds: ids
-              })
+          parsed.forEach((g: any, idx: number) => {
+            const ids = Array.isArray(g?.tabIds)
+              ? g.tabIds.filter((id: string) => validTabSet.has(id) && !assigned.has(id))
+              : []
+            if (ids.length === 0) return
+            ids.forEach((id: string) => assigned.add(id))
+            const color: TabGroupColor = VALID_GROUP_COLORS.includes(g.color)
+              ? g.color
+              : VALID_GROUP_COLORS[idx % VALID_GROUP_COLORS.length]
+            groups.push({
+              title: String(g.title || `分组 ${idx + 1}`).slice(0, 16),
+              color,
+              tabIds: ids
             })
+          })
 
-            if (groups.length > 0) {
-              return { ok: true, groups }
-            }
+          if (groups.length > 0) {
+            return { ok: true, groups }
           }
         }
       } catch (err) {
@@ -860,16 +1019,7 @@ export class AIService {
         timeoutMs: 35000
       })
 
-      const cleaned = rawReply
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/\s*```$/i, '')
-        .trim()
-      const arrMatch = cleaned.match(/\[[\s\S]*\]/)
-      const jsonStr = arrMatch ? arrMatch[0] : cleaned
-      const parsed = JSON.parse(jsonStr)
-      if (!Array.isArray(parsed)) {
-        return { ok: false, proposals: [], error: '模型返回格式无法解析为字段列表' }
-      }
+      const parsed = parseJsonArrayFromModelReply(rawReply)
 
       const proposals: WebFormFillProposal[] = []
       for (const item of parsed) {

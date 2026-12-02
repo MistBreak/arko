@@ -107,6 +107,27 @@ export const NewTabView: React.FC<Props> = ({
   const autoIntent = hasContextAttachments ? 'ai' : classifyInputIntent(input)
   const effectiveIntent: InputIntentType = forcedMode ?? autoIntent
 
+  // Speculative DNS + TCP/TLS preconnect while typing URL or web search in New Tab
+  useEffect(() => {
+    const q = input.trim()
+    if (!q || q.startsWith('/') || hasContextAttachments || effectiveIntent === 'ai') return
+    const target =
+      effectiveIntent === 'url'
+        ? q
+        : q.length >= 2
+          ? settings.searchEngine === 'bing'
+            ? 'https://www.bing.com'
+            : settings.searchEngine === 'duckduckgo'
+              ? 'https://duckduckgo.com'
+              : 'https://www.google.com'
+          : ''
+    if (!target) return
+    const timer = window.setTimeout(() => {
+      window.arko.preconnectUrl?.(target)
+    }, 55)
+    return () => window.clearTimeout(timer)
+  }, [input, hasContextAttachments, effectiveIntent, settings.searchEngine])
+
   const allSkills = useMemo(
     () =>
       getAllSlashSkills(settings.customSkills, lang).filter(

@@ -412,6 +412,7 @@ export interface AppSettings {
   compactTopBar: boolean
   aiSidebarWidth?: number
   agentModeEnabled?: boolean
+  externalControlEnabled?: boolean
   codingWorkspacePath?: string | null
   recentWorkspaces?: string[]
   theme: ThemeMode
@@ -728,6 +729,26 @@ export interface FetchModelsResult {
   error?: string
 }
 
+export const UNCHANGED_FAVICON_TOKEN = '__arko_same_fav__' as const
+
+export interface ExternalControlState {
+  enabled: boolean
+  running: boolean
+  host: string
+  port: number | null
+  url: string | null
+  mcpHttpUrl: string | null
+  endpointFile: string
+  cliInstalled: boolean
+  cliLauncherPath: string
+  cliScriptPath: string
+  skillInstalled: boolean
+  skillPath: string
+  mcpStdioCommand: string
+  mcpStdioArgs: string[]
+  lastError?: string
+}
+
 export interface BrowserSnapshotState {
   platform: 'darwin' | 'win32' | 'linux'
   profiles: BrowserProfile[]
@@ -747,6 +768,31 @@ export interface BrowserSnapshotState {
   recentlyClosedCount: number
   settings: AppSettings
   threads: ChatThread[]
+  aiSidebarOpen: boolean
+  updateState?: AppUpdateState
+  connectedTools?: ConnectedToolItem[]
+  extensions?: InstalledExtensionItem[]
+  accountState?: ArkoAccountState
+}
+
+export interface BrowserStateDeltaPayload {
+  isDelta: true
+  platform: 'darwin' | 'win32' | 'linux'
+  profiles: BrowserProfile[]
+  activeProfileId: string
+  allTabs: TabState[]
+  allTabGroups: TabGroup[]
+  activeTabByProfile: Record<string, string>
+  splitByProfile: Record<string, SplitViewState>
+  activeTabId: string | null
+  splitView: SplitViewState
+  bookmarks?: BookmarkItem[]
+  history?: HistoryItem[]
+  memories?: MemoryItem[]
+  downloads: DownloadItemState[]
+  recentlyClosedCount: number
+  settings: AppSettings
+  threads?: ChatThread[]
   aiSidebarOpen: boolean
   updateState?: AppUpdateState
   connectedTools?: ConnectedToolItem[]
@@ -841,8 +887,21 @@ export interface ArkoAPI {
   disconnectTool: (toolId: ConnectedToolId) => Promise<ConnectedToolItem[]>
   setAutoConnectTools: (enabled: boolean) => Promise<ConnectedToolItem[]>
 
+  // External AI Control (Local Loopback CLI & MCP Bridge)
+  getExternalControlState: () => Promise<ExternalControlState>
+  setExternalControlEnabled: (enabled: boolean) => Promise<ExternalControlState>
+  installExternalCliAndSkill: () => Promise<{
+    ok: boolean
+    state: ExternalControlState
+    message?: string
+    error?: string
+  }>
+  rotateExternalControlToken: () => Promise<ExternalControlState>
+
   // Viewport & Overlay z-index management
-  updateViewportBounds: (bounds: ViewportBounds | DualViewportBounds) => Promise<void>
+  updateViewportBounds: (bounds: ViewportBounds | DualViewportBounds) => void | Promise<void>
+  captureOverlaySnapshots: () => Promise<OverlaySnapshotResult>
+  setOverlayVisibility: (hidden: boolean, focusShell?: boolean) => void
   setOverlayActive: (active: boolean) => Promise<OverlaySnapshotResult>
 
   // Split View operations
@@ -880,6 +939,7 @@ export interface ArkoAPI {
   pinTab: (tabId: string, pinned: boolean) => Promise<void>
   setTabPinState: (tabId: string, mode: TabPinMode) => Promise<void>
   resetPinnedTab: (tabId: string) => Promise<void>
+  preconnectUrl: (urlOrInput: string) => void
   navigate: (input: string, tabId?: string) => Promise<void>
   goBack: () => Promise<void>
   goForward: () => Promise<void>

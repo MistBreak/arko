@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Terminal,
   Trash2,
   Upload,
   UserCheck,
@@ -49,6 +50,7 @@ import type {
   ConnectedToolId,
   ConnectedToolItem,
   ConnectionTestResult,
+  ExternalControlState,
   InstalledExtensionItem,
   MemoryItem,
   ProviderProtocol,
@@ -209,6 +211,96 @@ export const SettingsModal: React.FC<Props> = ({
   const [skillFeedback, setSkillFeedback] = useState<string | null>(null)
   const [importJsonOpen, setImportJsonOpen] = useState(false)
   const [importJsonText, setImportJsonText] = useState('')
+
+  // External AI Control (CLI & MCP) state
+  const [extControl, setExtControl] = useState<ExternalControlState | null>(null)
+  const [extControlMsg, setExtControlMsg] = useState<string | null>(null)
+  const [extControlBusy, setExtControlBusy] = useState(false)
+
+  const refreshExternalControlState = useCallback(async () => {
+    try {
+      const st = await window.arko.getExternalControlState()
+      setExtControl(st)
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  useEffect(() => {
+    if (tab === 'tools' || tab === 'general') {
+      void refreshExternalControlState()
+    }
+  }, [tab, refreshExternalControlState])
+
+  const handleToggleExternalControl = async (enabled: boolean): Promise<void> => {
+    setExtControlBusy(true)
+    setExtControlMsg(null)
+    try {
+      const st = await window.arko.setExternalControlEnabled(enabled)
+      setExtControl(st)
+      await onUpdateSettings({ externalControlEnabled: enabled })
+    } finally {
+      setExtControlBusy(false)
+    }
+  }
+
+  const handleInstallCliAndSkill = async (): Promise<void> => {
+    setExtControlBusy(true)
+    setExtControlMsg(null)
+    try {
+      const res = await window.arko.installExternalCliAndSkill()
+      setExtControl(res.state)
+      if (res.ok) {
+        setExtControlMsg(
+          tr(
+            lang,
+            `✓ Installed CLI (${res.state.cliLauncherPath}) & Agent Skill`,
+            `✓ 已安装 arko CLI (${res.state.cliLauncherPath}) 与 Agent Skill`
+          )
+        )
+      } else {
+        setExtControlMsg(res.error || tr(lang, 'Install failed', '安装失败'))
+      }
+    } finally {
+      setExtControlBusy(false)
+    }
+  }
+
+  const handleCopyMcpConfig = (): void => {
+    const snippet = {
+      mcpServers: {
+        'arko-browser': {
+          command: extControl?.mcpStdioCommand || 'arko',
+          args: extControl?.mcpStdioArgs || ['mcp']
+        }
+      }
+    }
+    void navigator.clipboard.writeText(JSON.stringify(snippet, null, 2))
+    setExtControlMsg(
+      tr(
+        lang,
+        '✓ Copied stdio MCP JSON config to clipboard',
+        '✓ 已将 stdio MCP 配置 JSON 复制到剪贴板'
+      )
+    )
+  }
+
+  const handleRotateControlToken = async (): Promise<void> => {
+    setExtControlBusy(true)
+    try {
+      const st = await window.arko.rotateExternalControlToken()
+      setExtControl(st)
+      setExtControlMsg(
+        tr(
+          lang,
+          '✓ Rotated local loopback Bearer token',
+          '✓ 已刷新本地 127.0.0.1 控制令牌'
+        )
+      )
+    } finally {
+      setExtControlBusy(false)
+    }
+  }
 
   useEffect(() => {
     setTabHistory({ stack: [initialTab], index: 0 })
@@ -812,7 +904,7 @@ export const SettingsModal: React.FC<Props> = ({
           <div className="hidden md:block mt-auto pt-3 text-[11px] opacity-40 px-2 leading-[1.65] space-y-0.5 select-none">
             <div className="truncate">{tr(lang, '⌘E Sidebar · ⌘L Command Bar', '⌘E 开关侧栏 · ⌘L 智能栏')}</div>
             <div className="truncate">{tr(lang, '⇧⌘R Reader · ⇧⌘T Reopen Tab', '⇧⌘R 阅读视图 · ⇧⌘T 恢复标签')}</div>
-            <div className="truncate">{tr(lang, '⌘⇧\\ Split View · ⇧⌘S Focus', '⌘⇧\\ 左右分屏 · ⇧⌘S 极简沉浸')}</div>
+            <div className="truncate">{tr(lang, '⌘S Hide Sidebar · ⌘⇧\\ Split View', '⌘S 收起侧栏 · ⌘⇧\\ 左右分屏')}</div>
             <div className="truncate">{tr(lang, '⌘J Inline Write & Form Fill', '⌘J 网页输入框帮写')}</div>
           </div>
         </div>
@@ -881,6 +973,116 @@ export const SettingsModal: React.FC<Props> = ({
               <p className="text-[13px] leading-relaxed opacity-60">
                 {tabMeta.tools.description}
               </p>
+
+              {/* External AI Control (arko CLI & MCP Bridge) Card */}
+              <div
+                className={`p-4 rounded-2xl border space-y-3 ${
+                  isDark
+                    ? 'bg-indigo-500/[0.06] border-indigo-500/25'
+                    : 'bg-indigo-50/55 border-indigo-200/80'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Terminal size={17} className="text-indigo-500 shrink-0 mt-0.5" />
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center flex-wrap gap-2">
+                        <span className="font-semibold">
+                          {tr(
+                            lang,
+                            'External AI Control (arko CLI & MCP)',
+                            '外部 AI 操控接口 (arko CLI & MCP)'
+                          )}
+                        </span>
+                        {extControl?.running ? (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-emerald-500/15 text-emerald-500 font-medium">
+                            {extControl.host}:{extControl.port}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] bg-zinc-500/15 opacity-70">
+                            {tr(lang, 'Stopped', '已停用')}
+                          </span>
+                        )}
+                      </div>
+                      <p className="opacity-65 text-xs leading-relaxed">
+                        {tr(
+                          lang,
+                          'Let Claude Code, Antigravity, Codex, Cursor, or MCP clients control live tabs, Spaces, Split View, and DOM — reusing your logged-in browser sessions over a token-guarded 127.0.0.1 loopback bridge.',
+                          '允许 Claude Code、Antigravity、Codex、Cursor 等外部 AI 通过本地 127.0.0.1 安全鉴权通道直接操控标签页、分屏与网页 DOM，零配置复用浏览器登录态。'
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <input
+                    type="checkbox"
+                    disabled={extControlBusy}
+                    checked={settings.externalControlEnabled !== false}
+                    onChange={(e) => void handleToggleExternalControl(e.target.checked)}
+                    className="w-4 h-4 accent-indigo-600 cursor-pointer shrink-0 mt-1"
+                  />
+                </div>
+
+                {settings.externalControlEnabled !== false && (
+                  <>
+                    <div
+                      className={`px-3 py-2 rounded-xl font-mono text-[11.5px] overflow-x-auto ${
+                        isDark ? 'bg-black/30 text-zinc-300' : 'bg-white/90 border border-black/6 text-zinc-700'
+                      }`}
+                    >
+                      arko status &nbsp;·&nbsp; arko tabs &nbsp;·&nbsp; arko open https://example.com &nbsp;·&nbsp; arko inspect &nbsp;·&nbsp; arko click e1
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={extControlBusy}
+                        onClick={() => void handleInstallCliAndSkill()}
+                        className="h-8 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Terminal size={12.5} />
+                        <span>
+                          {extControl?.cliInstalled && extControl?.skillInstalled
+                            ? tr(lang, 'Update CLI & Skill (Installed)', '更新 CLI 与 Skill（已安装）')
+                            : tr(lang, 'Install arko CLI & Agent Skill', '一键安装 arko CLI 与 Agent Skill')}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyMcpConfig}
+                        className={`h-8 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer ${
+                          isDark
+                            ? 'border-white/12 hover:bg-white/8 text-zinc-200'
+                            : 'bg-white border-black/10 hover:bg-zinc-100 text-zinc-700'
+                        }`}
+                      >
+                        <Copy size={12} />
+                        <span>{tr(lang, 'Copy MCP JSON', '复制 MCP 配置 JSON')}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={extControlBusy}
+                        onClick={() => void handleRotateControlToken()}
+                        className={`h-8 px-2.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition cursor-pointer opacity-80 hover:opacity-100 ${
+                          isDark
+                            ? 'border-white/10 hover:bg-white/8 text-zinc-300'
+                            : 'bg-white border-black/8 hover:bg-zinc-100 text-zinc-600'
+                        }`}
+                      >
+                        <RefreshCw size={11.5} />
+                        <span>{tr(lang, 'Rotate Token', '刷新安全令牌')}</span>
+                      </button>
+                    </div>
+
+                    {extControlMsg && (
+                      <div className="text-xs font-medium text-indigo-500">{extControlMsg}</div>
+                    )}
+                  </>
+                )}
+              </div>
+
               <ConnectToolsListPanel
                 isDark={isDark}
                 lang={lang}

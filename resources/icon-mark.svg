@@ -1,10 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="190 270 644 490" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="198 190 628 620" fill="none">
   <defs>
-    <linearGradient id="arc" x1="321" y1="730" x2="730" y2="311" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4338CA"/>
-      <stop offset="46%" stop-color="#6366F1"/>
-      <stop offset="100%" stop-color="#8B5CF6"/>
+    <linearGradient id="wing-cross" x1="748" y1="760" x2="375" y2="545" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3730A3"/>
+      <stop offset="48%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
     </linearGradient>
+    <linearGradient id="pillar-right" x1="520" y1="215" x2="775" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C3AED"/>
+      <stop offset="52%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#2E2585"/>
+    </linearGradient>
+    <linearGradient id="ribbon-left" x1="238" y1="794" x2="648" y2="204" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="40%" stop-color="#4F46E5"/>
+      <stop offset="78%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#C084FC"/>
+    </linearGradient>
+    <linearGradient id="mark-rim" x1="512" y1="204" x2="512" y2="794" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#E0E7FF" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#1E1B4B" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <filter id="heel-occlusion" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="-8" dy="8" stdDeviation="11" flood-color="#140D46" flood-opacity="0.38"/>
+    </filter>
+    <filter id="crown-occlusion" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="12" dy="10" stdDeviation="12" flood-color="#140D46" flood-opacity="0.42"/>
+    </filter>
+
+    <clipPath id="mark-clip">
+      <path fill-rule="evenodd" d="M 214 726 C 242 482, 322 204, 512 204 C 702 204, 782 482, 810 726 C 816 774, 780 800, 730 792 C 704 788, 678 776, 652 762 L 400 628 Q 385 620, 383 637 L 376 728 C 372 769, 348 794, 308 794 L 280 794 C 235 794, 208 768, 214 726 Z M 512 358 C 450 358, 415 426, 401 492 Q 397 510, 413 519 L 617 627 Q 634 636, 631 617 C 610 472, 574 358, 512 358 Z"/>
+    </clipPath>
   </defs>
-  <path d="M297.3 651.9 A222.3 222.3 0 1 1 726.7 651.9" stroke="url(#arc)" stroke-width="184.6" stroke-linecap="round"/>
+
+  <g clip-path="url(#mark-clip)">
+    <rect x="190" y="190" width="650" height="630" fill="url(#wing-cross)"/>
+
+    <g filter="url(#heel-occlusion)">
+      <path d="M 490 180 L 850 180 L 850 800 L 802 786 C 750 740, 690 684, 630 628 C 610 472, 574 358, 512 358 L 490 358 Z" fill="url(#pillar-right)"/>
+    </g>
+    <path d="M 798 782 C 748 738, 689 683, 630 628" stroke="#FFFFFF" stroke-opacity="0.58" stroke-width="3.2" stroke-linecap="round"/>
+
+    <g filter="url(#crown-occlusion)">
+      <path d="M 170 830 L 170 180 L 700 180 L 684 282 C 618 295, 560 324, 512 358 C 450 358, 415 426, 401 492 C 392 536, 387 586, 383 637 L 372 830 Z" fill="url(#ribbon-left)"/>
+    </g>
+    <path d="M 684 282 C 618 295, 560 324, 512 358" stroke="#FFFFFF" stroke-opacity="0.76" stroke-width="3.8" stroke-linecap="round"/>
+
+    <path fill-rule="evenodd" d="M 214 726 C 242 482, 322 204, 512 204 C 702 204, 782 482, 810 726 C 816 774, 780 800, 730 792 C 704 788, 678 776, 652 762 L 400 628 Q 385 620, 383 637 L 376 728 C 372 769, 348 794, 308 794 L 280 794 C 235 794, 208 768, 214 726 Z M 512 358 C 450 358, 415 426, 401 492 Q 397 510, 413 519 L 617 627 Q 634 636, 631 617 C 610 472, 574 358, 512 358 Z" stroke="url(#mark-rim)" stroke-width="4.5"/>
+  </g>
 </svg>

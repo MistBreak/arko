@@ -698,7 +698,7 @@ if (typeof window !== 'undefined' && window === window.top) {
     }
 
     let depth = 0
-    while (cur && depth < 18) {
+    while (cur && depth < 10) {
       depth++
       if (cur !== hostEl) {
         const tag = cur.tagName.toLowerCase()
@@ -773,19 +773,13 @@ if (typeof window !== 'undefined' && window === window.top) {
     const canvasBase = resolveCanvasBase()
 
     const topPoints: Array<[number, number]> = [
-      [Math.round(w * 0.16), 10],
+      [Math.round(w * 0.2), 10],
       [Math.round(w * 0.5), 10],
-      [Math.round(w * 0.84), 10]
+      [Math.round(w * 0.8), 10]
     ]
     const bodyPoints: Array<[number, number, number]> = [
-      [Math.round(w * 0.16), Math.round(h * 0.18), 1.1],
-      [Math.round(w * 0.5), Math.round(h * 0.18), 1.2],
-      [Math.round(w * 0.84), Math.round(h * 0.18), 1.1],
-      [Math.round(w * 0.2), Math.round(h * 0.45), 1.3],
-      [Math.round(w * 0.5), Math.round(h * 0.45), 1.4],
-      [Math.round(w * 0.8), Math.round(h * 0.45), 1.3],
-      [Math.round(w * 0.3), Math.round(h * 0.72), 1.0],
-      [Math.round(w * 0.7), Math.round(h * 0.72), 1.0]
+      [Math.round(w * 0.35), Math.round(h * 0.24), 1.3],
+      [Math.round(w * 0.65), Math.round(h * 0.5), 1.4]
     ]
 
     let topR = 0
@@ -846,18 +840,46 @@ if (typeof window !== 'undefined' && window === window.top) {
     })
   }
 
-  const scheduleAppearanceProbe = (delayMs = 60): void => {
+  let appearanceIdleId: number | null = null
+  let wasNearTop = true
+
+  const runAppearanceWhenIdle = (): void => {
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      }
+    ).requestIdleCallback
+    if (typeof ric === 'function') {
+      appearanceIdleId = ric(
+        () => {
+          appearanceIdleId = null
+          evaluatePageAppearance()
+        },
+        { timeout: 350 }
+      )
+    } else {
+      evaluatePageAppearance()
+    }
+  }
+
+  const scheduleAppearanceProbe = (delayMs = 110): void => {
     if (appearanceTimer) clearTimeout(appearanceTimer)
+    if (appearanceIdleId !== null) {
+      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void })
+        .cancelIdleCallback
+      cic?.(appearanceIdleId)
+      appearanceIdleId = null
+    }
     appearanceTimer = setTimeout(() => {
       appearanceTimer = null
-      evaluatePageAppearance()
+      runAppearanceWhenIdle()
     }, delayMs)
   }
 
   const attachAppearanceObservers = (): void => {
-    evaluatePageAppearance()
+    scheduleAppearanceProbe(40)
     try {
-      const mo = new MutationObserver(() => scheduleAppearanceProbe(75))
+      const mo = new MutationObserver(() => scheduleAppearanceProbe(140))
       if (document.documentElement) {
         mo.observe(document.documentElement, {
           attributes: true,
@@ -877,8 +899,9 @@ if (typeof window !== 'undefined' && window === window.top) {
           attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode', 'data-bs-theme']
         })
       }
-      if (document.head) {
-        mo.observe(document.head, { childList: true, subtree: true })
+      const metaThemeEl = document.querySelector('meta[name="theme-color"]')
+      if (metaThemeEl) {
+        mo.observe(metaThemeEl, { attributes: true, attributeFilter: ['content', 'media'] })
       }
     } catch {
       // ignore
@@ -890,7 +913,17 @@ if (typeof window !== 'undefined' && window === window.top) {
   } else {
     attachAppearanceObservers()
   }
-  window.addEventListener('load', () => scheduleAppearanceProbe(80), { passive: true })
-  window.addEventListener('pageshow', () => scheduleAppearanceProbe(40), { passive: true })
-  window.addEventListener('scroll', () => scheduleAppearanceProbe(200), { passive: true })
+  window.addEventListener('load', () => scheduleAppearanceProbe(140), { passive: true })
+  window.addEventListener('pageshow', () => scheduleAppearanceProbe(60), { passive: true })
+  window.addEventListener(
+    'scroll',
+    () => {
+      const nearTop = (window.scrollY || 0) < 220
+      if (nearTop !== wasNearTop) {
+        wasNearTop = nearTop
+        scheduleAppearanceProbe(240)
+      }
+    },
+    { passive: true }
+  )
 }

@@ -567,8 +567,8 @@ export const AISidebar: React.FC<Props> = ({
       style={{ width }}
       className={`relative shrink-0 h-full flex flex-col border-l select-none transition-colors ${
         isDark
-          ? 'bg-[#1C1C21]/88 backdrop-blur-xl border-white/[0.08] text-zinc-100'
-          : 'bg-white/82 backdrop-blur-xl border-black/[0.07] text-zinc-800'
+          ? 'bg-[#19191E]/95 border-white/[0.08] text-zinc-100'
+          : 'bg-[#FBFBFD]/95 border-black/[0.07] text-zinc-800'
       }`}
     >
       {/* Left Resize Sash (double-click resets default width) */}
