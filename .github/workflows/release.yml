@@ -46,11 +46,12 @@ jobs:
           sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2 || true
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile || pnpm install
+        run: pnpm install --frozen-lockfile
 
-      - name: Typecheck & Build Electron bundles
+      - name: Typecheck, Test & Build Electron bundles
         run: |
           pnpm run typecheck
+          pnpm test
           pnpm run build
 
       - name: Package & Publish to GitHub Releases (MistBreak/arko)

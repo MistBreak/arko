@@ -915,6 +915,15 @@ if (typeof window !== 'undefined' && window === window.top) {
   }
   window.addEventListener('load', () => scheduleAppearanceProbe(140), { passive: true })
   window.addEventListener('pageshow', () => scheduleAppearanceProbe(60), { passive: true })
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (document.visibilityState === 'visible') {
+        scheduleAppearanceProbe(50)
+      }
+    },
+    { passive: true }
+  )
   window.addEventListener(
     'scroll',
     () => {

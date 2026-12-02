@@ -16,7 +16,12 @@ extraResources:
 
 files:
   - "!**/.vscode/*"
+  - "!.github/*"
+  - "!.worktrees/*"
+  - "!.worktrees/**"
   - "!src/*"
+  - "!tests/*"
+  - "!scripts/*"
   - "!electron.vite.config.{js,ts,mjs,cjs}"
   - "!{.eslintignore,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,CHANGELOG.md,README.md,README.zh-CN.md,CONTEXT_HANDOFF.md}"
   - "!tsconfig*.json"

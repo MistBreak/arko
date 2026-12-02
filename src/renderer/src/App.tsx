@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowLeftRight,
   Bookmark,
@@ -45,13 +45,13 @@ import type {
   ConnectedToolId,
   FindInPageResultPayload,
   InlineEditableTargetInfo,
-  OverlaySnapshotResult,
   QuotedSelectionPayload,
   ReaderArticle,
   StreamChunkPayload,
   TabGroupColor,
   TabPinMode,
-  TabState
+  TabState,
+  ViewportBounds
 } from '@shared/types'
 import { HorizontalChrome } from './components/HorizontalChrome'
 import { VerticalSidebar } from './components/VerticalSidebar'
@@ -70,6 +70,7 @@ import { ConnectToolsModal, ToolBrandIcon } from './components/ConnectToolsModal
 import { SpaceEditorPopover, type SpacePopoverRequest } from './components/SpaceEditorPopover'
 import { OnboardingImportModal } from './components/OnboardingImportModal'
 import { ExtensionsPopover } from './components/ExtensionsPopover'
+import { OverlayPortalHost } from './components/OverlayPortalHost'
 
 /**
  * Keeps boolean-controlled overlays mounted across their enter & exit animations:
@@ -211,6 +212,10 @@ function formatDiaBarParts(
 
 export const App: React.FC = () => {
   const [state, setState] = useState<BrowserSnapshotState | null>(null)
+  const [threads, setThreads] = useState<ChatThread[]>([])
+  const lastAppliedThreadsSeqRef = useRef<number>(-1)
+  const pendingStreamChunksRef = useRef<StreamChunkPayload[]>([])
+  const streamRafRef = useRef<number | null>(null)
   const [updateState, setUpdateState] = useState<AppUpdateState | undefined>(undefined)
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null)
   const [sidebarWidth, setSidebarWidth] = useState(232)
@@ -271,11 +276,6 @@ export const App: React.FC = () => {
   } | null>(null)
   const [splitDropHover, setSplitDropHover] = useState(false)
 
-  const [snapshots, setSnapshots] = useState<OverlaySnapshotResult>({
-    primary: null,
-    secondary: null
-  })
-
   // Animated Toast state
   const [toastState, setToastState] = useState<{
     msg: string
@@ -300,13 +300,13 @@ export const App: React.FC = () => {
   const splitEnabledRef = useRef(false)
   const lastSentBoundsKeyRef = useRef('')
   const lockedSlideWidthRef = useRef<number | null>(null)
+  const lockedTargetWidthRef = useRef<number | null>(null)
   const prevChromeLayoutRef = useRef<{
     sidebarCollapsed: boolean
     layoutMode: string
     compactTopBar: boolean
     aiSidebarOpen: boolean
   } | null>(null)
-  const [chromeSnapshotTransition, setChromeSnapshotTransition] = useState(false)
 
   hasStateRef.current = Boolean(state)
   splitEnabledRef.current = Boolean(state?.splitView.enabled)
@@ -346,6 +346,10 @@ export const App: React.FC = () => {
     void window.arko.getInitialState().then((initial) => {
       if (!mounted) return
       setState(initial)
+      if (typeof initial.threadsSeq === 'number') {
+        lastAppliedThreadsSeqRef.current = initial.threadsSeq
+      }
+      setThreads(initial.threads)
       if (!initial.settings.onboardingCompleted) {
         setImportModalMode('onboarding')
       }
@@ -365,52 +369,85 @@ export const App: React.FC = () => {
 
     const unsubState = window.arko.onStateChanged((next) => {
       setState(next)
+      if (
+        typeof next.threadsSeq !== 'number' ||
+        next.threadsSeq !== lastAppliedThreadsSeqRef.current
+      ) {
+        if (typeof next.threadsSeq === 'number') {
+          lastAppliedThreadsSeqRef.current = next.threadsSeq
+        }
+        if (streamRafRef.current !== null) {
+          window.cancelAnimationFrame(streamRafRef.current)
+          streamRafRef.current = null
+        }
+        pendingStreamChunksRef.current = []
+        setThreads(next.threads)
+        setActiveThreadId((prev) => {
+          if (prev && next.threads.some((t) => t.id === prev)) return prev
+          return next.threads[0]?.id ?? null
+        })
+      }
       if (next.updateState) {
         setUpdateState(next.updateState)
       }
-      setActiveThreadId((prev) => {
-        if (prev && next.threads.some((t) => t.id === prev)) return prev
-        return next.threads[0]?.id ?? null
-      })
     })
 
     const unsubUpdate = window.arko.onUpdateStateChanged((nextUpd) => {
       setUpdateState(nextUpd)
     })
 
-    const unsubStream = window.arko.onChatStreamChunk((chunk: StreamChunkPayload) => {
-      setState((prev) => {
-        if (!prev) return prev
-        const nextThreads = prev.threads.map((th) => {
-          if (th.id !== chunk.threadId) return th
-          const nextMessages = th.messages.map((m) => {
-            if (m.id !== chunk.messageId) return m
-            let mergedSteps: AgentToolStep[] | undefined = m.toolSteps
-            if (chunk.toolStep) {
-              const existing = m.toolSteps ? [...m.toolSteps] : []
-              const hitIdx = existing.findIndex((s) => s.id === chunk.toolStep!.id)
-              if (hitIdx >= 0) {
-                existing[hitIdx] = chunk.toolStep
-              } else {
-                existing.push(chunk.toolStep)
+    const flushQueuedStreamChunks = (): void => {
+      streamRafRef.current = null
+      const batch = pendingStreamChunksRef.current
+      if (batch.length === 0) return
+      pendingStreamChunksRef.current = []
+
+      setThreads((prev) => {
+        let nextThreads = prev
+        for (const chunk of batch) {
+          nextThreads = nextThreads.map((th) => {
+            if (th.id !== chunk.threadId) return th
+            const nextMessages = th.messages.map((m) => {
+              if (m.id !== chunk.messageId) return m
+              let mergedSteps: AgentToolStep[] | undefined = m.toolSteps
+              if (chunk.toolStep) {
+                const existing = m.toolSteps ? [...m.toolSteps] : []
+                const hitIdx = existing.findIndex((s) => s.id === chunk.toolStep!.id)
+                if (hitIdx >= 0) {
+                  existing[hitIdx] = chunk.toolStep
+                } else {
+                  existing.push(chunk.toolStep)
+                }
+                mergedSteps = existing
               }
-              mergedSteps = existing
-            }
-            return {
-              ...m,
-              content: m.content + (chunk.deltaContent || ''),
-              reasoning: (m.reasoning || '') + (chunk.deltaReasoning || ''),
-              toolSteps: mergedSteps,
-              referencedUrls: chunk.referencedUrls || m.referencedUrls,
-              followUps: chunk.followUps || m.followUps,
-              error: chunk.error || m.error,
-              isStreaming: chunk.done ? false : true
-            }
+              return {
+                ...m,
+                content: m.content + (chunk.deltaContent || ''),
+                reasoning: (m.reasoning || '') + (chunk.deltaReasoning || ''),
+                toolSteps: mergedSteps,
+                referencedUrls: chunk.referencedUrls || m.referencedUrls,
+                followUps: chunk.followUps || m.followUps,
+                error: chunk.error || m.error,
+                isStreaming: chunk.done ? false : true
+              }
+            })
+            return { ...th, messages: nextMessages }
           })
-          return { ...th, messages: nextMessages }
-        })
-        return { ...prev, threads: nextThreads }
+        }
+        return nextThreads
       })
+    }
+
+    const unsubStream = window.arko.onChatStreamChunk((chunk: StreamChunkPayload) => {
+      pendingStreamChunksRef.current.push(chunk)
+      if (chunk.done) {
+        if (streamRafRef.current !== null) {
+          window.cancelAnimationFrame(streamRafRef.current)
+        }
+        flushQueuedStreamChunks()
+      } else if (streamRafRef.current === null) {
+        streamRafRef.current = window.requestAnimationFrame(flushQueuedStreamChunks)
+      }
     })
 
     const unsubInline = window.arko.onInlineWriteRequested((target) => {
@@ -444,6 +481,10 @@ export const App: React.FC = () => {
       unsubExtDrag()
       window.removeEventListener('drop', clearExtDrag)
       window.removeEventListener('dragend', clearExtDrag)
+      if (streamRafRef.current !== null) {
+        window.cancelAnimationFrame(streamRafRef.current)
+        streamRafRef.current = null
+      }
       for (const timerRef of [
         toastLeaveTimerRef,
         toastClearTimerRef,
@@ -556,8 +597,8 @@ export const App: React.FC = () => {
     return unsubShortcut
   }, [showToast, handleOpenReader, lang])
 
-  // Stay active across the entire animated lifecycle (including exit & right-edge layout transitions)
-  const anyOverlayOpen =
+  // Top-layer Overlay Portal presence states (0ms render above live WebContentsView, zero screenshots)
+  const modalOverlayOpen =
     omniboxAnim.mounted ||
     settingsAnim.mounted ||
     connectToolsAnim.mounted ||
@@ -568,15 +609,17 @@ export const App: React.FC = () => {
     Boolean(readerAnim.rendered) ||
     Boolean(tabMenuAnim.rendered) ||
     Boolean(spacePopoverAnim.rendered) ||
-    Boolean(inlineWriteAnim.rendered) ||
-    peekSidebarAnim.mounted ||
-    chromeSnapshotTransition ||
-    draggingSplit ||
-    draggingSidebarSash ||
-    draggingAiSash ||
-    Boolean(draggingTabId)
+    Boolean(inlineWriteAnim.rendered)
 
-  const shouldFocusShellOnOverlay = anyOverlayOpen && !chromeSnapshotTransition
+  const sashDragging = draggingSplit || draggingSidebarSash || draggingAiSash
+  const tabSplitDropActive = Boolean(
+    draggingTabId && draggingTabId !== state?.activeTabId && !state?.splitView.enabled
+  )
+  const peekOnlyActive =
+    peekSidebarAnim.mounted && !modalOverlayOpen && !sashDragging && !tabSplitDropActive
+
+  const anyOverlayOpen =
+    modalOverlayOpen || sashDragging || tabSplitDropActive || peekOnlyActive
 
   const syncBounds = useCallback(() => {
     if (!hasStateRef.current) return
@@ -608,8 +651,14 @@ export const App: React.FC = () => {
       const x = Math.round(rect.left)
       const y = Math.round(rect.top)
       const rawW = Math.round(rect.width)
-      const lockedW = lockedSlideWidthRef.current
-      const width = lockedW !== null ? Math.max(rawW, lockedW) : rawW
+      const lockedSlideW = lockedSlideWidthRef.current
+      const lockedTargetW = lockedTargetWidthRef.current
+      const width =
+        lockedTargetW !== null
+          ? lockedTargetW
+          : lockedSlideW !== null
+            ? Math.max(rawW, lockedSlideW)
+            : rawW
       const height = Math.round(rect.height)
       const key = `single:${x},${y},${width},${height}`
       if (lastSentBoundsKeyRef.current === key) return
@@ -621,46 +670,60 @@ export const App: React.FC = () => {
     }
   }, [])
 
-  // Zero-blink two-phase WebContentsView snapshot handoff:
-  // 1) Capture snapshot while WebContentsView is still visible
-  // 2) Commit <img> in React DOM, wait 1 rAF for paint, THEN hide WebContentsView
-  useEffect(() => {
-    let cancelled = false
-    let raf1: number | null = null
-    let raf2: number | null = null
-    if (anyOverlayOpen) {
-      void window.arko.captureOverlaySnapshots().then((snaps) => {
-        if (cancelled) return
-        if (snaps.primary || snaps.secondary) {
-          setSnapshots(snaps)
-          raf1 = window.requestAnimationFrame(() => {
-            if (!cancelled) {
-              window.arko.setOverlayVisibility(true, shouldFocusShellOnOverlay)
-            }
-          })
-        } else {
-          window.arko.setOverlayVisibility(true, shouldFocusShellOnOverlay)
-        }
+  // Synchronous Frame-0 top-layer Overlay WebContentsView activation (zero capturePage GPU readback!)
+  const overlayOffset: { x: number; y: number } = (() => {
+    if (modalOverlayOpen || sashDragging || !anyOverlayOpen) {
+      return { x: 0, y: 0 }
+    }
+    if (tabSplitDropActive) {
+      const r = singleViewportRef.current?.getBoundingClientRect()
+      return r ? { x: Math.max(0, Math.round(r.left)), y: Math.max(0, Math.round(r.top)) } : { x: 0, y: 0 }
+    }
+    if (peekOnlyActive) {
+      return { x: 0, y: 42 }
+    }
+    return { x: 0, y: 0 }
+  })()
+
+  useLayoutEffect(() => {
+    if (!anyOverlayOpen) {
+      window.arko.setOverlayLayer({ visible: false, bounds: null, focus: false })
+      return
+    }
+    if (modalOverlayOpen || sashDragging) {
+      window.arko.setOverlayLayer({
+        visible: true,
+        bounds: null,
+        focus: modalOverlayOpen
       })
-    } else {
-      lastSentBoundsKeyRef.current = ''
-      syncBounds()
-      window.arko.setOverlayVisibility(false, false)
-      // Wait two animation frames after native WebContentsView becomes visible before clearing img
-      raf1 = window.requestAnimationFrame(() => {
-        raf2 = window.requestAnimationFrame(() => {
-          if (!cancelled) {
-            setSnapshots({ primary: null, secondary: null })
+      return
+    }
+    if (tabSplitDropActive) {
+      const r = singleViewportRef.current?.getBoundingClientRect()
+      const bounds: ViewportBounds | null = r
+        ? {
+            x: Math.max(0, Math.round(r.left)),
+            y: Math.max(0, Math.round(r.top)),
+            width: Math.max(40, Math.round(r.width)),
+            height: Math.max(40, Math.round(r.height))
           }
-        })
+        : null
+      window.arko.setOverlayLayer({ visible: true, bounds, focus: false })
+      return
+    }
+    if (peekOnlyActive) {
+      window.arko.setOverlayLayer({
+        visible: true,
+        bounds: {
+          x: 0,
+          y: 42,
+          width: Math.round(sidebarWidth + 24),
+          height: Math.max(120, Math.round(window.innerHeight - 42))
+        },
+        focus: false
       })
     }
-    return () => {
-      cancelled = true
-      if (raf1 !== null) window.cancelAnimationFrame(raf1)
-      if (raf2 !== null) window.cancelAnimationFrame(raf2)
-    }
-  }, [anyOverlayOpen, shouldFocusShellOnOverlay, syncBounds])
+  }, [anyOverlayOpen, modalOverlayOpen, sashDragging, tabSplitDropActive, peekOnlyActive, sidebarWidth])
 
   const hasLoadedState = Boolean(state)
 
@@ -669,7 +732,7 @@ export const App: React.FC = () => {
     lastSentBoundsKeyRef.current = ''
     syncBounds()
     const observer = new ResizeObserver(() => {
-      if (lockedSlideWidthRef.current === null) {
+      if (lockedSlideWidthRef.current === null && lockedTargetWidthRef.current === null) {
         syncBounds()
       }
     })
@@ -678,6 +741,7 @@ export const App: React.FC = () => {
     if (rightViewportRef.current) observer.observe(rightViewportRef.current)
     const handleWinResize = (): void => {
       lockedSlideWidthRef.current = null
+      lockedTargetWidthRef.current = null
       syncBounds()
     }
     window.addEventListener('resize', handleWinResize)
@@ -707,9 +771,9 @@ export const App: React.FC = () => {
   ])
 
   // Zero-reflow 120fps WebContentsView motion during sidebar & chrome transitions:
-  // - Pure left-sidebar toggle (no right AI sidebar / split): locks WebContentsView width to full rested width
-  //   and glides `x` at 120fps with ZERO Blink page reflows during motion!
-  // - Right AI sidebar / compact bar / layout transitions: uses zero-blink snapshot for 230ms and resizes once at rest.
+  // - Pure left-sidebar toggle: locks WebContentsView width and glides `x` at 120fps with ZERO Blink reflows!
+  // - Right AI sidebar toggle: snaps WebContentsView once to target rested width (1 single reflow, 0 screenshots)
+  //   while the right AI panel slides smoothly at 120fps!
   useEffect(() => {
     if (!hasLoadedState || !state) return
     const cur = {
@@ -764,13 +828,36 @@ export const App: React.FC = () => {
       }
     }
 
-    setChromeSnapshotTransition(true)
-    const timer = window.setTimeout(() => {
-      setChromeSnapshotTransition(false)
-    }, 235)
-    return () => {
-      window.clearTimeout(timer)
+    if (aiChanged && !layoutChanged && !state.splitView.enabled) {
+      const leftInset =
+        cur.layoutMode === 'vertical'
+          ? cur.sidebarCollapsed
+            ? 6
+            : sidebarWidth
+          : 6
+      const rightInset = cur.aiSidebarOpen ? aiWidth : 6
+      // When opening AI sidebar, shrink WebContentsView immediately to uncover right slide area (1 reflow);
+      // when closing AI sidebar, hold narrow width during 220ms exit slide, then expand once at rest (1 reflow).
+      const holdWidth = cur.aiSidebarOpen
+        ? Math.max(120, Math.round(window.innerWidth - leftInset - rightInset))
+        : Math.max(120, Math.round(window.innerWidth - leftInset - aiWidth))
+      lockedTargetWidthRef.current = holdWidth
+      lastSentBoundsKeyRef.current = ''
+      syncBounds()
+      const timer = window.setTimeout(() => {
+        lockedTargetWidthRef.current = null
+        lastSentBoundsKeyRef.current = ''
+        syncBounds()
+      }, 230)
+      return () => {
+        window.clearTimeout(timer)
+        lockedTargetWidthRef.current = null
+      }
     }
+
+    lastSentBoundsKeyRef.current = ''
+    syncBounds()
+    return undefined
   }, [
     hasLoadedState,
     state?.settings.sidebarCollapsed,
@@ -778,6 +865,8 @@ export const App: React.FC = () => {
     state?.settings.compactTopBar,
     state?.aiSidebarOpen,
     state?.splitView.enabled,
+    sidebarWidth,
+    aiWidth,
     syncBounds
   ])
 
@@ -971,7 +1060,7 @@ export const App: React.FC = () => {
     }
 
     await window.arko.setAISidebarOpen(true)
-    let targetThread: ChatThread | undefined = state.threads[0]
+    let targetThread: ChatThread | undefined = threads[0]
     if (!targetThread) {
       targetThread = await window.arko.createThread()
     }
@@ -1294,7 +1383,6 @@ export const App: React.FC = () => {
 
   const renderViewportPaneContent = (
     paneTab: TabState | undefined,
-    snapshotUrl: string | null,
     options?: {
       isSplitPane?: boolean
       otherSplitTabId?: string
@@ -1310,7 +1398,7 @@ export const App: React.FC = () => {
           settings={state.settings}
           bookmarks={state.bookmarks}
           openTabs={state.tabs}
-          recentThreads={state.threads}
+          recentThreads={threads}
           memoryCount={enabledMemoryCount}
           connectedTools={state.connectedTools}
           accountState={state.accountState}
@@ -1362,15 +1450,15 @@ export const App: React.FC = () => {
     if (isChatTabUrl(paneTab.url)) {
       const chatTid = getChatThreadIdFromUrl(paneTab.url)
       const threadObj = chatTid
-        ? state.threads.find((th) => th.id === chatTid)
-        : state.threads[0]
+        ? threads.find((th) => th.id === chatTid)
+        : threads[0]
 
       return (
         <ChatTabView
           isDark={isDark}
           tabId={paneTab.id}
           thread={threadObj}
-          threads={state.threads}
+          threads={threads}
           tabs={state.tabs}
           splitView={splitView}
           settings={state.settings}
@@ -1411,16 +1499,6 @@ export const App: React.FC = () => {
           onOpenAccount={() => handleOpenSettingsAt('account')}
           onOpenConnectTools={() => setConnectToolsOpen(true)}
           onOpenSkillsEditor={() => handleOpenSettingsAt('skills')}
-        />
-      )
-    }
-
-    if (snapshotUrl) {
-      return (
-        <img
-          src={snapshotUrl}
-          alt=""
-          className="w-full h-full object-cover object-left-top select-none pointer-events-none"
         />
       )
     }
@@ -1707,63 +1785,24 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* Arc Left-Edge Hover Sensor & Floating Peek Sidebar when Collapsed */}
+        {/* Arc Left-Edge Hover Sensor when Collapsed (Peek Sidebar renders in Top-Layer OverlayPortalHost) */}
         {isVertical && isSidebarCollapsed && (
-          <>
-            <div
-              onMouseEnter={() => {
-                if (peekLeaveTimerRef.current !== null) {
-                  window.clearTimeout(peekLeaveTimerRef.current)
-                }
-                peekEnterTimerRef.current = window.setTimeout(() => {
-                  setSidebarPeekOpen(true)
-                }, 65)
-              }}
-              onMouseLeave={() => {
-                if (peekEnterTimerRef.current !== null) {
-                  window.clearTimeout(peekEnterTimerRef.current)
-                }
-              }}
-              className="fixed left-0 top-[46px] bottom-3 w-[7px] z-30"
-            />
-
-            {peekSidebarAnim.mounted && (
-              <div
-                onMouseEnter={() => {
-                  if (peekLeaveTimerRef.current !== null) {
-                    window.clearTimeout(peekLeaveTimerRef.current)
-                  }
-                }}
-                onMouseLeave={() => {
-                  if (tabMenuState || spacePopoverReq) return
-                  peekLeaveTimerRef.current = window.setTimeout(() => {
-                    setSidebarPeekOpen(false)
-                  }, 140)
-                }}
-                style={{
-                  transform: peekSidebarAnim.active
-                    ? 'translate3d(0, 0, 0) scale(1)'
-                    : 'translate3d(-104%, 0, 0) scale(0.985)',
-                  opacity: peekSidebarAnim.active ? 1 : 0,
-                  transformOrigin: 'left center',
-                  willChange: 'transform, opacity',
-                  transition: peekSidebarAnim.active
-                    ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease'
-                    : 'transform 175ms cubic-bezier(0.32, 0, 0.67, 0), opacity 140ms ease'
-                }}
-                className="fixed left-2 top-[46px] bottom-2.5 z-40"
-              >
-                <VerticalSidebar
-                  {...sharedSidebarProps}
-                  isPeekOverlay
-                  onCollapseSidebar={() => {
-                    setSidebarPeekOpen(false)
-                    void handleUpdateSettings({ sidebarCollapsed: false })
-                  }}
-                />
-              </div>
-            )}
-          </>
+          <div
+            onMouseEnter={() => {
+              if (peekLeaveTimerRef.current !== null) {
+                window.clearTimeout(peekLeaveTimerRef.current)
+              }
+              peekEnterTimerRef.current = window.setTimeout(() => {
+                setSidebarPeekOpen(true)
+              }, 65)
+            }}
+            onMouseLeave={() => {
+              if (peekEnterTimerRef.current !== null) {
+                window.clearTimeout(peekEnterTimerRef.current)
+              }
+            }}
+            className="fixed left-0 top-[46px] bottom-3 w-[7px] z-30"
+          />
         )}
 
         {/* Center Browser Canvas inside Arc Space Frame */}
@@ -1920,8 +1959,8 @@ export const App: React.FC = () => {
                     }
                     title={
                       isSidebarCollapsed
-                        ? tr(lang, 'Show Sidebar (⌘S)', '展开侧边栏 (⌘S)')
-                        : tr(lang, 'Hide Sidebar (⌘S)', '收起侧边栏 (⌘S)')
+                        ? tr(lang, 'Show Sidebar (⇧⌘S)', '展开侧边栏 (⇧⌘S)')
+                        : tr(lang, 'Hide Sidebar (⇧⌘S)', '收起侧边栏 (⇧⌘S)')
                     }
                     className={`arc-pressable w-7 h-7 flex items-center justify-center rounded-[7px] ${
                       isTopBarDark
@@ -2513,7 +2552,7 @@ export const App: React.FC = () => {
                           : 'bg-white border-black/8'
                     }`}
                   >
-                    {renderViewportPaneContent(leftSplitTab, snapshots.primary, {
+                    {renderViewportPaneContent(leftSplitTab, {
                       isSplitPane: true,
                       otherSplitTabId: rightSplitTab.id,
                       paneSide: 'left'
@@ -2649,7 +2688,7 @@ export const App: React.FC = () => {
                           : 'bg-white border-black/8'
                     }`}
                   >
-                    {renderViewportPaneContent(rightSplitTab, snapshots.secondary, {
+                    {renderViewportPaneContent(rightSplitTab, {
                       isSplitPane: true,
                       otherSplitTabId: leftSplitTab.id,
                       paneSide: 'right'
@@ -2682,50 +2721,8 @@ export const App: React.FC = () => {
                       : ''
                   }`}
                 >
-                  {renderViewportPaneContent(activeTab, snapshots.primary)}
+                  {renderViewportPaneContent(activeTab)}
                 </div>
-
-                {/* Drag-Tab-to-Split-View Right Drop Zone */}
-                {draggingTabId && draggingTabId !== activeTab?.id && (
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault()
-                      setSplitDropHover(true)
-                    }}
-                    onDragLeave={() => setSplitDropHover(false)}
-                    onDrop={(e) => {
-                      e.preventDefault()
-                      const srcId =
-                        e.dataTransfer.getData('application/x-dia-tab-id') || draggingTabId
-                      setSplitDropHover(false)
-                      setDraggingTabId(null)
-                      if (srcId && srcId !== activeTab?.id) {
-                        void window.arko.openSplitView(srcId)
-                        showToast(
-                          tr(
-                            lang,
-                            'Opened tab in Right Split View',
-                            '已在右侧并排分屏中打开标签页'
-                          )
-                        )
-                      }
-                    }}
-                    className={`arc-modal-enter absolute top-3 bottom-3 right-3 w-[44%] rounded-2xl border border-dashed z-30 flex flex-col items-center justify-center gap-2 transition-all backdrop-blur-xs ${
-                      splitDropHover
-                        ? isDark
-                          ? 'bg-white/14 border-white/45 text-zinc-100 scale-[0.99]'
-                          : 'bg-black/8 border-black/35 text-zinc-900 scale-[0.99]'
-                        : isDark
-                          ? 'bg-black/35 border-white/18 text-zinc-300'
-                          : 'bg-white/80 border-black/18 text-zinc-700'
-                    }`}
-                  >
-                    <Columns2 size={22} className="opacity-80" />
-                    <span className="text-xs font-medium">
-                      {tr(lang, 'Drop to open in Right Split View', '松开以在右侧并排分屏打开')}
-                    </span>
-                  </div>
-                )}
               </div>
             )}
           </div>
@@ -2773,7 +2770,7 @@ export const App: React.FC = () => {
                 tabs={state.tabs}
                 activeTab={activeTab}
                 splitView={splitView}
-                threads={state.threads}
+                threads={threads}
                 activeThreadId={activeThreadId}
                 memoryCount={enabledMemoryCount}
                 connectedTools={state.connectedTools}
@@ -2868,8 +2865,8 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Calm Animated Toast Pill */}
-      {toastState && (
+      {/* Calm Animated Toast Pill (shell layer when no overlay is active) */}
+      {toastState && !anyOverlayOpen && (
         <div
           key={toastState.seq}
           className={`${
@@ -2879,6 +2876,116 @@ export const App: React.FC = () => {
           <span>{toastState.msg}</span>
         </div>
       )}
+
+      {/* Zero-Copy Top-Layer Transparent WebContentsView Overlay Portal */}
+      <OverlayPortalHost
+        isDark={isDark}
+        sashDragging={sashDragging}
+        offsetX={overlayOffset.x}
+        offsetY={overlayOffset.y}
+      >
+        {toastState && anyOverlayOpen && (
+          <div
+            key={toastState.seq}
+            className={`${
+              toastState.leaving ? 'arc-toast-exit' : 'arc-toast-enter'
+            } fixed bottom-5 left-1/2 z-50 px-4 py-2 rounded-full text-xs font-medium bg-zinc-900/95 text-white dark:bg-zinc-100/95 dark:text-zinc-900 backdrop-blur-md shadow-xl flex items-center gap-1.5 pointer-events-none`}
+          >
+            <span>{toastState.msg}</span>
+          </div>
+        )}
+
+        {/* Floating Left Hover-Peek Sidebar above live WebContentsView */}
+        {isVertical && isSidebarCollapsed && peekSidebarAnim.mounted && (
+          <div
+            onMouseEnter={() => {
+              if (peekLeaveTimerRef.current !== null) {
+                window.clearTimeout(peekLeaveTimerRef.current)
+              }
+            }}
+            onMouseLeave={() => {
+              if (tabMenuState || spacePopoverReq) return
+              peekLeaveTimerRef.current = window.setTimeout(() => {
+                setSidebarPeekOpen(false)
+              }, 140)
+            }}
+            style={{
+              transform: peekSidebarAnim.active
+                ? 'translate3d(0, 0, 0) scale(1)'
+                : 'translate3d(-104%, 0, 0) scale(0.985)',
+              opacity: peekSidebarAnim.active ? 1 : 0,
+              transformOrigin: 'left center',
+              willChange: 'transform, opacity',
+              transition: peekSidebarAnim.active
+                ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease'
+                : 'transform 175ms cubic-bezier(0.32, 0, 0.67, 0), opacity 140ms ease'
+            }}
+            className="fixed left-2 top-[46px] bottom-2.5 z-40"
+          >
+            <VerticalSidebar
+              {...sharedSidebarProps}
+              isPeekOverlay
+              onCollapseSidebar={() => {
+                setSidebarPeekOpen(false)
+                void handleUpdateSettings({ sidebarCollapsed: false })
+              }}
+            />
+          </div>
+        )}
+
+        {/* Drag-Tab-to-Split-View Right Drop Zone above live WebContentsView */}
+        {tabSplitDropActive &&
+          (() => {
+            const vpRect = singleViewportRef.current?.getBoundingClientRect()
+            if (!vpRect || vpRect.width < 120) return null
+            return (
+              <div
+                style={{
+                  position: 'fixed',
+                  top: Math.round(vpRect.top + 12),
+                  height: Math.max(80, Math.round(vpRect.height - 24)),
+                  left: Math.round(vpRect.right - vpRect.width * 0.44 - 12),
+                  width: Math.round(vpRect.width * 0.44)
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setSplitDropHover(true)
+                }}
+                onDragLeave={() => setSplitDropHover(false)}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  const srcId =
+                    e.dataTransfer.getData('application/x-dia-tab-id') || draggingTabId
+                  setSplitDropHover(false)
+                  setDraggingTabId(null)
+                  if (srcId && srcId !== activeTab?.id) {
+                    void window.arko.openSplitView(srcId)
+                    showToast(
+                      tr(
+                        lang,
+                        'Opened tab in Right Split View',
+                        '已在右侧并排分屏中打开标签页'
+                      )
+                    )
+                  }
+                }}
+                className={`arc-modal-enter rounded-2xl border border-dashed z-30 flex flex-col items-center justify-center gap-2 transition-all backdrop-blur-xs ${
+                  splitDropHover
+                    ? isDark
+                      ? 'bg-white/14 border-white/45 text-zinc-100 scale-[0.99]'
+                      : 'bg-black/8 border-black/35 text-zinc-900 scale-[0.99]'
+                    : isDark
+                      ? 'bg-black/35 border-white/18 text-zinc-300'
+                      : 'bg-white/80 border-black/18 text-zinc-700'
+                }`}
+              >
+                <Columns2 size={22} className="opacity-80" />
+                <span className="text-xs font-medium">
+                  {tr(lang, 'Drop to open in Right Split View', '松开以在右侧并排分屏打开')}
+                </span>
+              </div>
+            )
+          })()}
 
       {/* Dia-Style Floating Profile Menu & Settings Popover */}
       {spacePopoverAnim.rendered && (
@@ -3234,6 +3341,10 @@ export const App: React.FC = () => {
           onResetOnboarding={async () => {
             const snap = await window.arko.resetOnboardingState()
             setState(snap)
+            if (typeof snap.threadsSeq === 'number') {
+              lastAppliedThreadsSeqRef.current = snap.threadsSeq
+            }
+            setThreads(snap.threads)
             setSettingsOpen(false)
             setImportModalMode('onboarding')
           }}
@@ -3283,6 +3394,7 @@ export const App: React.FC = () => {
           onClose={() => setImportModalMode(null)}
         />
       )}
+      </OverlayPortalHost>
     </div>
   )
 }

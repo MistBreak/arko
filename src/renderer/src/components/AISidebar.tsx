@@ -104,7 +104,7 @@ interface Props {
   onClose: () => void
 }
 
-export const AISidebar: React.FC<Props> = ({
+const AISidebarInner: React.FC<Props> = ({
   isDark,
   width,
   onResizeWidth,
@@ -1528,3 +1528,5 @@ export const AISidebar: React.FC<Props> = ({
     </aside>
   )
 }
+
+export const AISidebar = React.memo(AISidebarInner)

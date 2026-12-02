@@ -10,6 +10,7 @@ import {
   Wrench
 } from 'lucide-react'
 import { tr } from '@shared/i18n'
+import { sanitizeMarkdownHtml } from '@shared/html-sanitizer'
 import type { AgentToolStep, AppLanguage } from '@shared/types'
 
 marked.setOptions({
@@ -21,6 +22,7 @@ function escapeHtmlAttr(raw: string): string {
   return raw
     .replace(/&/g, '&amp;')
     .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
 }
@@ -266,7 +268,8 @@ export const ChatMarkdown: React.FC<MarkdownProps> = React.memo(
     const innerHtmlObj = useMemo(() => {
       if (!effectiveContent) return { __html: '' }
       const parsed = marked.parse(effectiveContent) as string
-      return { __html: enhanceArkoMarkdownHtml(parsed, lang) }
+      const enhanced = enhanceArkoMarkdownHtml(parsed, lang)
+      return { __html: sanitizeMarkdownHtml(enhanced) }
     }, [effectiveContent, lang])
 
     const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>): void => {

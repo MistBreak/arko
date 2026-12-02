@@ -55,12 +55,25 @@ const DANGEROUS_COMMAND_PATTERNS = [
   /\bmkfs\b/i,
   /\bdd\s+if=/i,
   /\bFormat-Volume\b/i,
-  /\brd\s+\/s\s+\/q\s+[a-zA-Z]:\\$/i
+  /\brd\s+\/s\s+\/q\s+[a-zA-Z]:\\$/i,
+  /\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|pwsh|powershell)\b/i,
+  /\b(?:chmod|chown)\s+-R\s+[^\n]*\s+\/(?:\s|$)/i,
+  /\bshutdown\b|\breboot\b|\bhalt\b/i
 ]
 
 function toPosixRel(workspaceRoot: string, targetPath: string): string {
   const rel = path.relative(workspaceRoot, targetPath)
   return rel.split(path.sep).join('/') || '.'
+}
+
+function findNearestExistingAncestor(targetPath: string): string {
+  let cur = path.resolve(targetPath)
+  while (!fs.existsSync(cur)) {
+    const parent = path.dirname(cur)
+    if (parent === cur) break
+    cur = parent
+  }
+  return cur
 }
 
 export function resolveSafeWorkspacePath(
@@ -81,6 +94,29 @@ export function resolveSafeWorkspacePath(
     return {
       ok: false,
       error: `安全沙箱限制：禁止访问或修改工作区目录 (${cleanRoot}) 之外的路径 "${userInputPath}"`
+    }
+  }
+
+  // Symlink escape guard: verify real canonical filesystem path stays inside canonical workspaceRoot
+  if (fs.existsSync(cleanRoot)) {
+    try {
+      const realRoot = fs.realpathSync(cleanRoot)
+      const existingAnchor = findNearestExistingAncestor(candidate)
+      const realAnchor = fs.realpathSync(existingAnchor)
+      const anchorTail = path.relative(existingAnchor, candidate)
+      const realCandidate = path.resolve(realAnchor, anchorTail)
+      const realRel = path.relative(realRoot, realCandidate)
+      if (realRel.startsWith('..') || path.isAbsolute(realRel)) {
+        return {
+          ok: false,
+          error: `安全沙箱限制：检测到符号链接越界指向工作区之外的路径 "${userInputPath}"`
+        }
+      }
+    } catch {
+      return {
+        ok: false,
+        error: `安全沙箱限制：无法校验路径真实归属 "${userInputPath}"`
+      }
     }
   }
 
@@ -582,10 +618,15 @@ export const DIA_CODING_HARNESS_TOOLS: HarnessToolDefinition[] = [
   }
 ]
 
+export interface CodingHarnessExecutionOptions {
+  confirmTerminalCommand?: (command: string, workspaceRoot: string) => Promise<boolean>
+}
+
 export async function executeCodingHarnessTool(
   workspaceRoot: string,
   toolName: string,
-  args: Record<string, any>
+  args: Record<string, any>,
+  options?: CodingHarnessExecutionOptions
 ): Promise<HarnessExecutionResult & { detailPreview?: string }> {
   if (!workspaceRoot || !fs.existsSync(workspaceRoot)) {
     return {
@@ -825,6 +866,17 @@ export async function executeCodingHarnessTool(
         ok: false,
         summary: '高危命令已拦截',
         output: `安全护栏已阻止执行高危系统破坏性命令: ${cmd}`
+      }
+    }
+
+    if (options?.confirmTerminalCommand) {
+      const approved = await options.confirmTerminalCommand(cmd, workspaceRoot)
+      if (!approved) {
+        return {
+          ok: false,
+          summary: '用户已拒绝执行',
+          output: `用户拒绝在本地工作区执行该终端命令: ${cmd}`
+        }
       }
     }
 

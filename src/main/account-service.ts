@@ -1,9 +1,10 @@
-import { app, safeStorage } from 'electron'
+import { app } from 'electron'
 import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import QRCode from 'qrcode'
 import { ARKO_CLOUD_PROVIDER_ID, PRESET_ARKO_CLOUD_MODELS } from '@shared/constants'
+import { decodeSecret, encodeSecret, enforceOwnerOnlyFileMode } from './secret-codec'
 import type {
   AIModelItem,
   AIProviderConfig,
@@ -101,34 +102,6 @@ export function sanitizeCloudBranding(input?: string | null): string {
     .replace(/711\s*[-_]?\s*token(\s*switch|\s*image)?/gi, 'Arko Cloud')
     .replace(/new[-_\s]?api(?:[-_][a-z0-9]+)*/gi, 'Arko Cloud')
     .trim()
-}
-
-function encodeSecret(plain: string): string {
-  if (!plain) return ''
-  try {
-    if (safeStorage.isEncryptionAvailable()) {
-      return `enc:${safeStorage.encryptString(plain).toString('base64')}`
-    }
-  } catch {
-    // Fallback below if OS keychain is unavailable
-  }
-  return `b64:${Buffer.from(plain, 'utf-8').toString('base64')}`
-}
-
-function decodeSecret(encoded?: string): string {
-  if (!encoded) return ''
-  try {
-    if (encoded.startsWith('enc:')) {
-      const buf = Buffer.from(encoded.slice(4), 'base64')
-      return safeStorage.decryptString(buf)
-    }
-    if (encoded.startsWith('b64:')) {
-      return Buffer.from(encoded.slice(4), 'base64').toString('utf-8')
-    }
-  } catch {
-    return ''
-  }
-  return ''
 }
 
 function normalizeEmail(raw: string): string {
@@ -352,8 +325,10 @@ export class AccountService {
         syncedAt: this.syncedAt || undefined
       }
       const tmp = `${this.filePath}.tmp`
-      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf-8')
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { encoding: 'utf-8', mode: 0o600 })
+      enforceOwnerOnlyFileMode(tmp)
       fs.renameSync(tmp, this.filePath)
+      enforceOwnerOnlyFileMode(this.filePath)
     } catch (err) {
       console.error('[AccountService] Failed saving cloud account state:', err)
     }

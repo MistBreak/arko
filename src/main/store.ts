@@ -14,6 +14,7 @@ import {
   normalizeLegacyInternalUrl
 } from '@shared/constants'
 import type {
+  AIProviderConfig,
   AppSettings,
   BookmarkItem,
   BrowserProfile,
@@ -24,6 +25,14 @@ import type {
   SplitViewState,
   TabGroup
 } from '@shared/types'
+import {
+  decodeSecret,
+  encodeSecret,
+  enforceOwnerOnlyFileMode,
+  isEncryptedSecretString,
+  isMaskedApiKey,
+  maskApiKeyForRenderer
+} from './secret-codec'
 
 export interface PersistedTabRecord {
   id: string
@@ -129,8 +138,14 @@ export class PersistenceStore {
         const target = this.filePath(name)
         const tmp = `${target}.tmp`
         const payload = pretty ? JSON.stringify(getData(), null, 2) : JSON.stringify(getData())
-        await fs.promises.writeFile(tmp, payload, 'utf-8')
+        const writeOpts =
+          name === 'settings'
+            ? ({ encoding: 'utf-8', mode: 0o600 } as const)
+            : ('utf-8' as const)
+        await fs.promises.writeFile(tmp, payload, writeOpts)
+        if (name === 'settings') enforceOwnerOnlyFileMode(tmp)
         await fs.promises.rename(tmp, target)
+        if (name === 'settings') enforceOwnerOnlyFileMode(target)
       } catch (err) {
         console.error(`[PersistenceStore] Failed writing ${name}:`, err)
       }
@@ -151,8 +166,14 @@ export class PersistenceStore {
         const payload = pending.pretty
           ? JSON.stringify(pending.getData(), null, 2)
           : JSON.stringify(pending.getData())
-        fs.writeFileSync(tmp, payload, 'utf-8')
+        const writeOpts =
+          name === 'settings'
+            ? ({ encoding: 'utf-8', mode: 0o600 } as const)
+            : ('utf-8' as const)
+        fs.writeFileSync(tmp, payload, writeOpts)
+        if (name === 'settings') enforceOwnerOnlyFileMode(tmp)
         fs.renameSync(tmp, target)
+        if (name === 'settings') enforceOwnerOnlyFileMode(target)
       } catch (err) {
         console.error(`[PersistenceStore] Failed flushing ${name}:`, err)
       }
@@ -161,7 +182,19 @@ export class PersistenceStore {
 
   private loadAll(): void {
     const rawSettings = this.readJson<Partial<AppSettings>>('settings', {})
-    const savedProviders = Array.isArray(rawSettings.providers) ? rawSettings.providers : []
+    let needsSecretUpgradeWrite = false
+    const savedProviders = Array.isArray(rawSettings.providers)
+      ? rawSettings.providers.map((p) => {
+          const rawKey = typeof p?.apiKey === 'string' ? p.apiKey.trim() : ''
+          if (rawKey && rawKey !== 'ollama' && !isEncryptedSecretString(rawKey)) {
+            needsSecretUpgradeWrite = true
+          }
+          return {
+            ...p,
+            apiKey: rawKey ? decodeSecret(rawKey) : ''
+          }
+        })
+      : []
 
     // Capture any legacy gateway key for seamless one-time migration into encrypted AccountService,
     // while scrubbing legacy gateway entries from renderer-visible settings.
@@ -182,27 +215,32 @@ export class PersistenceStore {
     )
 
     const mergedProviders = DEFAULT_PROVIDERS.map((preset) => {
-      const existing =
-        preset.id === ARKO_CLOUD_PROVIDER_ID
-          ? legacyCloudSource
-          : savedProviders.find((p) => p.id === preset.id)
+      const isCloudPreset = preset.id === ARKO_CLOUD_PROVIDER_ID
+      const existing = isCloudPreset
+        ? legacyCloudSource
+        : savedProviders.find((p) => p.id === preset.id)
       if (!existing) return preset
 
       const presetIds = new Set(preset.models.map((m) => m.id))
+      // Only strip deprecated cloud gateway model aliases on Arko Cloud;
+      // preserve all user-configured models (e.g. gpt-4o, gemini-2.5-pro) on BYOK providers!
       const extraCustomModels = Array.isArray(existing.models)
         ? existing.models.filter(
-            (m) => m?.id && !LEGACY_DEPRECATED_MODEL_IDS.has(m.id) && !presetIds.has(m.id)
+            (m) =>
+              m?.id &&
+              (!isCloudPreset || !LEGACY_DEPRECATED_MODEL_IDS.has(m.id)) &&
+              !presetIds.has(m.id)
           )
         : []
       const models = [...preset.models, ...extraCustomModels]
       const defaultModelId =
         existing.defaultModelId &&
-        !LEGACY_DEPRECATED_MODEL_IDS.has(existing.defaultModelId) &&
+        (!isCloudPreset || !LEGACY_DEPRECATED_MODEL_IDS.has(existing.defaultModelId)) &&
         models.some((m) => m.id === existing.defaultModelId)
           ? existing.defaultModelId
           : preset.defaultModelId
 
-      if (preset.id === ARKO_CLOUD_PROVIDER_ID) {
+      if (isCloudPreset) {
         return {
           ...preset,
           name: 'Arko Cloud',
@@ -225,7 +263,7 @@ export class PersistenceStore {
       if (isLegacyGatewayProvider(custom as any)) continue
       if (!mergedProviders.some((p) => p.id === custom.id)) {
         const cleanedModels = Array.isArray(custom.models)
-          ? custom.models.filter((m) => m?.id && !LEGACY_DEPRECATED_MODEL_IDS.has(m.id))
+          ? custom.models.filter((m) => Boolean(m?.id))
           : []
         const finalModels =
           cleanedModels.length > 0
@@ -233,7 +271,6 @@ export class PersistenceStore {
             : [{ id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' }]
         const nextDefault =
           custom.defaultModelId &&
-          !LEGACY_DEPRECATED_MODEL_IDS.has(custom.defaultModelId) &&
           finalModels.some((m) => m.id === custom.defaultModelId)
             ? custom.defaultModelId
             : finalModels[0].id
@@ -261,7 +298,8 @@ export class PersistenceStore {
       nextActiveProviderId = DEFAULT_SETTINGS.activeProviderId
       nextActiveModelId = DEFAULT_SETTINGS.activeModelId
     } else if (
-      LEGACY_DEPRECATED_MODEL_IDS.has(nextActiveModelId) ||
+      (nextActiveProviderId === ARKO_CLOUD_PROVIDER_ID &&
+        LEGACY_DEPRECATED_MODEL_IDS.has(nextActiveModelId)) ||
       !matchedActive.models.some((m) => m.id === nextActiveModelId)
     ) {
       nextActiveModelId =
@@ -298,6 +336,10 @@ export class PersistenceStore {
         ? rawSettings.manuallyDisconnectedTools
         : [],
       toolsOnboardingSeen: Boolean(rawSettings.toolsOnboardingSeen)
+    }
+
+    if (needsSecretUpgradeWrite) {
+      this.saveSettings(this.settings)
     }
 
     const loadedProfiles = this.readJson<BrowserProfile[]>('profiles', DEFAULT_PROFILES)
@@ -453,25 +495,72 @@ export class PersistenceStore {
     return true
   }
 
+  public resolveProviderSecrets(input: AIProviderConfig): AIProviderConfig {
+    if (!input) return input
+    if (isMaskedApiKey(input.apiKey)) {
+      const stored = this.settings.providers.find((p) => p.id === input.id)
+      return {
+        ...input,
+        apiKey: stored?.apiKey || ''
+      }
+    }
+    return input
+  }
+
+  public getRendererSettings(): AppSettings {
+    return {
+      ...this.settings,
+      providers: this.settings.providers.map((p) => ({
+        ...p,
+        apiKey: p.isArkoCloud ? '' : maskApiKeyForRenderer(p.apiKey)
+      }))
+    }
+  }
+
+  private buildDiskSettingsPayload(): AppSettings {
+    return {
+      ...this.settings,
+      providers: this.settings.providers.map((p) => {
+        if (p.id === ARKO_CLOUD_PROVIDER_ID || p.isArkoCloud) {
+          return { ...p, apiKey: '' }
+        }
+        const trimmed = (p.apiKey || '').trim()
+        return {
+          ...p,
+          apiKey: !trimmed || trimmed === 'ollama' ? trimmed : encodeSecret(trimmed)
+        }
+      })
+    }
+  }
+
   public saveSettings(next: AppSettings): void {
+    const existingById = new Map(this.settings.providers.map((p) => [p.id, p]))
     const sanitizedProviders = Array.isArray(next.providers)
-      ? next.providers.map((p) =>
-          p.id === ARKO_CLOUD_PROVIDER_ID || p.isArkoCloud
-            ? {
-                ...p,
-                name: 'Arko Cloud',
-                baseUrl: ARKO_CLOUD_INTERNAL_URL,
-                apiKey: '',
-                isArkoCloud: true
-              }
-            : p
-        )
+      ? next.providers.map((p) => {
+          if (p.id === ARKO_CLOUD_PROVIDER_ID || p.isArkoCloud) {
+            return {
+              ...p,
+              name: 'Arko Cloud',
+              baseUrl: ARKO_CLOUD_INTERNAL_URL,
+              apiKey: '',
+              isArkoCloud: true
+            }
+          }
+          if (isMaskedApiKey(p.apiKey)) {
+            const prev = existingById.get(p.id)
+            return {
+              ...p,
+              apiKey: prev?.apiKey || ''
+            }
+          }
+          return p
+        })
       : next.providers
     this.settings = {
       ...next,
       providers: sanitizedProviders
     }
-    this.scheduleWrite('settings', () => this.settings, true)
+    this.scheduleWrite('settings', () => this.buildDiskSettingsPayload(), true)
   }
 
   public saveProfiles(): void {

@@ -116,10 +116,16 @@ const FULL_MARKDOWN_EXPORT_SCRIPT = `
       }
     };
 
+    const escapeMdInlineHtml = (txt) =>
+      String(txt || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+
     const serializeInline = (node) => {
       if (!node) return '';
       if (node.nodeType === Node.TEXT_NODE) {
-        return (node.nodeValue || '').replace(/\\s+/g, ' ');
+        return escapeMdInlineHtml((node.nodeValue || '').replace(/\\s+/g, ' '));
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return '';
       const tag = node.tagName.toLowerCase();
@@ -160,7 +166,7 @@ const FULL_MARKDOWN_EXPORT_SCRIPT = `
       const rows = Array.from(tableEl.querySelectorAll('tr'));
       if (rows.length === 0) return '';
       const matrix = rows
-        .map(r => Array.from(r.querySelectorAll('th, td')).map(c => (c.textContent || '').replace(/\\s+/g, ' ').replace(/\\|/g, '\\\\|').trim()))
+        .map(r => Array.from(r.querySelectorAll('th, td')).map(c => escapeMdInlineHtml((c.textContent || '').replace(/\\s+/g, ' ')).replace(/\\|/g, '\\\\|').trim()))
         .filter(r => r.length > 0 && r.some(Boolean));
       if (matrix.length === 0) return '';
       const colCount = Math.max(...matrix.map(r => r.length));
@@ -178,7 +184,7 @@ const FULL_MARKDOWN_EXPORT_SCRIPT = `
     const serializeBlock = (node, listDepth = 0) => {
       if (!node) return '';
       if (node.nodeType === Node.TEXT_NODE) {
-        return (node.nodeValue || '').replace(/\\s+/g, ' ');
+        return escapeMdInlineHtml((node.nodeValue || '').replace(/\\s+/g, ' '));
       }
       if (node.nodeType !== Node.ELEMENT_NODE) return '';
 

@@ -1,5 +1,6 @@
 import { app, shell } from 'electron'
 import { execFile, spawn } from 'child_process'
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { promisify } from 'util'
@@ -139,10 +140,36 @@ function findExtractedAppBundle(dir: string): string | null {
   return null
 }
 
+function computeFileSha512Base64(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha512')
+    const stream = fs.createReadStream(filePath)
+    stream.on('data', (chunk) => hash.update(chunk))
+    stream.on('end', () => resolve(hash.digest('base64')))
+    stream.on('error', reject)
+  })
+}
+
+export function extractExpectedSha512FromMetadataYml(
+  ymlContent: string,
+  assetFileName: string
+): string | null {
+  if (!ymlContent || !assetFileName) return null
+  const escapedName = assetFileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // Match electron-builder files block entry: `- url: <asset>\n    sha512: <base64>`
+  const blockRe = new RegExp(
+    `url:\\s*['"]?${escapedName}['"]?[\\s\\S]{0,240}?sha512:\\s*['"]?([A-Za-z0-9+/=]{64,128})['"]?`,
+    'i'
+  )
+  const m = blockRe.exec(ymlContent)
+  return m?.[1] || null
+}
+
 export class UpdateManager {
   private state: AppUpdateState
   private listeners = new Set<(state: AppUpdateState) => void>()
   private downloadAbort: AbortController | null = null
+  private expectedSha512Base64: string | null = null
 
   constructor() {
     this.state = {
@@ -239,6 +266,30 @@ export class UpdateManager {
       }
 
       const { asset, canOneClickInstall } = pickBestReleaseAsset(release.assets || [])
+      this.expectedSha512Base64 = null
+      if (asset && Array.isArray(release.assets)) {
+        const ymlName =
+          process.platform === 'darwin'
+            ? 'latest-mac.yml'
+            : process.platform === 'win32'
+              ? 'latest.yml'
+              : 'latest-linux.yml'
+        const ymlAsset = release.assets.find((a) => a.name.toLowerCase() === ymlName)
+        if (ymlAsset?.browser_download_url) {
+          try {
+            const ymlResp = await fetch(ymlAsset.browser_download_url, {
+              headers: { 'User-Agent': `Arko-Browser/${app.getVersion()}` },
+              signal: AbortSignal.timeout(6000)
+            })
+            if (ymlResp.ok) {
+              const ymlText = await ymlResp.text()
+              this.expectedSha512Base64 = extractExpectedSha512FromMetadataYml(ymlText, asset.name)
+            }
+          } catch {
+            // Optional metadata fetch; size verification still enforced below
+          }
+        }
+      }
       return this.patchState({
         status: 'available',
         latestVersion,
@@ -344,6 +395,19 @@ export class UpdateManager {
         fileStream.end((err?: Error | null) => (err ? reject(err) : resolve()))
       })
 
+      if (contentLength > 0 && transferred !== contentLength) {
+        throw new Error(
+          `Incomplete update download (received ${transferred} of ${contentLength} bytes)`
+        )
+      }
+
+      if (this.expectedSha512Base64) {
+        const actualSha512 = await computeFileSha512Base64(tmpPath)
+        if (actualSha512 !== this.expectedSha512Base64) {
+          throw new Error('Update package SHA-512 integrity check failed')
+        }
+      }
+
       if (fs.existsSync(destPath)) {
         fs.unlinkSync(destPath)
       }
@@ -409,19 +473,34 @@ export class UpdateManager {
         await execFileAsync('/usr/bin/xattr', ['-cr', extractedApp]).catch(() => {})
 
         const helperScriptPath = path.join(stageDir, 'apply-arko-update.sh')
+        const backupBundle = `${targetBundle}.arko-backup`
         const pid = process.pid
         const scriptContent = [
           '#!/bin/sh',
+          'set -e',
           `APP_PID=${pid}`,
+          `TARGET_APP=${JSON.stringify(targetBundle)}`,
+          `BACKUP_APP=${JSON.stringify(backupBundle)}`,
+          `NEW_APP=${JSON.stringify(extractedApp)}`,
           'TRIES=0',
           'while kill -0 "$APP_PID" 2>/dev/null && [ "$TRIES" -lt 60 ]; do',
           '  sleep 0.25',
           '  TRIES=$((TRIES + 1))',
           'done',
-          `rm -rf ${JSON.stringify(targetBundle)}`,
-          `mv ${JSON.stringify(extractedApp)} ${JSON.stringify(targetBundle)}`,
-          `/usr/bin/xattr -cr ${JSON.stringify(targetBundle)} 2>/dev/null || true`,
-          `open -n ${JSON.stringify(targetBundle)}`,
+          'rm -rf "$BACKUP_APP" 2>/dev/null || true',
+          'if [ -d "$TARGET_APP" ]; then',
+          '  mv "$TARGET_APP" "$BACKUP_APP"',
+          'fi',
+          'if mv "$NEW_APP" "$TARGET_APP"; then',
+          '  rm -rf "$BACKUP_APP" 2>/dev/null || true',
+          '  /usr/bin/xattr -cr "$TARGET_APP" 2>/dev/null || true',
+          '  open -n "$TARGET_APP"',
+          'else',
+          '  if [ -d "$BACKUP_APP" ] && [ ! -d "$TARGET_APP" ]; then',
+          '    mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true',
+          '  fi',
+          '  open -n "$TARGET_APP" 2>/dev/null || true',
+          'fi',
           `rm -rf ${JSON.stringify(stageDir)} ${JSON.stringify(filePath)} 2>/dev/null || true`
         ].join('\n')
 

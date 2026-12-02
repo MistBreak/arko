@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowDownCircle,
   Brain,
@@ -185,7 +185,14 @@ export const SettingsModal: React.FC<Props> = ({
 
   const [selectedProviderId, setSelectedProviderId] = useState(settings.activeProviderId)
   const [showKey, setShowKey] = useState(false)
+  const [editingKeyDraft, setEditingKeyDraft] = useState<string | null>(null)
+  const hadSavedKeyOnFocusRef = useRef(false)
   const [customModelInput, setCustomModelInput] = useState('')
+
+  useEffect(() => {
+    setEditingKeyDraft(null)
+    hadSavedKeyOnFocusRef.current = false
+  }, [selectedProviderId])
 
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null)
@@ -340,6 +347,7 @@ export const SettingsModal: React.FC<Props> = ({
 
   const handleActivateProvider = async (provider: AIProviderConfig): Promise<void> => {
     setSelectedProviderId(provider.id)
+    setEditingKeyDraft(null)
     setTestResult(null)
     setQuotaResult(null)
     setFetchMsg(null)
@@ -382,14 +390,26 @@ export const SettingsModal: React.FC<Props> = ({
     setCustomModelInput('')
   }
 
+  const getEffectiveSelectedProvider = (): AIProviderConfig => {
+    if (
+      editingKeyDraft !== null &&
+      editingKeyDraft.trim() &&
+      !editingKeyDraft.includes('••••••••')
+    ) {
+      return { ...selectedProvider, apiKey: editingKeyDraft.trim() }
+    }
+    return selectedProvider
+  }
+
   const handleTest = async (): Promise<void> => {
     setTesting(true)
     setTestResult(null)
+    const effective = getEffectiveSelectedProvider()
     const res = await window.arko.testProviderConnection(
-      selectedProvider,
-      selectedProvider.id === settings.activeProviderId
+      effective,
+      effective.id === settings.activeProviderId
         ? settings.activeModelId
-        : selectedProvider.defaultModelId
+        : effective.defaultModelId
     )
     setTestResult(res)
     setTesting(false)
@@ -398,7 +418,7 @@ export const SettingsModal: React.FC<Props> = ({
   const handleFetchModels = async (): Promise<void> => {
     setFetchingModels(true)
     setFetchMsg(null)
-    const res = await window.arko.fetchProviderModels(selectedProvider)
+    const res = await window.arko.fetchProviderModels(getEffectiveSelectedProvider())
     if (res.ok && res.models && res.models.length > 0) {
       await patchProvider({ models: res.models })
       setFetchMsg(
@@ -417,7 +437,7 @@ export const SettingsModal: React.FC<Props> = ({
   const handleQueryQuota = async (): Promise<void> => {
     setQueryingQuota(true)
     setQuotaResult(null)
-    const res = await window.arko.queryProviderQuota(selectedProvider)
+    const res = await window.arko.queryProviderQuota(getEffectiveSelectedProvider())
     setQuotaResult(res)
     setQueryingQuota(false)
   }
@@ -904,7 +924,7 @@ export const SettingsModal: React.FC<Props> = ({
           <div className="hidden md:block mt-auto pt-3 text-[11px] opacity-40 px-2 leading-[1.65] space-y-0.5 select-none">
             <div className="truncate">{tr(lang, '⌘E Sidebar · ⌘L Command Bar', '⌘E 开关侧栏 · ⌘L 智能栏')}</div>
             <div className="truncate">{tr(lang, '⇧⌘R Reader · ⇧⌘T Reopen Tab', '⇧⌘R 阅读视图 · ⇧⌘T 恢复标签')}</div>
-            <div className="truncate">{tr(lang, '⌘S Hide Sidebar · ⌘⇧\\ Split View', '⌘S 收起侧栏 · ⌘⇧\\ 左右分屏')}</div>
+            <div className="truncate">{tr(lang, '⇧⌘S Hide Sidebar · ⌘⇧\\ Split View', '⇧⌘S 收起侧栏 · ⌘⇧\\ 左右分屏')}</div>
             <div className="truncate">{tr(lang, '⌘J Inline Write & Form Fill', '⌘J 网页输入框帮写')}</div>
           </div>
         </div>
@@ -1268,19 +1288,70 @@ export const SettingsModal: React.FC<Props> = ({
                     </div>
 
                     <div className="space-y-1">
-                      <label className="opacity-65">
-                        {tr(
-                          lang,
-                          'API Key (stored locally on your device)',
-                          'API Key 密钥（仅保存在本机本地目录）'
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="opacity-65">
+                          {tr(
+                            lang,
+                            'API Key (encrypted locally on device)',
+                            'API Key 密钥（本机加密保存）'
+                          )}
+                        </label>
+                        {Boolean(selectedProvider.apiKey) && selectedProvider.apiKey !== 'ollama' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingKeyDraft(null)
+                              void patchProvider({ apiKey: '' })
+                            }}
+                            className="text-[11.5px] text-rose-500 hover:underline"
+                          >
+                            {tr(lang, 'Clear saved key', '清除已存密钥')}
+                          </button>
                         )}
-                      </label>
+                      </div>
                       <div className="relative flex items-center">
                         <input
                           type={showKey ? 'text' : 'password'}
-                          value={selectedProvider.apiKey}
-                          onChange={(e) => void patchProvider({ apiKey: e.target.value })}
-                          placeholder="sk-..."
+                          value={
+                            editingKeyDraft !== null
+                              ? editingKeyDraft
+                              : selectedProvider.apiKey
+                          }
+                          onFocus={() => {
+                            if (editingKeyDraft === null) {
+                              const hasSavedMasked = selectedProvider.apiKey.includes('••••••••')
+                              hadSavedKeyOnFocusRef.current = hasSavedMasked
+                              setEditingKeyDraft(hasSavedMasked ? '' : selectedProvider.apiKey)
+                            }
+                          }}
+                          onBlur={() => {
+                            if (editingKeyDraft !== null) {
+                              const trimmed = editingKeyDraft.trim()
+                              const hadSaved = hadSavedKeyOnFocusRef.current
+                              setEditingKeyDraft(null)
+                              hadSavedKeyOnFocusRef.current = false
+                              if (!trimmed.includes('••••••••')) {
+                                if (trimmed || !hadSaved) {
+                                  void patchProvider({ apiKey: trimmed })
+                                }
+                              }
+                            }
+                          }}
+                          onChange={(e) => {
+                            const val = e.target.value
+                            setEditingKeyDraft(val)
+                            const trimmed = val.trim()
+                            if (!val.includes('••••••••')) {
+                              if (trimmed || !hadSavedKeyOnFocusRef.current) {
+                                void patchProvider({ apiKey: trimmed })
+                              }
+                            }
+                          }}
+                          placeholder={
+                            selectedProvider.apiKey.includes('••••••••')
+                              ? `${selectedProvider.apiKey} (${tr(lang, 'paste new key to replace', '粘贴新密钥以替换')})`
+                              : 'sk-...'
+                          }
                           className={`w-full h-9 pl-3 pr-9 rounded-xl border outline-none font-mono ${
                             isDark
                               ? 'bg-[#16161C] border-white/10 focus:border-indigo-400'

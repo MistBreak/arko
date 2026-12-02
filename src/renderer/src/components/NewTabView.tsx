@@ -65,7 +65,7 @@ interface AttachedTextFile {
   content: string
 }
 
-export const NewTabView: React.FC<Props> = ({
+const NewTabViewInner: React.FC<Props> = ({
   isDark,
   settings,
   openTabs,
@@ -836,3 +836,5 @@ export const NewTabView: React.FC<Props> = ({
     </div>
   )
 }
+
+export const NewTabView = React.memo(NewTabViewInner)

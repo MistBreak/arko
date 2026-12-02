@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, shell, WebContentsView } from 'electron'
 import { existsSync } from 'fs'
 import { join } from 'path'
 import { PersistenceStore } from './store'
@@ -21,6 +21,7 @@ import type {
   ImportBrowserId,
   InlineWriteActionPreset,
   MemoryItem,
+  OverlayLayerConfig,
   SplitPaneSide,
   TabGroupColor,
   TabPinMode,
@@ -84,11 +85,28 @@ function createMainWindow(
     backgroundColor: isMac ? '#00000000' : isInitDark ? '#19191B' : '#F4F4F5',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
     }
   })
+
+  // Enforce strict Content-Security-Policy on packaged shell renderer responses
+  if (!process.env['ELECTRON_RENDERER_URL']) {
+    win.webContents.session.webRequest.onHeadersReceived(
+      { urls: ['file://*/*'] },
+      (details, callback) => {
+        callback({
+          responseHeaders: {
+            ...details.responseHeaders,
+            'Content-Security-Policy': [
+              "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'none'"
+            ]
+          }
+        })
+      }
+    )
+  }
 
   browserManager = new BrowserManager(
     win,
@@ -99,8 +117,28 @@ function createMainWindow(
   )
   browserManager.syncWindowTitleBarOverlay()
 
-  // Prevent external links inside React UI (e.g. AI Markdown) from navigating the shell window
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  // Allow dedicated zero-copy top-layer Overlay Portal WebContentsView while blocking external shell navigation
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (frameName === 'arko-overlay-layer') {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          transparent: true,
+          backgroundColor: '#00000000'
+        },
+        createWindow: (options) => {
+          const guestWc = (options as { webContents?: Electron.WebContents }).webContents
+          const overlayView = new WebContentsView(
+            guestWc
+              ? { webContents: guestWc, webPreferences: options.webPreferences }
+              : { webPreferences: { ...options.webPreferences, transparent: true } }
+          )
+          overlayView.setBackgroundColor('#00000000')
+          browserManager?.attachOverlayPortalView(overlayView)
+          return overlayView.webContents
+        }
+      }
+    }
     if (url && /^https?:\/\//i.test(url)) {
       void browserManager?.createTab(url)
     }
@@ -363,7 +401,7 @@ function buildAppMenu(lang?: AppLanguage): void {
         },
         {
           label: tr(lang, 'Toggle Sidebar / Focus Mode', '收起 / 展开左侧标签栏 (Focus Mode)'),
-          accelerator: 'CmdOrCtrl+S',
+          accelerator: 'Shift+CmdOrCtrl+S',
           click: () => {
             browserManager?.toggleFocusChrome()
           }
@@ -601,6 +639,10 @@ function registerIpcHandlers(
 
   ipcMain.handle('arko:set-overlay-active', async (_e, active: boolean) => {
     return (await browserManager?.setOverlayActive(active)) ?? { primary: null, secondary: null }
+  })
+
+  ipcMain.on('arko:set-overlay-layer', (_e, config: OverlayLayerConfig) => {
+    browserManager?.setOverlayLayer(config)
   })
 
   // Split View IPC
@@ -1244,7 +1286,7 @@ app.setName('Arko')
 app.whenReady().then(() => {
   const store = new PersistenceStore()
   const accountService = new AccountService(store.legacyCloudApiKey)
-  const aiService = new AIService(accountService)
+  const aiService = new AIService(accountService, (p) => store.resolveProviderSecrets(p))
   updateManager = new UpdateManager()
 
   accountService.setOnStateChange(() => {
@@ -1271,11 +1313,7 @@ app.whenReady().then(() => {
     enabled: store.settings.externalControlEnabled !== false,
     getBrowserManager: () => browserManager
   })
-  void controlServer.start().then((st) => {
-    if (st.enabled && (!st.cliInstalled || !st.skillInstalled)) {
-      controlServer?.installCliAndSkill()
-    }
-  })
+  void controlServer.start()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

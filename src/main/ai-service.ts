@@ -212,9 +212,14 @@ export function rankRelevantHistory(
 export class AIService {
   private activeControllers = new Map<string, AbortController>()
   private accountService?: AccountService
+  private secretResolver?: (provider: AIProviderConfig) => AIProviderConfig
 
-  constructor(accountService?: AccountService) {
+  constructor(
+    accountService?: AccountService,
+    secretResolver?: (provider: AIProviderConfig) => AIProviderConfig
+  ) {
     this.accountService = accountService
+    this.secretResolver = secretResolver
   }
 
   public setAccountService(accountService: AccountService): void {
@@ -222,10 +227,11 @@ export class AIService {
   }
 
   private resolveProvider(provider: AIProviderConfig, modelId?: string): AIProviderConfig {
+    const unmasked = this.secretResolver ? this.secretResolver(provider) : provider
     if (this.accountService) {
-      return this.accountService.resolveRuntimeProvider(provider, modelId)
+      return this.accountService.resolveRuntimeProvider(unmasked, modelId)
     }
-    return provider
+    return unmasked
   }
 
   private isCloudChannel(provider: AIProviderConfig): boolean {

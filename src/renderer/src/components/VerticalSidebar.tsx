@@ -2916,8 +2916,8 @@ const VerticalSidebarInner: React.FC<Props> = ({
             onClick={onCollapseSidebar}
             title={
               isPeekOverlay
-                ? tr(lang, 'Pin Sidebar Open (⌘S)', '固定展开侧边栏 (⌘S)')
-                : tr(lang, 'Hide Sidebar (⌘S)', '收起侧边栏 (⌘S)')
+                ? tr(lang, 'Pin Sidebar Open (⇧⌘S)', '固定展开侧边栏 (⇧⌘S)')
+                : tr(lang, 'Hide Sidebar (⇧⌘S)', '收起侧边栏 (⇧⌘S)')
             }
             className={`arc-pressable rounded-md ${
               isPeekOverlay
@@ -3283,7 +3283,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
                   <PanelLeft size={13} className="opacity-60" />
                   <span>{tr(lang, 'Hide Sidebar', '收起左侧标签栏')}</span>
                 </span>
-                <span className="text-[10.5px] opacity-40 font-mono">⌘S</span>
+                <span className="text-[10.5px] opacity-40 font-mono">⇧⌘S</span>
               </button>
             )}
 

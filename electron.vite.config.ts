@@ -34,6 +34,18 @@ export default defineConfig({
         '@shared': resolve('src/shared')
       }
     },
-    plugins: [react()]
+    plugins: [
+      react(),
+      {
+        name: 'arko-production-csp',
+        apply: 'build',
+        transformIndexHtml(html) {
+          return html.replace(
+            /<meta\s+http-equiv="Content-Security-Policy"[\s\S]*?\/>/i,
+            `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: blob: https: http:; font-src 'self' file: data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none';" />`
+          )
+        }
+      }
+    ]
   }
 })

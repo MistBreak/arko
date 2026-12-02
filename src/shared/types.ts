@@ -137,6 +137,12 @@ export interface OverlaySnapshotResult {
   secondary: string | null
 }
 
+export interface OverlayLayerConfig {
+  visible: boolean
+  bounds?: ViewportBounds | null
+  focus?: boolean
+}
+
 export interface PageExtractedContext {
   tabId: string
   url: string
@@ -768,6 +774,7 @@ export interface BrowserSnapshotState {
   recentlyClosedCount: number
   settings: AppSettings
   threads: ChatThread[]
+  threadsSeq?: number
   aiSidebarOpen: boolean
   updateState?: AppUpdateState
   connectedTools?: ConnectedToolItem[]
@@ -903,6 +910,7 @@ export interface ArkoAPI {
   captureOverlaySnapshots: () => Promise<OverlaySnapshotResult>
   setOverlayVisibility: (hidden: boolean, focusShell?: boolean) => void
   setOverlayActive: (active: boolean) => Promise<OverlaySnapshotResult>
+  setOverlayLayer: (config: OverlayLayerConfig) => void
 
   // Split View operations
   openSplitView: (rightTabId?: string) => Promise<void>

@@ -60,6 +60,7 @@ import {
   InstalledExtensionItem,
   LocalSkillExecutionResult,
   MemoryItem,
+  OverlayLayerConfig,
   OverlaySnapshotResult,
   PageExtractedContext,
   QuotedSelectionPayload,
@@ -120,6 +121,22 @@ import {
   getConnectedToolSpec,
   inspectConnectedToolsForPartition
 } from './connected-tools'
+import { buildCalmErrorHtml, isCalmErrorPageTitle } from './calm-error-page'
+import {
+  extractHtmlIconCandidates,
+  FAVICON_FAIL_COOLDOWN_MS,
+  FAVICON_PRELOAD_CONCURRENCY,
+  getRegistrableRootDomain,
+  isPrivateOrLocalHost,
+  normalizeIconBufferToDataUrl,
+  SSO_REDIRECT_HOST_RE
+} from './favicon-utils'
+import {
+  attachSessionPermissionHandlers,
+  isPopupOrOAuthWindowRequest,
+  isSafeAgentNavigationUrl,
+  parsePopupWindowDimensions
+} from './permission-manager'
 
 const ZOOM_STEPS = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0]
 const MAX_LIVE_WEB_VIEWS = 18
@@ -153,282 +170,6 @@ function createDefaultSplitState(): SplitViewState {
   }
 }
 
-const FAVICON_PRELOAD_CONCURRENCY = 4
-const FAVICON_FAIL_COOLDOWN_MS = 10 * 60 * 1000
-const SSO_REDIRECT_HOST_RE =
-  /^(?:accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|appleid\.apple\.com|[^.]+\.auth0\.com|[^.]+\.okta\.com|[^.]+\.oktapreview\.com)$/i
-const SHARED_HOSTING_SUFFIXES = new Set([
-  'github.io',
-  'gitlab.io',
-  'vercel.app',
-  'netlify.app',
-  'pages.dev',
-  'workers.dev',
-  'web.app',
-  'firebaseapp.com',
-  'herokuapp.com',
-  'onrender.com',
-  'fly.dev',
-  'railway.app'
-])
-const MULTI_PART_TLDS = new Set([
-  'com.cn',
-  'net.cn',
-  'org.cn',
-  'gov.cn',
-  'edu.cn',
-  'co.uk',
-  'org.uk',
-  'co.jp',
-  'ne.jp',
-  'or.jp',
-  'com.hk',
-  'com.tw',
-  'com.sg',
-  'com.au',
-  'com.br',
-  'co.kr',
-  'co.in'
-])
-
-function isPrivateOrLocalHost(host: string): boolean {
-  const lower = host.toLowerCase().trim()
-  if (!lower || lower === 'localhost' || !lower.includes('.')) return true
-  if (lower.startsWith('[') || lower.includes(':')) return true
-  if (/\.(?:local|lan|internal|intranet|corp|home|test|invalid|localhost)$/i.test(lower)) {
-    return true
-  }
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(lower)) {
-    return true
-  }
-  return false
-}
-
-function getRegistrableRootDomain(host: string): string | null {
-  const lower = host.toLowerCase().trim().replace(/\.+$/, '')
-  if (isPrivateOrLocalHost(lower)) return null
-  const parts = lower.split('.').filter(Boolean)
-  if (parts.length <= 2) return null
-  const lastTwo = `${parts[parts.length - 2]}.${parts[parts.length - 1]}`
-  if (SHARED_HOSTING_SUFFIXES.has(lastTwo)) return null
-  if (MULTI_PART_TLDS.has(lastTwo)) {
-    if (parts.length <= 3) return null
-    return `${parts[parts.length - 3]}.${lastTwo}`
-  }
-  return lastTwo
-}
-
-function extractHtmlIconCandidates(html: string, baseUrl: string): string[] {
-  const headEnd = html.search(/<\/head\s*>/i)
-  const slice = html.slice(0, headEnd > 0 ? Math.min(headEnd + 7, 131072) : 98304)
-  const linkRe = /<link\b([^>]{1,1000})>/gi
-  const scored: Array<{ url: string; score: number }> = []
-  let match: RegExpExecArray | null
-
-  const getAttr = (attrs: string, name: string): string => {
-    const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>"']+))`, 'i')
-    const m = re.exec(attrs)
-    return (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim()
-  }
-
-  while ((match = linkRe.exec(slice)) !== null) {
-    const attrs = match[1] || ''
-    const rel = getAttr(attrs, 'rel').toLowerCase()
-    if (!rel || !/(?:^|\s)(?:shortcut\s+icon|icon|apple-touch-icon(?:-precomposed)?|fluid-icon)(?:\s|$)/.test(rel)) {
-      continue
-    }
-    const rawHref = getAttr(attrs, 'href')
-      .replace(/&amp;/g, '&')
-      .trim()
-    if (!rawHref || rawHref.startsWith('javascript:')) continue
-
-    let resolved = ''
-    if (rawHref.startsWith('data:image/')) {
-      resolved = rawHref
-    } else {
-      try {
-        const u = new URL(rawHref, baseUrl)
-        if (u.protocol === 'http:' || u.protocol === 'https:') {
-          resolved = u.toString()
-        }
-      } catch {
-        // ignore malformed href
-      }
-    }
-    if (!resolved) continue
-
-    const sizes = getAttr(attrs, 'sizes').toLowerCase()
-    const type = getAttr(attrs, 'type').toLowerCase()
-    let score = 50
-    if (type.includes('svg') || /\.svg(?:$|\?)/i.test(resolved)) {
-      score += 38
-    } else if (type.includes('png') || /\.png(?:$|\?)/i.test(resolved)) {
-      score += 30
-    } else if (type.includes('webp') || /\.webp(?:$|\?)/i.test(resolved)) {
-      score += 26
-    } else if (/\.ico(?:$|\?)/i.test(resolved)) {
-      score += 12
-    }
-    if (rel.includes('apple-touch-icon')) {
-      score += 18
-    }
-    const sizeMatch = /(\d+)\s*x\s*(\d+)/.exec(sizes)
-    if (sizeMatch) {
-      const w = Number(sizeMatch[1])
-      if (w >= 32 && w <= 192) score += 28
-      else if (w > 192 && w <= 512) score += 16
-      else if (w >= 16) score += 8
-    } else if (sizes === 'any') {
-      score += 24
-    }
-    scored.push({ url: resolved, score })
-  }
-
-  scored.sort((a, b) => b.score - a.score)
-  const unique: string[] = []
-  const seen = new Set<string>()
-  for (const item of scored) {
-    if (!seen.has(item.url)) {
-      seen.add(item.url)
-      unique.push(item.url)
-      if (unique.length >= 5) break
-    }
-  }
-  return unique
-}
-
-function normalizeIconBufferToDataUrl(buf: Buffer, mimeHint?: string): string | null {
-  if (!buf || buf.byteLength === 0 || buf.byteLength > 524288) return null
-  const headUtf8 = buf.subarray(0, Math.min(320, buf.byteLength)).toString('utf-8').trimStart()
-  const lowerHead = headUtf8.toLowerCase()
-  if (
-    lowerHead.startsWith('<!doctype html') ||
-    lowerHead.startsWith('<html') ||
-    lowerHead.startsWith('<head') ||
-    lowerHead.startsWith('<body') ||
-    lowerHead.startsWith('{')
-  ) {
-    return null
-  }
-
-  const isSvg =
-    Boolean(mimeHint && mimeHint.includes('svg')) ||
-    lowerHead.startsWith('<svg') ||
-    (lowerHead.startsWith('<?xml') && lowerHead.includes('<svg'))
-  if (isSvg) {
-    if (buf.byteLength > 98304) return null
-    const fullSvg = buf.toString('utf-8')
-    if (!/<svg[\s>]/i.test(fullSvg) || /<script[\s>]/i.test(fullSvg)) return null
-    return `data:image/svg+xml;base64,${buf.toString('base64')}`
-  }
-
-  try {
-    const img = nativeImage.createFromBuffer(buf)
-    if (!img.isEmpty()) {
-      const sz = img.getSize()
-      if (sz.width > 0 && sz.height > 0) {
-        const targetImg =
-          sz.width > 64 || sz.height > 64
-            ? img.resize({ width: 64, height: 64, quality: 'best' })
-            : img
-        const pngBuf = targetImg.toPNG()
-        if (pngBuf.byteLength > 0 && pngBuf.byteLength <= 98304) {
-          return `data:image/png;base64,${pngBuf.toString('base64')}`
-        }
-      }
-    }
-  } catch {
-    // Fallback to magic-byte inspection below
-  }
-
-  // Fallback for valid multi-entry .ico or .webp files that nativeImage couldn't decode on older OS builds
-  if (buf.byteLength <= 65536) {
-    const hex = buf.subarray(0, 8).toString('hex').toUpperCase()
-    if (hex.startsWith('00000100')) {
-      return `data:image/x-icon;base64,${buf.toString('base64')}`
-    }
-    if (hex.startsWith('52494646')) {
-      return `data:image/webp;base64,${buf.toString('base64')}`
-    }
-    if (hex.startsWith('89504E47')) {
-      return `data:image/png;base64,${buf.toString('base64')}`
-    }
-  }
-  return null
-}
-
-function isCalmErrorPageTitle(title?: string | null): boolean {
-  return title === 'Unable to Open Page' || title === '无法打开页面'
-}
-
-function buildCalmErrorHtml(failedUrl: string, errorDesc: string, lang?: AppLanguage): string {
-  const safeUrl = failedUrl
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-  const safeErr = errorDesc
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-  const isZh = lang === 'zh-CN'
-  return `<!DOCTYPE html>
-<html lang="${isZh ? 'zh-CN' : 'en'}">
-<head>
-<meta charset="utf-8" />
-<title>${isZh ? '无法打开页面' : 'Unable to Open Page'}</title>
-<style>
-  body {
-    margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", sans-serif;
-    background: #FAFAFC; color: #18181B; -webkit-font-smoothing: antialiased;
-  }
-  @media (prefers-color-scheme: dark) {
-    body { background: #1B1B20; color: #F4F4F5; }
-    .card { background: #23232A !important; border-color: rgba(255,255,255,0.08) !important; }
-    .url { background: rgba(255,255,255,0.05) !important; }
-  }
-  .card {
-    max-width: 440px; width: 90%; padding: 28px; border-radius: 20px;
-    background: #FFFFFF; border: 1px solid rgba(0,0,0,0.07);
-    box-shadow: 0 8px 30px rgba(0,0,0,0.04); text-align: center;
-  }
-  .badge {
-    width: 40px; height: 40px; border-radius: 12px; margin: 0 auto 14px;
-    background: rgba(79,70,229,0.1); color: #4F46E5;
-    display: flex; align-items: center; justify-content: center; font-size: 18px;
-  }
-  h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
-  p { font-size: 12.5px; opacity: 0.62; margin: 0 0 14px; line-height: 1.6; }
-  .url {
-    font-family: "SF Mono", Menlo, monospace; font-size: 11px; opacity: 0.7;
-    padding: 8px 10px; border-radius: 10px; background: #F4F4F6;
-    word-break: break-all; margin-bottom: 18px;
-  }
-  button {
-    appearance: none; border: 0; border-radius: 999px; padding: 8px 20px;
-    background: #4F46E5; color: #FFF; font-size: 12.5px; font-weight: 500;
-    cursor: pointer;
-  }
-  button:hover { background: #4338CA; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <div class="badge">✦</div>
-    <h1>${isZh ? '暂时无法连接此页面' : 'Can’t Reach This Page'}</h1>
-    <p>${
-      isZh
-        ? `网络连接中断、域名无法解析或本地服务尚未启动（${safeErr}）。`
-        : `Check your network connection, DNS, or whether the local server is running (${safeErr}).`
-    }</p>
-    <div class="url">${safeUrl}</div>
-    <button onclick="location.href='${safeUrl}'">${isZh ? '重新加载' : 'Reload Page'}</button>
-  </div>
-</body>
-</html>`
-}
-
 export class BrowserManager {
   private static activeInstance: BrowserManager | null = null
   private static configuredPartitions = new Set<string>()
@@ -453,8 +194,8 @@ export class BrowserManager {
   private warmViewsByPartition = new Map<string, WebContentsView>()
   private warmViewTimers = new Map<string, NodeJS.Timeout>()
   private preconnectedOriginsUntil = new Map<string, number>()
-  private appearanceSampleTimers = new Map<string, NodeJS.Timeout>()
-  private tabsWithMediaBg = new Set<string>()
+  private favoritePrewarmTimer: NodeJS.Timeout | null = null
+  private prewarmedSilentTabIds = new Set<string>()
   private appliedViewLayout = new Map<
     string,
     { x: number; y: number; width: number; height: number; visible: boolean }
@@ -489,7 +230,13 @@ export class BrowserManager {
   private primaryBounds: ViewportBounds = { x: 0, y: 80, width: 1200, height: 720 }
   private secondaryBounds: ViewportBounds | null = null
   private overlayActive = false
+  private overlayPortalView: WebContentsView | null = null
+  private overlayLayerVisible = false
+  private overlayLayerCustomBounds: ViewportBounds | null = null
+  private appliedOverlayBounds = { x: 0, y: 0, width: 0, height: 0, visible: false }
   private aiSidebarOpen = false
+  private htmlFullscreenTabId: string | null = null
+  private trustedTerminalWorkspaces = new Set<string>()
 
   constructor(
     mainWindow: BrowserWindow,
@@ -524,6 +271,7 @@ export class BrowserManager {
     }
     void this.refreshConnectedTools(this.store.activeProfileId, true)
     this.scheduleWarmViewForProfile(this.store.activeProfileId, 180)
+    this.scheduleFavoriteTabsPrewarm(this.store.activeProfileId, 1350)
     this.scheduleFaviconPreload(450)
 
     this.onNativeThemeUpdated = () => {
@@ -534,6 +282,27 @@ export class BrowserManager {
     this.viewEvictionTimer = setInterval(() => {
       this.evictIdleBackgroundViews()
     }, IDLE_VIEW_SWEEP_INTERVAL_MS)
+
+    this.mainWindow.on('resize', () => {
+      if (this.overlayLayerVisible && !this.overlayLayerCustomBounds) {
+        this.syncOverlayPortalBounds()
+      }
+      if (this.htmlFullscreenTabId) {
+        this.syncViewsLayout()
+      }
+    })
+    this.mainWindow.on('leave-html-full-screen', () => {
+      if (this.htmlFullscreenTabId) {
+        this.htmlFullscreenTabId = null
+        this.syncViewsLayout()
+      }
+    })
+    this.mainWindow.on('leave-full-screen', () => {
+      if (this.htmlFullscreenTabId) {
+        this.htmlFullscreenTabId = null
+        this.syncViewsLayout()
+      }
+    })
 
     this.mainWindow.on('closed', () => {
       this.isWindowClosed = true
@@ -565,10 +334,22 @@ export class BrowserManager {
         clearTimeout(timer)
       }
       this.warmViewTimers.clear()
-      for (const timer of this.appearanceSampleTimers.values()) {
-        clearTimeout(timer)
+      if (this.favoritePrewarmTimer) {
+        clearTimeout(this.favoritePrewarmTimer)
+        this.favoritePrewarmTimer = null
       }
-      this.appearanceSampleTimers.clear()
+      this.prewarmedSilentTabIds.clear()
+
+      if (this.overlayPortalView) {
+        try {
+          if (!this.overlayPortalView.webContents.isDestroyed()) {
+            this.overlayPortalView.webContents.close()
+          }
+        } catch {
+          // ignore
+        }
+        this.overlayPortalView = null
+      }
 
       for (const warmView of this.warmViewsByPartition.values()) {
         try {
@@ -593,18 +374,15 @@ export class BrowserManager {
       this.views.clear()
       this.appliedViewLayout.clear()
       this.consoleLogsByTab.clear()
-      this.tabsWithMediaBg.clear()
       this.lastSentTabFavicon.clear()
     })
   }
 
   private destroyTabView(tabId: string): void {
-    const sampleTimer = this.appearanceSampleTimers.get(tabId)
-    if (sampleTimer) {
-      clearTimeout(sampleTimer)
-      this.appearanceSampleTimers.delete(tabId)
+    if (this.htmlFullscreenTabId === tabId) {
+      this.htmlFullscreenTabId = null
     }
-    this.tabsWithMediaBg.delete(tabId)
+    this.prewarmedSilentTabIds.delete(tabId)
     this.appliedViewLayout.delete(tabId)
     this.consoleLogsByTab.delete(tabId)
     const view = this.views.get(tabId)
@@ -640,6 +418,15 @@ export class BrowserManager {
     for (const t of this.tabs) {
       if (t.isLoading || t.isAudioPlaying) {
         protectedIds.add(t.id)
+      }
+    }
+    // Keep up to 3 top Favorites in the active Space warm for 0ms instant switching
+    let favKept = 0
+    for (const t of this.tabs) {
+      if (t.profileId === activeProfileId && t.isFavorite && !isInternalDiaUrl(t.url)) {
+        protectedIds.add(t.id)
+        favKept++
+        if (favKept >= 3) break
       }
     }
     return protectedIds
@@ -787,12 +574,6 @@ export class BrowserManager {
           this.persistTabs()
           this.syncWindowTitleBarOverlay()
           this.scheduleBroadcast(16)
-        }
-        if (payload?.hasMediaBg) {
-          this.tabsWithMediaBg.add(tab.id)
-          this.scheduleTabAppearanceSample(tab.id, 180, true)
-        } else {
-          this.tabsWithMediaBg.delete(tab.id)
         }
       }
     )
@@ -1891,7 +1672,7 @@ export class BrowserManager {
       memories: this.store.memories,
       downloads: this.downloads.slice(0, 25),
       recentlyClosedCount: closedStack.length,
-      settings: this.store.settings,
+      settings: this.store.getRendererSettings(),
       threads: this.store.threads.filter((th) => th.profileId === activeProfileId),
       aiSidebarOpen: this.aiSidebarOpen,
       updateState: this.getUpdateState?.(),
@@ -1998,7 +1779,7 @@ export class BrowserManager {
       memories: includeMemories ? this.store.memories : undefined,
       downloads: this.downloads.slice(0, 25),
       recentlyClosedCount: closedStack.length,
-      settings: this.store.settings,
+      settings: this.store.getRendererSettings(),
       threads: includeThreads
         ? this.store.threads.filter((th) => th.profileId === activeProfileId)
         : undefined,
@@ -2148,21 +1929,32 @@ export class BrowserManager {
 
   public emitShortcut(cmd: ShortcutCommand): void {
     if (!this.mainWindow.isDestroyed()) {
-      const focusShellCmds = new Set<ShortcutCommand>([
+      const prefocusOverlayCmds = new Set<ShortcutCommand>([
         'new-tab',
         'focus-omnibox',
-        'find-in-page',
-        'open-settings',
-        'open-inline-write',
+        'open-account-settings',
         'open-connect-tools',
+        'open-extensions',
         'open-import-data',
         'open-skills-editor',
         'open-memory-settings',
         'open-general-settings',
-        'check-for-updates',
-        'toggle-ai-sidebar'
+        'check-for-updates'
       ])
-      if (focusShellCmds.has(cmd)) {
+      const focusShellCmds = new Set<ShortcutCommand>([
+        'find-in-page',
+        'toggle-ai-sidebar',
+        'open-settings',
+        'open-inline-write'
+      ])
+      if (
+        prefocusOverlayCmds.has(cmd) &&
+        this.overlayPortalView &&
+        !this.overlayPortalView.webContents.isDestroyed()
+      ) {
+        // Zero-latency t=0ms pre-activation: raise & focus top-layer overlay BEFORE IPC reaches React
+        this.setOverlayLayer({ visible: true, bounds: null, focus: true })
+      } else if (focusShellCmds.has(cmd) || prefocusOverlayCmds.has(cmd)) {
         this.mainWindow.webContents.focus()
       }
       this.mainWindow.webContents.send('arko:shortcut', cmd)
@@ -2187,6 +1979,15 @@ export class BrowserManager {
     if (!BrowserManager.configuredPartitions.has(partition)) {
       BrowserManager.configuredPartitions.add(partition)
       ses.setUserAgent(cleanChromeUserAgent(ses.getUserAgent()))
+
+      attachSessionPermissionHandlers({
+        ses,
+        getParentWindow: () => {
+          const mgr = BrowserManager.activeInstance
+          return mgr && !mgr.mainWindow.isDestroyed() ? mgr.mainWindow : null
+        },
+        getLanguage: () => BrowserManager.activeInstance?.store.settings.language
+      })
 
       // Auto-load enabled user extensions into this persistent session
       void this.extensionManager
@@ -2401,6 +2202,64 @@ export class BrowserManager {
     this.warmViewTimers.set(partition, timer)
   }
 
+  private scheduleFavoriteTabsPrewarm(
+    profileId: string = this.store.activeProfileId,
+    delayMs = 1350
+  ): void {
+    if (this.isWindowClosed || this.mainWindow.isDestroyed()) return
+    if (this.favoritePrewarmTimer) {
+      clearTimeout(this.favoritePrewarmTimer)
+      this.favoritePrewarmTimer = null
+    }
+    const MEDIA_AUTOPLAY_HOST_RE =
+      /(?:^|\.)(?:youtube\.com|youtu\.be|bilibili\.com|netflix\.com|spotify\.com|music\.apple\.com|twitch\.tv|tiktok\.com|douyin\.com)$/i
+
+    this.favoritePrewarmTimer = setTimeout(() => {
+      this.favoritePrewarmTimer = null
+      if (this.isWindowClosed || this.mainWindow.isDestroyed()) return
+      if (profileId !== this.store.activeProfileId) return
+
+      const favorites = this.tabs.filter(
+        (t) =>
+          t.profileId === profileId &&
+          t.isFavorite &&
+          !isInternalDiaUrl(t.url) &&
+          !this.views.has(t.id)
+      )
+      if (favorites.length === 0) return
+
+      let hydrated = 0
+      for (const fav of favorites.slice(0, 4)) {
+        const host = PersistenceStore.extractHostKey(fav.url) || ''
+        if (MEDIA_AUTOPLAY_HOST_RE.test(host) || this.views.size >= MAX_LIVE_WEB_VIEWS - 2) {
+          this.preconnectUrl(fav.url, profileId)
+          continue
+        }
+        if (hydrated >= 2) {
+          this.preconnectUrl(fav.url, profileId)
+          continue
+        }
+        hydrated++
+        setTimeout(() => {
+          if (
+            this.isWindowClosed ||
+            this.mainWindow.isDestroyed() ||
+            profileId !== this.store.activeProfileId ||
+            this.views.has(fav.id) ||
+            this.views.size >= MAX_LIVE_WEB_VIEWS - 2
+          ) {
+            return
+          }
+          const view = this.ensureViewForTab(fav, true)
+          if (!fav.isMuted && !view.webContents.isDestroyed()) {
+            this.prewarmedSilentTabIds.add(fav.id)
+            view.webContents.setAudioMuted(true)
+          }
+        }, (hydrated - 1) * 480)
+      }
+    }, delayMs)
+  }
+
   public preconnectUrl(
     rawInput: string,
     profileId: string = this.store.activeProfileId
@@ -2486,6 +2345,7 @@ export class BrowserManager {
     }
 
     this.mainWindow.contentView.addChildView(view)
+    this.raiseOverlayPortalToTop()
     this.views.set(tab.id, view)
     this.appliedViewLayout.set(tab.id, { x: 0, y: 0, width: 0, height: 0, visible: false })
     if (this.views.size > MAX_LIVE_WEB_VIEWS) {
@@ -2527,14 +2387,44 @@ export class BrowserManager {
       }
     })
 
-    wc.setWindowOpenHandler(({ url }) => {
+    wc.setWindowOpenHandler(({ url, frameName, features, disposition }) => {
       if (url && /^https?:\/\//i.test(url)) {
+        if (isPopupOrOAuthWindowRequest({ url, frameName, features, disposition })) {
+          const dims = parsePopupWindowDimensions(features || '')
+          return {
+            action: 'allow',
+            overrideBrowserWindowOptions: {
+              width: dims.width,
+              height: dims.height,
+              parent: !this.mainWindow.isDestroyed() ? this.mainWindow : undefined,
+              autoHideMenuBar: true,
+              webPreferences: {
+                session: ses,
+                sandbox: true,
+                contextIsolation: true,
+                nodeIntegration: false
+              }
+            }
+          }
+        }
         void this.createTab(url, {
-          background: false,
+          background: disposition === 'background-tab',
           groupId: tab.isPinned || tab.isFavorite ? null : tab.groupId
         })
       }
       return { action: 'deny' }
+    })
+
+    wc.on('enter-html-full-screen', () => {
+      this.htmlFullscreenTabId = tab.id
+      this.syncViewsLayout()
+    })
+
+    wc.on('leave-html-full-screen', () => {
+      if (this.htmlFullscreenTabId === tab.id) {
+        this.htmlFullscreenTabId = null
+        this.syncViewsLayout()
+      }
     })
 
     wc.on('update-target-url', (_event, targetUrl) => {
@@ -2569,7 +2459,6 @@ export class BrowserManager {
 
     wc.on('did-finish-load', () => {
       this.syncViewOverlayConfig(tab, wc)
-      this.scheduleTabAppearanceSample(tab.id, 280)
     })
 
     wc.on('did-stop-loading', () => {
@@ -2600,7 +2489,6 @@ export class BrowserManager {
       if (!tab.favicon || !tab.favicon.startsWith('data:image/')) {
         this.scheduleFaviconPreload(320)
       }
-      this.scheduleTabAppearanceSample(tab.id, 260)
     })
 
     wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
@@ -2627,7 +2515,6 @@ export class BrowserManager {
         if (prevHost !== nextHost) {
           tab.pageTone = undefined
           tab.pageTopColor = null
-          this.tabsWithMediaBg.delete(tab.id)
         }
         tab.url = url
         tab.isSensitive = isSensitiveUrl(url)
@@ -3099,8 +2986,8 @@ export class BrowserManager {
           this.store.settings.layoutMode === 'horizontal' ? 'vertical' : 'horizontal'
         this.updateSettings({ layoutMode: nextMode, sidebarCollapsed: false })
         this.emitShortcut('toggle-layout')
-      } else if (key === 's' && !input.alt) {
-        // Arc-style ⌘S (and compatible ⇧⌘S) toggles Left Sidebar / Compact Focus Bar
+      } else if (key === 's' && input.shift && !input.alt) {
+        // ⇧⌘S / Ctrl+Shift+S toggles Left Sidebar / Focus Mode without hijacking webpage ⌘S Save!
         event.preventDefault()
         this.toggleFocusChrome()
       } else if (key === 's' && input.alt && !input.shift) {
@@ -3184,6 +3071,29 @@ export class BrowserManager {
   }
 
   public syncViewsLayout(): void {
+    if (this.htmlFullscreenTabId && !this.mainWindow.isDestroyed()) {
+      const fsView = this.views.get(this.htmlFullscreenTabId)
+      if (fsView && !fsView.webContents.isDestroyed()) {
+        const contentRect = this.mainWindow.getContentBounds()
+        const fullBounds: ViewportBounds = {
+          x: 0,
+          y: 0,
+          width: Math.max(200, contentRect.width),
+          height: Math.max(200, contentRect.height)
+        }
+        for (const [tabId, view] of this.views.entries()) {
+          if (view.webContents.isDestroyed()) continue
+          this.applyViewBoundsAndVisibility(
+            tabId,
+            view,
+            tabId === this.htmlFullscreenTabId ? fullBounds : null
+          )
+        }
+        return
+      }
+      this.htmlFullscreenTabId = null
+    }
+
     const sp = this.getSplitView()
     const activeTab = this.getActiveTab()
 
@@ -3319,7 +3229,135 @@ export class BrowserManager {
     }
   }
 
+  public attachOverlayPortalView(view: WebContentsView): void {
+    if (this.isWindowClosed || this.mainWindow.isDestroyed()) return
+    this.overlayPortalView = view
+    view.setBackgroundColor('#00000000')
+    this.appliedOverlayBounds = { x: 0, y: 0, width: 0, height: 0, visible: false }
+    view.setVisible(false)
+
+    const wc = view.webContents
+    this.attachShortcutInterceptor(wc)
+    wc.setWindowOpenHandler(({ url }) => {
+      if (url && /^https?:\/\//i.test(url)) {
+        void this.createTab(url)
+      }
+      return { action: 'deny' }
+    })
+    wc.on('will-navigate', (event, url) => {
+      if (url === 'about:blank') return
+      event.preventDefault()
+      if (url && /^https?:\/\//i.test(url)) {
+        void this.createTab(url)
+      }
+    })
+    wc.once('destroyed', () => {
+      if (this.overlayPortalView === view) {
+        this.overlayPortalView = null
+        this.overlayLayerVisible = false
+      }
+    })
+
+    this.mainWindow.contentView.addChildView(view)
+    this.syncOverlayPortalBounds()
+  }
+
+  private raiseOverlayPortalToTop(): void {
+    if (
+      !this.overlayPortalView ||
+      this.mainWindow.isDestroyed() ||
+      this.overlayPortalView.webContents.isDestroyed()
+    ) {
+      return
+    }
+    const children = this.mainWindow.contentView.children
+    if (children[children.length - 1] !== this.overlayPortalView) {
+      this.mainWindow.contentView.addChildView(this.overlayPortalView)
+    }
+  }
+
+  private syncOverlayPortalBounds(): void {
+    const view = this.overlayPortalView
+    if (!view || this.mainWindow.isDestroyed() || view.webContents.isDestroyed()) return
+
+    if (!this.overlayLayerVisible) {
+      if (this.appliedOverlayBounds.visible) {
+        view.setVisible(false)
+        this.appliedOverlayBounds.visible = false
+      }
+      return
+    }
+
+    this.raiseOverlayPortalToTop()
+    const contentRect = this.mainWindow.getContentBounds()
+    const custom = this.overlayLayerCustomBounds
+    const x = custom ? Math.max(0, Math.round(custom.x)) : 0
+    const y = custom ? Math.max(0, Math.round(custom.y)) : 0
+    const width = custom
+      ? Math.max(20, Math.round(custom.width))
+      : Math.max(200, contentRect.width)
+    const height = custom
+      ? Math.max(20, Math.round(custom.height))
+      : Math.max(200, contentRect.height)
+
+    const prev = this.appliedOverlayBounds
+    if (prev.x !== x || prev.y !== y || prev.width !== width || prev.height !== height) {
+      view.setBounds({ x, y, width, height })
+      prev.x = x
+      prev.y = y
+      prev.width = width
+      prev.height = height
+    }
+    if (!prev.visible) {
+      view.setVisible(true)
+      prev.visible = true
+    }
+  }
+
+  private restoreFocusAfterOverlayClose(): void {
+    if (this.mainWindow.isDestroyed()) return
+    const activeTab = this.getActiveTab()
+    if (activeTab && !isInternalDiaUrl(activeTab.url)) {
+      const view = this.views.get(activeTab.id)
+      if (view && !view.webContents.isDestroyed()) {
+        view.webContents.focus()
+        return
+      }
+    }
+    this.mainWindow.webContents.focus()
+  }
+
+  public setOverlayLayer(config: OverlayLayerConfig): void {
+    if (this.isWindowClosed || this.mainWindow.isDestroyed()) return
+    const wasVisible = this.overlayLayerVisible
+    const nextVisible = Boolean(config?.visible)
+    this.overlayLayerVisible = nextVisible
+    this.overlayLayerCustomBounds = config?.bounds ?? null
+
+    if (this.overlayPortalView && !this.overlayPortalView.webContents.isDestroyed()) {
+      // Top-layer transparent WebContentsView renders above live webpages with 0ms lag & 0 screenshots
+      if (this.overlayActive) {
+        this.overlayActive = false
+        this.syncViewsLayout()
+      }
+      this.syncOverlayPortalBounds()
+      if (nextVisible && config?.focus) {
+        this.overlayPortalView.webContents.focus()
+      } else if (wasVisible && !nextVisible) {
+        this.restoreFocusAfterOverlayClose()
+      }
+      return
+    }
+
+    // Fallback only during initial <50ms boot before portal view attaches
+    this.setOverlayVisibility(nextVisible, Boolean(config?.focus))
+  }
+
   public setOverlayVisibility(hidden: boolean, focusShell = false): void {
+    if (this.overlayPortalView && !this.overlayPortalView.webContents.isDestroyed()) {
+      this.setOverlayLayer({ visible: hidden, bounds: null, focus: focusShell })
+      return
+    }
     if (this.overlayActive === hidden) {
       if (focusShell && hidden && !this.mainWindow.isDestroyed()) {
         this.mainWindow.webContents.focus()
@@ -3334,6 +3372,10 @@ export class BrowserManager {
   }
 
   public async setOverlayActive(active: boolean): Promise<OverlaySnapshotResult> {
+    if (this.overlayPortalView && !this.overlayPortalView.webContents.isDestroyed()) {
+      this.setOverlayLayer({ visible: active, bounds: null, focus: active })
+      return { primary: null, secondary: null }
+    }
     let result: OverlaySnapshotResult = { primary: null, secondary: null }
     if (active && !this.overlayActive) {
       result = await this.captureOverlaySnapshots()
@@ -3402,10 +3444,6 @@ export class BrowserManager {
     this.syncViewsLayout()
     this.syncWindowTitleBarOverlay()
     this.broadcastState()
-    const curActive = this.getActiveTab()
-    if (curActive && !isInternalDiaUrl(curActive.url) && !curActive.isLoading) {
-      this.scheduleTabAppearanceSample(curActive.id, 160)
-    }
   }
 
   public closeSplitView(keepSide?: SplitPaneSide): void {
@@ -3448,10 +3486,6 @@ export class BrowserManager {
     this.syncViewsLayout()
     this.syncWindowTitleBarOverlay()
     this.broadcastState()
-    const curActive = this.getActiveTab()
-    if (curActive && !isInternalDiaUrl(curActive.url) && !curActive.isLoading) {
-      this.scheduleTabAppearanceSample(curActive.id, 160)
-    }
   }
 
   public swapSplitPanes(): void {
@@ -3470,10 +3504,6 @@ export class BrowserManager {
     this.syncViewsLayout()
     this.syncWindowTitleBarOverlay()
     this.broadcastState()
-    const curActive = this.getActiveTab()
-    if (curActive && !isInternalDiaUrl(curActive.url) && !curActive.isLoading) {
-      this.scheduleTabAppearanceSample(curActive.id, 160)
-    }
   }
 
   public setSplitActivePane(side: SplitPaneSide): void {
@@ -3683,6 +3713,9 @@ export class BrowserManager {
         ? this.views.get(tab.id)
         : this.ensureViewForTab(tab, true)
       if (view && !view.webContents.isDestroyed()) {
+        if (this.prewarmedSilentTabIds.delete(tab.id) && !tab.isMuted) {
+          view.webContents.setAudioMuted(false)
+        }
         view.webContents.focus()
       }
     } else if (!this.mainWindow.isDestroyed()) {
@@ -3692,10 +3725,6 @@ export class BrowserManager {
     this.syncViewsLayout()
     this.syncWindowTitleBarOverlay()
     this.broadcastState()
-    const curActive = this.getActiveTab()
-    if (curActive && !isInternalDiaUrl(curActive.url) && !curActive.isLoading) {
-      this.scheduleTabAppearanceSample(curActive.id, 140)
-    }
   }
 
   public closeTab(tabId: string, options?: { silent?: boolean }): void {
@@ -4006,7 +4035,6 @@ export class BrowserManager {
       tab.favicon = !isInternalDiaUrl(url) ? this.store.getCachedFavicon(url) : undefined
       tab.pageTone = undefined
       tab.pageTopColor = null
-      this.tabsWithMediaBg.delete(tab.id)
     }
 
     if (isInternalDiaUrl(url)) {
@@ -4475,6 +4503,7 @@ export class BrowserManager {
     this.syncViewsLayout()
     this.broadcastState()
     this.scheduleWarmViewForProfile(profile.id, 180)
+    this.scheduleFavoriteTabsPrewarm(profile.id, 900)
     this.scheduleFaviconPreload(120)
     void this.refreshConnectedTools(profile.id, true)
   }
@@ -4745,106 +4774,7 @@ export class BrowserManager {
     ) {
       void this.refreshConnectedTools(this.store.activeProfileId, true)
     }
-    return next
-  }
-
-  private scheduleTabAppearanceSample(tabId: string, delayMs = 260, force = false): void {
-    if (this.isWindowClosed) return
-    const tab = this.tabs.find((t) => t.id === tabId)
-    if (!tab || isInternalDiaUrl(tab.url)) return
-    if (!force && tab.pageTone && tab.pageTopColor && !this.tabsWithMediaBg.has(tabId)) {
-      return
-    }
-    const prev = this.appearanceSampleTimers.get(tabId)
-    if (prev) clearTimeout(prev)
-    const timer = setTimeout(() => {
-      this.appearanceSampleTimers.delete(tabId)
-      void this.sampleTabRenderedAppearance(tabId, force)
-    }, delayMs)
-    this.appearanceSampleTimers.set(tabId, timer)
-  }
-
-  private async sampleTabRenderedAppearance(tabId: string, force = false): Promise<void> {
-    const tab = this.tabs.find((t) => t.id === tabId)
-    if (!tab || isInternalDiaUrl(tab.url)) return
-    if (!force && tab.pageTone && tab.pageTopColor && !this.tabsWithMediaBg.has(tabId)) {
-      return
-    }
-    const view = this.views.get(tabId)
-    const layout = this.appliedViewLayout.get(tabId)
-    if (!view || view.webContents.isDestroyed() || !layout?.visible) return
-    if (layout.width < 60 || layout.height < 60) return
-
-    try {
-      // Sample only the top 120px strip instead of reading back the full Retina framebuffer
-      const stripRect = {
-        x: 0,
-        y: 0,
-        width: Math.min(layout.width, 1600),
-        height: Math.min(layout.height, 120)
-      }
-      const image = await view.webContents.capturePage(stripRect)
-      if (image.isEmpty()) return
-      const gridW = 24
-      const gridH = 24
-      const small = image.resize({ width: gridW, height: gridH, quality: 'good' })
-      const sz = small.getSize()
-      const buf = small.toBitmap()
-      if (sz.width < 4 || sz.height < 4 || buf.length < sz.width * sz.height * 4) return
-
-      let lightPixels = 0
-      let totalPixels = 0
-      let topR = 0
-      let topG = 0
-      let topB = 0
-      let topCount = 0
-
-      for (let y = 0; y < sz.height; y++) {
-        for (let x = 0; x < sz.width; x++) {
-          const idx = (y * sz.width + x) * 4
-          // Chromium Skia kN32_SkColorType on little-endian desktop platforms is BGRA
-          const b = buf[idx]
-          const g = buf[idx + 1]
-          const r = buf[idx + 2]
-          const a = buf[idx + 3]
-          if (a < 16) continue
-          const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
-          totalPixels++
-          if (lum >= 0.48) {
-            lightPixels++
-          }
-          if (y === 0) {
-            topR += r
-            topG += g
-            topB += b
-            topCount++
-          }
-        }
-      }
-
-      if (totalPixels < 8) return
-      const nextTone: 'light' | 'dark' = lightPixels >= totalPixels * 0.5 ? 'light' : 'dark'
-      let nextTopHex = tab.pageTopColor || null
-      if (topCount > 0) {
-        const toHex = (n: number): string =>
-          Math.max(0, Math.min(255, Math.round(n)))
-            .toString(16)
-            .padStart(2, '0')
-        nextTopHex = `#${toHex(topR / topCount)}${toHex(topG / topCount)}${toHex(
-          topB / topCount
-        )}`.toUpperCase()
-      }
-
-      if (tab.pageTone !== nextTone || tab.pageTopColor !== nextTopHex) {
-        tab.pageTone = nextTone
-        tab.pageTopColor = nextTopHex
-        this.persistTabs()
-        this.syncWindowTitleBarOverlay()
-        this.scheduleBroadcast(20)
-      }
-    } catch {
-      // ignore transient capture errors
-    }
+    return this.store.getRendererSettings()
   }
 
   public syncWindowTitleBarOverlay(): void {
@@ -4893,7 +4823,48 @@ export class BrowserManager {
   }
 
   public clearCodingWorkspace(): void {
+    this.trustedTerminalWorkspaces.clear()
     this.updateSettings({ codingWorkspacePath: null })
+  }
+
+  private async confirmCodingTerminalExecution(
+    command: string,
+    workspaceRoot: string
+  ): Promise<boolean> {
+    const normalizedRoot = path.resolve(workspaceRoot)
+    if (this.trustedTerminalWorkspaces.has(normalizedRoot)) {
+      return true
+    }
+    if (this.mainWindow.isDestroyed()) {
+      return false
+    }
+    const lang = this.store.settings.language
+    try {
+      const { response } = await dialog.showMessageBox(this.mainWindow, {
+        type: 'warning',
+        buttons: [
+          tr(lang, 'Allow Once', '允许执行本次命令'),
+          tr(lang, 'Trust Workspace for Session', '本次会话信任该目录命令'),
+          tr(lang, 'Cancel', '拒绝')
+        ],
+        defaultId: 0,
+        cancelId: 2,
+        title: tr(lang, 'Confirm Agent Terminal Command', '确认 Agent 本地终端命令'),
+        message: tr(
+          lang,
+          'Arko Coding Agent wants to run a shell command in your workspace:',
+          'Arko 编码 Agent 请求在你的本地代码目录中执行以下命令：'
+        ),
+        detail: `${tr(lang, 'Workspace', '工作目录')}: ${normalizedRoot}\n${tr(lang, 'Command', '执行命令')}: ${command.slice(0, 600)}`
+      })
+      if (response === 1) {
+        this.trustedTerminalWorkspaces.add(normalizedRoot)
+        return true
+      }
+      return response === 0
+    } catch {
+      return false
+    }
   }
 
   public setAISidebarOpen(open: boolean): void {
@@ -6832,7 +6803,10 @@ export class BrowserManager {
             output: '当前尚未绑定本地代码目录，请提示用户点击输入框上方的「📁 绑定目录」选择项目文件夹。'
           }
         }
-        return await executeCodingHarnessTool(wsPath, toolName, args)
+        return await executeCodingHarnessTool(wsPath, toolName, args, {
+          confirmTerminalCommand: (command, rootDir) =>
+            this.confirmCodingTerminalExecution(command, rootDir)
+        })
       }
 
       if (toolName === 'interact_with_page') {
@@ -6885,6 +6859,13 @@ export class BrowserManager {
           return { ok: false, summary: '缺少地址', output: 'urlOrQuery 不能为空' }
         }
         const resolved = resolveNavigationUrl(rawTargetUrl, this.store.settings.searchEngine)
+        if (!isSafeAgentNavigationUrl(resolved)) {
+          return {
+            ok: false,
+            summary: '协议受限',
+            output: `安全护栏已阻止 AI 自动打开非网页协议地址: ${resolved}`
+          }
+        }
         const active = this.getActiveTab()
         const rawMode = String(args?.target || '')
 

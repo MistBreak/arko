@@ -902,7 +902,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
           <div className="app-no-drag flex items-center gap-1 shrink-0">
             <button
               onClick={onToggleCompactBar}
-              title={tr(lang, 'Expand Smart Bar (⌘S)', '展开完整智能地址栏 (⌘S)')}
+              title={tr(lang, 'Expand Smart Bar (⇧⌘S)', '展开完整智能地址栏 (⇧⌘S)')}
               className="p-1.5 rounded-lg opacity-65 hover:opacity-100"
             >
               <Maximize2 size={13} />
@@ -1277,7 +1277,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
 
               <button
                 onClick={onToggleCompactBar}
-                title={tr(lang, 'Compact Single-Row Bar (⌘S)', '切换单栏极简融合顶栏 (⌘S)')}
+                title={tr(lang, 'Compact Single-Row Bar (⇧⌘S)', '切换单栏极简融合顶栏 (⇧⌘S)')}
                 className={`w-[26px] h-[26px] rounded-[6px] flex items-center justify-center transition ${
                   isBarDark
                     ? 'hover:bg-white/8 text-zinc-400 hover:text-zinc-100'

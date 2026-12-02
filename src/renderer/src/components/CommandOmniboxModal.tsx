@@ -268,8 +268,8 @@ export const CommandOmniboxModal: React.FC<Props> = ({
 
   const allSkills = useMemo(() => getAllSlashSkills(customSkills, lang), [customSkills, lang])
 
-  // Reliable focus & full URL selection on open (matching Dia screenshot)
-  useEffect(() => {
+  // Zero-frame synchronous focus & full URL selection on open (portal-aware ownerDocument check)
+  useLayoutEffect(() => {
     const focusInput = (selectAll = false): void => {
       const el = inputRef.current
       if (!el) return
@@ -282,10 +282,11 @@ export const CommandOmniboxModal: React.FC<Props> = ({
     focusInput(shouldSelect)
     const raf = window.requestAnimationFrame(() => focusInput(shouldSelect))
     const timer = window.setTimeout(() => {
-      if (document.activeElement !== inputRef.current) {
+      const el = inputRef.current
+      if (el && el.ownerDocument.activeElement !== el) {
         focusInput(shouldSelect)
       }
-    }, 45)
+    }, 32)
     return () => {
       window.cancelAnimationFrame(raf)
       window.clearTimeout(timer)
@@ -679,9 +680,19 @@ export const CommandOmniboxModal: React.FC<Props> = ({
             : 'https://www.google.com'
     }
     if (!target) return
+    const secondaryMatch = suggestions.find(
+      (s) =>
+        (s.kind === 'bookmark' || s.kind === 'history') &&
+        s.url &&
+        s.url !== target &&
+        !isInternalArkoUrl(s.url)
+    )
     const timer = window.setTimeout(() => {
       window.arko.preconnectUrl?.(target)
-    }, 55)
+      if (secondaryMatch?.url) {
+        window.arko.preconnectUrl?.(secondaryMatch.url)
+      }
+    }, 30)
     return () => window.clearTimeout(timer)
   }, [
     showMentionMenu,

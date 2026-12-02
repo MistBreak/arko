@@ -1,7 +1,7 @@
 {
   "name": "arko",
   "productName": "Arko",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "An AI-native, Chromium-based desktop browser inspired by Arc — featuring Spaces, a 3-tier vertical sidebar, Split View, and built-in agentic workflows.",
   "license": "SEE LICENSE IN LICENSE",
   "main": "./out/main/index.js",
@@ -31,6 +31,7 @@
     "preview": "electron-vite preview",
     "cli": "node resources/cli/arko-cli.cjs",
     "cli:install": "node resources/cli/arko-cli.cjs install",
+    "test": "node scripts/run-tests.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "pack": "electron-vite build && electron-builder --dir",
     "dist:mac": "electron-vite build && electron-builder --mac --publish never",

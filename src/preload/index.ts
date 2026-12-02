@@ -5,21 +5,29 @@ import {
   type AppUpdateState,
   type ArkoAPI,
   type BrowserImportProgressPayload,
+  type BrowserProfile,
   type BrowserSnapshotState,
   type BrowserStateDeltaPayload,
   type ChatThread,
+  type DownloadItemState,
   type FindInPageResultPayload,
   type InlineEditableTargetInfo,
   type InlineWriteStreamPayload,
+  type OverlayLayerConfig,
   type QuotedSelectionPayload,
   type ShortcutCommand,
+  type SplitViewState,
   type StreamChunkPayload,
+  type TabGroup,
   type TabState
 } from '@shared/types'
 
 let cachedSnapshot: BrowserSnapshotState | null = null
+let cachedSettingsJson = ''
+let threadsStateSeq = 0
 let pendingInitialFetch: Promise<BrowserSnapshotState> | null = null
 const prevTabById = new Map<string, TabState>()
+const prevGroupById = new Map<string, TabGroup>()
 
 function applyStreamChunkToThreads(threads: ChatThread[], chunk: StreamChunkPayload): ChatThread[] {
   let changed = false
@@ -77,6 +85,54 @@ function isSameTabShallow(a: TabState, b: TabState): boolean {
   )
 }
 
+function isSameGroupShallow(a: TabGroup, b: TabGroup): boolean {
+  return (
+    a.id === b.id &&
+    a.profileId === b.profileId &&
+    a.title === b.title &&
+    a.color === b.color &&
+    a.collapsed === b.collapsed &&
+    a.parentId === b.parentId &&
+    a.zone === b.zone &&
+    a.keepEmpty === b.keepEmpty
+  )
+}
+
+function isSameProfileShallow(a: BrowserProfile, b: BrowserProfile): boolean {
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.emoji === b.emoji &&
+    a.accentColor === b.accentColor &&
+    a.partition === b.partition &&
+    a.profileLabel === b.profileLabel &&
+    a.sourceProfileKey === b.sourceProfileKey
+  )
+}
+
+function isSameSplitShallow(a: SplitViewState, b: SplitViewState): boolean {
+  return (
+    a.enabled === b.enabled &&
+    a.leftTabId === b.leftTabId &&
+    a.rightTabId === b.rightTabId &&
+    a.activePane === b.activePane &&
+    a.ratio === b.ratio
+  )
+}
+
+function isSameDownloadShallow(a: DownloadItemState, b: DownloadItemState): boolean {
+  return (
+    a.id === b.id &&
+    a.fileName === b.fileName &&
+    a.url === b.url &&
+    a.savePath === b.savePath &&
+    a.receivedBytes === b.receivedBytes &&
+    a.totalBytes === b.totalBytes &&
+    a.state === b.state &&
+    a.startedAt === b.startedAt
+  )
+}
+
 function hydrateSnapshotPayload(
   incoming: BrowserSnapshotState | BrowserStateDeltaPayload
 ): BrowserSnapshotState | null {
@@ -86,8 +142,15 @@ function hydrateSnapshotPayload(
     for (const t of full.allTabs) {
       prevTabById.set(t.id, t)
     }
-    cachedSnapshot = full
-    return full
+    prevGroupById.clear()
+    for (const g of full.allTabGroups) {
+      prevGroupById.set(g.id, g)
+    }
+    cachedSettingsJson = JSON.stringify(full.settings)
+    threadsStateSeq += 1
+    const hydratedFull: BrowserSnapshotState = { ...full, threadsSeq: threadsStateSeq }
+    cachedSnapshot = hydratedFull
+    return hydratedFull
   }
 
   if (!cachedSnapshot) {
@@ -113,6 +176,9 @@ function hydrateSnapshotPayload(
       if (!seenIds.has(id)) prevTabById.delete(id)
     }
   }
+  const sameAllTabs =
+    cachedSnapshot.allTabs.length === nextAllTabs.length &&
+    nextAllTabs.every((t, idx) => t === cachedSnapshot!.allTabs[idx])
 
   const rawProfileTabs = nextAllTabs.filter((t) => t.profileId === incoming.activeProfileId)
   const prevProfileTabs = cachedSnapshot.tabs
@@ -120,25 +186,70 @@ function hydrateSnapshotPayload(
     prevProfileTabs.length === rawProfileTabs.length &&
     rawProfileTabs.every((t, idx) => t === prevProfileTabs[idx])
 
+  const nextAllGroups: TabGroup[] = new Array(incoming.allTabGroups.length)
+  const seenGroupIds = new Set<string>()
+  for (let i = 0; i < incoming.allTabGroups.length; i++) {
+    const rawG = incoming.allTabGroups[i]
+    const prevG = prevGroupById.get(rawG.id)
+    const finalG = prevG && isSameGroupShallow(prevG, rawG) ? prevG : rawG
+    nextAllGroups[i] = finalG
+    prevGroupById.set(finalG.id, finalG)
+    seenGroupIds.add(finalG.id)
+  }
+  if (prevGroupById.size !== seenGroupIds.size) {
+    for (const id of prevGroupById.keys()) {
+      if (!seenGroupIds.has(id)) prevGroupById.delete(id)
+    }
+  }
+  const sameAllGroups =
+    cachedSnapshot.allTabGroups.length === nextAllGroups.length &&
+    nextAllGroups.every((g, idx) => g === cachedSnapshot!.allTabGroups[idx])
+
+  const rawTabGroups = nextAllGroups.filter((g) => g.profileId === incoming.activeProfileId)
+  const sameTabGroups =
+    cachedSnapshot.tabGroups.length === rawTabGroups.length &&
+    rawTabGroups.every((g, idx) => g === cachedSnapshot!.tabGroups[idx])
+
+  const sameProfiles =
+    cachedSnapshot.profiles.length === incoming.profiles.length &&
+    incoming.profiles.every((p, idx) => isSameProfileShallow(cachedSnapshot!.profiles[idx], p))
+
+  const sameDownloads =
+    cachedSnapshot.downloads.length === incoming.downloads.length &&
+    incoming.downloads.every((d, idx) => isSameDownloadShallow(cachedSnapshot!.downloads[idx], d))
+
+  const sameSplit = isSameSplitShallow(cachedSnapshot.splitView, incoming.splitView)
+
+  const nextSettingsJson = JSON.stringify(incoming.settings)
+  const sameSettings = nextSettingsJson === cachedSettingsJson
+  if (!sameSettings) {
+    cachedSettingsJson = nextSettingsJson
+  }
+
+  if (incoming.threads !== undefined) {
+    threadsStateSeq += 1
+  }
+
   const nextState: BrowserSnapshotState = {
     platform: incoming.platform,
-    profiles: incoming.profiles,
+    profiles: sameProfiles ? cachedSnapshot.profiles : incoming.profiles,
     activeProfileId: incoming.activeProfileId,
     tabs: sameProfileTabs ? prevProfileTabs : rawProfileTabs,
-    tabGroups: incoming.allTabGroups.filter((g) => g.profileId === incoming.activeProfileId),
-    allTabs: nextAllTabs,
-    allTabGroups: incoming.allTabGroups,
+    tabGroups: sameTabGroups ? cachedSnapshot.tabGroups : rawTabGroups,
+    allTabs: sameAllTabs ? cachedSnapshot.allTabs : nextAllTabs,
+    allTabGroups: sameAllGroups ? cachedSnapshot.allTabGroups : nextAllGroups,
     activeTabByProfile: incoming.activeTabByProfile,
     splitByProfile: incoming.splitByProfile,
     activeTabId: incoming.activeTabId,
-    splitView: incoming.splitView,
+    splitView: sameSplit ? cachedSnapshot.splitView : incoming.splitView,
     bookmarks: incoming.bookmarks ?? cachedSnapshot.bookmarks,
     history: incoming.history ?? cachedSnapshot.history,
     memories: incoming.memories ?? cachedSnapshot.memories,
-    downloads: incoming.downloads,
+    downloads: sameDownloads ? cachedSnapshot.downloads : incoming.downloads,
     recentlyClosedCount: incoming.recentlyClosedCount,
-    settings: incoming.settings,
+    settings: sameSettings ? cachedSnapshot.settings : incoming.settings,
     threads: incoming.threads ?? cachedSnapshot.threads,
+    threadsSeq: threadsStateSeq,
     aiSidebarOpen: incoming.aiSidebarOpen,
     updateState: incoming.updateState,
     connectedTools: incoming.connectedTools ?? cachedSnapshot.connectedTools,
@@ -249,6 +360,9 @@ const arkoApi: ArkoAPI = {
     ipcRenderer.send('arko:set-overlay-visibility', hidden, Boolean(focusShell))
   },
   setOverlayActive: (active) => ipcRenderer.invoke('arko:set-overlay-active', active),
+  setOverlayLayer: (config: OverlayLayerConfig) => {
+    ipcRenderer.send('arko:set-overlay-layer', config)
+  },
 
   // Split View
   openSplitView: (rightTabId) => ipcRenderer.invoke('arko:open-split-view', rightTabId),
