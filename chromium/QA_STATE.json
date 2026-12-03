@@ -1,0 +1,16 @@
+{
+  "currentIteration": 1,
+  "forkVersion": "0.4.0-chromium.1",
+  "chromiumBaseline": "136.0.7103.93",
+  "status": "in_development",
+  "sourceBranch": "feat/chromium-fork",
+  "targetTestBranch": "test/chromium-fork",
+  "history": [
+    {
+      "iteration": 1,
+      "version": "0.4.0-chromium.1",
+      "action": "initialized",
+      "note": "Initialized Chromium Fork + Swift 6/C++20 architecture aligned with Arc & Dia"
+    }
+  ]
+}

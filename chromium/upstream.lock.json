@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "productName": "Arko",
+  "bundleId": "com.mistbreak.arko",
+  "internalScheme": "arko",
+  "forkIteration": 1,
+  "forkVersion": "0.4.0-chromium.1",
+  "chromium": {
+    "channel": "stable",
+    "version": "136.0.7103.93",
+    "gitRepo": "https://chromium.googlesource.com/chromium/src.git",
+    "depotToolsRepo": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
+    "targetCpu": ["arm64", "x64"],
+    "minMacosSdk": "15.0",
+    "minDiskGb": 120
+  },
+  "stackAlignment": {
+    "uiShell": "Swift 6 + SwiftUI + AppKit (Direct C++20 Interop)",
+    "browserEngine": "Custom Chromium Fork (BrowserView / WebContents / CAMetalLayer)",
+    "extensions": "Chromium ExtensionSystem (MV2 + MV3 + Chrome Web Store + Native Messaging)",
+    "aiRuntime": "Dia-style Chromium Mojo IPC + Native ui::AXTree Semantic Snapshotter"
+  },
+  "patches": [
+    "0001-arko-brand-and-schemes.patch",
+    "0002-swift-appkit-frameless-host.patch",
+    "0003-arc-space-profile-partition.patch",
+    "0004-dia-axtree-mojo-agent.patch"
+  ]
+}

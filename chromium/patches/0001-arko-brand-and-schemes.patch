@@ -1,0 +1,15 @@
+Subject: [PATCH 1/4] Register Arko branding, bundle ID, and arko:// WebUI internal scheme
+Target-Upstream: 136.0.7103.93
+Subsystem: chrome/common/url_constants.h, content/public/common/url_constants.h
+
+--- a/chrome/common/arko_url_constants.h
++++ b/chrome/common/arko_url_constants.h
+@@ -0,0 +1,9 @@
++#ifndef CHROME_COMMON_ARKO_URL_CONSTANTS_H_
++#define CHROME_COMMON_ARKO_URL_CONSTANTS_H_
++namespace arko {
++inline constexpr char kArkoUIScheme[] = "arko";
++inline constexpr char kArkoNewTabHost[] = "newtab";
++inline constexpr char kArkoChatHost[] = "chat";
++}  // namespace arko
++#endif  // CHROME_COMMON_ARKO_URL_CONSTANTS_H_
