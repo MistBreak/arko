@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arko: Open-Source Arc Browser Alternative with Dia-Style AI (Chromium)</title>
+  <meta name="description" content="Arc stops working on December 22, 2026. Arko is a free, open-source Arc browser alternative on Chromium for macOS, Windows and Linux, with Dia-style AI and one-click import of your Arc Spaces, pinned tabs, bookmarks and history.">
+  <meta name="keywords" content="Arc browser alternative, Arc sunset, Arc shut down, Arc replacement, Dia browser alternative, open-source Arc alternative, Chromium browser, vertical tabs, AI browser">
+  <link rel="canonical" href="https://mistbreak.github.io/arko/">
+  <link rel="alternate" hreflang="en" href="https://mistbreak.github.io/arko/">
+  <link rel="alternate" hreflang="zh-CN" href="https://mistbreak.github.io/arko/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://mistbreak.github.io/arko/">
+  <link rel="icon" type="image/png" href="./icon.png">
+  <link rel="apple-touch-icon" href="./icon.png">
+  <meta name="theme-color" content="#0b0b12">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Arko">
+  <meta property="og:title" content="Arko: the open-source Arc browser alternative with Dia-style AI">
+  <meta property="og:description" content="Arc stops working on Dec 22, 2026. Import your Arc Spaces into Arko, a Chromium browser for macOS, Windows and Linux, with AI that works in every region.">
+  <meta property="og:url" content="https://mistbreak.github.io/arko/">
+  <meta property="og:image" content="https://mistbreak.github.io/arko/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Arko: the open-source Arc browser alternative with Dia-style AI">
+  <meta name="twitter:description" content="Arc stops working on Dec 22, 2026. Import your Arc Spaces into Arko: Chromium, macOS / Windows / Linux, AI in every region.">
+  <meta name="twitter:image" content="https://mistbreak.github.io/arko/og.jpg">
+
+  <link rel="stylesheet" href="./style.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Arko",
+    "alternateName": "Arko Browser",
+    "description": "Open-source Arc browser alternative with Dia-style AI, built on Chromium. Imports Arc Spaces, pinned tabs, bookmarks and history.",
+    "applicationCategory": "BrowserApplication",
+    "operatingSystem": "macOS, Windows, Linux",
+    "url": "https://mistbreak.github.io/arko/",
+    "downloadUrl": "https://github.com/MistBreak/arko/releases/latest",
+    "image": "https://mistbreak.github.io/arko/og.jpg",
+    "screenshot": "https://mistbreak.github.io/arko/screenshot.jpg",
+    "softwareVersion": "0.3.1",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "author": { "@type": "Organization", "name": "MistBreak", "url": "https://github.com/MistBreak" },
+    "sameAs": ["https://github.com/MistBreak/arko"]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      { "@type": "Question", "name": "What happens when Arc browser sunsets?",
+        "acceptedAnswer": { "@type": "Answer", "text": "The Browser Company is sunsetting Arc in favor of Dia. The Arc desktop app for macOS and Windows stops working on December 22, 2026. Arko can import your Arc Spaces, pinned tabs, bookmarks and history from your local Arc profile before then." } },
+      { "@type": "Question", "name": "What is the best open-source Arc alternative on Chromium?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Arko is a free, open-source Arc alternative built on Chromium (Electron). It keeps Arc's vertical sidebar, Spaces, Favorites / Pinned / Today tabs, Split View and command bar, and runs on macOS, Windows and Linux." } },
+      { "@type": "Question", "name": "Is Arko a Dia browser alternative?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes. Arko offers Dia-style AI in every region: chat with your open tabs, open Chat as a tab, write inline with Cmd+J, and run an optional browser agent, using your own OpenAI, Anthropic Claude, Google Gemini or local Ollama key." } },
+      { "@type": "Question", "name": "How is Arko different from Zen Browser?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Zen is built on Firefox (Gecko). Arko is built on Chromium, so Chrome-only sites, Chrome DevTools and Chrome extensions behave the way Arc users expect." } },
+      { "@type": "Question", "name": "Can I keep my Arc Spaces and pinned tabs?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes. On first launch, Arko reads Arc's StorableSidebar.json and restores Spaces, the Favorites grid, and Pinned tabs and folders in Arc's sidebar order." } },
+      { "@type": "Question", "name": "Is Arko free?",
+        "acceptedAnswer": { "@type": "Answer", "text": "Yes, for personal, academic and everyday workplace use. Arko is licensed under Apache-2.0 with the Commons Clause, which prohibits reselling it." } }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <div class="wrap">
+    <header class="nav">
+      <a class="brand" href="./"><img src="./icon.png" alt="Arko logo" width="32" height="32">Arko</a>
+      <nav class="nav-links">
+        <a class="hide-sm" href="#migrate">Migrate from Arc</a>
+        <a class="hide-sm" href="#faq">FAQ</a>
+        <a href="https://github.com/MistBreak/arko">GitHub</a>
+        <a href="./zh/" hreflang="zh-CN" lang="zh-CN">中文</a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="notice">Arc stops working on December 22, 2026</div>
+      <h1>The open-source <span class="grad">Arc browser alternative</span>, with Dia-style AI</h1>
+      <p class="lead">Arko keeps Arc's sidebar, Spaces and Split View on a real Chromium engine, adds AI that works in every region, and imports your Arc setup in one click. Free for macOS, Windows and Linux.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/MistBreak/arko/releases/latest">Download Arko</a>
+        <a class="btn" href="https://github.com/MistBreak/arko">Star on GitHub</a>
+      </div>
+      <div class="platforms">macOS (Apple Silicon &amp; Intel) · Windows · Linux AppImage</div>
+
+      <figure class="shot">
+        <img src="./screenshot.jpg" width="1600" height="1000" alt="Arko browser: a Work space with Favorites, pinned folders and Today tabs in an Arc-style sidebar, and a Chat sidebar citing open tabs">
+      </figure>
+      <p class="caption">A Work space on the left, the page in the middle, and Chat on the right, citing the tabs that are already open.</p>
+
+      <section id="features">
+        <h2>Everything you liked about Arc, still working</h2>
+        <p class="sub">Arko is built for Arc users who want to keep their workflow, and for Dia fans who can't get Dia in their region.</p>
+        <div class="grid">
+          <div class="card"><h3>Arc-style sidebar</h3><p>Favorites grid, per-Space Pinned tabs and folders, and Today tabs you clear in one click.</p></div>
+          <div class="card"><h3>Spaces &amp; Split View</h3><p>Separate Work, Personal and Research with their own colors. Swipe between Spaces, drag a tab to split.</p></div>
+          <div class="card"><h3>Real Chromium</h3><p>Chrome-grade rendering, DevTools and Chrome extensions. Chrome-only sites just work.</p></div>
+          <div class="card"><h3>Chat with your tabs</h3><p>Type <code>@</code> to cite open tabs, History or Memory. Open Chat as a full tab with <code>arko://chat/</code>.</p></div>
+          <div class="card"><h3>AI in every region</h3><p>Bring your own key: OpenAI, Anthropic Claude, Google Gemini or local Ollama. No waitlist, no region lock.</p></div>
+          <div class="card"><h3>Write with ⌘J</h3><p>Draft, polish or translate inside any text field. Turned off on banking and password pages.</p></div>
+        </div>
+      </section>
+
+      <section id="migrate">
+        <h2>Migrate from Arc before December 22, 2026</h2>
+        <p class="sub">Arc's desktop app stops working on December 22, 2026. Import while Arc can still open.</p>
+        <ol class="steps">
+          <li><a href="https://github.com/MistBreak/arko/releases/latest">Download Arko</a> for your platform and launch it.</li>
+          <li>In the first-run <strong>Import</strong> dialog, pick <strong>Arc Browser</strong>. Arko reads <code>StorableSidebar.json</code> and keeps your sidebar order.</li>
+          <li>Spaces, Favorites, Pinned tabs and folders, profiles, signed-in sessions, extensions, bookmarks and history come along. Arc can stay open.</li>
+          <li>Coming from Dia, Chrome, Edge or Brave? Pick it in the same dialog.</li>
+          <li>Add an AI key in Settings to turn on Chat, <code>@</code> tab context and <code>⌘J</code> writing.</li>
+        </ol>
+      </section>
+
+      <section id="compare">
+        <h2>Arko vs Arc, Dia and Zen</h2>
+        <div class="table-scroll">
+          <table class="compare">
+            <thead><tr><th></th><th>Arko</th><th>Arc</th><th>Dia</th><th>Zen</th></tr></thead>
+            <tbody>
+              <tr><td>Engine</td><td>Chromium</td><td>Chromium</td><td>Chromium</td><td>Firefox (Gecko)</td></tr>
+              <tr><td>Works after Dec 22, 2026</td><td class="yes">Yes</td><td class="no">No</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
+              <tr><td>Source code available</td><td class="yes">Yes</td><td class="no">No</td><td class="no">No</td><td class="yes">Yes</td></tr>
+              <tr><td>Platforms</td><td>macOS, Windows, Linux</td><td>macOS, Windows</td><td>macOS, Windows</td><td>macOS, Windows, Linux</td></tr>
+              <tr><td>Built-in AI</td><td>Bring your own key</td><td>Account-based</td><td>Account-based</td><td>—</td></tr>
+              <tr><td>Imports Arc Spaces</td><td class="yes">Yes</td><td>—</td><td class="yes">Yes</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="faq">
+        <h2>FAQ</h2>
+        <details open><summary>What happens when Arc browser sunsets?</summary><p>The Browser Company is sunsetting Arc in favor of Dia. The Arc desktop app for macOS and Windows stops working on December 22, 2026. Arko can import your Arc Spaces, pinned tabs, bookmarks and history from your local Arc profile before then.</p></details>
+        <details><summary>What is the best open-source Arc alternative on Chromium?</summary><p>Arko is a free, open-source Arc alternative built on Chromium (Electron). It keeps Arc's vertical sidebar, Spaces, Favorites / Pinned / Today tabs, Split View and command bar, and runs on macOS, Windows and Linux.</p></details>
+        <details><summary>Is Arko a Dia browser alternative?</summary><p>Yes. Arko offers Dia-style AI in every region: chat with your open tabs, open Chat as a tab, write inline with ⌘J, and run an optional browser agent, using your own OpenAI, Anthropic Claude, Google Gemini or local Ollama key.</p></details>
+        <details><summary>How is Arko different from Zen Browser?</summary><p>Zen is built on Firefox (Gecko). Arko is built on Chromium, so Chrome-only sites, Chrome DevTools and Chrome extensions behave the way Arc users expect.</p></details>
+        <details><summary>Can I keep my Arc Spaces and pinned tabs?</summary><p>Yes. On first launch, Arko reads Arc's <code>StorableSidebar.json</code> and restores Spaces, the Favorites grid, and Pinned tabs and folders in Arc's sidebar order.</p></details>
+        <details><summary>Is Arko free?</summary><p>Yes, for personal, academic and everyday workplace use. Arko is licensed under Apache-2.0 with the Commons Clause, which prohibits reselling it. See the <a href="https://github.com/MistBreak/arko/blob/main/LICENSE">license</a>.</p></details>
+      </section>
+    </main>
+
+    <footer>
+      <span>© 2026 <a href="https://github.com/MistBreak">MistBreak</a> · Arko is not affiliated with The Browser Company.</span>
+      <span><a href="https://github.com/MistBreak/arko">GitHub</a> · <a href="https://github.com/MistBreak/arko/releases">Releases</a> · <a href="./zh/" hreflang="zh-CN">简体中文</a></span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -1,8 +1,8 @@
-# Arko
+# Arko — 开源 Arc 浏览器停服平替 · Dia 式 AI 浏览器
 
-**无地区限制的开源 Chromium 桌面浏览器 —— 延续 Arc 经典空间工作流，融合 Dia 式原生 AI 体验。**
+**无地区限制的开源 Chromium 桌面浏览器（macOS / Windows / Linux）—— 延续 Arc 经典空间工作流，融合 Dia 式原生 AI 体验。Arc 将于 2026 年 12 月 22 日停服，Arko 可一键迁移你的 Arc 空间与固定标签。**
 
-[English](./README.md) | 简体中文
+[English](./README.md) | 简体中文 · [官网](https://mistbreak.github.io/arko/) · [下载](https://github.com/MistBreak/arko/releases/latest)
 
 [![Release](https://img.shields.io/github/v/release/MistBreak/arko?style=flat-square&label=Release)](https://github.com/MistBreak/arko/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0%20%2B%20Commons%20Clause%20(%E7%A6%81%E6%AD%A2%E5%95%86%E7%94%A8)-4f46e5?style=flat-square)](./LICENSE)
@@ -21,7 +21,7 @@
 
 **Arc 浏览器**曾重新定义了现代桌面浏览器的空间秩序 —— 左侧垂直侧边栏、多空间隔离（`Spaces`）、`Favorites / Pinned / Today` 三层标签体系、丝滑分屏（`Split View`）以及克制沉静的无边框视觉。
 
-然而随着官方重心全面转向继任者 **Dia**，**Arc 浏览器已准备下架退场**；但令人遗憾的是，**Dia 在部分国家和地区受到区域与账号限制而无法正常使用**，而市面上现有的开源平替又大多基于 Firefox 内核构建。这让无数习惯了 Chromium 生态的 Arc 用户陷入「老浏览器即将停摆、新浏览器无法使用」的尴尬境地。
+然而随着官方重心全面转向继任者 **Dia**，**Arc 浏览器已宣布停服：桌面版将于 2026 年 12 月 22 日停止工作**；但令人遗憾的是，**Dia 在部分国家和地区受到区域与账号限制而无法正常使用**，而市面上现有的开源平替又大多基于 Firefox 内核构建。这让无数习惯了 Chromium 生态的 Arc 用户陷入「老浏览器即将停摆、新浏览器无法使用」的尴尬境地。
 
 **正因如此，才有了 Arko**（世界语中意为 *"Arc / 弧"*）。我们希望打造一款 **不受地区限制、开源透明、本地优先** 的 Chromium 桌面浏览器 —— 既完整留住 **Arc 标志性的空间交互体验**，又原生融合 **Dia 式的跨标签 AI 生产力**：
 
@@ -70,6 +70,18 @@
 - **Linux**：`Arko-<version>.AppImage`
 
 > **macOS 首次打开提示（社区未签名构建）**：若首次启动遇到 macOS Gatekeeper 提示无法验证开发者，在终端执行一次 `xattr -cr /Applications/Arko.app` 即可打开；后续通过应用内 **一键更新** 升级时会自动清除隔离属性，无需再次手动操作。
+
+---
+
+## 赶在 Arc 停服前迁移（2026 年 12 月 22 日）
+
+Arc 桌面版将于 **2026 年 12 月 22 日** 停止工作。趁 Arc 还能打开，按下面几步迁移到 Arko：
+
+1. 从 [Releases](https://github.com/MistBreak/arko/releases/latest) 下载对应系统的 Arko 安装包并启动。
+2. 在首次启动的 **导入** 窗口选择 **Arc 浏览器**。Arko 会读取 Arc 的 `StorableSidebar.json`，按原侧栏顺序还原空间、常驻网格（Favorites）、固定标签与文件夹。
+3. Profile 登录态、扩展、书签与历史记录会一起导入；导入时 Arc 无需退出。
+4. 从 **Dia**、**Chrome**、**Edge** 或 **Brave** 迁移？在同一个窗口里选择即可。
+5. 在 `设置` 中填入 AI 服务的 Key（OpenAI、Claude、Gemini 或本地 Ollama），即可使用对话、`@` 引用标签和 `⌘J` 帮写。
 
 ---
 
@@ -138,6 +150,28 @@ git push origin v0.1.0
 ```
 
 Release 发布后，所有已安装 Arko 的客户端即可自动收到新版本提示并一键完成升级。
+
+---
+
+## 常见问题
+
+### Arc 浏览器停服 / 下架后会怎样？
+The Browser Company 已宣布停止 Arc，转向 Dia。Arc 的 macOS 与 Windows 桌面版将于 **2026 年 12 月 22 日** 停止工作。请在此之前导出或迁移数据；Arko 可以直接从本机 Arc 配置中导入空间、固定标签、书签与历史记录。
+
+### 有没有 Chromium 内核的开源 Arc 平替？
+有。Arko 是免费开源、基于 Chromium（Electron）的 Arc 替代浏览器，保留垂直侧边栏、多空间（Spaces）、Favorites / Pinned / Today 三层标签、分屏和命令栏，支持 macOS、Windows 与 Linux。
+
+### Dia 在我所在的地区用不了，Arko 能替代吗？
+可以。Arko 提供 Dia 式 AI 体验：用 `@` 引用已打开的标签对话、以标签页形式打开对话（`arko://chat/`）、`⌘J` 网页内帮写，以及可选的浏览器 Agent。使用你自己的 API Key（OpenAI、Anthropic Claude、Google Gemini 或本地 Ollama），无需排队，也不需要受地区限制的账号。
+
+### Arko 和 Zen 浏览器有什么区别？
+Zen 基于 Firefox（Gecko）内核；Arko 基于 Chromium，Chrome 专属网站、Chrome 开发者工具和 Chrome 扩展的表现与 Arc 一致。
+
+### 我的 Arc 空间和固定标签能保留吗？
+能。首次启动时 Arko 会读取 Arc 的 `StorableSidebar.json`，按 Arc 侧栏顺序还原空间、常驻网格以及固定标签与文件夹。
+
+### Arko 免费吗？
+个人、学术与日常办公使用免费，详见下方许可协议。
 
 ---
 
