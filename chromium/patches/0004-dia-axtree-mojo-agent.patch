@@ -1,0 +1,17 @@
+Subject: [PATCH 4/4] Wire Dia-style native ui::AXTree snapshotter & arko.mojom.DiaPageAgentHost
+Target-Upstream: 136.0.7103.93
+Subsystem: content/browser/accessibility/, chrome/browser/arko_ai/
+
+--- a/chrome/browser/arko_ai/dia_axtree_extractor.h
++++ b/chrome/browser/arko_ai/dia_axtree_extractor.h
+@@ -0,0 +1,12 @@
++#ifndef CHROME_BROWSER_ARKO_AI_DIA_AXTREE_EXTRACTOR_H_
++#define CHROME_BROWSER_ARKO_AI_DIA_AXTREE_EXTRACTOR_H_
++#include <cstdint>
++namespace arko::ai {
++struct AXExtractionOptions {
++  uint32_t max_interactive_nodes = 128;
++  bool include_editable_values = true;
++};
++}  // namespace arko::ai
++#endif  // CHROME_BROWSER_ARKO_AI_DIA_AXTREE_EXTRACTOR_H_

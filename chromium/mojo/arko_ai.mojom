@@ -1,0 +1,55 @@
+// Copyright 2026 MistBreak. Apache-2.0 WITH Commons-Clause-1.0
+// Dia-aligned Browser <-> Renderer <-> Swift Native Host Mojo AI Contract.
+module arko.mojom;
+
+struct AXSemanticNode {
+  int32 ax_node_id;
+  string role;
+  string name;
+  string value;
+  bool is_interactive;
+  bool is_editable;
+  float bounds_x;
+  float bounds_y;
+  float bounds_width;
+  float bounds_height;
+};
+
+struct TabSemanticSnapshot {
+  uint64 tab_id;
+  string space_id;
+  string url;
+  string title;
+  string selected_text;
+  string main_text_excerpt;
+  array<AXSemanticNode> interactive_nodes;
+};
+
+enum AgentActionKind {
+  kClickNode,
+  kFillText,
+  kScrollBy,
+  kFocusEditable,
+  kInsertInlineDraft,
+};
+
+struct AgentActionRequest {
+  uint64 tab_id;
+  int32 target_ax_node_id;
+  AgentActionKind kind;
+  string payload;
+  bool user_confirmed_sensitive;
+};
+
+struct AgentActionResult {
+  bool ok;
+  string message;
+  TabSemanticSnapshot? updated_snapshot;
+};
+
+// Implemented in Chromium Renderer/Browser C++, consumed by Swift ArkoBrowserCore
+interface DiaPageAgentHost {
+  CaptureSemanticSnapshot(uint64 tab_id) => (TabSemanticSnapshot snapshot);
+  ExecuteAgentAction(AgentActionRequest request) => (AgentActionResult result);
+  OpenInlineAssistOverlay(uint64 tab_id, string selection_seed) => (bool shown);
+};

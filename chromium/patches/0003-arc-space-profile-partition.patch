@@ -1,0 +1,18 @@
+Subject: [PATCH 3/4] Bind Arc-style Spaces to isolated Chromium Profile / StoragePartition instances
+Target-Upstream: 136.0.7103.93
+Subsystem: chrome/browser/profiles/profile_manager.h
+
+--- a/chrome/browser/profiles/arko_space_profile_router.h
++++ b/chrome/browser/profiles/arko_space_profile_router.h
+@@ -0,0 +1,12 @@
++#ifndef CHROME_BROWSER_PROFILES_ARKO_SPACE_PROFILE_ROUTER_H_
++#define CHROME_BROWSER_PROFILES_ARKO_SPACE_PROFILE_ROUTER_H_
++#include <string>
++namespace arko {
++struct SpaceProfileBinding {
++  std::string space_id;
++  std::string profile_directory;
++  bool ephemeral_incognito = false;
++};
++}  // namespace arko
++#endif  // CHROME_BROWSER_PROFILES_ARKO_SPACE_PROFILE_ROUTER_H_
