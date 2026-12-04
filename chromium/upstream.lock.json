@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 2,
+  "productName": "Arko",
+  "bundleId": "com.mistbreak.arko",
+  "internalScheme": "arko",
+  "forkIteration": 3,
+  "forkVersion": "0.4.0-chromium.3",
+  "chromium": {
+    "channel": "Stable",
+    "milestone": 159,
+    "version": "159.0.8154.59",
+    "branchPosition": 1739869,
+    "commitHash": "feb46ee808abee961e9321277b70b55697d3f8ad",
+    "componentHashes": {
+      "v8": "f2f87d7723b08e31fde6cca9148937ce907309cf",
+      "skia": "0426edc17189413179d678b2cb18ba27d97a364b",
+      "dawn": "8630c3c627c4b76719efac8be0824cb43b26d1c3",
+      "devtools": "40da9a2f224cd64c35cc55d804891e70885339ba",
+      "pdfium": "8ebce9f265a884d64320228ce83b383d7d5b6c06",
+      "webrtc": "e4a7ca72d35873b589b3b5cb85bb016c60b2534d"
+    },
+    "gitRepo": "https://chromium.googlesource.com/chromium/src.git",
+    "depotToolsRepo": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
+    "releaseFeedApi": "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Mac&num=1",
+    "targetCpu": [
+      "arm64",
+      "x64"
+    ],
+    "minMacosSdk": "15.0",
+    "minDiskGb": 120
+  },
+  "stackAlignment": {
+    "uiShell": "Swift 6 + SwiftUI + AppKit (Direct C++20 Interop)",
+    "browserEngine": "Custom Chromium M159 Fork (BrowserView / WebContents / CAMetalLayer)",
+    "extensions": "Chromium ExtensionSystem (MV3 + Chrome Web Store + Native Messaging)",
+    "aiRuntime": "Dia-style Chromium Mojo IPC + Native ui::AXTree Semantic Snapshotter"
+  },
+  "patches": [
+    "0001-arko-brand-and-schemes.patch",
+    "0002-swift-appkit-frameless-host.patch",
+    "0003-arc-space-profile-partition.patch",
+    "0004-dia-axtree-mojo-agent.patch"
+  ]
+}

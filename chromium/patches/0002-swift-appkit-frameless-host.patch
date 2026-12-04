@@ -1,0 +1,19 @@
+Subject: [PATCH 2/4] Expose frameless BrowserView & RenderWidgetHostViewMac CAMetalLayer to Swift Shell
+Target-Upstream: 159.0.8154.59
+Subsystem: chrome/browser/ui/views/frame/browser_view.h, content/browser/renderer_host/render_widget_host_view_mac.h
+
+--- a/chrome/browser/ui/arko/swift_host_delegate.h
++++ b/chrome/browser/ui/arko/swift_host_delegate.h
+@@ -0,0 +1,14 @@
++#ifndef CHROME_BROWSER_UI_ARKO_SWIFT_HOST_DELEGATE_H_
++#define CHROME_BROWSER_UI_ARKO_SWIFT_HOST_DELEGATE_H_
++#include <cstdint>
++namespace arko {
++class SwiftHostDelegate {
++ public:
++  virtual ~SwiftHostDelegate() = default;
++  virtual void OnWebContentsSurfaceReady(uint64_t tab_id, void* ns_view_bridge) = 0;
++  virtual void OnNavigationStateChanged(uint64_t tab_id, const char* url, const char* title) = 0;
++};
++}  // namespace arko
++#endif  // CHROME_BROWSER_UI_ARKO_SWIFT_HOST_DELEGATE_H_

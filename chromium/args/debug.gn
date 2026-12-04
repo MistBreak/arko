@@ -1,0 +1,16 @@
+# Arko Browser — Incremental Dev Chromium GN Args
+is_official_build = false
+is_debug = true
+is_component_build = true
+symbol_level = 1
+blink_symbol_level = 0
+v8_symbol_level = 0
+
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+enable_widevine = true
+enable_extensions = true
+
+arko_enable_native_swift_shell = true
+arko_enable_dia_mojo_ai = true
+arko_internal_scheme = "arko"
