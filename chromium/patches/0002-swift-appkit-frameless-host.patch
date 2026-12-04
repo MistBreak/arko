@@ -1,5 +1,5 @@
 Subject: [PATCH 2/4] Expose frameless BrowserView & RenderWidgetHostViewMac CAMetalLayer to Swift Shell
-Target-Upstream: 136.0.7103.93
+Target-Upstream: 159.0.8154.59
 Subsystem: chrome/browser/ui/views/frame/browser_view.h, content/browser/renderer_host/render_widget_host_view_mac.h
 
 --- a/chrome/browser/ui/arko/swift_host_delegate.h

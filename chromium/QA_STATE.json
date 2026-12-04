@@ -1,7 +1,8 @@
 {
-  "currentIteration": 1,
-  "forkVersion": "0.4.0-chromium.1",
-  "chromiumBaseline": "136.0.7103.93",
+  "currentIteration": 2,
+  "forkVersion": "0.4.0-chromium.2",
+  "chromiumBaseline": "159.0.8154.59",
+  "chromiumMilestone": 159,
   "status": "in_development",
   "sourceBranch": "feat/chromium-fork",
   "targetTestBranch": "test/chromium-fork",
@@ -11,6 +12,13 @@
       "version": "0.4.0-chromium.1",
       "action": "initialized",
       "note": "Initialized Chromium Fork + Swift 6/C++20 architecture aligned with Arc & Dia"
+    },
+    {
+      "iteration": 2,
+      "version": "0.4.0-chromium.2",
+      "action": "upgraded_to_latest_chromium_and_native_shell",
+      "timestamp": "2026-12-04T10:36:45.000Z",
+      "note": "Synced upstream baseline to latest Chromium Stable M159 (159.0.8154.59 @ feb46ee808ab) and implemented native SwiftUI/AppKit Arc+Dia browser shell, C++20 Omnibox/History/Security gates, workspace store, Dia AI service, and loopback control bridge"
     }
   ]
 }

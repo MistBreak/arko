@@ -58,21 +58,24 @@ test/chromium-fork (.worktrees/chromium-fork-test)  ◄── 人工验收测试
 ## 4. 常用工作流命令（在 `.worktrees/chromium-fork` 下执行）
 
 ```bash
-# 1. 检查本机 Chromium 编译环境与补丁队列就绪度（加 --fetch 正式拉取 ~40GB Chromium 源码）
+# 0. 一键向 Google 官方 Chromium Dash 同步最新 Stable 版本号、Commit Hash 与补丁头
+pnpm run chromium:sync-latest
+
+# 1. 检查本机 Chromium M159 编译环境与补丁队列就绪度（加 --fetch 正式拉取源码）
 pnpm run chromium:bootstrap -- --check-only
 
-# 2. 运行四重自动化测试门禁（Swift/C++20 + TS + 单元测试 + 补丁校验）
+# 2. 编译并直接打开原生 Swift 6 + C++20 桌面端应用 (dist/native/Arko Native.app)
+pnpm run dev:native
+
+# 3. 运行四重自动化测试门禁（Swift/C++20 + TS + 单元测试 + 补丁与 C++ 版本头一致性校验）
 pnpm run verify:chromium-fork
 
-# 3. 测试全部通过后，受控合并到 test/chromium-fork 测试分支（未通过测试会自动拦截拒绝合并）
+# 4. 测试全部通过后，受控合并到 test/chromium-fork 测试分支（未通过测试会自动拦截拒绝合并）
 pnpm run promote:test
 
-# 4. 如果在 .worktrees/chromium-fork-test 验证仍有问题，打回并开启下一轮升级迭代
+# 5. 如果在 .worktrees/chromium-fork-test 验证仍有问题，打回并开启下一轮升级迭代
 pnpm run qa:reject -- "描述验证发现的问题"
 
-# （可选）同步升级上游 Chromium 内核基线版本并批量推进补丁头版本
-pnpm run qa:reject -- "升级 Chromium 内核修复渲染兼容问题" --chromium 136.0.7103.114
-
-# 5. 测试分支人工验证完全没问题后签收确认
+# 6. 测试分支人工验证完全没问题后签收确认
 pnpm run qa:approve
 ```

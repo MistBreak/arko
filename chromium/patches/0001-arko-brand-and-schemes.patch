@@ -1,5 +1,5 @@
 Subject: [PATCH 1/4] Register Arko branding, bundle ID, and arko:// WebUI internal scheme
-Target-Upstream: 136.0.7103.93
+Target-Upstream: 159.0.8154.59
 Subsystem: chrome/common/url_constants.h, content/public/common/url_constants.h
 
 --- a/chrome/common/arko_url_constants.h

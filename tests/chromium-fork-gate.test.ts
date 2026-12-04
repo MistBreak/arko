@@ -35,6 +35,7 @@ test('Chromium fork lockfile, GN args, Mojo IDL, and patch series are consistent
 test('QA feedback loop bumps iteration and upgrades Chromium patch headers cleanly in isolated sandbox', () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'arko-fork-qa-test-'))
   try {
+    const initialLock = JSON.parse(fs.readFileSync(path.join(repoRoot, 'chromium/upstream.lock.json'), 'utf8'))
     fs.cpSync(path.join(repoRoot, 'chromium'), path.join(tmpRoot, 'chromium'), { recursive: true })
     fs.mkdirSync(path.join(tmpRoot, 'scripts/chromium'), { recursive: true })
     fs.copyFileSync(
@@ -49,7 +50,7 @@ test('QA feedback loop bumps iteration and upgrades Chromium patch headers clean
         'reject',
         'Split View resize jitter on 120Hz external display',
         '--chromium',
-        '136.0.7103.114'
+        '159.0.8154.60'
       ],
       { cwd: tmpRoot }
     )
@@ -57,9 +58,10 @@ test('QA feedback loop bumps iteration and upgrades Chromium patch headers clean
     const updatedLock = JSON.parse(fs.readFileSync(path.join(tmpRoot, 'chromium/upstream.lock.json'), 'utf8'))
     const updatedQa = JSON.parse(fs.readFileSync(path.join(tmpRoot, 'chromium/QA_STATE.json'), 'utf8'))
 
-    assert.equal(updatedLock.forkIteration, 2)
-    assert.equal(updatedLock.forkVersion, '0.4.0-chromium.2')
-    assert.equal(updatedLock.chromium.version, '136.0.7103.114')
+    const expectedIter = initialLock.forkIteration + 1
+    assert.equal(updatedLock.forkIteration, expectedIter)
+    assert.equal(updatedLock.forkVersion, `0.4.0-chromium.${expectedIter}`)
+    assert.equal(updatedLock.chromium.version, '159.0.8154.60')
     assert.equal(updatedQa.status, 'in_development')
     assert.equal(updatedQa.history.at(-1)?.action, 'qa_rejected_continue_upgrade')
 
@@ -67,7 +69,7 @@ test('QA feedback loop bumps iteration and upgrades Chromium patch headers clean
       path.join(tmpRoot, 'chromium/patches/0001-arko-brand-and-schemes.patch'),
       'utf8'
     )
-    assert.match(firstPatch, /Target-Upstream: 136\.0\.7103\.114/)
+    assert.match(firstPatch, /Target-Upstream: 159\.0\.8154\.60/)
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true })
   }

@@ -89,6 +89,19 @@ export function validateChromiumManifests(rootDir = repoRoot) {
     }
   }
 
+  const versionHeaderPath = path.join(
+    rootDir,
+    'native/Sources/ChromiumBridgeCpp/include/arko_chromium_version.hpp'
+  )
+  if (fs.existsSync(versionHeaderPath)) {
+    const headerContent = fs.readFileSync(versionHeaderPath, 'utf8')
+    if (!headerContent.includes(`kUpstreamChromiumVersion = "${lock.chromium.version}"`)) {
+      throw new Error(
+        `arko_chromium_version.hpp version does not match upstream.lock.json (${lock.chromium.version})`
+      )
+    }
+  }
+
   return { lock, qa, patchCount: seriesEntries.length }
 }
 
