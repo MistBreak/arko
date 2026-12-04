@@ -1,6 +1,6 @@
 {
-  "currentIteration": 2,
-  "forkVersion": "0.4.0-chromium.2",
+  "currentIteration": 3,
+  "forkVersion": "0.4.0-chromium.3",
   "chromiumBaseline": "159.0.8154.59",
   "chromiumMilestone": 159,
   "status": "in_development",
@@ -19,6 +19,13 @@
       "action": "upgraded_to_latest_chromium_and_native_shell",
       "timestamp": "2026-12-04T10:36:45.000Z",
       "note": "Synced upstream baseline to latest Chromium Stable M159 (159.0.8154.59 @ feb46ee808ab) and implemented native SwiftUI/AppKit Arc+Dia browser shell, C++20 Omnibox/History/Security gates, workspace store, Dia AI service, and loopback control bridge"
+    },
+    {
+      "iteration": 2,
+      "version": "0.4.0-chromium.2",
+      "action": "qa_rejected_continue_upgrade",
+      "timestamp": "2026-12-04T03:57:50.773Z",
+      "note": "对齐 Electron 版 Arko 全量 UI 交互与全栈功能（侧边栏/分屏/OverlayPortal/划词工具条/⌘J帮写/浏览器导入/AI Agent）"
     }
   ]
 }

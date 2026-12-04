@@ -3,8 +3,8 @@
   "productName": "Arko",
   "bundleId": "com.mistbreak.arko",
   "internalScheme": "arko",
-  "forkIteration": 2,
-  "forkVersion": "0.4.0-chromium.2",
+  "forkIteration": 3,
+  "forkVersion": "0.4.0-chromium.3",
   "chromium": {
     "channel": "Stable",
     "milestone": 159,
@@ -22,7 +22,10 @@
     "gitRepo": "https://chromium.googlesource.com/chromium/src.git",
     "depotToolsRepo": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
     "releaseFeedApi": "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Mac&num=1",
-    "targetCpu": ["arm64", "x64"],
+    "targetCpu": [
+      "arm64",
+      "x64"
+    ],
     "minMacosSdk": "15.0",
     "minDiskGb": 120
   },

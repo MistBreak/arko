@@ -1,75 +1,70 @@
 import AppKit
-import SwiftUI
+import Foundation
 import ArkoBrowserCore
 
 @MainActor
 final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
-    var window: NSWindow?
-    let viewModel = BrowserViewModel()
+    private var compositor: NativeBrowserCompositor?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        setupMenuBar()
+        setupStandardEditAndAppMenu()
 
-        let contentView = ArkoMainBrowserView(vm: viewModel)
-            .frame(minWidth: 1080, minHeight: 700)
+        let resolved = Self.resolveAppAssets()
+        guard let shellJS = try? String(contentsOfFile: resolved.shellPreloadPath, encoding: .utf8),
+              let webJS = try? String(contentsOfFile: resolved.webPreloadPath, encoding: .utf8)
+        else {
+            let alert = NSAlert()
+            alert.messageText = "Arko Native Assets Missing"
+            alert.informativeText = "Could not load compiled shell/web preload bundles at \(resolved.appRootPath). Run `pnpm run build:native-app`."
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
 
-        let win = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1380, height: 860),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "Arko Native"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.isMovableByWindowBackground = false
-        win.center()
-        win.contentView = NSHostingView(rootView: contentView)
-        win.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        self.window = win
+        let comp = NativeBrowserCompositor(shellPreloadJS: shellJS, webPreloadJS: webJS)
+        self.compositor = comp
+
+        do {
+            try comp.daemon.launch(
+                nodeBinaryPath: resolved.nodeBinaryPath,
+                daemonScriptPath: resolved.daemonScriptPath,
+                appRootPath: resolved.appRootPath,
+                appVersion: resolved.appVersion,
+                isPackaged: resolved.isPackaged
+            )
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Arko Engine Startup Error"
+            alert.informativeText = "Failed to launch Node runtime (\(resolved.nodeBinaryPath)): \(error.localizedDescription)"
+            alert.runModal()
+            NSApp.terminate(nil)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }
 
-    private func setupMenuBar() {
+    func applicationWillTerminate(_ notification: Notification) {
+        compositor?.daemon.terminate()
+    }
+
+    private func setupStandardEditAndAppMenu() {
         let mainMenu = NSMenu()
 
-        // App Menu
         let appMenuItem = NSMenuItem()
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Arko Native", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Arko", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
 
-        // File / Tab Menu
-        let fileMenuItem = NSMenuItem()
-        mainMenu.addItem(fileMenuItem)
-        let fileMenu = NSMenu(title: "File")
-        fileMenu.addItem(withTitle: "Command Bar / New Tab…", action: #selector(openCommandBar), keyEquivalent: "t")
-        fileMenu.addItem(withTitle: "Focus Address Bar…", action: #selector(openCommandBar), keyEquivalent: "l")
-        fileMenu.addItem(withTitle: "Close Tab", action: #selector(closeCurrentTab), keyEquivalent: "w")
-        fileMenuItem.submenu = fileMenu
-
-        // View / Workspace Menu
-        let viewMenuItem = NSMenuItem()
-        mainMenu.addItem(viewMenuItem)
-        let viewMenu = NSMenu(title: "View")
-        viewMenu.addItem(withTitle: "Toggle Arc Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
-        viewMenu.addItem(withTitle: "Toggle Split View", action: #selector(toggleSplitView), keyEquivalent: "d")
-        viewMenu.addItem(withTitle: "Toggle Dia Assistant", action: #selector(toggleDiaSidebar), keyEquivalent: "e")
-        viewMenu.addItem(withTitle: "Reload Tab", action: #selector(reloadTab), keyEquivalent: "r")
-        viewMenuItem.submenu = viewMenu
-
-        // Edit Menu (enables standard ⌘C / ⌘V / ⌘A inside text fields & WebViews)
         let editMenuItem = NSMenuItem()
         mainMenu.addItem(editMenuItem)
         let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
@@ -79,39 +74,64 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = mainMenu
     }
 
-    @objc private func openCommandBar() {
-        viewModel.commandInput = ""
-        viewModel.isCommandBarPresented = true
+    private struct ResolvedAssets {
+        let nodeBinaryPath: String
+        let appRootPath: String
+        let daemonScriptPath: String
+        let shellPreloadPath: String
+        let webPreloadPath: String
+        let appVersion: String
+        let isPackaged: Bool
     }
 
-    @objc private func closeCurrentTab() {
-        if let id = viewModel.activeTabId {
-            viewModel.closeTab(id)
+    private static func resolveAppAssets() -> ResolvedAssets {
+        let fm = FileManager.default
+        let info = Bundle.main.infoDictionary ?? [:]
+        let appVersion = (info["CFBundleShortVersionString"] as? String) ?? "0.4.0-chromium.3"
+
+        // Check bundled `Contents/Resources/app` first (packaged Arko Native.app), otherwise workspace root
+        let bundledAppRoot = Bundle.main.resourceURL?.appendingPathComponent("app").path
+        let appRoot: String
+        let isPackaged: Bool
+        if let bundledAppRoot, fm.fileExists(atPath: bundledAppRoot + "/out/native/arko-engine-daemon.cjs") {
+            appRoot = bundledAppRoot
+            isPackaged = true
+        } else {
+            appRoot = ProcessInfo.processInfo.environment["ARKO_DEV_REPO_ROOT"] ?? fm.currentDirectoryPath
+            isPackaged = false
         }
-    }
 
-    @objc private func toggleSidebar() {
-        withAnimation(.snappy) { viewModel.isSidebarVisible.toggle() }
-    }
+        var nodeCandidates: [String] = []
+        if let envNode = ProcessInfo.processInfo.environment["ARKO_NODE_BINARY"], !envNode.isEmpty {
+            nodeCandidates.append(envNode)
+        }
+        if let plistNode = info["ArkoNodeBinaryPath"] as? String, !plistNode.isEmpty {
+            nodeCandidates.append(plistNode)
+        }
+        nodeCandidates.append(contentsOf: [
+            "/opt/homebrew/bin/node",
+            "/usr/local/bin/node",
+            NSHomeDirectory() + "/.volta/bin/node",
+            NSHomeDirectory() + "/Library/pnpm/nodejs/current/bin/node"
+        ])
+        let nodeBin = nodeCandidates.first(where: { fm.isExecutableFile(atPath: $0) }) ?? "/usr/bin/env"
 
-    @objc private func toggleSplitView() {
-        viewModel.toggleSplitView()
-    }
-
-    @objc private func toggleDiaSidebar() {
-        withAnimation(.snappy) { viewModel.isDiaSidebarVisible.toggle() }
-    }
-
-    @objc private func reloadTab() {
-        viewModel.reloadActive()
-    }
-
-    @objc private func openSettings() {
-        viewModel.isAISettingsPresented = true
+        return ResolvedAssets(
+            nodeBinaryPath: nodeBin,
+            appRootPath: appRoot,
+            daemonScriptPath: appRoot + "/out/native/arko-engine-daemon.cjs",
+            shellPreloadPath: appRoot + "/out/native/shell-preload.iife.js",
+            webPreloadPath: appRoot + "/out/native/web-preload.iife.js",
+            appVersion: appVersion,
+            isPackaged: isPackaged
+        )
     }
 }
 
 enum ArkoMacHostMain {
+    @MainActor
+    static var retainedAppDelegate: ArkoAppDelegate?
+
     static func run() {
         if CommandLine.arguments.contains("--self-check") {
             let runtime = ArkoNativeRuntime()
@@ -137,6 +157,7 @@ enum ArkoMacHostMain {
         MainActor.assumeIsolated {
             let app = NSApplication.shared
             let delegate = ArkoAppDelegate()
+            retainedAppDelegate = delegate
             app.delegate = delegate
             app.run()
         }

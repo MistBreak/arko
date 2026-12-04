@@ -18,12 +18,21 @@ function buildIcnsIfAvailable(sourcePng, destIcns) {
   try {
     const sizes = [16, 32, 128, 256, 512]
     for (const sz of sizes) {
-      execFileSync('sips', ['-z', String(sz), String(sz), sourcePng, '--out', path.join(iconsetDir, `icon_${sz}x${sz}.png`)], {
-        stdio: 'ignore'
-      })
       execFileSync(
         'sips',
-        ['-z', String(sz * 2), String(sz * 2), sourcePng, '--out', path.join(iconsetDir, `icon_${sz}x${sz}@2x.png`)],
+        ['-z', String(sz), String(sz), sourcePng, '--out', path.join(iconsetDir, `icon_${sz}x${sz}.png`)],
+        { stdio: 'ignore' }
+      )
+      execFileSync(
+        'sips',
+        [
+          '-z',
+          String(sz * 2),
+          String(sz * 2),
+          sourcePng,
+          '--out',
+          path.join(iconsetDir, `icon_${sz}x${sz}@2x.png`)
+        ],
         { stdio: 'ignore' }
       )
     }
@@ -43,8 +52,16 @@ function main() {
   }
 
   const isRelease = process.argv.includes('--release')
+  const skipBundles = process.argv.includes('--skip-js-bundles')
   const config = isRelease ? 'release' : 'debug'
   const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
+
+  if (!skipBundles) {
+    execFileSync(process.execPath, [path.join(__dirname, 'build-native-bundles.mjs')], {
+      cwd: repoRoot,
+      stdio: 'inherit'
+    })
+  }
 
   console.log(`[build:native-app] Compiling Swift 6 + C++20 ArkoMacHost (${config})...`)
   execFileSync('swift', ['build', '-c', config, '--product', 'arko-mac-host'], {
@@ -62,24 +79,40 @@ function main() {
   const contentsDir = path.join(appBundleDir, 'Contents')
   const macosDir = path.join(contentsDir, 'MacOS')
   const resourcesDir = path.join(contentsDir, 'Resources')
+  const appPayloadDir = path.join(resourcesDir, 'app')
 
   fs.rmSync(appBundleDir, { recursive: true, force: true })
   fs.mkdirSync(macosDir, { recursive: true })
-  fs.mkdirSync(resourcesDir, { recursive: true })
+  fs.mkdirSync(path.join(appPayloadDir, 'out'), { recursive: true })
 
+  // Copy native Swift+C++20 host binary
   const targetBinary = path.join(macosDir, 'Arko Native')
   fs.copyFileSync(builtBinary, targetBinary)
   fs.chmodSync(targetBinary, 0o755)
 
+  // Bundle full Arko Renderer UI + Preloads + Zero-Electron Engine Daemon + CLI/Skill assets
+  fs.cpSync(path.join(repoRoot, 'out/renderer'), path.join(appPayloadDir, 'out/renderer'), {
+    recursive: true
+  })
+  fs.cpSync(path.join(repoRoot, 'out/native'), path.join(appPayloadDir, 'out/native'), {
+    recursive: true
+  })
+  if (fs.existsSync(path.join(repoRoot, 'resources'))) {
+    fs.cpSync(path.join(repoRoot, 'resources'), path.join(appPayloadDir, 'resources'), {
+      recursive: true
+    })
+  }
+
   const iconPng = path.join(repoRoot, 'resources/icon.png')
   const hasIcns = buildIcnsIfAvailable(iconPng, path.join(resourcesDir, 'AppIcon.icns'))
+  const resolvedNodeBin = fs.realpathSync(process.execPath)
 
   const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>
-  <string>Arko Native</string>
+  <string>Arko</string>
   <key>CFBundleDisplayName</key>
   <string>Arko Native</string>
   <key>CFBundleIdentifier</key>
@@ -92,6 +125,8 @@ function main() {
   <string>APPL</string>
   <key>CFBundleExecutable</key>
   <string>Arko Native</string>${hasIcns ? '\n  <key>CFBundleIconFile</key>\n  <string>AppIcon</string>' : ''}
+  <key>ArkoNodeBinaryPath</key>
+  <string>${resolvedNodeBin}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSHighResolutionCapable</key>
@@ -123,7 +158,7 @@ function main() {
     // ignore adhoc sign warning if any
   }
 
-  console.log(`[build:native-app] Packaged native app: ${appBundleDir}`)
+  console.log(`[build:native-app] Packaged full-featured native app: ${appBundleDir}`)
 }
 
 main()

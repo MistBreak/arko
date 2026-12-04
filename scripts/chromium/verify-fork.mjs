@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -121,7 +122,29 @@ function main() {
 
   const pnpmCmd = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
   runStep('Gate 2/4: TypeScript Node + Web Contract Typecheck', pnpmCmd, ['run', 'typecheck'])
-  runStep('Gate 3/4: Automated Core, Security & Fork Gate Unit Tests', pnpmCmd, ['test'])
+  runStep('Gate 3a/4: Automated Core, Security & Fork Gate Unit Tests', pnpmCmd, ['test'])
+  runStep(
+    'Gate 3b/4: Build Full Arko UI + Zero-Electron Engine Bundles',
+    process.execPath,
+    [path.join(__dirname, 'build-native-bundles.mjs')]
+  )
+  const tmpSelfCheckDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arko-gate-daemon-'))
+  try {
+    const daemonRes = spawnSync(
+      process.execPath,
+      [path.join(repoRoot, 'out/native/arko-engine-daemon.cjs'), '--daemon-self-check'],
+      {
+        cwd: repoRoot,
+        stdio: 'inherit',
+        env: { ...process.env, ARKO_USER_DATA_DIR: tmpSelfCheckDir }
+      }
+    )
+    if (daemonRes.status !== 0) {
+      fail(`Gate 3c/4: Zero-Electron Engine Daemon self-check failed with code ${daemonRes.status ?? 1}`)
+    }
+  } finally {
+    fs.rmSync(tmpSelfCheckDir, { recursive: true, force: true })
+  }
 
   if (process.platform === 'darwin') {
     const nativeDir = path.join(repoRoot, 'native')
