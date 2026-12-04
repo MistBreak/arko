@@ -3,8 +3,8 @@
   "productName": "Arko",
   "bundleId": "com.mistbreak.arko",
   "internalScheme": "arko",
-  "forkIteration": 3,
-  "forkVersion": "0.4.0-chromium.3",
+  "forkIteration": 4,
+  "forkVersion": "0.4.0-chromium.4",
   "chromium": {
     "channel": "Stable",
     "milestone": 159,

@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Typecheck, Test & Build
+  verify-cross-platform:
+    name: Typecheck, Unit Tests & Native Daemon Bundle (Linux)
     runs-on: ubuntu-latest
 
     steps:
@@ -32,11 +32,30 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck
-        run: pnpm run typecheck
+      - name: Run Cross-Platform Verification Gate
+        run: pnpm run verify:chromium-fork
 
-      - name: Run unit tests
-        run: pnpm test
+  verify-macos-native:
+    name: Swift 6 + C++20 Native Host & XCTest Gate (macOS)
+    runs-on: macos-15
 
-      - name: Build Electron bundles
-        run: pnpm run build
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Full 4-Stage Native + Chromium M159 Gate
+        run: pnpm run verify:chromium-fork

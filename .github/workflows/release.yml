@@ -10,15 +10,49 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  release-macos-native:
+    name: Release macOS Native (Swift 6 + C++20 Chromium M159)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify full 4-stage gate & package standalone Arko.app + DMG + ZIP + latest-mac.yml
+        run: |
+          pnpm run verify:chromium-fork
+          pnpm run dist:mac
+
+      - name: Upload macOS Native Assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Arko $TAG" --generate-notes
+          gh release upload "$TAG" dist/*.dmg dist/*.zip dist/latest-mac.yml --clobber
+
+  release-win-linux:
     name: Release (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
-            platform_flag: --mac
           - os: windows-latest
             platform_flag: --win
           - os: ubuntu-latest
@@ -48,30 +82,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Typecheck, Test & Build Electron bundles
+      - name: Typecheck, Test & Build Cross-Platform Bundles
         run: |
           pnpm run typecheck
           pnpm test
-          pnpm run build
+          pnpm run build:electron
 
-      - name: Package & Publish to GitHub Releases (MistBreak/arko)
+      - name: Package & Publish Win/Linux to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         shell: bash
         run: |
-          for var in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
-            # electron-builder treats an empty CSC_LINK as a path and fails with "not a file"
-            if [ -z "${!var}" ]; then unset "$var"; fi
-          done
-          if [ "${{ runner.os }}" = "macOS" ] && [ -z "${CSC_LINK:-}" ]; then
-            # No Developer ID. Skip electron-builder signing so the afterPack hook
-            # can ad-hoc seal the bundle. A browser download can then be allowed
-            # from Privacy & Security instead of being reported as damaged.
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
-          fi
           pnpm exec electron-builder ${{ matrix.platform_flag }} --publish always

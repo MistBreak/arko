@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { extractExpectedSha512FromMetadataYml } from '../src/main/updater'
+import { renderLatestMacYml } from '../scripts/chromium/package-mac-app.mjs'
 
 const repoRoot = process.cwd()
 
@@ -73,4 +75,20 @@ test('QA feedback loop bumps iteration and upgrades Chromium patch headers clean
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true })
   }
+})
+
+test('renderLatestMacYml generates SHA-512 manifest compatible with UpdateManager checksum verifier', () => {
+  const fakeSha = Buffer.alloc(64, 0x42).toString('base64')
+  const yml = renderLatestMacYml({
+    version: '0.4.0',
+    zipName: 'Arko-0.4.0-arm64-mac.zip',
+    zipSha512: fakeSha,
+    zipSize: 48123456,
+    dmgName: 'Arko-0.4.0-arm64.dmg',
+    dmgSha512: fakeSha,
+    dmgSize: 50123456,
+    releaseDate: '2026-12-04T12:00:00.000Z'
+  })
+  const extracted = extractExpectedSha512FromMetadataYml(yml, 'Arko-0.4.0-arm64-mac.zip')
+  assert.equal(extracted, fakeSha)
 })
