@@ -144,93 +144,59 @@ export const ExtensionsManagerPanel: React.FC<ManagerPanelProps> = ({
       {/* Installed Extensions List */}
       {extensions.length === 0 ? (
         <div
-          className={`py-7 px-4 rounded-2xl border text-center space-y-2 ${
-            isDark ? 'bg-white/[0.02] border-white/8' : 'bg-zinc-50/80 border-black/6'
+          className={`py-8 px-4 rounded-2xl border text-center space-y-1.5 ${
+            isDark ? 'bg-white/[0.02] border-white/8' : 'bg-white border-black/7'
           }`}
         >
-          <div className="w-10 h-10 rounded-2xl bg-indigo-500/12 text-indigo-500 flex items-center justify-center mx-auto">
-            <Puzzle size={19} />
+          <Puzzle size={18} className="opacity-45 mx-auto" />
+          <div className="text-xs opacity-55">
+            {tr(lang, 'No extensions installed', '当前空间暂无扩展插件')}
           </div>
-          <div className="font-semibold text-[12.5px]">
-            {tr(lang, 'No extensions installed in this Space yet', '当前空间暂未安装扩展插件')}
-          </div>
-          <p className="text-[11px] opacity-60 max-w-xs mx-auto leading-relaxed">
-            {tr(
-              lang,
-              'Import extensions directly from Arc / Chrome, browse the Chrome Web Store, or load an unpacked extension folder.',
-              '可从 Arc / Chrome 一键批量迁移插件，或从 Chrome 应用商店与本地解压目录安装。'
-            )}
-          </p>
         </div>
       ) : (
         <div
-          className={`space-y-1.5 ${
-            compact ? 'max-h-[290px] overflow-y-auto pr-0.5' : ''
-          }`}
+          className={`rounded-2xl border divide-y overflow-hidden ${
+            isDark
+              ? 'bg-white/[0.025] border-white/[0.07] divide-white/[0.06]'
+              : 'bg-white border-black/[0.07] divide-black/[0.06]'
+          } ${compact ? 'max-h-[280px] overflow-y-auto' : ''}`}
         >
           {extensions.map((ext) => (
             <div
               key={ext.id}
-              className={`p-2.5 rounded-xl border flex items-center justify-between gap-2.5 transition ${
-                ext.enabled
-                  ? isDark
-                    ? 'bg-white/[0.035] border-white/10 hover:border-white/18'
-                    : 'bg-white border-black/8 shadow-2xs hover:border-black/15'
-                  : isDark
-                    ? 'bg-white/[0.015] border-white/6 opacity-60'
-                    : 'bg-zinc-50 border-black/6 opacity-65'
+              className={`px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition ${
+                ext.enabled ? '' : 'opacity-55'
               }`}
             >
               <button
                 type="button"
                 disabled={!ext.enabled}
                 onClick={() => void onOpenPopup(ext.id, anchorPos)}
-                title={
-                  ext.popupPath
-                    ? tr(lang, `Click to open ${ext.name} popup`, `点击打开「${ext.name}」插件弹窗`)
-                    : ext.name
-                }
                 className="flex items-center gap-2.5 min-w-0 flex-1 text-left cursor-pointer disabled:cursor-default"
               >
                 <div
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 overflow-hidden border ${
-                    isDark ? 'bg-white/[0.06] border-white/10' : 'bg-zinc-100 border-black/8'
+                  className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 overflow-hidden border ${
+                    isDark ? 'bg-white/[0.05] border-white/10' : 'bg-zinc-50 border-black/8'
                   }`}
                 >
                   {ext.iconDataUrl ? (
-                    <img src={ext.iconDataUrl} alt="" className="w-5 h-5 object-contain" />
+                    <img src={ext.iconDataUrl} alt="" className="w-4.5 h-4.5 object-contain" />
                   ) : (
-                    <Puzzle size={15} className="text-indigo-500" />
+                    <Puzzle size={14} className="text-indigo-500" />
                   )}
                 </div>
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-semibold text-[12px] truncate">{ext.name}</span>
-                    <span className="text-[10px] font-mono opacity-45 shrink-0">
-                      v{ext.version}
+                    <span className="font-medium text-[12.5px] truncate">{ext.name}</span>
+                    <span className="text-[10.5px] font-mono opacity-40 shrink-0">
+                      {ext.version}
                     </span>
-                    {!compact && (
-                      <span
-                        className={`px-1.5 py-0.2 rounded text-[9.5px] font-mono ${
-                          isDark ? 'bg-white/8 text-zinc-300' : 'bg-black/5 text-zinc-600'
-                        }`}
-                      >
-                        MV{ext.manifestVersion}
-                      </span>
-                    )}
                   </div>
-                  {ext.loadError ? (
-                    <div className="text-[10.5px] text-amber-500 flex items-center gap-1 truncate mt-0.5">
+                  {ext.loadError && (
+                    <div className="text-[10.5px] text-amber-500 flex items-center gap-1 truncate">
                       <AlertCircle size={10.5} className="shrink-0" />
                       <span className="truncate">{ext.loadError}</span>
-                    </div>
-                  ) : (
-                    <div className="text-[10.5px] opacity-55 truncate mt-0.5">
-                      {ext.description ||
-                        (ext.popupPath
-                          ? tr(lang, 'Click to open extension popup', '点击可唤出插件交互弹窗')
-                          : tr(lang, 'Active on webpages', '已在网页上下文中生效'))}
                     </div>
                   )}
                 </div>
@@ -241,7 +207,7 @@ export const ExtensionsManagerPanel: React.FC<ManagerPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => void onOpenPopup(ext.id, anchorPos)}
-                    title={tr(lang, 'Open Popup', '打开插件弹窗')}
+                    title={tr(lang, 'Popup', '打开弹窗')}
                     className={`p-1.5 rounded-lg transition cursor-pointer ${
                       isDark
                         ? 'hover:bg-white/10 text-indigo-400'
@@ -256,8 +222,8 @@ export const ExtensionsManagerPanel: React.FC<ManagerPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => void onOpenOptions(ext.id)}
-                    title={tr(lang, 'Extension Options', '插件选项设置')}
-                    className={`p-1.5 rounded-lg opacity-65 hover:opacity-100 transition cursor-pointer ${
+                    title={tr(lang, 'Options', '选项')}
+                    className={`p-1.5 rounded-lg opacity-55 hover:opacity-100 transition cursor-pointer ${
                       isDark ? 'hover:bg-white/10' : 'hover:bg-black/6'
                     }`}
                   >
@@ -265,19 +231,31 @@ export const ExtensionsManagerPanel: React.FC<ManagerPanelProps> = ({
                   </button>
                 )}
 
-                <input
-                  type="checkbox"
-                  checked={ext.enabled}
-                  onChange={(e) => void onToggleExtension(ext.id, e.target.checked)}
-                  title={tr(lang, 'Enable / Disable extension', '启用 / 停用插件')}
-                  className="w-3.5 h-3.5 accent-indigo-600 cursor-pointer mx-0.5"
-                />
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={ext.enabled}
+                  onClick={() => void onToggleExtension(ext.id, !ext.enabled)}
+                  className={`relative inline-flex h-[18px] w-[30px] shrink-0 items-center rounded-full transition-colors cursor-pointer mx-0.5 ${
+                    ext.enabled
+                      ? 'bg-indigo-600'
+                      : isDark
+                        ? 'bg-white/[0.14]'
+                        : 'bg-black/[0.14]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-[14px] w-[14px] rounded-full bg-white shadow-xs transition-transform ${
+                      ext.enabled ? 'translate-x-[14px]' : 'translate-x-[2px]'
+                    }`}
+                  />
+                </button>
 
                 <button
                   type="button"
                   onClick={() => void onRemoveExtension(ext.id)}
-                  title={tr(lang, 'Remove extension', '卸载移除此插件')}
-                  className="p-1.5 rounded-lg opacity-50 hover:opacity-100 hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
+                  title={tr(lang, 'Remove', '移除')}
+                  className="p-1.5 rounded-lg opacity-45 hover:opacity-100 hover:text-rose-500 transition cursor-pointer"
                 >
                   <Trash2 size={12} />
                 </button>
@@ -292,28 +270,24 @@ export const ExtensionsManagerPanel: React.FC<ManagerPanelProps> = ({
         <input
           value={storeInput}
           onChange={(e) => setStoreInput(e.target.value)}
-          placeholder={tr(
-            lang,
-            'Paste Chrome Web Store URL or 32-char Extension ID…',
-            '粘贴 Chrome 应用商店插件链接或 32 位 ID 直接安装…'
-          )}
-          className={`flex-1 h-8 px-2.5 rounded-xl border text-[11.5px] outline-none ${
+          placeholder={tr(lang, 'Chrome Web Store URL or ID…', '输入 Chrome 商店链接或 ID…')}
+          className={`flex-1 h-8 px-2.5 rounded-xl border text-xs outline-none ${
             isDark
-              ? 'bg-black/30 border-white/10 focus:border-indigo-500/60 placeholder:text-zinc-500'
-              : 'bg-zinc-50 border-black/10 focus:border-indigo-500 placeholder:text-zinc-400'
+              ? 'bg-[#16161C] border-white/10 focus:border-indigo-500/60 placeholder:text-zinc-500'
+              : 'bg-white border-black/10 focus:border-indigo-500 placeholder:text-zinc-400'
           }`}
         />
         <button
           type="submit"
           disabled={!storeInput.trim() || installingStore}
-          className="h-8 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
+          className="h-8 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-xs font-medium inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
         >
           {installingStore ? (
             <Loader2 size={12} className="animate-spin" />
           ) : (
             <Download size={12} />
           )}
-          <span>{tr(lang, 'Install', '安装')}</span>
+          <span>{tr(lang, 'Add', '添加')}</span>
         </button>
       </form>
 
@@ -330,7 +304,7 @@ export const ExtensionsManagerPanel: React.FC<ManagerPanelProps> = ({
             }`}
           >
             <Store size={12} className="text-indigo-500" />
-            <span>{tr(lang, 'Chrome Web Store', 'Chrome 应用商店')}</span>
+            <span>{tr(lang, 'Web Store', '应用商店')}</span>
             <ExternalLink size={10} className="opacity-55" />
           </button>
 
@@ -348,7 +322,7 @@ export const ExtensionsManagerPanel: React.FC<ManagerPanelProps> = ({
             }`}
           >
             <FolderOpen size={12} className="text-amber-500" />
-            <span>{tr(lang, 'Load Unpacked…', '加载已解压扩展…')}</span>
+            <span>{tr(lang, 'Load Folder…', '本地目录…')}</span>
           </button>
         </div>
 
@@ -356,9 +330,9 @@ export const ExtensionsManagerPanel: React.FC<ManagerPanelProps> = ({
           <button
             type="button"
             onClick={onOpenBrowserImport}
-            className="text-[11px] font-medium text-indigo-500 hover:underline cursor-pointer"
+            className="text-[11px] opacity-60 hover:opacity-100 transition cursor-pointer"
           >
-            {tr(lang, 'Import from Arc / Chrome →', '从 Arc / Chrome 导入 →')}
+            {tr(lang, 'Import →', '导入扩展 →')}
           </button>
         )}
       </div>
@@ -441,14 +415,10 @@ export const ExtensionsPopover: React.FC<PopoverProps> = ({
             <Puzzle size={15} className="text-violet-500 shrink-0" />
             <div className="min-w-0">
               <div className="text-[12.5px] font-semibold truncate">
-                {tr(lang, 'Extensions', '扩展插件中心')}
+                {tr(lang, 'Extensions', '扩展')}
               </div>
-              <div className="text-[10.5px] opacity-55 truncate">
-                {tr(
-                  lang,
-                  `Active in "${spaceName}" · ${extensions.filter((e) => e.enabled).length} enabled`,
-                  `当前空间「${spaceName}」· 已启用 ${extensions.filter((e) => e.enabled).length} 个`
-                )}
+              <div className="text-[10.5px] opacity-50 truncate">
+                {spaceName} · {extensions.filter((e) => e.enabled).length}
               </div>
             </div>
           </div>
