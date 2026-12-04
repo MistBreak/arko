@@ -120,6 +120,9 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         var nodeCandidates: [String] = []
+        if let bundledNode = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("arko-node").path {
+            nodeCandidates.append(bundledNode)
+        }
         if let envNode = ProcessInfo.processInfo.environment["ARKO_NODE_BINARY"], !envNode.isEmpty {
             nodeCandidates.append(envNode)
         }
