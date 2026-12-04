@@ -755,6 +755,25 @@ export interface ExternalControlState {
   lastError?: string
 }
 
+export interface DefaultBrowserStatus {
+  isDefault: boolean
+  httpDefault: boolean
+  httpsDefault: boolean
+  isPackaged: boolean
+  platform: 'darwin' | 'win32' | 'linux'
+  canPromptDirectly: boolean
+}
+
+export interface SetDefaultBrowserResult {
+  ok: boolean
+  status: DefaultBrowserStatus
+  promptedSystemDialog?: boolean
+  openedSystemSettings?: boolean
+  requiresPackagedApp?: boolean
+  message?: string
+  error?: string
+}
+
 export interface BrowserSnapshotState {
   platform: 'darwin' | 'win32' | 'linux'
   profiles: BrowserProfile[]
@@ -850,6 +869,13 @@ export interface ArkoAPI {
   getInitialState: () => Promise<BrowserSnapshotState>
   onStateChanged: (cb: (state: BrowserSnapshotState) => void) => () => void
   onShortcut: (cb: (cmd: ShortcutCommand) => void) => () => void
+
+  // Default Browser OS Registration
+  getDefaultBrowserStatus: () => Promise<DefaultBrowserStatus>
+  setAsDefaultBrowser: (options?: {
+    openSystemSettings?: boolean
+  }) => Promise<SetDefaultBrowserResult>
+  openDefaultBrowserSystemSettings: () => Promise<boolean>
 
   // One-Click App Updates
   getUpdateState: () => Promise<AppUpdateState>

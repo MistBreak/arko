@@ -613,6 +613,14 @@ export class BrowserWindow extends EventEmitter {
     return this.destroyed
   }
 
+  isMinimized(): boolean {
+    return false
+  }
+
+  restore(): void {
+    sendToSwift({ type: 'window.restore', wcId: this.webContents.id })
+  }
+
   getContentBounds(): { x: number; y: number; width: number; height: number } {
     return { ...this.contentBounds }
   }
@@ -803,6 +811,32 @@ class NativeApp extends EventEmitter {
       this.resolveReady()
       this.emit('ready')
     })
+  }
+
+  private readonly protocolDefaults: Record<string, boolean> = {
+    http: process.env.ARKO_DEFAULT_HTTP === '1',
+    https: process.env.ARKO_DEFAULT_HTTPS === '1',
+    arko: true
+  }
+
+  requestSingleInstanceLock(): boolean {
+    return true
+  }
+
+  isDefaultProtocolClient(scheme: string): boolean {
+    return Boolean(this.protocolDefaults[String(scheme || '').toLowerCase()])
+  }
+
+  setAsDefaultProtocolClient(scheme: string): boolean {
+    const clean = String(scheme || '').toLowerCase()
+    if (!clean) return false
+    sendToSwift({ type: 'app.setDefaultProtocol', scheme: clean })
+    return true
+  }
+
+  _updateProtocolDefaults(httpDefault: boolean, httpsDefault: boolean): void {
+    this.protocolDefaults.http = httpDefault
+    this.protocolDefaults.https = httpsDefault
   }
 
   whenReady(): Promise<void> {
@@ -1050,6 +1084,28 @@ async function handleSwiftMessage(msg: Record<string, any>): Promise<void> {
     case 'theme-updated': {
       nativeTheme.shouldUseDarkColors = Boolean(msg.isDark)
       nativeTheme.emit('updated')
+      return
+    }
+
+    case 'protocol-defaults-updated': {
+      app._updateProtocolDefaults(Boolean(msg.http), Boolean(msg.https))
+      if (primaryBrowserWindow && !primaryBrowserWindow.isDestroyed()) {
+        primaryBrowserWindow.emit('focus')
+      }
+      return
+    }
+
+    case 'app-open-targets': {
+      const targets = Array.isArray(msg.targets) ? msg.targets : []
+      for (const raw of targets) {
+        const s = String(raw || '').trim()
+        if (!s) continue
+        if (/^(?:https?|arko):\/\//i.test(s)) {
+          app.emit('open-url', { preventDefault: () => {} }, s)
+        } else {
+          app.emit('open-file', { preventDefault: () => {} }, s)
+        }
+      }
       return
     }
   }

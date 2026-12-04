@@ -623,8 +623,8 @@ const NewTabViewInner: React.FC<Props> = ({
                 onKeyDown={handleKeyDown}
                 placeholder={tr(
                   lang,
-                  'Enter a URL, search the web, or ask anything…',
-                  '输入网址直接打开、搜索网页，或向 AI 提问…'
+                  'Search, enter URL, or ask…',
+                  '输入网址、搜索或提问…'
                 )}
                 className="flex-1 resize-none bg-transparent outline-none text-[14.5px] leading-[1.55] placeholder:opacity-40 max-h-[148px]"
               />
@@ -635,32 +635,13 @@ const NewTabViewInner: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={isCloudChannel && onOpenAccount ? onOpenAccount : onOpenSettings}
-                className="mt-3 flex items-center gap-2 text-[12px] text-left group/connect transition w-full"
+                className="mt-2.5 flex items-center gap-1.5 text-[12px] opacity-45 hover:opacity-85 transition"
               >
-                <MessageCircle
-                  size={13.5}
-                  className="opacity-45 group-hover/connect:opacity-80 shrink-0 transition"
-                />
-                <span className="truncate">
-                  <strong className="font-medium opacity-90">
-                    {isCloudChannel
-                      ? tr(lang, 'Sign in to Arko', '登录 Arko 账号')
-                      : tr(lang, 'Connect Chat', '连接对话模型')}
-                  </strong>
-                  <span className="opacity-45 group-hover/connect:opacity-70 transition">
-                    {' — '}
-                    {isCloudChannel
-                      ? tr(
-                          lang,
-                          'Create a free email account or sign in to unlock built-in Cloud AI',
-                          '邮箱注册或登录账号，即刻免费解锁内置云端 AI 对话'
-                        )
-                      : tr(
-                          lang,
-                          'Configure your API key or local Ollama to get more from Chat',
-                          '配置 API Key 或连接本地 Ollama 解锁对话能力'
-                        )}
-                  </span>
+                <MessageCircle size={13} className="shrink-0" />
+                <span>
+                  {isCloudChannel
+                    ? tr(lang, 'Sign in to enable AI →', '登录账号以启用 AI →')
+                    : tr(lang, 'Configure AI model →', '配置 AI 模型 →')}
                 </span>
               </button>
             )}
@@ -735,7 +716,7 @@ const NewTabViewInner: React.FC<Props> = ({
                   }`}
                 >
                   <Plus size={13} className="opacity-70" />
-                  <span>{tr(lang, 'Add tabs or files', '添加标签页或文件')}</span>
+                  <span>{tr(lang, 'Context', '上下文')}</span>
                 </button>
 
                 {onOpenConnectTools && (
@@ -766,12 +747,8 @@ const NewTabViewInner: React.FC<Props> = ({
                     )}
                     <span>
                       {activeConnectedTools.length > 0
-                        ? tr(
-                            lang,
-                            `${activeConnectedTools.length} Tools Connected`,
-                            `已连接 ${activeConnectedTools.length} 个工具`
-                          )
-                        : tr(lang, 'Connect Tools', '连接常用工具')}
+                        ? `${activeConnectedTools.length}`
+                        : tr(lang, 'Tools', '工具')}
                     </span>
                   </button>
                 )}

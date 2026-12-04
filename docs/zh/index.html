@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Arko：开源 Arc 浏览器停服平替 · Dia 式 AI 浏览器（Chromium 内核）</title>
+  <meta name="description" content="Arc 浏览器将于 2026 年 12 月 22 日停服。Arko 是免费开源的 Arc 替代浏览器，基于 Chromium 内核，支持 macOS、Windows、Linux，一键迁移 Arc 空间、固定标签、书签与历史，内置无地区限制的 Dia 式 AI。">
+  <meta name="keywords" content="Arc 浏览器停服, Arc 浏览器平替, Arc 替代, Arc 下架, Dia 浏览器替代, Dia 地区限制, 开源浏览器, Chromium 浏览器, 垂直标签, AI 浏览器">
+  <link rel="canonical" href="https://mistbreak.github.io/arko/zh/">
+  <link rel="alternate" hreflang="en" href="https://mistbreak.github.io/arko/">
+  <link rel="alternate" hreflang="zh-CN" href="https://mistbreak.github.io/arko/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://mistbreak.github.io/arko/">
+  <link rel="icon" type="image/png" href="../icon.png">
+  <link rel="apple-touch-icon" href="../icon.png">
+  <meta name="theme-color" content="#0b0b12">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Arko">
+  <meta property="og:title" content="Arko：开源 Arc 浏览器停服平替，内置 Dia 式 AI">
+  <meta property="og:description" content="Arc 将于 2026 年 12 月 22 日停服。用 Arko 一键迁移 Arc 空间：Chromium 内核，支持 macOS / Windows / Linux，AI 无地区限制。">
+  <meta property="og:url" content="https://mistbreak.github.io/arko/zh/">
+  <meta property="og:image" content="https://mistbreak.github.io/arko/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Arko：开源 Arc 浏览器停服平替，内置 Dia 式 AI">
+  <meta name="twitter:description" content="Arc 将于 2026 年 12 月 22 日停服。用 Arko 一键迁移 Arc 空间：Chromium 内核，三端可用，AI 无地区限制。">
+  <meta name="twitter:image" content="https://mistbreak.github.io/arko/og.jpg">
+
+  <link rel="stylesheet" href="../style.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Arko",
+    "alternateName": "Arko 浏览器",
+    "inLanguage": "zh-CN",
+    "description": "开源 Arc 浏览器停服平替，基于 Chromium 内核，内置 Dia 式 AI，可一键导入 Arc 空间、固定标签、书签与历史记录。",
+    "applicationCategory": "BrowserApplication",
+    "operatingSystem": "macOS, Windows, Linux",
+    "url": "https://mistbreak.github.io/arko/zh/",
+    "downloadUrl": "https://github.com/MistBreak/arko/releases/latest",
+    "image": "https://mistbreak.github.io/arko/og.jpg",
+    "screenshot": "https://mistbreak.github.io/arko/screenshot.jpg",
+    "softwareVersion": "0.3.1",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "author": { "@type": "Organization", "name": "MistBreak", "url": "https://github.com/MistBreak" },
+    "sameAs": ["https://github.com/MistBreak/arko"]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "inLanguage": "zh-CN",
+    "mainEntity": [
+      { "@type": "Question", "name": "Arc 浏览器停服 / 下架后会怎样？",
+        "acceptedAnswer": { "@type": "Answer", "text": "The Browser Company 已宣布停止 Arc，转向 Dia。Arc 的 macOS 与 Windows 桌面版将于 2026 年 12 月 22 日停止工作。Arko 可以在此之前直接从本机 Arc 配置导入空间、固定标签、书签与历史记录。" } },
+      { "@type": "Question", "name": "有没有 Chromium 内核的开源 Arc 平替？",
+        "acceptedAnswer": { "@type": "Answer", "text": "有。Arko 是免费开源、基于 Chromium（Electron）的 Arc 替代浏览器，保留垂直侧边栏、多空间、Favorites / Pinned / Today 三层标签、分屏和命令栏，支持 macOS、Windows 与 Linux。" } },
+      { "@type": "Question", "name": "Dia 在我所在的地区用不了，Arko 能替代吗？",
+        "acceptedAnswer": { "@type": "Answer", "text": "可以。Arko 提供 Dia 式 AI：用 @ 引用已打开的标签对话、以标签页形式打开对话、⌘J 网页内帮写，以及可选的浏览器 Agent。使用你自己的 OpenAI、Anthropic Claude、Google Gemini 或本地 Ollama Key，无需排队，也不受地区限制。" } },
+      { "@type": "Question", "name": "Arko 和 Zen 浏览器有什么区别？",
+        "acceptedAnswer": { "@type": "Answer", "text": "Zen 基于 Firefox（Gecko）内核；Arko 基于 Chromium，Chrome 专属网站、Chrome 开发者工具和 Chrome 扩展的表现与 Arc 一致。" } },
+      { "@type": "Question", "name": "我的 Arc 空间和固定标签能保留吗？",
+        "acceptedAnswer": { "@type": "Answer", "text": "能。首次启动时 Arko 会读取 Arc 的 StorableSidebar.json，按 Arc 侧栏顺序还原空间、常驻网格以及固定标签与文件夹。" } },
+      { "@type": "Question", "name": "Arko 免费吗？",
+        "acceptedAnswer": { "@type": "Answer", "text": "个人、学术与日常办公使用免费。Arko 采用 Apache-2.0 + Commons Clause 协议，禁止转售。" } }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <div class="wrap">
+    <header class="nav">
+      <a class="brand" href="./"><img src="../icon.png" alt="Arko 图标" width="32" height="32">Arko</a>
+      <nav class="nav-links">
+        <a class="hide-sm" href="#migrate">从 Arc 迁移</a>
+        <a class="hide-sm" href="#faq">常见问题</a>
+        <a href="https://github.com/MistBreak/arko">GitHub</a>
+        <a href="../" hreflang="en" lang="en">English</a>
+      </nav>
+    </header>
+
+    <main>
+      <div class="notice">Arc 浏览器将于 2026 年 12 月 22 日停服</div>
+      <h1>开源的 <span class="grad">Arc 浏览器停服平替</span>，内置 Dia 式 AI</h1>
+      <p class="lead">Arko 在真正的 Chromium 内核上保留 Arc 的侧边栏、多空间和分屏，加入在任何地区都能用的 AI，并能一键导入你的 Arc 配置。macOS、Windows、Linux 免费使用。</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/MistBreak/arko/releases/latest">下载 Arko</a>
+        <a class="btn" href="https://github.com/MistBreak/arko">在 GitHub 上 Star</a>
+      </div>
+      <div class="platforms">macOS（Apple Silicon 与 Intel）· Windows · Linux AppImage</div>
+
+      <figure class="shot">
+        <img src="../screenshot.jpg" width="1600" height="1000" alt="Arko 浏览器：Arc 风格侧边栏中的 Work 空间、常驻收藏、固定文件夹和今日标签，右侧对话栏引用已打开的标签">
+      </figure>
+      <p class="caption">左侧是一个 Work 空间，中间是正在看的网页，右侧对话可以直接引用已经打开的标签。</p>
+
+      <section id="features">
+        <h2>Arc 里你喜欢的，都还在</h2>
+        <p class="sub">Arko 为想保留原有工作流的 Arc 用户而做，也为所在地区用不了 Dia 的用户而做。</p>
+        <div class="grid">
+          <div class="card"><h3>Arc 式侧边栏</h3><p>顶部常驻网格、按空间区分的固定标签与文件夹，以及一键清理的今日标签。</p></div>
+          <div class="card"><h3>多空间与分屏</h3><p>工作、个人、研究各用一个空间和主题色。双指滑动切换空间，拖动标签即可分屏。</p></div>
+          <div class="card"><h3>纯正 Chromium</h3><p>与 Chrome 一致的渲染、开发者工具和 Chrome 扩展，只支持 Chrome 的网站也能正常用。</p></div>
+          <div class="card"><h3>和标签页对话</h3><p>输入 <code>@</code> 引用已打开的标签、历史或记忆库；用 <code>arko://chat/</code> 把对话开成完整标签页。</p></div>
+          <div class="card"><h3>AI 无地区限制</h3><p>自带 Key：OpenAI、Anthropic Claude、Google Gemini 或本地 Ollama。不用排队，不锁区。</p></div>
+          <div class="card"><h3>⌘J 帮写</h3><p>在任意输入框里起草、润色或翻译。网银和密码页面自动关闭。</p></div>
+        </div>
+      </section>
+
+      <section id="migrate">
+        <h2>赶在 2026 年 12 月 22 日前迁出 Arc</h2>
+        <p class="sub">Arc 桌面版将于 2026 年 12 月 22 日停止工作。趁 Arc 还能打开，尽快导入。</p>
+        <ol class="steps">
+          <li><a href="https://github.com/MistBreak/arko/releases/latest">下载 Arko</a> 对应系统的安装包并启动。</li>
+          <li>在首次启动的 <strong>导入</strong> 窗口选择 <strong>Arc 浏览器</strong>。Arko 会读取 <code>StorableSidebar.json</code>，保持原侧栏顺序。</li>
+          <li>空间、常驻网格、固定标签与文件夹、Profile 登录态、扩展、书签与历史记录会一起导入；导入时 Arc 无需退出。</li>
+          <li>从 Dia、Chrome、Edge 或 Brave 迁移？在同一个窗口里选择即可。</li>
+          <li>在设置中填入 AI Key，即可使用对话、<code>@</code> 引用标签和 <code>⌘J</code> 帮写。</li>
+        </ol>
+      </section>
+
+      <section id="compare">
+        <h2>Arko 与 Arc、Dia、Zen 对比</h2>
+        <div class="table-scroll">
+          <table class="compare">
+            <thead><tr><th></th><th>Arko</th><th>Arc</th><th>Dia</th><th>Zen</th></tr></thead>
+            <tbody>
+              <tr><td>内核</td><td>Chromium</td><td>Chromium</td><td>Chromium</td><td>Firefox (Gecko)</td></tr>
+              <tr><td>2026 年 12 月 22 日后可用</td><td class="yes">是</td><td class="no">否</td><td class="yes">是</td><td class="yes">是</td></tr>
+              <tr><td>源码公开</td><td class="yes">是</td><td class="no">否</td><td class="no">否</td><td class="yes">是</td></tr>
+              <tr><td>平台</td><td>macOS、Windows、Linux</td><td>macOS、Windows</td><td>macOS、Windows</td><td>macOS、Windows、Linux</td></tr>
+              <tr><td>内置 AI</td><td>自带 Key</td><td>需官方账号</td><td>需官方账号</td><td>—</td></tr>
+              <tr><td>导入 Arc 空间</td><td class="yes">是</td><td>—</td><td class="yes">是</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="faq">
+        <h2>常见问题</h2>
+        <details open><summary>Arc 浏览器停服 / 下架后会怎样？</summary><p>The Browser Company 已宣布停止 Arc，转向 Dia。Arc 的 macOS 与 Windows 桌面版将于 2026 年 12 月 22 日停止工作。Arko 可以在此之前直接从本机 Arc 配置导入空间、固定标签、书签与历史记录。</p></details>
+        <details><summary>有没有 Chromium 内核的开源 Arc 平替？</summary><p>有。Arko 是免费开源、基于 Chromium（Electron）的 Arc 替代浏览器，保留垂直侧边栏、多空间、Favorites / Pinned / Today 三层标签、分屏和命令栏，支持 macOS、Windows 与 Linux。</p></details>
+        <details><summary>Dia 在我所在的地区用不了，Arko 能替代吗？</summary><p>可以。Arko 提供 Dia 式 AI：用 <code>@</code> 引用已打开的标签对话、以标签页形式打开对话、<code>⌘J</code> 网页内帮写，以及可选的浏览器 Agent。使用你自己的 OpenAI、Anthropic Claude、Google Gemini 或本地 Ollama Key，无需排队，也不受地区限制。</p></details>
+        <details><summary>Arko 和 Zen 浏览器有什么区别？</summary><p>Zen 基于 Firefox（Gecko）内核；Arko 基于 Chromium，Chrome 专属网站、Chrome 开发者工具和 Chrome 扩展的表现与 Arc 一致。</p></details>
+        <details><summary>我的 Arc 空间和固定标签能保留吗？</summary><p>能。首次启动时 Arko 会读取 Arc 的 <code>StorableSidebar.json</code>，按 Arc 侧栏顺序还原空间、常驻网格以及固定标签与文件夹。</p></details>
+        <details><summary>Arko 免费吗？</summary><p>个人、学术与日常办公使用免费。Arko 采用 Apache-2.0 + Commons Clause 协议，禁止转售，详见<a href="https://github.com/MistBreak/arko/blob/main/LICENSE">许可协议</a>。</p></details>
+      </section>
+    </main>
+
+    <footer>
+      <span>© 2026 <a href="https://github.com/MistBreak">MistBreak</a> · Arko 与 The Browser Company 无关联。</span>
+      <span><a href="https://github.com/MistBreak/arko">GitHub</a> · <a href="https://github.com/MistBreak/arko/releases">Releases</a> · <a href="../" hreflang="en">English</a></span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Check, Info, Loader2, RefreshCw, X } from 'lucide-react'
+import { Check, Loader2, RefreshCw, X } from 'lucide-react'
 import { tr } from '@shared/i18n'
 import type {
   AppLanguage,
@@ -181,7 +181,6 @@ export const ConnectToolsListPanel: React.FC<ConnectToolsPanelProps> = ({
 }) => {
   const [busyId, setBusyId] = useState<ConnectedToolId | null>(null)
   const [hoveredConnectedId, setHoveredConnectedId] = useState<ConnectedToolId | null>(null)
-  const [showInfoTip, setShowInfoTip] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
 
   const handleAction = async (tool: ConnectedToolItem): Promise<void> => {
@@ -199,15 +198,23 @@ export const ConnectToolsListPanel: React.FC<ConnectToolsPanelProps> = ({
 
   return (
     <div className="w-full">
-      {/* Divided Rows matching Dia's Connect your Tools list */}
       <div
-        className={`divide-y ${
-          isDark ? 'divide-white/[0.06] border-y border-white/[0.06]' : 'divide-black/[0.06] border-y border-black/[0.06]'
-        }`}
+        className={
+          compact
+            ? `rounded-2xl border divide-y overflow-hidden ${
+                isDark
+                  ? 'bg-white/[0.025] border-white/[0.07] divide-white/[0.06]'
+                  : 'bg-white border-black/[0.07] divide-black/[0.06]'
+              }`
+            : `divide-y ${
+                isDark
+                  ? 'divide-white/[0.06] border-y border-white/[0.06]'
+                  : 'divide-black/[0.06] border-y border-black/[0.06]'
+              }`
+        }
       >
         {tools.map((tool) => {
           const isConnected = tool.status !== 'disconnected'
-          const isAuto = tool.status === 'auto-connected'
           const isBusy = busyId === tool.id
           const isHovered = hoveredConnectedId === tool.id
 
@@ -215,28 +222,21 @@ export const ConnectToolsListPanel: React.FC<ConnectToolsPanelProps> = ({
             <div
               key={tool.id}
               className={`flex items-center justify-between gap-3 ${
-                compact ? 'py-2.5 px-1' : 'py-3 px-1'
+                compact ? 'py-2.5 px-4' : 'py-2.5 px-1'
               } transition-colors`}
             >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-6 h-6 flex items-center justify-center shrink-0">
-                  <ToolBrandIcon id={tool.id} size={19} />
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-5 h-5 flex items-center justify-center shrink-0">
+                  <ToolBrandIcon id={tool.id} size={18} />
                 </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[14px] font-medium tracking-[-0.01em] truncate">
-                      {tool.name}
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[13.5px] font-medium tracking-[-0.01em] truncate">
+                    {tool.name}
+                  </span>
+                  {tool.accountHint && (
+                    <span className="text-[11px] opacity-45 font-mono truncate">
+                      {tool.accountHint}
                     </span>
-                    {tool.accountHint && (
-                      <span className="text-[11px] opacity-45 font-mono truncate">
-                        {tool.accountHint}
-                      </span>
-                    )}
-                  </div>
-                  {compact && (
-                    <div className="text-[11.5px] opacity-50 truncate">
-                      {tr(lang, tool.description, tool.descriptionZh)}
-                    </div>
                   )}
                 </div>
               </div>
@@ -247,22 +247,7 @@ export const ConnectToolsListPanel: React.FC<ConnectToolsPanelProps> = ({
                 onMouseEnter={() => setHoveredConnectedId(tool.id)}
                 onMouseLeave={() => setHoveredConnectedId(null)}
                 onClick={() => void handleAction(tool)}
-                title={
-                  isConnected
-                    ? tr(
-                        lang,
-                        `Click to disconnect ${tool.name} from AI context`,
-                        `点击断开 ${tool.name} 的 AI 上下文访问`
-                      )
-                    : tool.isLoggedIn
-                      ? tr(lang, `Enable ${tool.name}`, `立即启用 ${tool.name}`)
-                      : tr(
-                          lang,
-                          `Open ${tool.name} sign-in tab to connect`,
-                          `打开 ${tool.name} 登录页进行连接`
-                        )
-                }
-                className={`h-[30px] px-3.5 rounded-[8px] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 shrink-0 transition ${
+                className={`h-[28px] px-3 rounded-[8px] text-[12px] font-medium inline-flex items-center justify-center gap-1.5 shrink-0 transition cursor-pointer ${
                   isConnected
                     ? isHovered
                       ? isDark
@@ -277,18 +262,14 @@ export const ConnectToolsListPanel: React.FC<ConnectToolsPanelProps> = ({
                 }`}
               >
                 {isBusy ? (
-                  <Loader2 size={13} className="animate-spin" />
+                  <Loader2 size={12.5} className="animate-spin" />
                 ) : isConnected ? (
                   isHovered ? (
-                    <span>{tr(lang, 'Disconnect', '断开连接')}</span>
+                    <span>{tr(lang, 'Disconnect', '断开')}</span>
                   ) : (
                     <>
-                      <Check size={13} className="opacity-75" strokeWidth={2.3} />
-                      <span>
-                        {isAuto
-                          ? tr(lang, 'Auto-Connected', '已自动连接')
-                          : tr(lang, 'Connected', '已连接')}
-                      </span>
+                      <Check size={12.5} className="opacity-75" strokeWidth={2.3} />
+                      <span>{tr(lang, 'Connected', '已连接')}</span>
                     </>
                   )
                 ) : (
@@ -300,22 +281,17 @@ export const ConnectToolsListPanel: React.FC<ConnectToolsPanelProps> = ({
         })}
       </div>
 
-      {/* Checkbox & Trust Footnote matching Dia screenshot */}
-      <div className="pt-4 space-y-2.5">
+      <div className="pt-3.5 space-y-1.5 px-1">
         <div className="flex items-center justify-between gap-2">
-          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+          <label className="inline-flex items-center gap-2 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={autoConnectEnabled}
               onChange={(e) => void onToggleAutoConnect(e.target.checked)}
-              className="w-4 h-4 rounded accent-[#3B82F6] cursor-pointer"
+              className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer"
             />
-            <span className="text-[13px] font-medium opacity-90">
-              {tr(
-                lang,
-                'Automatically connect my logged-in apps',
-                '自动连接我在浏览器中已登录的应用'
-              )}
+            <span className="text-[12.5px] opacity-85">
+              {tr(lang, 'Auto-connect signed-in apps', '自动连接已登录应用')}
             </span>
           </label>
 
@@ -330,46 +306,21 @@ export const ConnectToolsListPanel: React.FC<ConnectToolsPanelProps> = ({
                   setRefreshing(false)
                 }
               }}
-              className="text-[11.5px] opacity-50 hover:opacity-95 inline-flex items-center gap-1 transition"
-              title={tr(lang, 'Re-scan browser login sessions', '重新扫描当前空间已登录会话')}
+              className="text-[11.5px] opacity-50 hover:opacity-95 inline-flex items-center gap-1 transition cursor-pointer"
             >
-              <RefreshCw size={11.5} className={refreshing ? 'animate-spin' : ''} />
-              <span>{tr(lang, 'Refresh', '刷新状态')}</span>
+              <RefreshCw size={11} className={refreshing ? 'animate-spin' : ''} />
+              <span>{tr(lang, 'Refresh', '刷新')}</span>
             </button>
           )}
         </div>
 
-        <p className="text-[12px] leading-[1.55] opacity-45">
+        <p className="text-[11.5px] opacity-40">
           {tr(
             lang,
-            'Please only connect accounts you fully trust. Arko can access what you see and work with connected apps on your behalf.',
-            '请仅连接你完全信任的账号。连接后，Arko 可在你授权下读取页面上下文并协助操作这些应用。'
-          )}{' '}
-          <button
-            type="button"
-            onClick={() => setShowInfoTip((v) => !v)}
-            className="inline-flex items-center align-middle opacity-80 hover:opacity-100"
-            title={tr(lang, 'How zero-setup connection works', '了解零配置本地会话连接机制')}
-          >
-            <Info size={12.5} />
-          </button>
+            'Reuses local browser sessions in this Space only — no OAuth keys uploaded.',
+            '仅在本地复用当前空间的网页登录态，不上传第三方凭证。'
+          )}
         </p>
-
-        {showInfoTip && (
-          <div
-            className={`p-3 rounded-xl border text-[11.5px] leading-relaxed ${
-              isDark
-                ? 'bg-white/[0.04] border-white/10 text-zinc-300'
-                : 'bg-zinc-100/80 border-black/8 text-zinc-700'
-            }`}
-          >
-            {tr(
-              lang,
-              'Zero OAuth keys or cloud relays required: Arko detects active login cookies strictly inside your current local Chromium Space and reads context on-device when you @mention a tool or use Agent mode.',
-              '无需申请第三方 OAuth 权限或上传云端凭证：Arko 仅在本地检测当前隔离空间的浏览器登录态，并在你 @提及该工具或开启 Agent 时复用本地会话读取上下文。'
-            )}
-          </div>
-        )}
       </div>
     </div>
   )
@@ -464,15 +415,11 @@ export const ConnectToolsModal: React.FC<ModalProps> = ({
               />
             </div>
 
-            <h2 className="text-[21px] font-semibold tracking-[-0.02em]">
-              {tr(lang, 'Connect your Tools', '连接你的常用工具')}
+            <h2 className="text-[18px] font-semibold tracking-[-0.02em]">
+              {tr(lang, 'Connect Tools', '连接工具')}
             </h2>
-            <p className="text-[13px] opacity-50 mt-1">
-              {tr(
-                lang,
-                'Only in Arko: all your context, zero setup time.',
-                'Arko 独享：复用浏览器已登录上下文，零配置即刻就绪。'
-              )}
+            <p className="text-[12.5px] opacity-50 mt-0.5">
+              {tr(lang, 'Reuse signed-in browser sessions', '直接复用已登录的网页会话')}
               {spaceName ? ` · ${spaceName}` : ''}
             </p>
           </div>
