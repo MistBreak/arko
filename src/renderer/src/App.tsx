@@ -230,7 +230,7 @@ export const App: React.FC = () => {
   const [connectToolsOpen, setConnectToolsOpen] = useState(false)
   const [extensionsAnchor, setExtensionsAnchor] = useState<{ x: number; y: number } | null>(null)
   const [importModalMode, setImportModalMode] = useState<'onboarding' | 'standalone' | null>(null)
-  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('ai')
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>('general')
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [libraryInstantClose, setLibraryInstantClose] = useState(false)
   const [downloadsOpen, setDownloadsOpen] = useState(false)
@@ -536,7 +536,7 @@ export const App: React.FC = () => {
         setOmniboxOpen(true)
         setOmniboxFocusSeq((n) => n + 1)
       } else if (cmd === 'open-settings') {
-        setSettingsInitialTab('ai')
+        setSettingsInitialTab('general')
         setSettingsOpen((v) => !v)
       } else if (cmd === 'open-account-settings') {
         setSettingsInitialTab('account')
@@ -1630,7 +1630,7 @@ export const App: React.FC = () => {
       setLibraryOpen(true)
     },
     onOpenDownloads: () => setDownloadsOpen(true),
-    onOpenSettings: () => handleOpenSettingsAt('ai'),
+    onOpenSettings: () => handleOpenSettingsAt('general'),
     onOpenAccount: () => handleOpenSettingsAt('account'),
     onOpenUpdatePanel: () => handleOpenSettingsAt('updates'),
     onToggleAISidebar: () => handleSetAISidebarOpen(!state.aiSidebarOpen)
@@ -1738,7 +1738,7 @@ export const App: React.FC = () => {
             setLibraryOpen(true)
           }}
           onOpenDownloads={() => setDownloadsOpen(true)}
-          onOpenSettings={() => handleOpenSettingsAt('ai')}
+          onOpenSettings={() => handleOpenSettingsAt('general')}
           onOpenAccount={() => handleOpenSettingsAt('account')}
           onOpenUpdatePanel={() => handleOpenSettingsAt('updates')}
           onToggleAISidebar={() => handleSetAISidebarOpen(!state.aiSidebarOpen)}

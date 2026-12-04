@@ -6,6 +6,13 @@ import { AIService } from './ai-service'
 import { AccountService } from './account-service'
 import { BrowserManager } from './browser-manager'
 import { ExternalControlServer } from './control-server'
+import {
+  extractExternalUrlsFromArgv,
+  getDefaultBrowserStatus,
+  openDefaultBrowserSystemSettings,
+  parseExternalNavigationTarget,
+  setAsDefaultBrowser
+} from './default-browser'
 import { UpdateManager } from './updater'
 import { NEW_TAB_URL } from '@shared/constants'
 import { tr } from '@shared/i18n'
@@ -33,6 +40,42 @@ let mainWindow: BrowserWindow | null = null
 let browserManager: BrowserManager | null = null
 let updateManager: UpdateManager | null = null
 let controlServer: ExternalControlServer | null = null
+let lastMenuDefaultState: boolean | null = null
+let recreateMainWindowIfClosed: (() => BrowserWindow) | null = null
+const pendingExternalTargets: string[] = []
+
+function flushPendingExternalTargets(): void {
+  if (!browserManager || !mainWindow || mainWindow.isDestroyed()) return
+  if (pendingExternalTargets.length === 0) return
+  const targets = pendingExternalTargets.splice(0, pendingExternalTargets.length)
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+  for (const url of targets) {
+    void browserManager.createTab(url, { background: false })
+  }
+}
+
+function handleExternalOpenInput(rawInput: string): void {
+  const target = parseExternalNavigationTarget(rawInput)
+  if (!target) return
+
+  if (!mainWindow && recreateMainWindowIfClosed) {
+    mainWindow = recreateMainWindowIfClosed()
+  }
+
+  if (browserManager && mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+    void browserManager.createTab(target, { background: false })
+    return
+  }
+
+  if (pendingExternalTargets[pendingExternalTargets.length - 1] !== target) {
+    pendingExternalTargets.push(target)
+  }
+}
 
 function resolveAppIconPath(): string | null {
   const candidates = [
@@ -173,6 +216,14 @@ function createMainWindow(
         void updater.checkForUpdates(true)
       }, 4500)
     }
+    flushPendingExternalTargets()
+  })
+
+  win.on('focus', () => {
+    const currentDefault = getDefaultBrowserStatus().isDefault
+    if (lastMenuDefaultState !== null && currentDefault !== lastMenuDefaultState) {
+      buildAppMenu(store.settings.language)
+    }
   })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
@@ -193,6 +244,25 @@ function createMainWindow(
 
 function buildAppMenu(lang?: AppLanguage): void {
   const isMac = process.platform === 'darwin'
+  const defaultStatus = getDefaultBrowserStatus()
+  lastMenuDefaultState = defaultStatus.isDefault
+
+  const defaultBrowserMenuItem: Electron.MenuItemConstructorOptions = {
+    label: defaultStatus.isDefault
+      ? tr(lang, '✓ Default Web Browser', '✓ 已是默认浏览器')
+      : tr(lang, 'Set as Default Browser…', '设为默认浏览器…'),
+    click: () => {
+      if (defaultStatus.isDefault) {
+        browserManager?.emitShortcut('open-general-settings')
+        return
+      }
+      void setAsDefaultBrowser().then(() => {
+        buildAppMenu(browserManager?.store.settings.language)
+        browserManager?.emitShortcut('open-general-settings')
+      })
+    }
+  }
+
   const template: Electron.MenuItemConstructorOptions[] = [
     ...(isMac
       ? [
@@ -207,6 +277,7 @@ function buildAppMenu(lang?: AppLanguage): void {
                   void updateManager?.checkForUpdates(false)
                 }
               },
+              defaultBrowserMenuItem,
               { type: 'separator' as const },
               {
                 label: tr(lang, 'Arko Account…', 'Arko 账号中心…'),
@@ -326,6 +397,7 @@ function buildAppMenu(lang?: AppLanguage): void {
                   void updateManager?.checkForUpdates(false)
                 }
               },
+              defaultBrowserMenuItem,
               {
                 label: tr(lang, 'Settings…', '偏好设置…'),
                 accelerator: 'CmdOrCtrl+,',
@@ -483,6 +555,24 @@ function registerIpcHandlers(
 
   ipcMain.on('arko:preconnect-url', (_e, urlOrInput: string) => {
     browserManager?.preconnectUrl(urlOrInput)
+  })
+
+  // Default Browser OS Registration IPC
+  ipcMain.handle('arko:get-default-browser-status', () => {
+    return getDefaultBrowserStatus()
+  })
+
+  ipcMain.handle(
+    'arko:set-default-browser',
+    async (_e, options?: { openSystemSettings?: boolean }) => {
+      const res = await setAsDefaultBrowser(options)
+      buildAppMenu(browserManager?.store.settings.language)
+      return res
+    }
+  )
+
+  ipcMain.handle('arko:open-default-browser-system-settings', async () => {
+    return await openDefaultBrowserSystemSettings()
   })
 
   // One-Click Update IPC
@@ -1259,6 +1349,45 @@ function registerIpcHandlers(
 
 app.setName('Arko')
 
+// Capture macOS LaunchServices external URL & HTML/PDF document events (including before ready)
+app.on('open-url', (event, rawUrl) => {
+  event.preventDefault()
+  handleExternalOpenInput(rawUrl)
+})
+
+app.on('open-file', (event, filePath) => {
+  event.preventDefault()
+  handleExternalOpenInput(filePath)
+})
+
+for (const initialTarget of extractExternalUrlsFromArgv(process.argv, {
+  isDefaultApp: Boolean(process.defaultApp)
+})) {
+  pendingExternalTargets.push(initialTarget)
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', (_event, commandLine) => {
+    if (!mainWindow && recreateMainWindowIfClosed) {
+      mainWindow = recreateMainWindowIfClosed()
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    }
+    const urls = extractExternalUrlsFromArgv(commandLine, {
+      isDefaultApp: Boolean(process.defaultApp)
+    })
+    for (const url of urls) {
+      handleExternalOpenInput(url)
+    }
+  })
+}
+
 // Enable Chromium engine speedups before app ready:
 // - BackForwardCache: instant 0ms Back/Forward navigation like Arc & Dia
 // - SpareRendererForSitePerProcess: pre-warmed spare renderer for cross-origin navigations
@@ -1283,49 +1412,54 @@ app.setName('Arko')
   app.commandLine.appendSwitch('enable-zero-copy')
 })()
 
-app.whenReady().then(() => {
-  const store = new PersistenceStore()
-  const accountService = new AccountService(store.legacyCloudApiKey)
-  const aiService = new AIService(accountService, (p) => store.resolveProviderSecrets(p))
-  updateManager = new UpdateManager()
+if (gotSingleInstanceLock) {
+  app.whenReady().then(() => {
+    const store = new PersistenceStore()
+    const accountService = new AccountService(store.legacyCloudApiKey)
+    const aiService = new AIService(accountService, (p) => store.resolveProviderSecrets(p))
+    updateManager = new UpdateManager()
 
-  accountService.setOnStateChange(() => {
-    browserManager?.broadcastState()
-  })
+    recreateMainWindowIfClosed = () =>
+      createMainWindow(store, aiService, updateManager!, accountService)
 
-  updateManager.onStateChanged((st) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('arko:update-state', st)
+    accountService.setOnStateChange(() => {
+      browserManager?.broadcastState()
+    })
+
+    updateManager.onStateChanged((st) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('arko:update-state', st)
+      }
+      browserManager?.broadcastState()
+    })
+
+    const appIcon = loadAppIcon()
+    if (appIcon && process.platform === 'darwin') {
+      app.dock?.setIcon(appIcon)
     }
-    browserManager?.broadcastState()
+
+    registerIpcHandlers(aiService, updateManager, accountService)
+    buildAppMenu(store.settings.language)
+    mainWindow = createMainWindow(store, aiService, updateManager, accountService)
+
+    controlServer = new ExternalControlServer({
+      enabled: store.settings.externalControlEnabled !== false,
+      getBrowserManager: () => browserManager
+    })
+    void controlServer.start()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        mainWindow = createMainWindow(store, aiService, updateManager!, accountService)
+      }
+    })
+
+    app.on('before-quit', () => {
+      void controlServer?.stop()
+      store.flushSync()
+    })
   })
-
-  const appIcon = loadAppIcon()
-  if (appIcon && process.platform === 'darwin') {
-    app.dock?.setIcon(appIcon)
-  }
-
-  registerIpcHandlers(aiService, updateManager, accountService)
-  buildAppMenu(store.settings.language)
-  mainWindow = createMainWindow(store, aiService, updateManager, accountService)
-
-  controlServer = new ExternalControlServer({
-    enabled: store.settings.externalControlEnabled !== false,
-    getBrowserManager: () => browserManager
-  })
-  void controlServer.start()
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createMainWindow(store, aiService, updateManager!, accountService)
-    }
-  })
-
-  app.on('before-quit', () => {
-    void controlServer?.stop()
-    store.flushSync()
-  })
-})
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {

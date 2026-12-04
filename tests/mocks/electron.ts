@@ -31,7 +31,9 @@ export function __setMockUserDataDir(dir: string): void {
 export const app = {
   getVersion: () => '0.3.1',
   getPath: (name: string) => (name === 'userData' ? mockUserDataDir : `/tmp/arko-test-${name}`),
-  isPackaged: false
+  isPackaged: false,
+  isDefaultProtocolClient: () => false,
+  setAsDefaultProtocolClient: () => true
 }
 
 export const dialog = {

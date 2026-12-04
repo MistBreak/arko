@@ -29,8 +29,17 @@ files:
 
 protocols:
   - name: Arko Browser Protocol
+    role: Editor
     schemes:
       - arko
+  - name: HTTP URL
+    role: Viewer
+    schemes:
+      - http
+  - name: HTTPS URL
+    role: Viewer
+    schemes:
+      - https
 
 publish:
   - provider: github
@@ -43,6 +52,23 @@ mac:
   icon: resources/icon.png
   hardenedRuntime: true
   gatekeeperAssess: false
+  extendInfo:
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: HTML document
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes:
+          - public.html
+      - CFBundleTypeName: XHTML document
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes:
+          - public.xhtml
+      - CFBundleTypeName: PDF document
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes:
+          - com.adobe.pdf
   target:
     - target: dmg
       arch:
@@ -76,6 +102,12 @@ linux:
   icon: resources/icon.png
   category: Network;WebBrowser
   maintainer: MistBreak <https://github.com/MistBreak>
+  mimeTypes:
+    - x-scheme-handler/http
+    - x-scheme-handler/https
+    - x-scheme-handler/arko
+    - text/html
+    - application/xhtml+xml
   target:
     - target: AppImage
       arch:

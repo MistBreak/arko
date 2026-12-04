@@ -1,8 +1,8 @@
-# Arko
+# Arko — Open-Source Arc Browser Alternative with Dia-Style AI
 
-**The open-source, region-free Chromium browser — uniting Arc's spatial workflow with Dia-style native AI.**
+**The open-source, region-free Chromium browser for macOS, Windows & Linux — uniting Arc's spatial workflow with Dia-style native AI. Import your Arc Spaces in one click before Arc sunsets on December 22, 2026.**
 
-English | [简体中文](./README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md) · [Website](https://mistbreak.github.io/arko/) · [Download](https://github.com/MistBreak/arko/releases/latest)
 
 [![Release](https://img.shields.io/github/v/release/MistBreak/arko?style=flat-square&label=Release)](https://github.com/MistBreak/arko/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0%20%2B%20Commons%20Clause%20(Non--Commercial)-4f46e5?style=flat-square)](./LICENSE)
@@ -21,7 +21,7 @@ A Work space on the left, the page in the middle, and Chat on the right — citi
 
 **Arc** changed how we live on the web — introducing Spaces, a 3-tier vertical sidebar (`Favorites`, `Pinned`, `Today`), effortless Split View, and a calm, distraction-free frame.
 
-Now, **Arc is preparing to sunset** as official focus shifts to **Dia**. Yet **Dia is unavailable in many regions** due to regional and account restrictions — leaving countless users stranded between a disappearing browser they love, an AI successor they cannot access, and open-source alternatives mostly built on Firefox rather than Chromium.
+Now, **Arc is sunsetting — the desktop app stops working on December 22, 2026** — as official focus shifts to **Dia**. Yet **Dia is unavailable in many regions** due to regional and account restrictions — leaving countless users stranded between a disappearing browser they love, an AI successor they cannot access, and open-source alternatives mostly built on Firefox rather than Chromium.
 
 **That is why Arko exists.** **Arko** (*"Arc"* in Esperanto) brings **Arc's spatial Chromium experience** and **Dia-inspired native AI** together into an **open-source, local-first browser that works everywhere**:
 
@@ -70,6 +70,18 @@ Download the latest installer for your platform from [**GitHub Releases**](https
 - **Linux**: `Arko-<version>.AppImage`
 
 > **macOS First-Run Note (Unsigned Community Builds)**: If macOS Gatekeeper prompts that the app is unverified, run `xattr -cr /Applications/Arko.app` once in Terminal. Subsequent **One-Click Updates** inside Arko handle this automatically.
+
+---
+
+## Migrate from Arc Before It Shuts Down (Dec 22, 2026)
+
+Arc's desktop app stops working on **December 22, 2026**. Move to Arko while Arc can still open:
+
+1. **Download Arko** for your platform from [Releases](https://github.com/MistBreak/arko/releases/latest) and launch it.
+2. In the first-run **Import** dialog, pick **Arc Browser**. Arko reads Arc's `StorableSidebar.json` and keeps your sidebar order: Spaces, Favorites, Pinned tabs and folders.
+3. Profiles, signed-in sessions, extensions, bookmarks, and history come along. Arc can stay open while you import.
+4. Coming from **Dia**, **Chrome**, **Edge**, or **Brave** instead? Pick it in the same dialog.
+5. Add an AI provider key (OpenAI, Claude, Gemini, or local Ollama) in `Settings` to turn on Chat, `@` tab context, and `⌘J` writing.
 
 ---
 
@@ -138,6 +150,28 @@ git push origin v0.1.0
 ```
 
 Once published, all installed Arko clients detect the new release and offer **One-Click Download & Restart**.
+
+---
+
+## FAQ
+
+### What happens when Arc browser sunsets?
+The Browser Company is sunsetting Arc in favor of Dia. The Arc desktop app for macOS and Windows stops working on **December 22, 2026**. Export or import your data before then; Arko can import your Arc Spaces, pinned tabs, bookmarks, and history directly from your local Arc profile.
+
+### What is the best open-source Arc alternative on Chromium?
+Arko is a free, open-source Arc alternative built on Chromium (Electron). It keeps Arc's vertical sidebar, Spaces, Favorites / Pinned / Today tabs, Split View, and command bar, and runs on macOS, Windows, and Linux.
+
+### Is Arko a Dia browser alternative?
+Yes. Arko brings Dia-style AI to a browser you can use in any region: chat with your open tabs via `@`, open Chat as a tab (`arko://chat/`), write inline with `⌘J`, and run an optional browser agent. You bring your own API key (OpenAI, Anthropic Claude, Google Gemini, or local Ollama); no waitlist or region-locked account.
+
+### How is Arko different from Zen Browser?
+Zen is built on Firefox (Gecko). Arko is built on Chromium, so Chrome-only sites, Chrome DevTools, and Chrome extensions behave the way Arc users expect.
+
+### Can I keep my Arc Spaces and pinned tabs?
+Yes. On first launch, Arko reads Arc's `StorableSidebar.json` and restores Spaces, the Favorites grid, and Pinned tabs and folders in Arc's sidebar order.
+
+### Is Arko free?
+Yes, for personal, academic, and everyday workplace use. See [License](#license-non-commercial).
 
 ---
 

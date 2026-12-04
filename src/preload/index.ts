@@ -299,6 +299,12 @@ const arkoApi: ArkoAPI = {
     return () => ipcRenderer.removeListener('arko:shortcut', handler)
   },
 
+  // Default Browser OS Registration
+  getDefaultBrowserStatus: () => ipcRenderer.invoke('arko:get-default-browser-status'),
+  setAsDefaultBrowser: (options) => ipcRenderer.invoke('arko:set-default-browser', options),
+  openDefaultBrowserSystemSettings: () =>
+    ipcRenderer.invoke('arko:open-default-browser-system-settings'),
+
   // One-Click App Updates
   getUpdateState: () => ipcRenderer.invoke('arko:get-update-state'),
   checkForUpdates: (silent) => ipcRenderer.invoke('arko:check-for-updates', silent),

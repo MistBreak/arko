@@ -26,6 +26,11 @@ import {
   normalizeIconBufferToDataUrl
 } from '../src/main/favicon-utils'
 import { PersistenceStore } from '../src/main/store'
+import {
+  extractExternalUrlsFromArgv,
+  getDefaultBrowserStatus,
+  parseExternalNavigationTarget
+} from '../src/main/default-browser'
 import { __setMockUserDataDir } from './mocks/electron'
 
 test('sanitizeMarkdownHtml strips XSS payloads while keeping Markdown & Arko UI pills', () => {
@@ -295,4 +300,55 @@ test('PersistenceStore upgrades plaintext API keys to encrypted disk format, mas
   } finally {
     fs.rmSync(tempUserData, { recursive: true, force: true })
   }
+})
+
+test('Default browser URL & argv parsers accept safe web/HTML targets and reject unsafe inputs', () => {
+  assert.equal(
+    parseExternalNavigationTarget('https://github.com/MistBreak/arko?tab=readme'),
+    'https://github.com/MistBreak/arko?tab=readme'
+  )
+  assert.equal(parseExternalNavigationTarget('http://localhost:5173/'), 'http://localhost:5173/')
+  assert.equal(
+    parseExternalNavigationTarget('arko://open?url=https%3A%2F%2Fexample.com%2Fdocs'),
+    'https://example.com/docs'
+  )
+  assert.equal(parseExternalNavigationTarget('arko://newtab'), 'arko://newtab')
+
+  // Reject dangerous or non-web schemes and CLI flags
+  assert.equal(parseExternalNavigationTarget('javascript:alert(1)'), null)
+  assert.equal(parseExternalNavigationTarget('data:text/html,<script>alert(1)</script>'), null)
+  assert.equal(parseExternalNavigationTarget('file:///etc/passwd'), null)
+  assert.equal(parseExternalNavigationTarget('--enable-features=BackForwardCache'), null)
+  assert.equal(parseExternalNavigationTarget('-psn_0_123456'), null)
+
+  // Accept existing local .html / .pdf files via OS open-file or argv
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arko-default-browser-'))
+  try {
+    const htmlFile = path.join(tmpDir, 'index.html')
+    const jsFile = path.join(tmpDir, 'entry.js')
+    fs.writeFileSync(htmlFile, '<!doctype html><title>Local</title>', 'utf-8')
+    fs.writeFileSync(jsFile, 'console.log(1)', 'utf-8')
+
+    const parsedHtml = parseExternalNavigationTarget(htmlFile)
+    assert.ok(parsedHtml && parsedHtml.startsWith('file://') && parsedHtml.endsWith('/index.html'))
+    assert.equal(parseExternalNavigationTarget(jsFile), null)
+
+    const argvTargets = extractExternalUrlsFromArgv(
+      [
+        '/Applications/Arko.app/Contents/MacOS/Arko',
+        '--allow-file-access-from-files',
+        jsFile,
+        'https://openai.com',
+        htmlFile
+      ],
+      { isDefaultApp: false }
+    )
+    assert.deepEqual(argvTargets, ['https://openai.com/', parsedHtml])
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+
+  const status = getDefaultBrowserStatus()
+  assert.equal(typeof status.isDefault, 'boolean')
+  assert.equal(status.isPackaged, false)
 })

@@ -2,11 +2,11 @@
   "name": "arko",
   "productName": "Arko",
   "version": "0.3.1",
-  "description": "An AI-native, Chromium-based desktop browser inspired by Arc — featuring Spaces, a 3-tier vertical sidebar, Split View, and built-in agentic workflows.",
+  "description": "Open-source Arc browser alternative with Dia-style AI, built on Chromium for macOS, Windows, and Linux. Imports your Arc Spaces, pinned tabs, bookmarks, and history.",
   "license": "SEE LICENSE IN LICENSE",
   "main": "./out/main/index.js",
   "author": "MistBreak <https://github.com/MistBreak>",
-  "homepage": "https://github.com/MistBreak/arko",
+  "homepage": "https://mistbreak.github.io/arko/",
   "repository": {
     "type": "git",
     "url": "https://github.com/MistBreak/arko.git"
@@ -16,13 +16,21 @@
   },
   "keywords": [
     "browser",
+    "web-browser",
     "arc-alternative",
+    "arc-browser",
+    "arc-browser-alternative",
+    "arc-replacement",
+    "dia-browser",
     "chromium",
     "electron",
     "ai-browser",
     "vertical-tabs",
     "spaces",
+    "split-view",
     "macos",
+    "windows",
+    "linux",
     "agentic"
   ],
   "scripts": {
