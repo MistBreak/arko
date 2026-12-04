@@ -3,7 +3,7 @@
   "forkVersion": "0.4.0-chromium.3",
   "chromiumBaseline": "159.0.8154.59",
   "chromiumMilestone": 159,
-  "status": "in_development",
+  "status": "qa_approved",
   "sourceBranch": "feat/chromium-fork",
   "targetTestBranch": "test/chromium-fork",
   "history": [
@@ -26,6 +26,13 @@
       "action": "qa_rejected_continue_upgrade",
       "timestamp": "2026-12-04T03:57:50.773Z",
       "note": "对齐 Electron 版 Arko 全量 UI 交互与全栈功能（侧边栏/分屏/OverlayPortal/划词工具条/⌘J帮写/浏览器导入/AI Agent）"
+    },
+    {
+      "iteration": 3,
+      "version": "0.4.0-chromium.3",
+      "action": "qa_approved",
+      "timestamp": "2026-12-04T04:44:50.276Z",
+      "note": "测试分支验证通过，融合 main 默认浏览器与品牌资产改动并切换原生默认构建入口"
     }
   ]
 }

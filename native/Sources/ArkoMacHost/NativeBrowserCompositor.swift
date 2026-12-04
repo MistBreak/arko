@@ -241,6 +241,21 @@ final class NativeBrowserCompositor: NSObject, NSWindowDelegate, WKNavigationDel
                 pop.makeKeyAndOrderFront(nil)
             }
 
+        case "window.restore":
+            if mainWindow.isMiniaturized {
+                mainWindow.deminiaturize(nil)
+            }
+
+        case "app.setDefaultProtocol":
+            if let scheme = msg["scheme"] as? String {
+                let appUrl = Bundle.main.bundleURL
+                NSWorkspace.shared.setDefaultApplication(at: appUrl, toOpenURLsWithScheme: scheme) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        self?.syncDefaultBrowserStatusToDaemon()
+                    }
+                }
+            }
+
         case "window.close":
             let wcId = (msg["wcId"] as? Int) ?? 1
             if wcId == 1 {
@@ -908,6 +923,27 @@ final class NativeBrowserCompositor: NSObject, NSWindowDelegate, WKNavigationDel
     }
 
     // MARK: - NSWindowDelegate
+
+    static func checkCurrentDefaultProtocols() -> (http: Bool, https: Bool) {
+        let bundleUrl = Bundle.main.bundleURL.standardizedFileURL
+        let httpHandler = (URL(string: "http://example.com").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) })?.standardizedFileURL
+        let httpsHandler = (URL(string: "https://example.com").flatMap { NSWorkspace.shared.urlForApplication(toOpen: $0) })?.standardizedFileURL
+        return (httpHandler == bundleUrl, httpsHandler == bundleUrl)
+    }
+
+    func syncDefaultBrowserStatusToDaemon() {
+        let status = Self.checkCurrentDefaultProtocols()
+        daemon.sendFrame([
+            "type": "protocol-defaults-updated",
+            "http": status.http,
+            "https": status.https
+        ])
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === mainWindow else { return }
+        syncDefaultBrowserStatusToDaemon()
+    }
 
     func windowDidResize(_ notification: Notification) {
         guard (notification.object as? NSWindow) === mainWindow else { return }

@@ -49,7 +49,15 @@ final class EngineDaemonProcess: NSObject {
 
     var onDaemonCommand: (([String: Any]) -> Void)?
 
-    func launch(nodeBinaryPath: String, daemonScriptPath: String, appRootPath: String, appVersion: String, isPackaged: Bool) throws {
+    func launch(
+        nodeBinaryPath: String,
+        daemonScriptPath: String,
+        appRootPath: String,
+        appVersion: String,
+        isPackaged: Bool,
+        isDefaultHttp: Bool,
+        isDefaultHttps: Bool
+    ) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: nodeBinaryPath)
         proc.arguments = [daemonScriptPath]
@@ -59,6 +67,8 @@ final class EngineDaemonProcess: NSObject {
         env["ARKO_APP_ROOT"] = appRootPath
         env["ARKO_APP_VERSION"] = appVersion
         env["ARKO_NATIVE_PACKAGED"] = isPackaged ? "1" : "0"
+        env["ARKO_DEFAULT_HTTP"] = isDefaultHttp ? "1" : "0"
+        env["ARKO_DEFAULT_HTTPS"] = isDefaultHttps ? "1" : "0"
         proc.environment = env
 
         let inPipe = Pipe()

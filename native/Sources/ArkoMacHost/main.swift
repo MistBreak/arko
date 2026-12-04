@@ -5,6 +5,16 @@ import ArkoBrowserCore
 @MainActor
 final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
     private var compositor: NativeBrowserCompositor?
+    private var pendingExternalOpenTargets: [String] = []
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        let mapped = urls.map { $0.isFileURL ? $0.path : $0.absoluteString }
+        if let comp = compositor {
+            comp.daemon.sendFrame(["type": "app-open-targets", "targets": mapped])
+        } else {
+            pendingExternalOpenTargets.append(contentsOf: mapped)
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -16,7 +26,7 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
         else {
             let alert = NSAlert()
             alert.messageText = "Arko Native Assets Missing"
-            alert.informativeText = "Could not load compiled shell/web preload bundles at \(resolved.appRootPath). Run `pnpm run build:native-app`."
+            alert.informativeText = "Could not load compiled shell/web preload bundles at \(resolved.appRootPath). Run `pnpm run pack`."
             alert.runModal()
             NSApp.terminate(nil)
             return
@@ -24,6 +34,7 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
 
         let comp = NativeBrowserCompositor(shellPreloadJS: shellJS, webPreloadJS: webJS)
         self.compositor = comp
+        let protoDefaults = NativeBrowserCompositor.checkCurrentDefaultProtocols()
 
         do {
             try comp.daemon.launch(
@@ -31,8 +42,15 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
                 daemonScriptPath: resolved.daemonScriptPath,
                 appRootPath: resolved.appRootPath,
                 appVersion: resolved.appVersion,
-                isPackaged: resolved.isPackaged
+                isPackaged: resolved.isPackaged,
+                isDefaultHttp: protoDefaults.http,
+                isDefaultHttps: protoDefaults.https
             )
+            if !pendingExternalOpenTargets.isEmpty {
+                let queued = pendingExternalOpenTargets
+                pendingExternalOpenTargets.removeAll()
+                comp.daemon.sendFrame(["type": "app-open-targets", "targets": queued])
+            }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Arko Engine Startup Error"

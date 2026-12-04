@@ -34,8 +34,8 @@
     "agentic"
   ],
   "scripts": {
-    "dev": "electron-vite dev --watch",
-    "build": "electron-vite build",
+    "dev": "node scripts/chromium/package-mac-app.mjs && open 'dist/Arko.app'",
+    "build": "node scripts/chromium/build-native-bundles.mjs",
     "preview": "electron-vite preview",
     "cli": "node resources/cli/arko-cli.cjs",
     "cli:install": "node resources/cli/arko-cli.cjs install",
@@ -44,16 +44,20 @@
     "chromium:bootstrap": "node scripts/chromium/bootstrap-chromium.mjs",
     "chromium:sync-latest": "node scripts/chromium/sync-latest-upstream.mjs",
     "build:native-app": "node scripts/chromium/package-mac-app.mjs",
-    "dev:native": "node scripts/chromium/package-mac-app.mjs && open 'dist/native/Arko Native.app'",
+    "dev:native": "node scripts/chromium/package-mac-app.mjs && open 'dist/Arko.app'",
     "verify:chromium-fork": "node scripts/chromium/verify-fork.mjs",
     "promote:test": "node scripts/chromium/promote-to-test.mjs",
     "qa:reject": "node scripts/chromium/qa-feedback.mjs reject",
     "qa:approve": "node scripts/chromium/qa-feedback.mjs approve",
-    "pack": "electron-vite build && electron-builder --dir",
-    "dist:mac": "electron-vite build && electron-builder --mac --publish never",
+    "pack": "node scripts/chromium/package-mac-app.mjs",
+    "dist:mac": "node scripts/chromium/package-mac-app.mjs --release",
     "dist:win": "electron-vite build && electron-builder --win --publish never",
     "dist:linux": "electron-vite build && electron-builder --linux --publish never",
-    "release": "electron-vite build && electron-builder --publish always"
+    "release": "node scripts/chromium/package-mac-app.mjs --release",
+    "dev:electron": "electron-vite dev --watch",
+    "build:electron": "electron-vite build",
+    "pack:electron": "electron-vite build && electron-builder --dir",
+    "dist:mac:electron": "electron-vite build && electron-builder --mac --publish never"
   },
   "dependencies": {
     "clsx": "^2.1.1",

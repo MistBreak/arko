@@ -75,7 +75,7 @@ function main() {
   }).trim()
   const builtBinary = path.join(binDir, 'arko-mac-host')
 
-  const appBundleDir = path.join(repoRoot, 'dist/native/Arko Native.app')
+  const appBundleDir = path.join(repoRoot, 'dist/Arko.app')
   const contentsDir = path.join(appBundleDir, 'Contents')
   const macosDir = path.join(contentsDir, 'MacOS')
   const resourcesDir = path.join(contentsDir, 'Resources')
@@ -86,7 +86,7 @@ function main() {
   fs.mkdirSync(path.join(appPayloadDir, 'out'), { recursive: true })
 
   // Copy native Swift+C++20 host binary
-  const targetBinary = path.join(macosDir, 'Arko Native')
+  const targetBinary = path.join(macosDir, 'Arko')
   fs.copyFileSync(builtBinary, targetBinary)
   fs.chmodSync(targetBinary, 0o755)
 
@@ -114,9 +114,9 @@ function main() {
   <key>CFBundleName</key>
   <string>Arko</string>
   <key>CFBundleDisplayName</key>
-  <string>Arko Native</string>
+  <string>Arko</string>
   <key>CFBundleIdentifier</key>
-  <string>com.mistbreak.arko.native</string>
+  <string>com.mistbreak.arko</string>
   <key>CFBundleVersion</key>
   <string>${lock.chromium.version}</string>
   <key>CFBundleShortVersionString</key>
@@ -124,7 +124,7 @@ function main() {
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleExecutable</key>
-  <string>Arko Native</string>${hasIcns ? '\n  <key>CFBundleIconFile</key>\n  <string>AppIcon</string>' : ''}
+  <string>Arko</string>${hasIcns ? '\n  <key>CFBundleIconFile</key>\n  <string>AppIcon</string>' : ''}
   <key>ArkoNodeBinaryPath</key>
   <string>${resolvedNodeBin}</string>
   <key>LSMinimumSystemVersion</key>
@@ -140,10 +140,51 @@ function main() {
   <array>
     <dict>
       <key>CFBundleURLName</key>
-      <string>Arko Internal Scheme</string>
+      <string>Arko Browser Protocol</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
       <key>CFBundleURLSchemes</key>
       <array>
         <string>arko</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>HTTP URL</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>http</string>
+        <string>https</string>
+      </array>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>HTML Document</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.html</string>
+        <string>public.xhtml</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>PDF Document</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>com.adobe.pdf</string>
       </array>
     </dict>
   </array>
