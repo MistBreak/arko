@@ -1,6 +1,6 @@
 {
-  "currentIteration": 3,
-  "forkVersion": "0.4.0-chromium.3",
+  "currentIteration": 4,
+  "forkVersion": "0.4.0-chromium.4",
   "chromiumBaseline": "159.0.8154.59",
   "chromiumMilestone": 159,
   "status": "qa_approved",
@@ -33,6 +33,20 @@
       "action": "qa_approved",
       "timestamp": "2026-12-04T04:44:50.276Z",
       "note": "测试分支验证通过，融合 main 默认浏览器与品牌资产改动并切换原生默认构建入口"
+    },
+    {
+      "iteration": 4,
+      "version": "0.4.0-chromium.4",
+      "action": "iteration_started",
+      "timestamp": "2026-12-04T05:12:00.090Z",
+      "note": "Phase 4: Native WKWebExtension MV3/MV2 runtime, WKDownloadDelegate live downloads, standalone bundled runtime, and DMG/ZIP/SHA512 release pipeline"
+    },
+    {
+      "iteration": 4,
+      "version": "0.4.0-chromium.4",
+      "action": "qa_approved",
+      "timestamp": "2026-12-04T05:16:56.690Z",
+      "note": "0.4.0-chromium.4 原生扩展、下载、独立运行时与安装镜像流水线通过门禁"
     }
   ]
 }

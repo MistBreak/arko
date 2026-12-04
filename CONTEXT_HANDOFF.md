@@ -8,11 +8,14 @@
 - **开源协议**：`Apache-2.0 + Commons Clause v1.0`（见 `LICENSE`，允许免费个人/学术/内部使用与源码共建，严禁未经授权商业售卖或付费托管服务）。
 - **内置协议路由**：`arko://newtab`、`arko://chat/<threadId>`（`src/shared/constants.ts` 内置 `normalizeLegacyInternalUrl()` 向下兼容旧版 `dia://` 标签记录）。
 - **本地存储目录**：`app.getPath('userData')/arko-browser-store`（`src/main/store.ts` 支持从旧目录 `dia-browser-store` 自动静默迁移一次）。
-- **技术栈**：Electron `35.7.5` (`WebContentsView`) + `electron-vite 3` + React `19` + TypeScript + Tailwind CSS `v4` + `electron-builder` + `marked` + `lucide-react`。
+- **当前版本与架构（`v0.4.0` 原生架构升级版）**：
+  - **macOS 原生壳层与内核桥接**：**Swift 6 + AppKit 三层零拷贝多视图合成器 (`native/Sources/ArkoMacHost`) + C++20 `ChromiumBridgeCpp`（锁定最新官方稳定版 Chromium M159 `159.0.8154.59`）** + `WKWebExtension`（MV2/MV3 扩展运行）+ `WKDownloadDelegate`（原生下载）+ 无 Electron 守护引擎（`src/native-host/electron-host-bridge.ts`），100% 承载全量 React 19 + Tailwind CSS v4 交互界面、`<arko-browser-layer>` 划词与 `⌘J` 帮写。
+  - **受控研发与验收分支工作树**：研发分支 `feat/chromium-fork`（`.worktrees/chromium-fork`）→ 四重自动化门禁 `pnpm run verify:chromium-fork` → 受控合并测试分支 `test/chromium-fork`（`.worktrees/chromium-fork-test`）→ 签收后合入 `main`（详见 `docs/CHROMIUM_FORK_ARCHITECTURE.md`）。
 - **常用命令**：
-  - `pnpm run dev`：启动桌面端开发热更新
-  - `pnpm run typecheck && pnpm run build`：全量类型检查与生产构建
-  - `pnpm run dist:mac` / `dist:win` / `dist:linux`：打包对应平台安装包与自动更新产物
+  - `pnpm run dev`：编译打包并直接启动原生桌面端 `dist/Arko.app`
+  - `pnpm run verify:chromium-fork`：运行四重自动化门禁（Chromium 锁文件与补丁校验 + TS 类型检查 + 核心/安全单测 + Swift 6/C++20 XCTest 与守护引擎自检）
+  - `pnpm run dist:mac`：构建内嵌独立运行时的生产级 `dist/Arko.app`、`Arko-*-arm64.dmg`、`Arko-*-arm64-mac.zip` 及 `latest-mac.yml`
+  - `pnpm run chromium:sync-latest`：一键向 Google Chromium Dash 同步最新官方 Stable 版本号与 Commit Hash
 
 ---
 

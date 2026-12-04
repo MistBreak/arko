@@ -131,6 +131,50 @@ class NativeCookieStore extends EventEmitter {
   }
 }
 
+class NativeDownloadItem extends EventEmitter {
+  public savePath = ''
+  public receivedBytes = 0
+  public totalBytes = 0
+
+  constructor(
+    public readonly downloadId: string,
+    private readonly url: string,
+    private readonly filename: string,
+    initialSavePath: string,
+    initialTotalBytes: number
+  ) {
+    super()
+    this.savePath = initialSavePath
+    this.totalBytes = initialTotalBytes
+  }
+
+  getFilename(): string {
+    return this.filename
+  }
+
+  getURL(): string {
+    return this.url
+  }
+
+  getSavePath(): string {
+    return this.savePath
+  }
+
+  setSavePath(nextPath: string): void {
+    this.savePath = nextPath
+  }
+
+  getReceivedBytes(): number {
+    return this.receivedBytes
+  }
+
+  getTotalBytes(): number {
+    return this.totalBytes
+  }
+}
+
+const activeDownloadsById = new Map<string, NativeDownloadItem>()
+
 class NativeSession extends EventEmitter {
   public readonly cookies: NativeCookieStore
   public readonly extensions: any[] = []
@@ -173,9 +217,31 @@ class NativeSession extends EventEmitter {
   setDisplayMediaRequestHandler(_handler: any): void {}
   preconnect(_opts: any): void {}
 
-  async loadExtension(extDir: string): Promise<any> {
-    const id = path.basename(extDir)
-    const item = { id, name: id, path: extDir, version: '1.0.0', manifest: {} }
+  async loadExtension(extDir: string, _opts?: any): Promise<any> {
+    let manifest: Record<string, any> = {}
+    try {
+      const mfPath = path.join(extDir, 'manifest.json')
+      if (fs.existsSync(mfPath)) {
+        manifest = JSON.parse(fs.readFileSync(mfPath, 'utf-8'))
+      }
+    } catch {
+      // ignore
+    }
+    const fallbackId = path.basename(path.dirname(extDir)) || path.basename(extDir)
+    const swiftLoaded = await callSwift<{ id?: string; baseURL?: string } | null>('extension.load', {
+      partition: this.partition,
+      extDir,
+      fallbackId
+    })
+    const id = swiftLoaded?.id || fallbackId
+    const item = {
+      id,
+      name: String(manifest.name || id),
+      path: extDir,
+      version: String(manifest.version || '1.0.0'),
+      url: swiftLoaded?.baseURL || `webkit-extension://${id}/`,
+      manifest
+    }
     const idx = this.extensions.findIndex((e) => e.id === id)
     if (idx >= 0) this.extensions[idx] = item
     else this.extensions.push(item)
@@ -185,6 +251,7 @@ class NativeSession extends EventEmitter {
   removeExtension(extId: string): void {
     const idx = this.extensions.findIndex((e) => e.id === extId)
     if (idx >= 0) this.extensions.splice(idx, 1)
+    sendToSwift({ type: 'extension.unload', partition: this.partition, extId })
   }
 
   getAllExtensions(): any[] {
@@ -1106,6 +1173,41 @@ async function handleSwiftMessage(msg: Record<string, any>): Promise<void> {
           app.emit('open-file', { preventDefault: () => {} }, s)
         }
       }
+      return
+    }
+
+    case 'download-started': {
+      const dlId = String(msg.downloadId || '')
+      const partition = String(msg.partition || 'default')
+      const ses = session.fromPartition(partition)
+      const item = new NativeDownloadItem(
+        dlId,
+        String(msg.url || ''),
+        String(msg.fileName || 'download'),
+        String(msg.savePath || ''),
+        Number(msg.totalBytes || 0)
+      )
+      activeDownloadsById.set(dlId, item)
+      ses.emit('will-download', {}, item)
+      return
+    }
+
+    case 'download-updated': {
+      const item = activeDownloadsById.get(String(msg.downloadId || ''))
+      if (!item) return
+      item.receivedBytes = Number(msg.receivedBytes || item.receivedBytes)
+      if (Number(msg.totalBytes) > 0) item.totalBytes = Number(msg.totalBytes)
+      item.emit('updated', {}, 'progressing')
+      return
+    }
+
+    case 'download-done': {
+      const dlId = String(msg.downloadId || '')
+      const item = activeDownloadsById.get(dlId)
+      if (!item) return
+      activeDownloadsById.delete(dlId)
+      if (Number(msg.receivedBytes) > 0) item.receivedBytes = Number(msg.receivedBytes)
+      item.emit('done', {}, String(msg.state || 'completed'))
       return
     }
   }

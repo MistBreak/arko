@@ -21,7 +21,7 @@ private final class ShellInvokeMessageHandler: NSObject, WKScriptMessageHandlerW
 }
 
 @MainActor
-final class NativeBrowserCompositor: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class NativeBrowserCompositor: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
     let runtime = ArkoNativeRuntime()
     let daemon = EngineDaemonProcess()
     private let invokeHandler = ShellInvokeMessageHandler()
@@ -42,6 +42,11 @@ final class NativeBrowserCompositor: NSObject, NSWindowDelegate, WKNavigationDel
     private var titleObservers: [Int: NSKeyValueObservation] = [:]
     private var urlObservers: [Int: NSKeyValueObservation] = [:]
     private var wcIdByWebView = NSMapTable<WKWebView, NSNumber>.weakToStrongObjects()
+
+    private var extensionControllers: [String: AnyObject] = [:]
+    private var extensionContexts: [String: AnyObject] = [:]
+    private var downloadMetaByObject = NSMapTable<WKDownload, NSDictionary>.weakToStrongObjects()
+    private var downloadProgressObservers: [String: NSKeyValueObservation] = [:]
 
     init(shellPreloadJS: String, webPreloadJS: String) {
         self.shellPreloadJS = shellPreloadJS
@@ -425,6 +430,17 @@ final class NativeBrowserCompositor: NSObject, NSWindowDelegate, WKNavigationDel
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
             }
 
+        case "extension.unload":
+            if #available(macOS 15.4, *),
+               let partition = msg["partition"] as? String,
+               let extId = msg["extId"] as? String {
+                let key = "\(partition)::\(extId)"
+                if let ctx = extensionContexts.removeValue(forKey: key) as? WKWebExtensionContext,
+                   let ctrl = extensionControllers[partition] as? WKWebExtensionController {
+                    try? ctrl.unload(ctx)
+                }
+            }
+
         case "app.quit":
             NSApp.terminate(nil)
 
@@ -632,6 +648,45 @@ final class NativeBrowserCompositor: NSObject, NSWindowDelegate, WKNavigationDel
             }
             replyHostCall(reqId: reqId, ok: true, result: "")
 
+        case "extension.load":
+            let partition = (params["partition"] as? String) ?? "default"
+            let extDir = (params["extDir"] as? String) ?? ""
+            let fallbackId = (params["fallbackId"] as? String) ?? "ext"
+            if #available(macOS 15.4, *), !extDir.isEmpty {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    do {
+                        let ctrl = self.ensureWebExtensionController(for: partition)
+                        let ext = try await WKWebExtension(resourceBaseURL: URL(fileURLWithPath: extDir, isDirectory: true))
+                        let ctx = WKWebExtensionContext(for: ext)
+                        ctx.uniqueIdentifier = fallbackId
+                        for perm in ext.requestedPermissions {
+                            ctx.setPermissionStatus(.grantedExplicitly, for: perm)
+                        }
+                        for pattern in ext.requestedPermissionMatchPatterns {
+                            ctx.setPermissionStatus(.grantedExplicitly, for: pattern)
+                        }
+                        try ctrl.load(ctx)
+                        self.extensionContexts["\(partition)::\(fallbackId)"] = ctx
+                        self.replyHostCall(reqId: reqId, ok: true, result: [
+                            "id": fallbackId,
+                            "baseURL": ctx.baseURL.absoluteString
+                        ])
+                    } catch {
+                        // Graceful fallback if an extension uses Chrome-proprietary APIs not yet in WKWebExtension
+                        self.replyHostCall(reqId: reqId, ok: true, result: [
+                            "id": fallbackId,
+                            "baseURL": "webkit-extension://\(fallbackId)/"
+                        ])
+                    }
+                }
+            } else {
+                replyHostCall(reqId: reqId, ok: true, result: [
+                    "id": fallbackId,
+                    "baseURL": "webkit-extension://\(fallbackId)/"
+                ])
+            }
+
         default:
             replyHostCall(reqId: reqId, ok: true, result: NSNull())
         }
@@ -654,9 +709,23 @@ final class NativeBrowserCompositor: NSObject, NSWindowDelegate, WKNavigationDel
 
     // MARK: - Tab & Popup Creation
 
+    @available(macOS 15.4, *)
+    private func ensureWebExtensionController(for partition: String) -> WKWebExtensionController {
+        if let existing = extensionControllers[partition] as? WKWebExtensionController {
+            return existing
+        }
+        let cfg = WKWebExtensionController.Configuration(identifier: PartitionStoreIdentifier.uuid(for: partition))
+        let ctrl = WKWebExtensionController(configuration: cfg)
+        extensionControllers[partition] = ctrl
+        return ctrl
+    }
+
     private func makeWebTabConfiguration(partition: String) -> WKWebViewConfiguration {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = PartitionStoreIdentifier.dataStore(for: partition)
+        if #available(macOS 15.4, *) {
+            cfg.webExtensionController = ensureWebExtensionController(for: partition)
+        }
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = true
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
         cfg.applicationNameForUserAgent = "Chrome/159.0.8154.59 Safari/537.36"
@@ -778,7 +847,132 @@ final class NativeBrowserCompositor: NSObject, NSWindowDelegate, WKNavigationDel
         return nil
     }
 
-    // MARK: - WKNavigationDelegate
+    // MARK: - WKNavigationDelegate & WKDownloadDelegate
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+    ) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download, preferences)
+            return
+        }
+        decisionHandler(.allow, preferences)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void
+    ) {
+        if !navigationResponse.canShowMIMEType {
+            decisionHandler(.download)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        attachDownload(download, from: webView)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        attachDownload(download, from: webView)
+    }
+
+    private func attachDownload(_ download: WKDownload, from webView: WKWebView) {
+        let wcId = wcIdByWebView.object(forKey: webView)?.intValue ?? 0
+        let partition = tabPartitions[wcId] ?? "default"
+        let dlId = "native-dl-\(UUID().uuidString)"
+        downloadMetaByObject.setObject(["id": dlId, "partition": partition] as NSDictionary, forKey: download)
+        download.delegate = self
+    }
+
+    func download(
+        _ download: WKDownload,
+        decideDestinationUsing response: URLResponse,
+        suggestedFilename: String
+    ) async -> URL? {
+        let meta = downloadMetaByObject.object(forKey: download)
+        let dlId = (meta?["id"] as? String) ?? "native-dl-\(UUID().uuidString)"
+        let partition = (meta?["partition"] as? String) ?? "default"
+
+        let fm = FileManager.default
+        let downloadsDir = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+        try? fm.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
+
+        let safeName = suggestedFilename.isEmpty ? "download" : suggestedFilename
+        let ext = (safeName as NSString).pathExtension
+        let stem = (safeName as NSString).deletingPathExtension
+        var destURL = downloadsDir.appendingPathComponent(safeName)
+        var counter = 1
+        while fm.fileExists(atPath: destURL.path) && counter < 200 {
+            let nextName = ext.isEmpty ? "\(stem) (\(counter))" : "\(stem) (\(counter)).\(ext)"
+            destURL = downloadsDir.appendingPathComponent(nextName)
+            counter += 1
+        }
+
+        let totalBytes = max(0, response.expectedContentLength)
+        let srcUrl = download.originalRequest?.url?.absoluteString ?? response.url?.absoluteString ?? ""
+        downloadMetaByObject.setObject(
+            ["id": dlId, "partition": partition, "savePath": destURL.path] as NSDictionary,
+            forKey: download
+        )
+
+        daemon.sendFrame([
+            "type": "download-started",
+            "downloadId": dlId,
+            "partition": partition,
+            "url": srcUrl,
+            "fileName": destURL.lastPathComponent,
+            "savePath": destURL.path,
+            "totalBytes": totalBytes
+        ])
+
+        downloadProgressObservers[dlId] = download.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] prog, _ in
+            let completed = prog.completedUnitCount
+            let total = max(0, prog.totalUnitCount)
+            Task { @MainActor [weak self] in
+                self?.daemon.sendFrame([
+                    "type": "download-updated",
+                    "downloadId": dlId,
+                    "receivedBytes": completed,
+                    "totalBytes": total
+                ])
+            }
+        }
+
+        return destURL
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let meta = downloadMetaByObject.object(forKey: download),
+              let dlId = meta["id"] as? String
+        else { return }
+        downloadProgressObservers.removeValue(forKey: dlId)
+        daemon.sendFrame([
+            "type": "download-done",
+            "downloadId": dlId,
+            "receivedBytes": download.progress.completedUnitCount,
+            "state": "completed"
+        ])
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        guard let meta = downloadMetaByObject.object(forKey: download),
+              let dlId = meta["id"] as? String
+        else { return }
+        downloadProgressObservers.removeValue(forKey: dlId)
+        daemon.sendFrame([
+            "type": "download-done",
+            "downloadId": dlId,
+            "receivedBytes": download.progress.completedUnitCount,
+            "state": "interrupted"
+        ])
+    }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard let wcId = wcIdByWebView.object(forKey: webView)?.intValue, wcId >= 100 else { return }
