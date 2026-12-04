@@ -90,7 +90,24 @@ function main() {
     }
     bumpPatchHeaders(prevChromium, chromiumVersion)
     lock.chromium.version = chromiumVersion
+    lock.chromium.milestone = Number(chromiumVersion.split('.')[0]) || lock.chromium.milestone
     qa.chromiumBaseline = chromiumVersion
+    qa.chromiumMilestone = lock.chromium.milestone
+
+    const versionHeaderPath = path.join(
+      repoRoot,
+      'native/Sources/ChromiumBridgeCpp/include/arko_chromium_version.hpp'
+    )
+    if (fs.existsSync(versionHeaderPath)) {
+      const hdr = fs.readFileSync(versionHeaderPath, 'utf8')
+      const nextHdr = hdr
+        .replace(/kUpstreamChromiumVersion = "[^"]+"/, `kUpstreamChromiumVersion = "${chromiumVersion}"`)
+        .replace(
+          /kUpstreamChromiumMilestone = \d+/,
+          `kUpstreamChromiumMilestone = ${lock.chromium.milestone ?? 159}`
+        )
+      fs.writeFileSync(versionHeaderPath, nextHdr, 'utf8')
+    }
   }
 
   lock.forkIteration = nextIteration

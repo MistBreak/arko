@@ -27,7 +27,10 @@ function main() {
   }
 
   const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
-  console.log(`=== Arko Chromium Fork Bootstrap (${lock.forkVersion} | Chromium ${lock.chromium.version}) ===`)
+  const shortSha = (lock.chromium.commitHash || '').slice(0, 12)
+  console.log(
+    `=== Arko Chromium Fork Bootstrap (${lock.forkVersion} | Chromium M${lock.chromium.milestone ?? ''} ${lock.chromium.version}${shortSha ? ` @ ${shortSha}` : ''}) ===`
+  )
 
   const tools = {
     git: checkTool('git'),
