@@ -344,7 +344,7 @@ final class ArkoFaviconCache {
     private var brandTints: [String: FaviconBrandTint] = [:]
     private var missingOnDiskKeys: Set<String> = []
     private var failedKeys: [String: Date] = [:]
-    private var inFlightTasks: [String: Task<NSImage?, Never>] = [:]
+    private var inFlightTasks: [String: Task<Void, Never>] = [:]
     private let cacheDir: URL
     private let networkSession: URLSession
 
@@ -413,14 +413,15 @@ final class ArkoFaviconCache {
             return nil
         }
         if let existingTask = inFlightTasks[key] {
-            return await existingTask.value
+            await existingTask.value
+            return memoryImages[key]
         }
 
         let diskURL = missingOnDiskKeys.contains(key) ? nil : diskFileURL(forKey: key)
         let session = self.networkSession
 
-        let task = Task<NSImage?, Never> { @MainActor [weak self] in
-            guard let self else { return nil }
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
             defer { self.inFlightTasks.removeValue(forKey: key) }
 
             // 0. Check disk cache off the main thread so cold hits never stall 120Hz UI frames
@@ -435,7 +436,7 @@ final class ArkoFaviconCache {
 
                 if let (diskData, tint) = diskLoaded, let img = NSImage(data: diskData), img.size.width > 1 {
                     self.recordMemoryEntry(img, tint: tint, forKey: key)
-                    return img
+                    return
                 } else {
                     self.missingOnDiskKeys.insert(key)
                 }
@@ -445,7 +446,7 @@ final class ArkoFaviconCache {
             if let explicit = explicitFaviconURL, explicit.lowercased().hasPrefix("data:image") {
                 if let img = Self.decodeDataURIImage(explicit) {
                     self.storeInCache(img, data: nil, forKey: key)
-                    return img
+                    return
                 }
             }
 
@@ -479,7 +480,7 @@ final class ArkoFaviconCache {
                 }
             }
 
-            guard !candidates.isEmpty else { return nil }
+            guard !candidates.isEmpty else { return }
 
             for cand in candidates {
                 do {
@@ -492,7 +493,7 @@ final class ArkoFaviconCache {
                     guard !data.isEmpty, data.count <= 524_288 else { continue }
                     if let img = NSImage(data: data), img.size.width > 1, img.size.height > 1 {
                         self.storeInCache(img, data: data, forKey: key)
-                        return img
+                        return
                     }
                 } catch {
                     continue
@@ -500,11 +501,11 @@ final class ArkoFaviconCache {
             }
 
             self.failedKeys[key] = Date()
-            return nil
         }
 
         inFlightTasks[key] = task
-        return await task.value
+        await task.value
+        return memoryImages[key]
     }
 
     private func recordMemoryEntry(_ image: NSImage, tint: FaviconBrandTint, forKey key: String) {
