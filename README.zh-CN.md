@@ -25,7 +25,7 @@
 
 **正因如此，才有了 Arko**（世界语中意为 *"Arc / 弧"*）。我们希望打造一款 **不受地区限制、开源透明、本地优先** 的 Chromium 桌面浏览器 —— 既完整留住 **Arc 标志性的空间交互体验**，又原生融合 **Dia 式的跨标签 AI 生产力**：
 
-- **零地区限制 · 自带 Key（BYOK）自由接入**：无需强制绑定受地区限制的云端账号，数据保存在本地；原生支持 **OpenAI**、**Anthropic Claude**、**Google Gemini**、**本地 Ollama** 及任意兼容 API 中转网关，在任何地区都能开箱即用。
+- **本地订阅直连 · 零地区限制**：无需绑定第三方中转 Token，默认直接复用本机已登录的 **Claude (`claude`)**、**Codex · ChatGPT (`codex`)**、**Grok (`grok`)** 订阅额度（免 API Key），同时支持 **本地 Ollama** 与可选自定义 API Key（OpenAI / Anthropic / Gemini）。
 - **赶在 Arc 下架前，一键无损迁移**：首次启动即可直接解析 **Arc (`StorableSidebar.json`)** 空间结构、顶部常驻网格、固定标签文件夹，以及 **Dia / Chrome** 多配置书签树与历史记录（原浏览器运行占锁状态下同样支持安全读取）。
 - **纯正 Chromium 内核**：基于 Electron `WebContentsView` 构建，拥有完整的 Chromium 渲染性能、开发者工具（DevTools）与现代 Web 生态兼容性。
 - **Arc 空间工作流 × Dia 原生 AI 二合一**：完整复刻自适应常驻图标网格（`Favorites`）、空间固定标签（`Pinned`）、今日临时标签（`Today`）、触控板双指滑切空间与拖拽分屏；同时内建 `@` 多标签联合上下文、独立对话页（`arko://chat/`）、`⌘J` 网页内联帮写与浏览器自动化 Agent。
@@ -81,7 +81,7 @@ Arc 桌面版将于 **2026 年 12 月 22 日** 停止工作。趁 Arc 还能打�
 2. 在首次启动的 **导入** 窗口选择 **Arc 浏览器**。Arko 会读取 Arc 的 `StorableSidebar.json`，按原侧栏顺序还原空间、常驻网格（Favorites）、固定标签与文件夹。
 3. Profile 登录态、扩展、书签与历史记录会一起导入；导入时 Arc 无需退出。
 4. 从 **Dia**、**Chrome**、**Edge** 或 **Brave** 迁移？在同一个窗口里选择即可。
-5. 在 `设置` 中填入 AI 服务的 Key（OpenAI、Claude、Gemini 或本地 Ollama），即可使用对话、`@` 引用标签和 `⌘J` 帮写。
+5. 在 `设置 → AI 引擎` 中直接选择本机已登录的 **Claude / Codex / Grok** 本地订阅（或填入自定义 API Key / 本地 Ollama），即可免密钥使用对话、`@` 引用标签和 `⌘J` 帮写。
 
 ---
 

@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 jobs:
-  release-macos-native:
-    name: Release macOS Native (Swift 6 + C++20 Chromium M159)
+  build-macos-native:
+    name: Build macOS Native (Swift 6 + Adaptive WebKit/CEF)
     runs-on: macos-15
 
     steps:
@@ -32,31 +32,42 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Verify full 4-stage gate & package standalone Arko.app + DMG + ZIP + latest-mac.yml
+      - name: Cache Embedded Chromium CEF SDK
+        uses: actions/cache@v4
+        with:
+          path: .cache/cef
+          key: cef-sdk-darwin-arm64-156.0.34-v1
+
+      - name: Fetch & Build Embedded Chromium CEF SDK
+        run: pnpm run cef:fetch
+
+      - name: Verify Native Gate & Package Arko.app + DMG + ZIP + latest-mac.yml
         run: |
-          pnpm run verify:chromium-fork
+          pnpm run verify
           pnpm run dist:mac
 
-      - name: Upload macOS Native Assets to GitHub Release
+      - name: Upload macOS Installer Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arko-macOS-arm64
+          if-no-files-found: error
+          path: |
+            dist/*.dmg
+            dist/*-mac.zip
+            dist/latest-mac.yml
+
+      - name: Publish macOS Native Assets to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Arko $TAG" --generate-notes
-          gh release upload "$TAG" dist/*.dmg dist/*.zip dist/latest-mac.yml --clobber
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Arko $TAG" --generate-notes || true
+          gh release upload "$TAG" dist/*.dmg dist/*-mac.zip dist/latest-mac.yml --clobber
 
-  release-win-linux:
-    name: Release (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform_flag: --win
-          - os: ubuntu-latest
-            platform_flag: --linux
+  build-windows:
+    name: Build Windows Installer (Chromium NSIS x64 & arm64)
+    runs-on: windows-latest
 
     steps:
       - name: Checkout repository
@@ -73,12 +84,6 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - name: Install Linux AppImage dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libfuse2t64 || sudo apt-get install -y libfuse2 || true
-
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -88,9 +93,33 @@ jobs:
           pnpm test
           pnpm run build:electron
 
-      - name: Package & Publish Win/Linux to GitHub Releases
+      - name: Package Windows NSIS Installers (.exe)
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          for var in CSC_LINK CSC_KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then unset "$var"; fi
+          done
+          pnpm exec electron-builder --win --publish never
+
+      - name: Upload Windows Installer Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arko-Windows-Installers
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/latest.yml
+            dist/*.blockmap
+
+      - name: Publish Windows Assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
-          pnpm exec electron-builder ${{ matrix.platform_flag }} --publish always
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Arko $TAG" --generate-notes || true
+          gh release upload "$TAG" dist/*.exe dist/latest.yml dist/*.blockmap --clobber

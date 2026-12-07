@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify-cross-platform:
-    name: Typecheck, Unit Tests & Native Daemon Bundle (Linux)
+    name: Typecheck, Cross-Platform Bundle & Architecture Gate (Linux)
     runs-on: ubuntu-latest
 
     steps:
@@ -32,11 +32,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run Cross-Platform Verification Gate
-        run: pnpm run verify:chromium-fork
+      - name: Typecheck & Build Cross-Platform Chromium Bundle
+        run: |
+          pnpm run typecheck
+          pnpm run build:electron
+
+      - name: Run Cross-Platform Architecture & Core Verification Gate
+        run: pnpm run verify
 
   verify-macos-native:
-    name: Swift 6 + C++20 Native Host & XCTest Gate (macOS)
+    name: Swift 6 + ObjC++20 CEF Native Host & XCTest Gate (macOS)
     runs-on: macos-15
 
     steps:
@@ -57,5 +62,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run Full 4-Stage Native + Chromium M159 Gate
-        run: pnpm run verify:chromium-fork
+      - name: Cache Embedded Chromium CEF SDK
+        uses: actions/cache@v4
+        with:
+          path: .cache/cef
+          key: cef-sdk-darwin-arm64-156.0.34-v1
+
+      - name: Fetch Embedded Chromium CEF SDK (Compile C++20 CEF wrapper)
+        run: pnpm run cef:fetch
+
+      - name: Run Native Swift 6 + Adaptive Dual-Engine Gate
+        run: pnpm run verify

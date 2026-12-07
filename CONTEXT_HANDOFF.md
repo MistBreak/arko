@@ -1,42 +1,27 @@
-# Arko Browser (`MistBreak/arko`) — Context Handoff & Architecture Summary
+# Arko Browser (`MistBreak/arko`) — Route-A Adaptive Dual-Engine Architecture Summary
 
-> 本文件供后续开发会话快速接手使用，包含品牌定位、双语国际化、一键更新管线、核心文件索引与运行约束。
+> 本文件供后续开发会话快速接手使用，记录 Route-A 颠覆性重构后的核心架构、模块拓扑与验证门禁。
 
-## 1. 项目概览与品牌契约
-- **产品名称**：**Arko** (`Arko Browser`) — *"The open-source, Chromium-based Arc alternative — supercharged with native AI."*
-- **目标仓库与组织**：`https://github.com/MistBreak/arko`（应用主体：**MistBreak**，应用 ID：`com.mistbreak.arko`）
-- **开源协议**：`Apache-2.0 + Commons Clause v1.0`（见 `LICENSE`，允许免费个人/学术/内部使用与源码共建，严禁未经授权商业售卖或付费托管服务）。
-- **内置协议路由**：`arko://newtab`、`arko://chat/<threadId>`（`src/shared/constants.ts` 内置 `normalizeLegacyInternalUrl()` 向下兼容旧版 `dia://` 标签记录）。
-- **本地存储目录**：`app.getPath('userData')/arko-browser-store`（`src/main/store.ts` 支持从旧目录 `dia-browser-store` 自动静默迁移一次）。
-- **当前版本与架构（`v0.4.0` 原生架构升级版）**：
-  - **macOS 原生壳层与内核桥接**：**Swift 6 + AppKit 三层零拷贝多视图合成器 (`native/Sources/ArkoMacHost`) + C++20 `ChromiumBridgeCpp`（锁定最新官方稳定版 Chromium M159 `159.0.8154.59`）** + `WKWebExtension`（MV2/MV3 扩展运行）+ `WKDownloadDelegate`（原生下载）+ 无 Electron 守护引擎（`src/native-host/electron-host-bridge.ts`），100% 承载全量 React 19 + Tailwind CSS v4 交互界面、`<arko-browser-layer>` 划词与 `⌘J` 帮写。
-  - **受控研发与验收分支工作树**：研发分支 `feat/chromium-fork`（`.worktrees/chromium-fork`）→ 四重自动化门禁 `pnpm run verify:chromium-fork` → 受控合并测试分支 `test/chromium-fork`（`.worktrees/chromium-fork-test`）→ 签收后合入 `main`（详见 `docs/CHROMIUM_FORK_ARCHITECTURE.md`）。
-- **常用命令**：
-  - `pnpm run dev`：编译打包并直接启动原生桌面端 `dist/Arko.app`
-  - `pnpm run verify:chromium-fork`：运行四重自动化门禁（Chromium 锁文件与补丁校验 + TS 类型检查 + 核心/安全单测 + Swift 6/C++20 XCTest 与守护引擎自检）
-  - `pnpm run dist:mac`：构建内嵌独立运行时的生产级 `dist/Arko.app`、`Arko-*-arm64.dmg`、`Arko-*-arm64-mac.zip` 及 `latest-mac.yml`
-  - `pnpm run chromium:sync-latest`：一键向 Google Chromium Dash 同步最新官方 Stable 版本号与 Commit Hash
+## 1. 核心架构基线（Route-A 自适应双擎 + 纯 Chrome Runtime + 离屏影子 Agent + 事件溯源 SQLite + UDS 安全桥）
+- **产品名称**：**Arko** (`Arko Browser` v0.6.0) — 应用 ID `com.mistbreak.arko`，内置协议 `arko://newtab`、`arko://chat/<threadId>`。
+- **自适应双引擎与跨引擎登录态热同步 (`WebSurfaceBackend.swift` + `CEFWebSurfaceBackend.swift`)**：
+  - **真双擎智能路由 (`ArkoNativeRuntime.resolveEngine`)**：阅读/文档/PDF/内置页面默认自动路由至 **120Hz 低功耗原生 `WKWebView`（含每 Profile 独立 `WKWebExtensionController`）**；复杂 WebApp、开发调试、`chrome://*` 与 Chrome Web Store 自动路由至 **100% 纯 `CEF_RUNTIME_STYLE_CHROME` 多进程 Chromium M156**（已彻底废除 `CEF_RUNTIME_STYLE_ALLOY`、OSR 纹理拷贝与伪 Fork 脚手架）。
+  - **跨引擎 Cookie 双向热同步 (`CompositeWebSurfaceBackend.syncCookiesBetweenEngines`)**：空间切换渲染引擎时自动双向同步 `WKHTTPCookieStore` ↔ `CefCookieManager`，保持登录态零丢失。
+- **模块化 `CEFBridgeObjC` 多 Profile 真 Chrome Runtime (`native/Sources/CEFBridgeObjC/`)**：
+  - `arko_cef_semantics.mm`：零 `libcef` 符号依赖的 CDP `AXTree` 转换器、增量 `ArkoAxTreeCacheRef` 与 **CDP `Network` JSON/GraphQL 结构化响应环形缓冲 (`ArkoNetworkApiRingRef`)**。
+  - `arko_cef_lifecycle.mm`：120Hz 持久化 `CFRunLoopSource` 消息泵、Seatbelt 子进程沙箱、**按 Profile 独立 `<root_cache_path>/Profile_<key>` 完整 Chromium `Profile` 隔离**（独立 Cookie、WebAuthn Passkeys、Autofill 与 `extensions::ExtensionSystem`）及 Cookie 导入导出。
+  - `arko_cef_chrome_surface.mm`：纯 `CEF_RUNTIME_STYLE_CHROME` 连续圆角子窗口同步宿主 + **离屏后台影子标签页模式 (`is_shadow_agent`)** + 强制 `arko_isolated` 隔离执行世界。
+- **硬件置顶 HUD 浮层合成器 (`NativeWindowCompositor.swift`)**：
+  - 顶层浮层（`⌘T` 命令栏、Hover-Peek 侧边栏、Peek 预览卡片、`⌘J` 光标帮写、页内查找与 MV3 扩展弹窗）托管于 WindowServer 置顶透明点击穿透子窗口 `ArkoHardwareOverlayWindow`，彻底消除旧版 `modalOverlayOccluded` 黑屏遮挡。
+- **零主世界污染（`arko_isolated`）+ WebMCP + 后台并行影子 Agent (`WebPageAgentScript.swift` + `ArkoShadowAgentPool.swift`)**：
+  - 所有内部脚本挂载于隔离世界 `globalThis.$arko`（网页主世界零 `window.__arko*` 暴露），支持声明式 **WebMCP (`application/mcp+json` / `[data-mcp-tool]`)** 工具发现。
+  - `ArkoShadowAgentPool` 支持在不抢占当前窗口焦点与鼠标的前提下，共享当前 Space 登录态并行抓取多页面（融合内核 `AXTree` + CDP `Network` JSON/GraphQL 响应 + WebMCP 工具），并经过端侧 `NaturalLanguage` 意图识别与本地 PII 隐私脱敏 (`ArkoNativeRuntime.redactSensitivePII`)。
+- **单一事实源 HLC 事件溯源 SQLite WAL + `0600` Unix Domain Socket 控制桥**：
+  - 已彻底移除 `ChromiumBridgeCpp` 重复状态镜像；`ArkoSQLiteStore` 内置混合逻辑时钟（HLC）CRDT 操作日志表 `workspace_oplog`。
+  - `ArkoLocalControlServer` 与 `resources/cli/arko-cli.cjs` 默认升级为 **`AF_UNIX` Unix Domain Socket（`chmod 0600` + 内核 `getpeereid` 同 UID 校验，默认零本地 TCP 端口暴露）**，提供 18 个 MCP `2024-11-05` 工具（新增 `run_shadow_task`、`capture_network_apis`、`read_workspace_oplog`）。
 
----
-
-## 2. 核心架构与代码地图
-
-### 共享契约与双语层 (`src/shared/`)
-- `src/shared/types.ts`：定义 `AppLanguage` (`'en' | 'zh-CN'`)、`AppUpdateState`、`ArkoAPI`（保留 `DiaAPI` 类型别名兼容）、`AppSettings`（默认 `language: 'en'`, `autoCheckUpdates: true`）等全量 IPC 契约。
-- `src/shared/i18n.ts`：轻量零依赖双语工具（`tr(lang, en, zh)`、`resolveLang()`、`getTimeGreeting()`、`getMemoryCategoryLabel()`）。
-- `src/shared/constants.ts`：
-  - 内置官方 `Arko Cloud` 云端引擎（默认激活，配合邮箱账号体系免密钥即开即用），并保留中立 BYOK 渠道（`OpenAI`、`Anthropic Claude`、`Google Gemini`、`Local Ollama`）。
-  - 双语内置斜杠技能：`getBuiltinSlashSkills(lang)`（`/summarize`、`/compare`、`/translate`、`/extract`、`/fact-check`、`/organize`、`/markdown`、`/screenshot`）。
-
-### Electron 主进程、一键更新与双 Preload (`src/main/` & `src/preload/`)
-- `src/main/updater.ts`：**跨平台一键更新管理器 (`UpdateManager`)**：
-  - 对接 `https://api.github.com/repos/MistBreak/arko/releases/latest`（首个 Release 发布前返回 `404` 时优雅识别为已是最新）。
-  - 支持后台定时检查、流式下载进度广播（`arko:update-state`），以及一键替换重启：macOS 自动下载对应架构 `.zip`、用 `ditto` 解压并执行 `xattr -cr` 剥离隔离属性后通过独立后台脚本原子替换 `.app` 重启（无论是否购买 Apple Developer 签名均可丝滑更新）；Windows 支持 `NSIS /S` 静默升级重启；Linux 支持 `AppImage` 原地原子替换重启。
-- `src/main/index.ts`：`app.setName('Arko')`、根据 `settings.language` 实时重建中英双语原生菜单（含 `Check for Updates…`）及全量 `arko:*` IPC 注册。
-- `src/preload/index.ts` & `src/preload/web-preload.ts`：暴露 `window.arko`（及兼容别名 `window.dia`）；网页内 Isolated World + Closed Shadow DOM `<arko-browser-layer>` 划词工具条与 `⌘J` 微标支持中英双语动态渲染。
-- `src/main/browser-manager.ts`、`src/main/ai-service.ts`、`src/main/inline-write.ts`、`src/main/browser-harness.ts`、`src/main/coding-harness.ts`：多标签 `WebContentsView` 管理、Arc 分屏/分组、阅读器、Agent 工具流式闭环（`<arko-followups>` 延伸追问解析）及双语提示词适配。
-- `src/main/control-server.ts`、`resources/cli/arko-cli.cjs`、`resources/skills/arko-browser/SKILL.md`：**外部 AI 安全操控桥接（CLI + MCP）**：默认随主进程监听 `127.0.0.1`（`43915` 或动态回退端口），写入 `0600` 权限 `~/.arko/control-endpoint.json` 并拦截携带浏览器 `Origin` 头的跨站请求；同步提供零依赖 `arko` CLI（支持自动唤起客户端、全量标签/空间/分屏/`[e1]..[e95]` DOM 操控、截图落盘、`eval`）与 `arko mcp` stdio / `/v1/mcp` Streamable HTTP 双模式 MCP Server。
-
-### React 渲染层 (`src/renderer/src/`)
-- 默认英文（`en`），支持在 `SettingsModal.tsx` 顶栏一键切换 `EN / 中文`，并包含独立的 **Updates & License（更新与协议）** 面板与 `VerticalSidebar.tsx` 底部 Arc 风格一键更新胶囊提示。
-- 发布流水线：`electron-builder.yml` + `.github/workflows/release.yml`（推送 `v*` tag 自动构建 macOS/Windows/Linux Release 资产）。
+## 2. 常用命令
+- `pnpm run cef:fetch`：下载并校验官方 CEF M156 SDK，编译 `libcef_dll_wrapper.a`
+- `pnpm run verify`：运行全量 Route-A 架构不变式校验 + Node 测试 + Swift 6 XCTest + 原生宿主自检
+- `pnpm run dev`：构建并启动 `dist/Arko.app`
+- `pnpm run dist:mac`：构建 Release 生产包（`.app` / `.dmg` / `.zip` / `latest-mac.yml` SHA-512）

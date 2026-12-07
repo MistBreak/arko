@@ -1,13 +1,13 @@
 # Arko — Open-Source Arc Browser Alternative with Dia-Style AI
 
-**The open-source, region-free Chromium browser for macOS, Windows & Linux — uniting Arc's spatial workflow with Dia-style native AI. Import your Arc Spaces in one click before Arc sunsets on December 22, 2026.**
+**The open-source, region-free native macOS browser built on Swift 6, AppKit/SwiftUI 120Hz CoreAnimation, and Embedded Chromium (CEF) — uniting Arc's spatial workflow with Dia-style native AI. Import your Arc Spaces in one click before Arc sunsets on December 22, 2026.**
 
 English | [简体中文](./README.zh-CN.md) · [Website](https://mistbreak.github.io/arko/) · [Download](https://github.com/MistBreak/arko/releases/latest)
 
 [![Release](https://img.shields.io/github/v/release/MistBreak/arko?style=flat-square&label=Release)](https://github.com/MistBreak/arko/releases)
 [![License](https://img.shields.io/badge/License-Apache--2.0%20%2B%20Commons%20Clause%20(Non--Commercial)-4f46e5?style=flat-square)](./LICENSE)
-[![Engine](https://img.shields.io/badge/Engine-Chromium%20(Electron%2035)-0ea5e9?style=flat-square)](https://www.electronjs.org/)
-[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux-64748b?style=flat-square)](https://github.com/MistBreak/arko/releases)
+[![Engine](https://img.shields.io/badge/Engine-Swift%206%20%2B%20WebKit%2FCEF%20(macOS)%20%7C%20Chromium%20(Win)-0ea5e9?style=flat-square)](./CONTEXT_HANDOFF.md)
+[![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B%20%7C%20Windows-64748b?style=flat-square)](https://github.com/MistBreak/arko/releases)
 
 <p align="center">
   <img src="./docs/screenshot.png" width="920" alt="Arko: a Work space with Favorites, pinned folders, Today tabs, and a Chat sidebar citing those tabs">
@@ -25,10 +25,10 @@ Now, **Arc is sunsetting — the desktop app stops working on December 22, 2026*
 
 **That is why Arko exists.** **Arko** (*"Arc"* in Esperanto) brings **Arc's spatial Chromium experience** and **Dia-inspired native AI** together into an **open-source, local-first browser that works everywhere**:
 
-- **Zero Region Locks & Native BYOK AI**: No mandatory cloud sign-in, waitlist, or geo-restricted account. Connect **OpenAI**, **Anthropic Claude**, **Google Gemini**, **Local Ollama**, or any compatible API gateway — full control wherever you live.
-- **1-Click Migration Before Arc Sunsets**: Losslessly import your **Arc Spaces (`StorableSidebar.json`)**, Favorites grid, Pinned tabs & folders, plus **Dia** and **Chrome** profiles, Bookmarks, and History on first launch — even while your source browser is actively running.
-- **True Chromium Engine**: Built on Electron `WebContentsView` for full Chromium rendering speed, DevTools parity, and modern web compatibility.
-- **Arc Spatial Workflow × Dia-Style AI**: Adaptive `Favorites` icon grid, per-Space `Pinned` tabs with origin restore, ephemeral `Today` tabs, two-finger Space swiping, and Split View — paired with `@` multi-tab context, `arko://chat/` tabs, `⌘J` inline writing, and an autonomous agent.
+- **Local Subscription Apps First · Zero Region Locks**: Directly reuse your signed-in local **Claude (`claude`)**, **Codex · ChatGPT (`codex`)**, and **Grok (`grok`)** subscriptions in-browser with zero API keys — plus optional **Local Ollama** and BYOK API fallbacks (**OpenAI**, **Anthropic**, **Gemini**).
+- **1-Click Migration Before Arc Sunsets**: Losslessly import your **Arc Spaces (`StorableSidebar.json`)**, Favorites grid, Pinned tabs & folders, plus **Chrome**, **Brave**, and **Edge** profiles, Bookmarks, History, and Safe Storage cookies on first launch.
+- **True Native Swift 6 + Embedded Chromium Engine**: Built on native AppKit/SwiftUI 120Hz `CATransaction` compositing + multi-process Embedded Chromium (`CEF`) with kernel-level C++ CDP `Accessibility.getFullAXTree` and Chrome MV3 extensions.
+- **Arc Spatial Workflow × Dia-Style AI**: M:N **Profiles & Spaces**, adaptive `Favorites` grid, `Pinned` tabs with origin restore, **Today Auto-Archive & Archive Drawer**, **Air Traffic Control** URL routing, **Site Boosts**, **Little Arc** & **Peek**, **`⌃Tab` MRU Switcher**, and **Split View** — paired with `@` multi-tab/space context, `arko://chat/` tabs, `⌘J` personal-voice inline writing, and a closed-loop ReAct browser agent.
 - **One-Click In-App Updates**: Background release checks against `MistBreak/arko` with single-click download, install, and restart across macOS, Windows, and Linux.
 - **Bilingual Out of the Box**: Clean **English** UI by default with instant real-time switching to **Simplified Chinese (`简体中文`)**.
 
@@ -81,7 +81,7 @@ Arc's desktop app stops working on **December 22, 2026**. Move to Arko while Arc
 2. In the first-run **Import** dialog, pick **Arc Browser**. Arko reads Arc's `StorableSidebar.json` and keeps your sidebar order: Spaces, Favorites, Pinned tabs and folders.
 3. Profiles, signed-in sessions, extensions, bookmarks, and history come along. Arc can stay open while you import.
 4. Coming from **Dia**, **Chrome**, **Edge**, or **Brave** instead? Pick it in the same dialog.
-5. Add an AI provider key (OpenAI, Claude, Gemini, or local Ollama) in `Settings` to turn on Chat, `@` tab context, and `⌘J` writing.
+5. Select your signed-in local **Claude / Codex / Grok** subscription in `Settings → AI Engine` (or add an optional BYOK key / local Ollama) to turn on Chat, `@` tab context, and `⌘J` writing.
 
 ---
 
@@ -96,23 +96,21 @@ Arc's desktop app stops working on **December 22, 2026**. Move to Arko while Arc
 git clone https://github.com/MistBreak/arko.git
 cd arko
 
-# Install dependencies
+# Install dependencies & fetch Embedded Chromium CEF SDK
 pnpm install
+pnpm run cef:fetch
 
-# Start Arko in development mode with hot reload
+# Build & launch native Arko.app
 pnpm run dev
 
-# Run TypeScript checks & production bundle build
-pnpm run typecheck
-pnpm run build
+# Run full verification gate suite (Manifests + C++20 + Swift 6 XCTest + Self-Check)
+pnpm run verify:chromium-fork
 ```
 
 ### Packaging Desktop Installers
 
 ```bash
-pnpm run dist:mac     # Build macOS .dmg + .zip (arm64 & x64)
-pnpm run dist:win     # Build Windows NSIS installer
-pnpm run dist:linux   # Build Linux AppImage
+pnpm run dist:mac     # Build macOS Release Arko.app + .dmg + .zip + SHA-512 latest-mac.yml
 ```
 
 ---
@@ -123,20 +121,21 @@ pnpm run dist:linux   # Build Linux AppImage
 
 | Shortcut | Action |
 | :--- | :--- |
-| `⌘L` / `⌘K` | Open unified Command Bar (press `Tab` to toggle Search / Ask Arko) |
-| `⌘E` | Toggle right-hand **Arko AI Sidebar** |
-| `⌘J` | **Inline Write (`Write in Your Voice`)** / Smart Form Fill on focused inputs |
+| `⌘T` / `⌘L` | Open unified Command Bar (`⌘T` New Tab / `⌘L` Focus Address Bar) |
+| `⇧⌘C` | **Copy Current Page URL** (Arc signature shortcut) |
+| `⌘E` | Toggle right-hand **Dia AI Copilot Sidebar** |
+| `⌘J` | **Inline Write (`Write in Your Voice`)** anchored at webpage cursor |
 | `⇧⌘R` | Toggle **Arko Reader View** on the active webpage |
-| `⇧⌘\` | Toggle side-by-side **Split View** |
-| `⌘\` | Switch between **Arc Vertical Sidebar** and **Horizontal Tabs** |
-| `⌃⌥←` / `⌃⌥→` | Switch previous / next **Space (`Profile`)** (or two-finger swipe on sidebar) |
-| `⇧⌘S` | Toggle **Focus Mode** (collapse sidebar / single-row compact bar) |
-| `⌘T` / `⌘W` / `⇧⌘T` | New Tab / Close Tab / **Reopen Closed Tab** |
+| `⌃⇧\` | Toggle side-by-side **Split View** |
+| `⇧⌘L` / `⌘S` | Switch **Vertical Sidebar / Horizontal Tabs** · Toggle Sidebar |
+| `⌥⌘[` / `⌥⌘]` / `⌃1`–`⌃9` | Switch **Space** (or two-finger swipe on sidebar) |
+| `⇧⌘B` / `⌥⌘B` | Toggle **Compact Top Bar** · Open **Site Boosts** |
+| `⌘W` / `⇧⌘T` / `⇧⌘D` | Close Tab / **Reopen Closed Tab** / **Pin or Unpin Tab** |
+| `⌃Tab` / `⇧⌘[` / `⇧⌘]` | **Visual MRU Tab Switcher** · Previous / Next Tab |
 | `⌘1` – `⌘9` | Jump to tab `1`–`8` (`⌘9` jumps to last tab) |
-| `⇧⌘[` / `⇧⌘]` / `⌃Tab` | Previous / Next tab |
-| `⌘+` / `⌘-` / `⌘0` | Zoom In / Zoom Out / Reset Zoom (`100%`) |
-| `⌘[` / `⌘]` / `⌘R` | Back / Forward / Reload |
-| `⌘F` / `⌘D` / `⌘,` | Find in Page / Bookmark Page / Open Settings & Memory Vault |
+| `⌘=` / `⌘-` / `⌘0` | Zoom In / Zoom Out / Actual Size (`100%`) |
+| `⌘[` / `⌘]` / `⌘R` / `⌘.` | Back / Forward / Reload / Stop Loading |
+| `⌘F` / `⌘G` / `⌘Y` / `⌘,` | Floating Find in Page / Find Next / Library & Archive / Settings |
 
 ---
 

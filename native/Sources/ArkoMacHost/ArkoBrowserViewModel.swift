@@ -1,0 +1,768 @@
+import AppKit
+import CEFBridgeObjC
+import Foundation
+import Observation
+import ArkoBrowserCore
+
+struct SpaceSwitchHUDState: Equatable {
+    let space: ArcSpaceModel
+    let profileName: String?
+    let profileEmoji: String?
+    let direction: String // "left" | "right"
+    let token: UUID
+
+    init(
+        space: ArcSpaceModel,
+        profileName: String? = nil,
+        profileEmoji: String? = nil,
+        direction: String,
+        token: UUID
+    ) {
+        self.space = space
+        self.profileName = profileName
+        self.profileEmoji = profileEmoji
+        self.direction = direction
+        self.token = token
+    }
+}
+
+struct InlineWriteHUDState: Equatable {
+    let tabId: String
+    var currentText: String
+    var selectedText: String = ""
+    var placeholder: String
+    var viewportRect: NSRect? = nil
+    var instruction: String = ""
+    var generatedPreview: String = ""
+    var isStreaming: Bool = false
+}
+
+struct QuickSelectionInsightHUDState: Equatable {
+    let tabId: String
+    let tabTitle: String
+    let tabURL: String
+    let action: String // "explain" | "translate" | "summarize"
+    let selectionText: String
+    let anchorX: Double
+    let anchorY: Double
+    var resultMarkdown: String = ""
+    var isStreaming: Bool = true
+}
+
+struct OmniboxSuggestionItem: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case directNavigate
+        case webSearch
+        case askDiaAI
+        case switchToTab(tabId: String)
+        case slashSkill(command: String)
+        case workspaceCommand(actionId: String)
+        case bookmark
+        case history
+    }
+
+    let id: String
+    let kind: Kind
+    let title: String
+    let subtitle: String
+    let targetValue: String
+    let iconSystemName: String
+}
+
+/// Per-Window Swift 6 `@Observable` Session Coordinator backed by `ArkoSharedWorkspace`.
+@MainActor
+@Observable
+final class ArkoBrowserViewModel {
+    let sessionId = UUID()
+    let workspace: ArkoSharedWorkspace
+
+    var runtime: ArkoNativeRuntime { workspace.runtime }
+    var store: ArkoSQLiteStore { workspace.store }
+    var persistence: ArkoPersistenceActor { workspace.persistence }
+    var extensionManager: ArkoExtensionManager { workspace.extensionManager }
+    var aiService: DiaAIService { workspace.aiService }
+    var surfaceBackend: WebSurfaceBackend { workspace.surfaceBackend }
+
+    var commandAuditLog: [BrowserCommandAuditEntry] {
+        get { workspace.commandAuditLog }
+        set { workspace.commandAuditLog = newValue }
+    }
+
+    var preferences: ArkoNativePreferences { get { workspace.preferences } set { workspace.preferences = newValue } }
+    var profiles: [ArcProfileModel] { get { workspace.profiles } set { workspace.profiles = newValue } }
+    var spaces: [ArcSpaceModel] { get { workspace.spaces } set { workspace.spaces = newValue } }
+    var tabs: [ArkoTabRecord] { get { workspace.tabs } set { workspace.tabs = newValue } }
+    var folders: [ArkoTabFolderRecord] { get { workspace.folders } set { workspace.folders = newValue } }
+    var splitBySpace: [String: ArkoSplitViewRecord] { get { workspace.splitBySpace } set { workspace.splitBySpace = newValue } }
+    var bookmarks: [ArkoBookmarkRecord] { get { workspace.bookmarks } set { workspace.bookmarks = newValue } }
+    var memories: [DiaMemoryRecord] { get { workspace.memories } set { workspace.memories = newValue } }
+    var archivedTabs: [ArkoArchivedTabRecord] { get { workspace.archivedTabs } set { workspace.archivedTabs = newValue } }
+    var airTrafficRules: [ArkoAirTrafficRuleRecord] { get { workspace.airTrafficRules } set { workspace.airTrafficRules = newValue } }
+    var siteBoosts: [ArkoSiteBoostRecord] { get { workspace.siteBoosts } set { workspace.siteBoosts = newValue } }
+    var chatThreads: [DiaChatThreadRecord] { get { workspace.chatThreads } set { workspace.chatThreads = newValue } }
+    var installedExtensions: [ArkoExtensionRecord] { get { workspace.installedExtensions } set { workspace.installedExtensions = newValue } }
+
+    var downloads: [DownloadStatusItem] { workspace.downloads }
+    var surfacesByTabId: [String: WebSurfaceHandle] { workspace.surfacesByTabId }
+    func tabSlot(for tabId: String) -> ArkoTabLiveSlot { workspace.tabSlot(for: tabId) }
+
+    // Per-Window Independent Navigation & Overlay State
+    var windowActiveSpaceId: String
+    var windowActiveTabBySpace: [String: String]
+    var activeThreadId: String?
+
+    var commandBarOpen = false {
+        didSet { if commandBarOpen != oldValue { onOverlayStateChanged?() } }
+    }
+    var commandBarCreatesNewTab = true
+    var commandBarInitialURL = ""
+    var commandBarDisplayInitialURL = ""
+    var commandBarHasEdited = false
+    var commandBarForceSuggestions = false
+    var commandBarFocusTrigger: Int = 0
+    var commandBarQuery = "" {
+        didSet {
+            refreshOmniboxHistorySuggestionsAsync()
+        }
+    }
+    var commandBarSelectedIndex = 0
+    var cachedOmniboxHistory: [ArkoHistoryRecord] = []
+
+    var mruSwitcherOpen = false {
+        didSet { if mruSwitcherOpen != oldValue { onOverlayStateChanged?() } }
+    }
+    var mruSelectedIndex = 0
+    var siteBoostPopoverOpen = false {
+        didSet { if siteBoostPopoverOpen != oldValue { onOverlayStateChanged?() } }
+    }
+    var siteControlsMenuOpen = false {
+        didSet { if siteControlsMenuOpen != oldValue { onOverlayStateChanged?() } }
+    }
+    var siteControlsAnchorRect: NSRect? = nil
+
+    var sidebarHoverPeekOpen = false {
+        didSet { if sidebarHoverPeekOpen != oldValue { onOverlayStateChanged?() } }
+    }
+    /// Discrete midpoint preview Space ID for the top header pill (flips at most ONCE per swipe — zero 120Hz SwiftUI churn!)
+    var spaceSwipeHeaderPreviewSpaceId: String? = nil
+    var lastActiveSpaceByProfile: [String: String] = [:]
+    var spaceSwitchHUD: SpaceSwitchHUDState? {
+        didSet { if (spaceSwitchHUD != nil) != (oldValue != nil) { onOverlayStateChanged?() } }
+    }
+    var toastMessage: String? {
+        didSet { if (toastMessage != nil) != (oldValue != nil) { onOverlayStateChanged?() } }
+    }
+
+    var findBarOpen = false {
+        didSet { if findBarOpen != oldValue { onOverlayStateChanged?() } }
+    }
+    var findQuery = ""
+    var findMatched: Bool?
+    var findMatchCount: Int = 0
+    var findActiveOrdinal: Int = 0
+
+    var settingsOpen = false
+    var settingsSelectedTab: String = "general"
+    var libraryOpen = false
+    var connectToolsOpen = false
+    var onboardingMode: String? = nil
+    var updateState = ArkoUpdateState(
+        currentVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
+    )
+    var spaceEditorTargetId: String? = nil
+    var spaceEditorMode: String = "menu"
+    var spaceEditorAnchorRect: NSRect? = nil
+    var omniboxAnchorRect: NSRect? = nil
+    var extensionPopoverAnchorRect: NSRect? = nil
+    var draggingTabId: String? = nil
+    var draggingFolderId: String? = nil
+    var hasPendingLiveTabOrderChanges: Bool = false
+    var downloadsPopoverOpen = false
+    var extensionsPopoverOpen = false
+    var activeExtensionPopup: ActiveExtensionPopupState? {
+        didSet { if (activeExtensionPopup != nil) != (oldValue != nil) { onOverlayStateChanged?() } }
+    }
+    var extensionPopupSurfaceHandle: WebSurfaceHandle?
+
+    // Arc-Style Modal Peek Card State (Triggered by Shift+Click or Pinned External Links)
+    var peekState: ArkoPeekPreviewState? {
+        didSet { if (peekState != nil) != (oldValue != nil) { onOverlayStateChanged?() } }
+    }
+    var peekSurfaceHandle: WebSurfaceHandle?
+
+    var readerPayload: ExtractedReaderPayload?
+    var inlineWriteHUD: InlineWriteHUDState? {
+        didSet { if (inlineWriteHUD != nil) != (oldValue != nil) { onOverlayStateChanged?() } }
+    }
+    var quickSelectionHUD: QuickSelectionInsightHUDState? {
+        didSet { if (quickSelectionHUD != nil) != (oldValue != nil) { onOverlayStateChanged?() } }
+    }
+    var quotedSelectionText: String = ""
+    var quotedTabTitle: String = ""
+    var sidebarIntentMode: DiaAssistantIntentMode = .ask
+    var forceBlankDraft: Bool = false
+    var isStreamingChat = false
+    var isAgentOperatingPage = false
+
+    // Non-observable internal async tasks & memoized Space theme cache (zero 120Hz observation churn!)
+    @ObservationIgnored let sidebarCarousel = SidebarCarouselDriver()
+    @ObservationIgnored var deferredSpaceSurfaceTask: Task<Void, Never>?
+    @ObservationIgnored var pendingSwipeSettleSpaceId: String? = nil
+    @ObservationIgnored var omniboxHistoryTask: Task<Void, Never>?
+    @ObservationIgnored var mruAutoCommitTask: Task<Void, Never>?
+    @ObservationIgnored var streamingTask: Task<Void, Never>?
+    @ObservationIgnored var quickSelectionTask: Task<Void, Never>?
+    @ObservationIgnored var hudDismissTask: Task<Void, Never>?
+    @ObservationIgnored var toastDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var themeTokensByKey: [String: ArcSpaceThemeTokens] = [:]
+
+    @ObservationIgnored var onLayoutChangeRequested: ((_ animated: Bool, _ lockPrimaryWidth: Bool) -> Void)?
+    @ObservationIgnored var onOverlayStateChanged: (() -> Void)?
+    @ObservationIgnored var onSurfaceFocusRequested: ((WebSurfaceHandle) -> Void)?
+    @ObservationIgnored var onSpaceCarouselAnimateRequested: ((_ initialOffsetPx: Double, _ previousSpace: ArcSpaceModel?) -> Void)?
+    @ObservationIgnored private var idlePrewarmWorkItem: DispatchWorkItem?
+
+    convenience init(store: ArkoSQLiteStore? = nil, extensionManager: ArkoExtensionManager? = nil) {
+        let shared = ArkoSharedWorkspace(store: store, extensionManager: extensionManager)
+        self.init(workspace: shared, initialSpaceId: nil)
+    }
+
+    init(workspace: ArkoSharedWorkspace, initialSpaceId: String? = nil) {
+        self.workspace = workspace
+        let startSpaceId = initialSpaceId ?? workspace.preferences.activeSpaceId
+        self.windowActiveSpaceId = startSpaceId
+        self.windowActiveTabBySpace = workspace.preferences.activeTabBySpace
+        if let startSp = workspace.spaces.first(where: { $0.id == startSpaceId }) {
+            self.lastActiveSpaceByProfile[startSp.profileId] = startSp.id
+        }
+        self.sidebarIntentMode = workspace.preferences.defaultIntentMode
+        self.activeThreadId = workspace.chatThreads.first(where: { $0.isPinned })?.id
+
+        workspace.registerSession(self)
+
+        let otherVisible = workspace.visibleTabIdsInOtherWindows(excluding: sessionId)
+        if let curSelected = windowActiveTabBySpace[startSpaceId], otherVisible.contains(curSelected) {
+            if let freeTab = workspace.tabs.first(where: { $0.spaceId == startSpaceId && !otherVisible.contains($0.id) }) {
+                windowActiveTabBySpace[startSpaceId] = freeTab.id
+            } else {
+                let fresh = ArkoTabRecord(spaceId: startSpaceId, tier: .today, url: "arko://newtab", title: workspace.isZh ? "新标签页" : "New Tab")
+                workspace.tabs.append(fresh)
+                workspace.store.upsertTab(fresh)
+                windowActiveTabBySpace[startSpaceId] = fresh.id
+            }
+        }
+
+        ensureActiveSurfacesLoaded()
+        refreshOmniboxHistorySuggestionsAsync()
+        if !workspace.preferences.onboardingCompleted && workspace.activeWindowSessions.count <= 1 {
+            if workspace.spaces.count > 3 || workspace.tabs.count > 6 {
+                workspace.preferences.onboardingCompleted = true
+                workspace.store.savePreferences(workspace.preferences)
+            } else {
+                self.onboardingMode = "onboarding"
+            }
+        }
+    }
+
+    func refreshOmniboxHistorySuggestionsAsync() {
+        let q = commandBarQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lim = q.isEmpty ? 4 : 5
+        omniboxHistoryTask?.cancel()
+        omniboxHistoryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let rows = await self.persistence.searchHistory(query: q, limit: lim)
+            if !Task.isCancelled {
+                self.cachedOmniboxHistory = rows
+            }
+        }
+    }
+
+    func profile(for space: ArcSpaceModel) -> ArcProfileModel {
+        profiles.first(where: { $0.id == space.profileId })
+            ?? ArcProfileModel(
+                id: space.profileId,
+                name: space.incognito ? "Incognito" : space.name,
+                iconEmoji: space.iconEmoji,
+                partitionKey: space.profileDirectory,
+                incognito: space.incognito
+            )
+    }
+
+    var visibleTabIdsInThisWindow: Set<String> {
+        var set = Set<String>()
+        if activeSplitView.enabled {
+            if let l = leftSplitTab, !Self.isInternalURL(l.url) { set.insert(l.id) }
+            if let r = rightSplitTab, !Self.isInternalURL(r.url) { set.insert(r.id) }
+        } else if let cur = activeTab, !Self.isInternalURL(cur.url) {
+            set.insert(cur.id)
+        }
+        return set
+    }
+
+    var activeEngineDisplaySummary: String {
+        let curSlotBackend = activeTab.flatMap { surfacesByTabId[$0.id]?.activeBackendKind }
+        if surfaceBackend.isCefAvailable {
+            let ver = CEFWebSurfaceBackend.liveChromiumVersionFallback("156.0.8078.129")
+            let sbSuffix = arko_cef_is_sandbox_enabled() ? " · Sandboxed" : ""
+            if curSlotBackend == .nativeWebKit120Hz || activeSpace.preferredEngine == .webkitLowPower {
+                return "Hybrid Dual-Engine · Active: WebKit 120Hz Low-Power (+ CEF \(ver))"
+            }
+            return "Hybrid Dual-Engine · Active: Chromium CEF \(ver)\(sbSuffix)"
+        }
+        return "macOS WebKit (WKWebView 120Hz Low-Power · Isolated World)"
+    }
+
+    var pinnedToolbarExtensions: [ArkoExtensionRecord] {
+        installedExtensions.filter { $0.enabled && $0.pinnedInToolbar }
+    }
+
+    // MARK: - Computed Space, Theme & Tab Projections
+
+    var isZh: Bool {
+        workspace.isZh
+    }
+
+    var effectiveIsDark: Bool {
+        workspace.effectiveIsDark
+    }
+
+    var activeSpace: ArcSpaceModel {
+        spaces.first(where: { $0.id == windowActiveSpaceId })
+            ?? spaces.first(where: { $0.id == preferences.activeSpaceId })
+            ?? spaces.first
+            ?? ArcSpaceModel(id: "space-personal", name: "Personal", iconEmoji: "🌿", themeHex: "#4F46E5", profileDirectory: "Profile-Personal")
+    }
+
+    var effectiveSpaceHex: String {
+        ArcSpaceThemeEngine.normalizeSpaceHex(activeSpace.themeHex)
+    }
+
+    /// Memoized theme lookup for any Space accent hex without touching `windowActiveSpaceId` / `activeSpace`.
+    func spaceTheme(forHex rawHex: String, isDark explicitDark: Bool? = nil) -> ArcSpaceThemeTokens {
+        let norm = ArcSpaceThemeEngine.normalizeSpaceHex(rawHex)
+        let dark = explicitDark ?? effectiveIsDark
+        let key = "\(norm)|\(dark ? 1 : 0)"
+        if let hit = themeTokensByKey[key] {
+            return hit
+        }
+        let computed = ArcSpaceThemeEngine.computeTheme(accentHex: norm, isDark: dark)
+        if themeTokensByKey.count >= 32 {
+            themeTokensByKey.removeAll(keepingCapacity: true)
+        }
+        themeTokensByKey[key] = computed
+        return computed
+    }
+
+    var currentSpaceTheme: ArcSpaceThemeTokens {
+        spaceTheme(forHex: effectiveSpaceHex)
+    }
+
+    /// Anchors Favorites above the carousel ONLY when all Spaces share one Browser Profile.
+    /// When multiple Profiles exist, Favorites stay inside each Space slide permanently so horizontal swipes never reflow height!
+    var shouldAnchorFavoritesAboveCarousel: Bool {
+        guard profiles.count <= 1 else { return false }
+        var firstProfId: String? = nil
+        for sp in spaces {
+            if let first = firstProfId {
+                if sp.profileId != first { return false }
+            } else {
+                firstProfId = sp.profileId
+            }
+        }
+        return true
+    }
+
+    var activeSpaceTabs: [ArkoTabRecord] {
+        tabs(forSpace: activeSpace)
+    }
+
+    func tabs(forSpace space: ArcSpaceModel) -> [ArkoTabRecord] {
+        tabs.filter { $0.spaceId == space.id }
+            .sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    var favoriteTabs: [ArkoTabRecord] {
+        favoriteTabs(forSpace: activeSpace)
+    }
+
+    func favoriteTabs(forSpace space: ArcSpaceModel) -> [ArkoTabRecord] {
+        let curProfId = space.profileId
+        let sameProfileSpaceIds = Set(spaces.filter { $0.profileId == curProfId }.map(\.id))
+        var seenURLs = Set<String>()
+        return tabs
+            .filter { $0.tier == .favorites && ($0.spaceId == space.id || sameProfileSpaceIds.contains($0.spaceId)) }
+            .sorted {
+                if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
+                return $0.id < $1.id
+            }
+            .filter { seenURLs.insert($0.url).inserted }
+    }
+
+    var pinnedTabs: [ArkoTabRecord] {
+        pinnedTabs(forSpace: activeSpace)
+    }
+
+    func pinnedTabs(forSpace space: ArcSpaceModel) -> [ArkoTabRecord] {
+        tabs(forSpace: space).filter { $0.tier == .pinned }
+    }
+
+    var todayTabs: [ArkoTabRecord] {
+        todayTabs(forSpace: spaceForActiveToday)
+    }
+
+    private var spaceForActiveToday: ArcSpaceModel {
+        activeSpace
+    }
+
+    func todayTabs(forSpace space: ArcSpaceModel) -> [ArkoTabRecord] {
+        tabs(forSpace: space).filter { $0.tier == .today }
+    }
+
+    var activeSpaceFolders: [ArkoTabFolderRecord] {
+        folders(forSpace: activeSpace)
+    }
+
+    func folders(forSpace space: ArcSpaceModel) -> [ArkoTabFolderRecord] {
+        folders.filter { $0.spaceId == space.id }
+            .sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    var activeSplitView: ArkoSplitViewRecord {
+        let spId = activeSpace.id
+        return splitBySpace[spId] ?? ArkoSplitViewRecord(spaceId: spId)
+    }
+
+    /// Resolves the selected tab ID for `space` WITHOUT reading `windowActiveSpaceId` or `activeSpace`,
+    /// preventing carousel slides from invalidating their SwiftUI body on Space commit!
+    func resolvedActiveTabId(forSpace space: ArcSpaceModel) -> String? {
+        let spId = space.id
+        if let preferredId = windowActiveTabBySpace[spId] ?? preferences.activeTabBySpace[spId],
+           let hit = tabs.first(where: { $0.id == preferredId }) {
+            if hit.spaceId == spId {
+                return hit.id
+            }
+            if hit.tier == .favorites,
+               spaces.first(where: { $0.id == hit.spaceId })?.profileId == space.profileId {
+                return hit.id
+            }
+        }
+        return tabs(forSpace: space).first?.id ?? favoriteTabs(forSpace: space).first?.id
+    }
+
+    var activeTab: ArkoTabRecord? {
+        let curSpace = activeSpace
+        guard let tid = resolvedActiveTabId(forSpace: curSpace) else { return nil }
+        return tabs.first(where: { $0.id == tid })
+    }
+
+    var leftSplitTab: ArkoTabRecord? {
+        let sp = activeSplitView
+        guard sp.enabled, let id = sp.leftTabId else { return nil }
+        let spId = sp.spaceId
+        return tabs.first(where: { $0.id == id && $0.spaceId == spId })
+    }
+
+    var rightSplitTab: ArkoTabRecord? {
+        let sp = activeSplitView
+        guard sp.enabled, let id = sp.rightTabId else { return nil }
+        let spId = sp.spaceId
+        return tabs.first(where: { $0.id == id && $0.spaceId == spId })
+    }
+
+    var activeSpaceChatThreads: [DiaChatThreadRecord] {
+        let spId = activeSpace.id
+        return chatThreads.filter { $0.spaceId == nil || $0.spaceId == spId }
+            .sorted {
+                if $0.isPinned != $1.isPinned { return $0.isPinned && !$1.isPinned }
+                return $0.updatedAtMs > $1.updatedAtMs
+            }
+    }
+
+    var currentSidebarThread: DiaChatThreadRecord? {
+        if forceBlankDraft {
+            return nil
+        }
+        if let id = activeThreadId, let hit = chatThreads.first(where: { $0.id == id }) {
+            return hit
+        }
+        if let curTab = activeTab, !Self.isInternalURL(curTab.url) {
+            if let companion = activeSpaceChatThreads.first(where: { $0.anchorTabId == curTab.id }) {
+                return companion
+            }
+        }
+        return nil
+    }
+
+    var activeChatThread: DiaChatThreadRecord {
+        if let cur = currentSidebarThread {
+            return cur
+        }
+        if let first = activeSpaceChatThreads.first {
+            return first
+        }
+        return DiaChatThreadRecord(spaceId: activeSpace.id, title: isZh ? "新对话" : "New Chat")
+    }
+
+    var isCurrentTabBookmarked: Bool {
+        guard let url = activeTab?.url, !Self.isInternalURL(url) else { return false }
+        return bookmarks.contains(where: { $0.url == url })
+    }
+
+    var isTopBarDark: Bool {
+        guard let tab = activeTab else { return effectiveIsDark }
+        if Self.isInternalURL(tab.url) { return effectiveIsDark }
+        if let hex = tab.themeHex, !hex.isEmpty {
+            return ArkoNativeRuntime.isDarkCssColor(hex, fallbackDark: effectiveIsDark)
+        }
+        return effectiveIsDark
+    }
+
+    var activeInteractiveSurface: WebSurfaceHandle? {
+        if peekState != nil, let ps = peekSurfaceHandle {
+            return ps
+        }
+        guard let tab = activeTab else { return nil }
+        return surfacesByTabId[tab.id]
+    }
+
+    static func isInternalURL(_ url: String) -> Bool {
+        let lower = url.lowercased()
+        return lower.hasPrefix("arko://") || lower.hasPrefix("dia://") || lower.isEmpty
+    }
+
+    static func isChatURL(_ url: String) -> Bool {
+        let norm = ArkoNativeRuntime.normalizeInternalURL(url)
+        return norm.lowercased().hasPrefix("arko://chat")
+    }
+
+    static func threadIdFromChatURL(_ url: String) -> String? {
+        let norm = ArkoNativeRuntime.normalizeInternalURL(url)
+        guard norm.lowercased().hasPrefix("arko://chat/") else { return nil }
+        let suffix = String(norm.dropFirst("arko://chat/".count)).trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        return suffix.isEmpty ? nil : suffix
+    }
+
+    static func displayDomain(for rawURL: String) -> String {
+        if rawURL == "arko://newtab" { return "New Tab" }
+        if isChatURL(rawURL) { return "Arko Chat" }
+        guard let u = URL(string: rawURL), let host = u.host else { return rawURL }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    func showToast(_ msg: String) {
+        toastMessage = msg
+        toastDismissTask?.cancel()
+        toastDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_100_000_000)
+            if self?.toastMessage == msg {
+                self?.toastMessage = nil
+            }
+        }
+    }
+
+    /// Central command dispatcher for UI gestures, keyboard chords, AI Agent actions, and CLI/MCP calls.
+    @discardableResult
+    func dispatch(_ command: BrowserCommand) -> Bool {
+        commandAuditLog.append(BrowserCommandAuditEntry(command: command))
+        if commandAuditLog.count > 128 {
+            commandAuditLog.removeFirst(commandAuditLog.count - 128)
+        }
+        switch command {
+        case .switchSpace(let spaceId, let direction):
+            switchSpace(to: spaceId, direction: direction)
+        case .createSpace(let name, let emoji, let themeHex, let incognito):
+            createSpace(name: name, emoji: emoji, themeHex: themeHex, incognito: incognito)
+        case .deleteSpace(let spaceId):
+            spaces.removeAll { $0.id == spaceId }
+            Task { await persistence.deleteSpace(id: spaceId) }
+        case .createTab(let url, let tier, let activate, let inSpaceId):
+            _ = createTab(url: url, tier: tier, inSpace: inSpaceId, activate: activate)
+        case .selectTab(let tabId):
+            selectTab(tabId)
+        case .closeTab(let tabId):
+            closeTab(tabId)
+        case .reopenLastClosedTab:
+            reopenLastClosedTab()
+        case .setTabTier(let tabId, let tier):
+            setTabTier(tabId, tier: tier)
+        case .clearTodayTabs:
+            clearTodayTabs()
+        case .toggleSplitView:
+            toggleSplitView()
+        case .openInSplitRight(let tabId):
+            toggleSplitView(with: tabId)
+        case .toggleBookmarkCurrentPage:
+            toggleBookmarkCurrentPage()
+        case .toggleSidebarCollapsed:
+            toggleSidebarCollapsed()
+        case .toggleAISidebar:
+            toggleAISidebar()
+        case .openNewWindow:
+            _ = workspace.windowCoordinator?.openNewMainWindow(initialSpaceId: activeSpace.id)
+        case .openLittleArc(let url):
+            _ = workspace.windowCoordinator?.openLittleArcWindow(url: url, targetSpaceId: activeSpace.id)
+        case .openPeek(let url, let sourceTabId):
+            openPeek(url: url, sourceTabId: sourceTabId, reason: "command")
+        case .promotePeekToTab:
+            promotePeekToFullTab()
+        case .closePeek:
+            closePeek()
+        }
+        return true
+    }
+
+    // MARK: - Surface Lifecycle & Zero-Detach Warm Pool
+
+    @discardableResult
+    func ensureSurface(for tab: ArkoTabRecord) -> WebSurfaceHandle? {
+        guard !Self.isInternalURL(tab.url) else { return nil }
+        let sp = spaces.first(where: { $0.id == tab.spaceId }) ?? activeSpace
+        let desiredBackend = ArkoNativeRuntime.resolveEngine(
+            preference: sp.preferredEngine,
+            url: tab.url,
+            cefAvailable: surfaceBackend.isCefAvailable
+        )
+        let isPinnedCtx = (tab.tier == .pinned || tab.tier == .favorites) && preferences.enablePeekOnPinnedExternalLinks
+        if let existing = workspace.surfacesByTabId[tab.id] {
+            if existing.activeBackendKind == desiredBackend {
+                existing.setPinnedNavigationContext(isPinnedCtx)
+                return existing
+            }
+            existing.teardown()
+            workspace.surfacesByTabId.removeValue(forKey: tab.id)
+        }
+        let handle = surfaceBackend.acquireSurface(
+            tabId: tab.id,
+            partition: sp.profileDirectory,
+            initialURL: tab.url,
+            enginePreference: sp.preferredEngine,
+            isDark: effectiveIsDark,
+            language: preferences.language,
+            selectionToolbarEnabled: preferences.selectionToolbarEnabled
+        )
+        workspace.surfacesByTabId[tab.id] = handle
+        workspace.tabSlot(for: tab.id).activeBackend = handle.activeBackendKind
+        handle.setAudioMuted(tab.isAudioMuted)
+        handle.setPinnedNavigationContext(isPinnedCtx)
+        handle.applyAdTrackerBlocking(
+            enabled: preferences.blockAdsAndTrackersByDefault,
+            disabledDomains: preferences.adBlockDisabledDomains
+        )
+        handle.load(url: tab.url)
+
+        let profDir = sp.profileDirectory
+        let dark = effectiveIsDark
+        let lang = preferences.language
+        let selEnabled = preferences.selectionToolbarEnabled
+        idlePrewarmWorkItem?.cancel()
+        let prewarmWork = DispatchWorkItem { [weak self] in
+            self?.surfaceBackend.prewarmSurface(
+                for: profDir,
+                isDark: dark,
+                language: lang,
+                selectionToolbarEnabled: selEnabled
+            )
+        }
+        idlePrewarmWorkItem = prewarmWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.50, execute: prewarmWork)
+
+        evictColdSurfacesIfNeeded(protecting: tab.id)
+        return handle
+    }
+
+    func ensureActiveSurfacesLoaded(immediateWarmOnly: Bool = false) {
+        if immediateWarmOnly {
+            if activeSplitView.enabled {
+                if let left = leftSplitTab, workspace.surfacesByTabId[left.id] != nil { _ = ensureSurface(for: left) }
+                if let right = rightSplitTab, workspace.surfacesByTabId[right.id] != nil { _ = ensureSurface(for: right) }
+            } else if let cur = activeTab, workspace.surfacesByTabId[cur.id] != nil {
+                _ = ensureSurface(for: cur)
+            }
+            return
+        }
+        if activeSplitView.enabled {
+            if let left = leftSplitTab { _ = ensureSurface(for: left) }
+            if let right = rightSplitTab { _ = ensureSurface(for: right) }
+        } else if let cur = activeTab {
+            _ = ensureSurface(for: cur)
+        }
+        // Defer Favorite tab pre-mount until idle so foreground navigation never competes with background Chromium renderer spawns!
+        let curActiveId = activeTab?.id
+        if let firstFav = favoriteTabs.first(where: { $0.id != curActiveId && workspace.surfacesByTabId[$0.id] == nil }) {
+            deferredSpaceSurfaceTask?.cancel()
+            deferredSpaceSurfaceTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 650_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if self.workspace.surfacesByTabId[firstFav.id] == nil {
+                    _ = self.ensureSurface(for: firstFav)
+                }
+            }
+        }
+    }
+
+    private func evictColdSurfacesIfNeeded(protecting extraTabId: String? = nil) {
+        guard workspace.surfacesByTabId.count > 16 else { return }
+
+        var protectedRecordIds = workspace.visibleTabIdsInOtherWindows(excluding: sessionId)
+        protectedRecordIds.formUnion(visibleTabIdsInThisWindow)
+        if let extraTabId { protectedRecordIds.insert(extraTabId) }
+        for fav in tabs where fav.tier == .favorites { protectedRecordIds.insert(fav.id) }
+        protectedRecordIds.formUnion(workspace.audioPlayingTabIds)
+
+        let activityById = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, workspace.effectiveLastActiveMs(for: $0)) })
+        let liveTabs = workspace.surfacesByTabId.keys.map { tid in
+            (id: tid, lastActiveEpochMs: activityById[tid] ?? 0)
+        }
+        let coldIds = ArkoNativeRuntime.selectColdTabIdsForHibernation(
+            liveTabs: liveTabs,
+            protectedTabIds: protectedRecordIds,
+            maxLiveSurfaces: 16
+        )
+        for rid in coldIds {
+            if let handle = workspace.surfacesByTabId.removeValue(forKey: rid) {
+                handle.teardown()
+            }
+        }
+    }
+
+    func isTabSleeping(_ tab: ArkoTabRecord) -> Bool {
+        !Self.isInternalURL(tab.url) && workspace.surfacesByTabId[tab.id] == nil
+    }
+
+    func hibernateTab(_ tabId: String) {
+        guard let tab = tabs.first(where: { $0.id == tabId }),
+              !visibleTabIdsInThisWindow.contains(tabId),
+              !workspace.visibleTabIdsInOtherWindows(excluding: sessionId).contains(tabId)
+        else {
+            showToast(isZh ? "当前可见标签页无法休眠，请先切换到其他标签页" : "Switch away from this tab first to hibernate it")
+            return
+        }
+        if let handle = workspace.surfacesByTabId.removeValue(forKey: tab.id) {
+            handle.teardown()
+            showToast(isZh ? "🌙 已休眠「\(tab.title)」释放渲染进程内存" : "🌙 Hibernated \"\(tab.title)\" to free memory")
+        }
+    }
+
+    // MARK: - Window Session & App Shutdown
+
+    func teardownWindowSession() {
+        idlePrewarmWorkItem?.cancel()
+        deferredSpaceSurfaceTask?.cancel()
+        if let pendingSpaceId = pendingSwipeSettleSpaceId {
+            pendingSwipeSettleSpaceId = nil
+            if preferences.activeSpaceId != pendingSpaceId {
+                preferences.activeSpaceId = pendingSpaceId
+                workspace.store.savePreferences(preferences)
+            }
+        }
+        stopStreamingChat()
+        closePeek(notifyLayout: false)
+        closeExtensionActionPopup(notifyLayout: false)
+        workspace.unregisterSession(id: sessionId)
+    }
+
+    func shutdown() {
+        teardownWindowSession()
+        workspace.shutdown()
+    }
+}

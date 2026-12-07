@@ -29,10 +29,19 @@ function readJsonSafe(filePath) {
 function httpRequestJson(endpoint, method, routePath, bodyObj, timeoutMs = 20000) {
   return new Promise((resolve, reject) => {
     const payload = bodyObj !== undefined ? Buffer.from(JSON.stringify(bodyObj), 'utf-8') : null
+    const useUnixSocket =
+      typeof endpoint.socketPath === 'string' &&
+      endpoint.socketPath.length > 0 &&
+      fs.existsSync(endpoint.socketPath)
+    const transportOpts = useUnixSocket
+      ? { socketPath: endpoint.socketPath }
+      : {
+          hostname: endpoint.host || '127.0.0.1',
+          port: Number(endpoint.port)
+        }
     const req = http.request(
       {
-        hostname: endpoint.host || '127.0.0.1',
-        port: Number(endpoint.port),
+        ...transportOpts,
         path: routePath,
         method,
         timeout: timeoutMs,
@@ -77,7 +86,7 @@ function httpRequestJson(endpoint, method, routePath, bodyObj, timeoutMs = 20000
 
 async function probeLiveEndpoint() {
   const ep = readJsonSafe(ENDPOINT_FILE)
-  if (!ep || !ep.port || !ep.token) return null
+  if (!ep || !ep.token || (!ep.socketPath && !ep.port)) return null
   try {
     const res = await httpRequestJson(ep, 'GET', '/v1/status', undefined, 2200)
     if (res.statusCode === 200 && res.data && res.data.ok) {
@@ -343,10 +352,7 @@ function installCliLocally() {
       '    exec "$NODE_CANDIDATE" "$CLI_SCRIPT" "$@"',
       '  fi',
       'done',
-      'if [ -x "/Applications/Arko.app/Contents/MacOS/Arko" ]; then',
-      '  ELECTRON_RUN_AS_NODE=1 exec "/Applications/Arko.app/Contents/MacOS/Arko" "$CLI_SCRIPT" "$@"',
-      'fi',
-      'echo "Error: Could not locate Node.js or Arko runtime for arko CLI." >&2',
+      'echo "Error: Could not locate Node.js runtime for arko CLI." >&2',
       'exit 1'
     ].join('\n')
     fs.writeFileSync(launcherPath, `${sh}\n`, { encoding: 'utf-8', mode: 0o755 })
@@ -498,7 +504,7 @@ async function handleMcpJsonRpcMessage(msg, allowAutoLaunch) {
         capabilities: { tools: {} },
         serverInfo: {
           name: 'arko-browser',
-          version: (live && live.status && live.status.version) || '0.3.1'
+          version: (live && live.status && live.status.version) || '0.5.0'
         }
       }
     }
@@ -1080,6 +1086,49 @@ async function main() {
         query: !isUrl && arg2 ? arg2 : typeof flags.query === 'string' ? flags.query : undefined,
         title: typeof flags.title === 'string' ? flags.title : undefined,
         tabId: typeof flags.tab === 'string' ? flags.tab : undefined
+      },
+      { allowAutoLaunch }
+    )
+    printResult(res, asJson)
+    return
+  }
+
+  if (cmd === 'shadow') {
+    const urls = positionals.slice(1).filter((u) => u && u.trim().length > 0)
+    if (urls.length === 0) {
+      throw new Error('Usage: arko shadow <url1> [url2 ...] [--mode full|ax|apis|webmcp|reader] [--promote]')
+    }
+    const res = await callTool(
+      'run_shadow_task',
+      {
+        urls,
+        extractMode: typeof flags.mode === 'string' ? flags.mode : 'full',
+        promoteToTab: Boolean(flags.promote)
+      },
+      { allowAutoLaunch }
+    )
+    printResult(res, asJson)
+    return
+  }
+
+  if (cmd === 'apis') {
+    const res = await callTool(
+      'capture_network_apis',
+      {
+        tabId: positionals[1] || (typeof flags.tab === 'string' ? flags.tab : undefined)
+      },
+      { allowAutoLaunch }
+    )
+    printResult(res, asJson)
+    return
+  }
+
+  if (cmd === 'oplog') {
+    const res = await callTool(
+      'read_workspace_oplog',
+      {
+        sinceSeq: flags.since !== undefined ? Number(flags.since) : 0,
+        limit: flags.limit !== undefined ? Number(flags.limit) : 50
       },
       { allowAutoLaunch }
     )

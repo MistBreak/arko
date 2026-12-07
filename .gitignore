@@ -10,6 +10,7 @@ dist/
 !.env.example
 
 # Chromium Fork source checkout & native build artifacts
+.cache/
 chromium/src/
 chromium/depot_tools/
 chromium/out/
