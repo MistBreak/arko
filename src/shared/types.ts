@@ -973,6 +973,7 @@ export interface ArkoAPI {
   pinTab: (tabId: string, pinned: boolean) => Promise<void>
   setTabPinState: (tabId: string, mode: TabPinMode) => Promise<void>
   resetPinnedTab: (tabId: string) => Promise<void>
+  closePinnedTab: (tabId: string) => Promise<void>
   preconnectUrl: (urlOrInput: string) => void
   navigate: (input: string, tabId?: string) => Promise<void>
   goBack: () => Promise<void>

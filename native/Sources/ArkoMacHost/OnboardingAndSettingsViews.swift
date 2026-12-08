@@ -2793,13 +2793,13 @@ struct ArkoOnboardingWizardView: View {
                 ("square.grid.2x2", vm.isZh ? "空间与目录" : "Spaces & Folders"),
                 ("pin.fill", vm.isZh ? "固定标签" : "Pinned Tabs"),
                 ("person.badge.key.fill", vm.isZh ? "登录态与密码" : "Logins & Passwords"),
-                ("puzzlepiece.extension.fill", vm.isZh ? "扩展插件" : "Extensions")
+                ("bookmark.fill", vm.isZh ? "书签与历史" : "Bookmarks & History")
             ]
         case .chrome, .brave, .edge:
             return [
                 ("person.badge.key.fill", vm.isZh ? "登录态与密码" : "Logins & Passwords"),
-                ("puzzlepiece.extension.fill", vm.isZh ? "扩展插件" : "Extensions"),
-                ("bookmark.fill", vm.isZh ? "书签与历史" : "Bookmarks & History")
+                ("bookmark.fill", vm.isZh ? "书签与历史" : "Bookmarks & History"),
+                ("externaldrive.fill", vm.isZh ? "站点存储" : "Site Storage")
             ]
         case .safari:
             return [
@@ -3068,6 +3068,20 @@ struct ArkoTwoColumnSettingsModalView: View {
             Toggle(vm.isZh ? "外部应用点击链接时唤起轻量 Little Arko 快查窗" : "Open external links in Little Arko quick window", isOn: $vm.preferences.openExternalLinksInLittleArc)
             Divider()
             Toggle(vm.isZh ? "启用本地 127.0.0.1 CLI / MCP 安全操控桥" : "Enable local 127.0.0.1 CLI / MCP control bridge", isOn: $vm.preferences.externalControlEnabled)
+            Divider()
+            HStack {
+                Text(vm.isZh ? "外部 Agent（Claude Code / Codex / MCP）操作权限" : "External Agent (Claude Code / Codex / MCP) Permissions")
+                Spacer()
+                Picker("", selection: Binding(
+                    get: { vm.agentPermissionPolicy.mode },
+                    set: { vm.setAgentPermissionMode($0) }
+                )) {
+                    Text(vm.isZh ? "每次询问（推荐）" : "Ask every time").tag(ArkoAgentPermissionMode.ask)
+                    Text(vm.isZh ? "仅只读" : "Read-only").tag(ArkoAgentPermissionMode.readOnly)
+                    Text(vm.isZh ? "全部放行（高危仍需确认）" : "Allow all (high-risk still asks)").tag(ArkoAgentPermissionMode.allowAll)
+                }
+                .frame(width: 220)
+            }
             Divider()
             HStack {
                 Text(vm.isZh ? "Arko 今日临时标签自动归档阈值" : "Arko Today Tabs Auto-Archive")

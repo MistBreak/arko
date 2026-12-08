@@ -244,10 +244,26 @@ struct ArkoTabContextMenuContent: View {
                 Label(vm.isZh ? "关闭下方/右侧临时标签页" : "Close Tabs to the Right", systemImage: "arrow.right.to.line")
             }
 
+            if tab.tier != .today && vm.isPinnedTabOpen(tab) {
+                Button {
+                    vm.closePinnedTabSession(tab.id)
+                } label: {
+                    Label(
+                        vm.isZh ? "关闭标签页（保留固定）" : "Close Tab (Keep Pinned)",
+                        systemImage: "minus"
+                    )
+                }
+            }
+
             Button(role: .destructive) {
                 vm.closeTab(tab.id)
             } label: {
-                Label(vm.isZh ? "关闭标签页" : "Close Tab", systemImage: "trash")
+                Label(
+                    tab.tier == .today
+                        ? (vm.isZh ? "关闭标签页" : "Close Tab")
+                        : (vm.isZh ? "从固定区移除" : "Remove Pinned Tab"),
+                    systemImage: "trash"
+                )
             }
         }
     }
@@ -1229,19 +1245,26 @@ struct DiaHorizontalChromeBarView: View {
                         .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                         .onHover { inside in
                             hoveredTabId = inside ? pinTab.id : (hoveredTabId == pinTab.id ? nil : hoveredTabId)
-                        }
-                        .onTapGesture {
-                            guard pinDrag.activeTab == nil else { return }
-                            vm.selectTab(pinTab.id)
+                            vm.notifyTabHoverChanged(tab: pinTab, isHovered: inside)
                         }
                         .gesture(
-                            DragGesture(minimumDistance: 3.5, coordinateSpace: .named("arkoHorizPinStrip"))
+                            DragGesture(minimumDistance: 0.0, coordinateSpace: .named("arkoHorizPinStrip"))
                                 .onChanged { value in
+                                    let dist = hypot(value.translation.width, value.translation.height)
+                                    if dist < 3.5 && pinDrag.activeTab == nil {
+                                        if !isSelected && !NSEvent.modifierFlags.contains(.control) {
+                                            // Instant 0ms mouseDown activation on horizontal pinned icon!
+                                            vm.selectTab(pinTab.id)
+                                        }
+                                        return
+                                    }
                                     pinDrag.beginIfNeeded(tab: pinTab, slotIndex: idx, vm: vm)
                                     pinDrag.update(translationX: value.translation.width, stripTabs: curPinned, vm: vm)
                                 }
                                 .onEnded { _ in
-                                    pinDrag.finish(stripTabs: curPinned, vm: vm)
+                                    if pinDrag.activeTab != nil {
+                                        pinDrag.finish(stripTabs: curPinned, vm: vm)
+                                    }
                                 }
                         )
                         .help(pinTab.title)
@@ -1534,37 +1557,51 @@ struct DiaHorizontalChromeBarView: View {
 
         HStack(spacing: 0) {
             HStack(spacing: 5.5) {
-                if slot.isLoading {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: 14, height: 14)
-                } else {
-                    TabLeadingGlyph(tab: tab, size: 13)
-                        .opacity(isSleeping ? 0.88 : 1.0)
-                }
+                HStack(spacing: 5.5) {
+                    if slot.isLoading {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .frame(width: 14, height: 14)
+                    } else {
+                        TabLeadingGlyph(tab: tab, size: 13)
+                            .opacity(isSleeping ? 0.88 : 1.0)
+                    }
 
-                if isSleeping {
-                    Image(systemName: "moon.zzz.fill")
-                        .font(.system(size: 8.5))
-                        .foregroundStyle(.secondary.opacity(0.65))
-                }
+                    if isSleeping {
+                        Image(systemName: "moon.zzz.fill")
+                            .font(.system(size: 8.5))
+                            .foregroundStyle(.secondary.opacity(0.65))
+                    }
 
-                if let splitRole {
-                    Text(splitRole)
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 3.5).fill(accent.opacity(0.18)))
-                }
+                    if let splitRole {
+                        Text(splitRole)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(RoundedRectangle(cornerRadius: 3.5).fill(accent.opacity(0.18)))
+                    }
 
-                SoftFadeTitleText(
-                    text: tab.title.isEmpty ? ArkoBrowserViewModel.displayDomain(for: tab.url) : tab.title,
-                    font: .system(size: 11.5, weight: isActive ? .semibold : .regular),
-                    color: isActive ? activeFg : Color.primary.opacity(0.82),
-                    fadeWidth: 14
+                    SoftFadeTitleText(
+                        text: tab.title.isEmpty ? ArkoBrowserViewModel.displayDomain(for: tab.url) : tab.title,
+                        font: .system(size: 11.5, weight: isActive ? .semibold : .regular),
+                        color: isActive ? activeFg : Color.primary.opacity(0.82),
+                        fadeWidth: 14
+                    )
+                    .frame(minWidth: 52, maxWidth: 148, alignment: .leading)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 0.0)
+                        .onChanged { value in
+                            let dist = hypot(value.translation.width, value.translation.height)
+                            if dist < 3.0 && !isActive && !NSEvent.modifierFlags.contains(.control) {
+                                // Instant 0ms mouseDown activation on horizontal tab strip!
+                                vm.selectTab(tab.id)
+                            }
+                        }
                 )
-                .frame(minWidth: 52, maxWidth: 148, alignment: .leading)
 
                 if isPlayingAudio {
                     Button {
@@ -1647,9 +1684,12 @@ struct DiaHorizontalChromeBarView: View {
         .contentShape(Rectangle())
         .onHover { inside in
             hoveredTabId = inside ? tab.id : (hoveredTabId == tab.id ? nil : hoveredTabId)
+            vm.notifyTabHoverChanged(tab: tab, isHovered: inside)
         }
         .onTapGesture {
-            vm.selectTab(tab.id)
+            if !isActive {
+                vm.selectTab(tab.id)
+            }
         }
         .onDrag {
             vm.draggingTabId = tab.id

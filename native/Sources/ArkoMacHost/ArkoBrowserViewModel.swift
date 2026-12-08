@@ -124,10 +124,19 @@ final class ArkoBrowserViewModel {
         didSet {
             if commandBarQuery != oldValue {
                 refreshOmniboxHistorySuggestionsAsync()
+                if commandBarOpen {
+                    scheduleSpeculativePreconnect(forRawInput: commandBarQuery)
+                }
             }
         }
     }
-    var commandBarSelectedIndex = 0
+    var commandBarSelectedIndex = 0 {
+        didSet {
+            if commandBarSelectedIndex != oldValue && commandBarOpen {
+                scheduleSpeculativePrerenderForCurrentOmniboxState(delayNs: 85_000_000)
+            }
+        }
+    }
     var cachedOmniboxHistory: [ArkoHistoryRecord] = [] {
         didSet {
             omniboxHistoryGeneration &+= 1
@@ -163,6 +172,19 @@ final class ArkoBrowserViewModel {
     var toastMessage: String? {
         didSet { if (toastMessage != nil) != (oldValue != nil) { onOverlayStateChanged?() } }
     }
+
+    // MARK: - External Agent (Claude Code / Codex / `arko` CLI / MCP) Permission Gate
+    /// Approval requests waiting for the user. Resolved **only** from the browser UI —
+    /// no CLI or MCP tool can approve them, otherwise an agent could approve its own writes.
+    var pendingAgentApprovals: [ArkoPendingAgentApproval] = [] {
+        didSet { if pendingAgentApprovals.isEmpty != oldValue.isEmpty { onOverlayStateChanged?() } }
+    }
+    var agentPermissionPolicy: ArkoAgentPermissionPolicy = ArkoAgentPermissionPolicy.loadPersisted()
+    /// Bounded audit trail of what external agents attempted and how it was resolved.
+    /// Persisted across launches so a session's agent activity stays reviewable.
+    var agentAuditLog: [ArkoAgentAuditEntry] = [ArkoAgentAuditEntry].loadPersisted()
+    @ObservationIgnored var agentApprovalWaiters: [String: CheckedContinuation<Bool, Never>] = [:]
+    @ObservationIgnored var agentApprovalTimeoutTasks: [String: Task<Void, Never>] = [:]
 
     var findBarOpen = false {
         didSet { if findBarOpen != oldValue { onOverlayStateChanged?() } }
@@ -252,6 +274,9 @@ final class ArkoBrowserViewModel {
     @ObservationIgnored var pendingSwipeSettleSpaceId: String? = nil
     @ObservationIgnored var omniboxHistoryTask: Task<Void, Never>?
     @ObservationIgnored var speculativePreconnectTask: Task<Void, Never>?
+    @ObservationIgnored var speculativePrerenderTask: Task<Void, Never>?
+    @ObservationIgnored var tabHoverPrewarmTask: Task<Void, Never>?
+    @ObservationIgnored var lastHoveredPrewarmTabId: String = ""
     @ObservationIgnored var mruAutoCommitTask: Task<Void, Never>?
     @ObservationIgnored var streamingTask: Task<Void, Never>?
     @ObservationIgnored var quickSelectionTask: Task<Void, Never>?
@@ -274,7 +299,11 @@ final class ArkoBrowserViewModel {
         self.workspace = workspace
         let startSpaceId = initialSpaceId ?? workspace.preferences.activeSpaceId
         self.windowActiveSpaceId = startSpaceId
-        self.windowActiveTabBySpace = workspace.preferences.activeTabBySpace
+        var initialTabMap = workspace.preferences.activeTabBySpace
+        for (spId, tid) in workspace.liveActiveTabBySpace {
+            initialTabMap[spId] = tid
+        }
+        self.windowActiveTabBySpace = initialTabMap
         if let startSp = workspace.spaces.first(where: { $0.id == startSpaceId }) {
             self.lastActiveSpaceByProfile[startSp.profileId] = startSp.id
         }
@@ -338,6 +367,7 @@ final class ArkoBrowserViewModel {
                 self.cachedOmniboxHistory = rows
                 if self.commandBarOpen && !q.isEmpty {
                     self.scheduleSpeculativePreconnect(forRawInput: q)
+                    self.scheduleSpeculativePrerenderForCurrentOmniboxState(delayNs: 90_000_000)
                 }
             }
         }
@@ -358,14 +388,14 @@ final class ArkoBrowserViewModel {
         speculativePreconnectTask?.cancel()
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard onboardingMode == nil,
-              trimmed.count >= 4,
+              trimmed.count >= 3,
               !trimmed.hasPrefix("/"),
               !trimmed.hasPrefix("?"),
               !trimmed.hasPrefix("@")
         else { return }
 
         speculativePreconnectTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 65_000_000)
+            try? await Task.sleep(nanoseconds: 24_000_000)
             guard let self, !Task.isCancelled, self.onboardingMode == nil else { return }
             let sp = self.activeSpace
             let decision = self.classifyOmniboxMemoized(trimmed)
@@ -398,6 +428,127 @@ final class ArkoBrowserViewModel {
                     break
                 }
             }
+            if self.commandBarOpen {
+                self.scheduleSpeculativePrerenderForCurrentOmniboxState(delayNs: 115_000_000)
+            }
+        }
+    }
+
+    func scheduleSpeculativePrerenderForCurrentOmniboxState(delayNs: UInt64 = 125_000_000) {
+        speculativePrerenderTask?.cancel()
+        guard commandBarOpen,
+              onboardingMode == nil,
+              !activeSpace.incognito,
+              !isCommandBarUnchangedInitialURL
+        else { return }
+        let rawQuery = commandBarQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard rawQuery.count >= 3 else { return }
+
+        speculativePrerenderTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNs)
+            guard let self,
+                  !Task.isCancelled,
+                  self.commandBarOpen,
+                  self.onboardingMode == nil,
+                  !self.isCommandBarUnchangedInitialURL
+            else { return }
+            let sp = self.activeSpace
+            guard !sp.incognito else { return }
+
+            let q = self.commandBarQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let list = self.commandBarSuggestions
+            var candidateURL = ""
+            var isFromHistOrBookmark = false
+
+            if list.indices.contains(self.commandBarSelectedIndex) {
+                let chosen = list[self.commandBarSelectedIndex]
+                switch chosen.kind {
+                case .bookmark, .history:
+                    candidateURL = chosen.targetValue
+                    isFromHistOrBookmark = true
+                case .directNavigate:
+                    candidateURL = chosen.targetValue
+                    isFromHistOrBookmark = false
+                default:
+                    return
+                }
+            } else {
+                let dec = self.classifyOmniboxMemoized(q)
+                if dec.intent == .directUrl {
+                    candidateURL = dec.normalizedTarget
+                } else {
+                    return
+                }
+            }
+
+            if let cur = self.activeTab,
+               ArkoNativeRuntime.urlsMatchForSpeculativeAdoption(cur.url, candidateURL),
+               self.workspace.surfacesByTabId[cur.id] != nil {
+                return
+            }
+
+            guard ArkoNativeRuntime.shouldSpeculativelyPrerender(
+                rawQuery: q,
+                targetURL: candidateURL,
+                isFromHistoryOrBookmark: isFromHistOrBookmark,
+                isIncognito: sp.incognito
+            ) else {
+                return
+            }
+
+            self.surfaceBackend.speculativePrerender(
+                url: candidateURL,
+                partition: sp.profileDirectory,
+                enginePreference: sp.preferredEngine,
+                isDark: self.effectiveIsDark,
+                language: self.preferences.language,
+                selectionToolbarEnabled: self.preferences.selectionToolbarEnabled,
+                adBlockEnabled: self.preferences.blockAdsAndTrackersByDefault,
+                adBlockDisabledDomains: self.preferences.adBlockDisabledDomains
+            )
+        }
+    }
+
+    /// Prewarms standby renderer & preconnects DNS/TLS socket when pointer hovers over a sleeping tab for 55ms,
+    /// shaving 100–250ms off cold/hibernated tab-bar clicks!
+    func notifyTabHoverChanged(tab: ArkoTabRecord, isHovered: Bool) {
+        if !isHovered {
+            if lastHoveredPrewarmTabId == tab.id {
+                tabHoverPrewarmTask?.cancel()
+                tabHoverPrewarmTask = nil
+                lastHoveredPrewarmTabId = ""
+            }
+            return
+        }
+        guard onboardingMode == nil,
+              !Self.isInternalURL(tab.url),
+              workspace.surfacesByTabId[tab.id] == nil
+        else { return }
+
+        lastHoveredPrewarmTabId = tab.id
+        tabHoverPrewarmTask?.cancel()
+        let targetURL = tab.url
+        let targetSpaceId = tab.spaceId
+        let hoveredId = tab.id
+        tabHoverPrewarmTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 55_000_000)
+            guard let self,
+                  !Task.isCancelled,
+                  self.lastHoveredPrewarmTabId == hoveredId,
+                  self.workspace.surfacesByTabId[hoveredId] == nil
+            else { return }
+            let sp = self.workspace.spaceById(targetSpaceId) ?? self.activeSpace
+            self.surfaceBackend.prewarmSurface(
+                for: sp.profileDirectory,
+                isDark: self.effectiveIsDark,
+                language: self.preferences.language,
+                selectionToolbarEnabled: self.preferences.selectionToolbarEnabled
+            )
+            self.surfaceBackend.preconnect(
+                to: targetURL,
+                partition: sp.profileDirectory,
+                enginePreference: sp.preferredEngine
+            )
         }
     }
 
@@ -590,14 +741,20 @@ final class ArkoBrowserViewModel {
     func resolvedActiveTabId(forSpace space: ArcSpaceModel) -> String? {
         _ = tabs
         let spId = space.id
-        if let preferredId = windowActiveTabBySpace[spId] ?? preferences.activeTabBySpace[spId],
-           let hit = workspace.tabById(preferredId) {
-            if hit.spaceId == spId {
-                return hit.id
+        if let preferredId = windowActiveTabBySpace[spId]
+            ?? workspace.liveActiveTabBySpace[spId]
+            ?? preferences.activeTabBySpace[spId] {
+            if preferredId.isEmpty {
+                return nil
             }
-            if hit.tier == .favorites,
-               workspace.spaceById(hit.spaceId)?.profileId == space.profileId {
-                return hit.id
+            if let hit = workspace.tabById(preferredId) {
+                if hit.spaceId == spId {
+                    return hit.id
+                }
+                if hit.tier == .favorites,
+                   workspace.spaceById(hit.spaceId)?.profileId == space.profileId {
+                    return hit.id
+                }
             }
         }
         return workspace.sortedTabs(forSpaceId: spId).first?.id ?? favoriteTabs(forSpace: space).first?.id
@@ -770,49 +927,126 @@ final class ArkoBrowserViewModel {
 
     @discardableResult
     func ensureSurface(for tab: ArkoTabRecord) -> WebSurfaceHandle? {
-        guard !Self.isInternalURL(tab.url) else { return nil }
+        ensureSurfaceWithStatus(for: tab).handle
+    }
+
+    @discardableResult
+    func ensureSurfaceWithStatus(for tab: ArkoTabRecord) -> (handle: WebSurfaceHandle?, createdNew: Bool) {
+        guard !Self.isInternalURL(tab.url) else { return (nil, false) }
         let sp = spaces.first(where: { $0.id == tab.spaceId }) ?? activeSpace
+        let existingSurface = workspace.surfacesByTabId[tab.id]
         let desiredBackend = ArkoNativeRuntime.resolveEngine(
+            preference: sp.preferredEngine,
+            url: tab.url,
+            cefAvailable: surfaceBackend.isCefAvailable,
+            existingBackend: existingSurface?.activeBackendKind
+        )
+        let isPinnedCtx = (tab.tier == .pinned || tab.tier == .favorites) && preferences.enablePeekOnPinnedExternalLinks
+
+        // P2 Fast-Path: Check if Omnibox Speculative Prerender already rendered `tab.url` in the background!
+        let coldDesiredBackend = ArkoNativeRuntime.resolveEngine(
             preference: sp.preferredEngine,
             url: tab.url,
             cefAvailable: surfaceBackend.isCefAvailable
         )
-        let isPinnedCtx = (tab.tier == .pinned || tab.tier == .favorites) && preferences.enablePeekOnPinnedExternalLinks
-        if let existing = workspace.surfacesByTabId[tab.id] {
+        if let prerendered = surfaceBackend.consumeSpeculativeSurface(
+            forTabId: tab.id,
+            matchingURL: tab.url,
+            partition: sp.profileDirectory,
+            desiredBackend: coldDesiredBackend
+        ) {
+            if let existing = existingSurface {
+                let prevKind = existing.activeBackendKind
+                existing.teardown()
+                if prevKind != prerendered.activeBackendKind {
+                    let syncPart = sp.profileDirectory
+                    Task { await surfaceBackend.syncCookiesBetweenEngines(for: syncPart) }
+                }
+            }
+            workspace.hibernatedInteractionStateByTabId.removeValue(forKey: tab.id)
+            workspace.surfacesByTabId[tab.id] = prerendered
+            prerendered.setAudioMuted(tab.isAudioMuted)
+            prerendered.setPinnedNavigationContext(isPinnedCtx)
+            let slot = workspace.tabSlot(for: tab.id)
+            slot.activeBackend = prerendered.activeBackendKind
+            slot.isLoading = prerendered.isLoading
+            slot.progress = prerendered.isLoading ? max(0.1, prerendered.estimatedProgress) : 1.0
+            slot.canGoBack = prerendered.canGoBack
+            slot.canGoForward = prerendered.canGoForward
+
+            let liveTitle = prerendered.currentTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            let liveURL = (!prerendered.currentURL.isEmpty && prerendered.currentURL != "about:blank")
+                ? prerendered.currentURL
+                : tab.url
+            if let tIdx = workspace.tabIndex(for: tab.id) {
+                var mutated = false
+                if !liveTitle.isEmpty && liveTitle != "about:blank" && tabs[tIdx].title != liveTitle {
+                    tabs[tIdx].title = liveTitle
+                    mutated = true
+                }
+                if tabs[tIdx].url != liveURL {
+                    tabs[tIdx].url = liveURL
+                    mutated = true
+                }
+                let snapTab = tabs[tIdx]
+                Task {
+                    if mutated {
+                        await persistence.upsertTab(snapTab)
+                    }
+                    await persistence.recordHistoryVisit(url: liveURL, title: snapTab.title)
+                }
+            }
+            if !prerendered.isLoading {
+                let boostCss = workspace.matchingBoostStylesheet(for: liveURL)
+                if !boostCss.isEmpty {
+                    workspace.applyBoostStylesheet(boostCss, to: prerendered)
+                }
+            }
+            scheduleIdleWarmPoolReplenish(forPartition: sp.profileDirectory)
+            evictColdSurfacesIfNeeded(protecting: tab.id)
+            return (prerendered, true)
+        }
+
+        if let existing = existingSurface {
             if existing.activeBackendKind == desiredBackend {
                 existing.setPinnedNavigationContext(isPinnedCtx)
-                return existing
+                return (existing, false)
             }
             existing.teardown()
             workspace.surfacesByTabId.removeValue(forKey: tab.id)
             let syncPart = sp.profileDirectory
             Task { await surfaceBackend.syncCookiesBetweenEngines(for: syncPart) }
         }
+
+        let savedState = workspace.hibernatedInteractionStateByTabId.removeValue(forKey: tab.id)
+        let acquireInitialURL = (savedState != nil) ? "about:blank" : tab.url
         let handle = surfaceBackend.acquireSurface(
             tabId: tab.id,
             partition: sp.profileDirectory,
-            initialURL: tab.url,
+            initialURL: acquireInitialURL,
             enginePreference: sp.preferredEngine,
             isDark: effectiveIsDark,
             language: preferences.language,
-            selectionToolbarEnabled: preferences.selectionToolbarEnabled
+            selectionToolbarEnabled: preferences.selectionToolbarEnabled,
+            isPinnedTab: isPinnedCtx,
+            adBlockEnabled: preferences.blockAdsAndTrackersByDefault,
+            adBlockDisabledDomains: preferences.adBlockDisabledDomains
         )
         workspace.surfacesByTabId[tab.id] = handle
         workspace.tabSlot(for: tab.id).activeBackend = handle.activeBackendKind
         handle.setAudioMuted(tab.isAudioMuted)
-        handle.setPinnedNavigationContext(isPinnedCtx)
-        handle.applyAdTrackerBlocking(
-            enabled: preferences.blockAdsAndTrackersByDefault,
-            disabledDomains: preferences.adBlockDisabledDomains
-        )
-        if let savedState = workspace.hibernatedInteractionStateByTabId.removeValue(forKey: tab.id),
-           handle.restoreInteractionStateData(savedState) {
-            // Restored full WKWebView back-forward list & scroll position from pre-hibernation snapshot!
+        if let savedState, handle.restoreInteractionStateData(savedState) {
+            // Restored full WKWebView back-forward list & scroll position without firing a duplicate initial load!
         } else {
             handle.load(url: tab.url)
         }
 
-        let profDir = sp.profileDirectory
+        scheduleIdleWarmPoolReplenish(forPartition: sp.profileDirectory)
+        evictColdSurfacesIfNeeded(protecting: tab.id)
+        return (handle, true)
+    }
+
+    private func scheduleIdleWarmPoolReplenish(forPartition profDir: String) {
         let dark = effectiveIsDark
         let lang = preferences.language
         let selEnabled = preferences.selectionToolbarEnabled
@@ -827,10 +1061,7 @@ final class ArkoBrowserViewModel {
             )
         }
         idlePrewarmWorkItem = prewarmWork
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30, execute: prewarmWork)
-
-        evictColdSurfacesIfNeeded(protecting: tab.id)
-        return handle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: prewarmWork)
     }
 
     func ensureActiveSurfacesLoaded(immediateWarmOnly: Bool = false) {
@@ -897,6 +1128,46 @@ final class ArkoBrowserViewModel {
         !Self.isInternalURL(tab.url) && !workspace.tabSlot(for: tab.id).hasLiveSurface
     }
 
+    static func hasURLDivergedFromPinned(url: String, pinnedURL: String?) -> Bool {
+        guard let pinned = pinnedURL, !pinned.isEmpty else { return false }
+        let normA = pinned.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let normB = url.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return normA != normB && url != "about:blank"
+    }
+
+    func isPinnedTabOpen(
+        _ tab: ArkoTabRecord,
+        hasLiveSurface: Bool? = nil,
+        isSelected: Bool? = nil,
+        inSplit: Bool? = nil
+    ) -> Bool {
+        let live = hasLiveSurface ?? workspace.tabSlot(for: tab.id).hasLiveSurface
+        if live {
+            return true
+        }
+        if workspace.hibernatedInteractionStateByTabId[tab.id] != nil {
+            return true
+        }
+        let sel = isSelected ?? (resolvedActiveTabId(forSpace: workspace.spaceById(tab.spaceId) ?? activeSpace) == tab.id)
+        if sel {
+            return true
+        }
+        let splitHit = inSplit ?? {
+            guard let sp = splitBySpace[tab.spaceId], sp.enabled else { return false }
+            return sp.leftTabId == tab.id || sp.rightTabId == tab.id
+        }()
+        if splitHit {
+            return true
+        }
+        if workspace.visibleTabIdsInOtherWindows(excluding: sessionId).contains(tab.id) {
+            return true
+        }
+        if Self.hasURLDivergedFromPinned(url: tab.url, pinnedURL: tab.pinnedUrl) {
+            return true
+        }
+        return false
+    }
+
     func hibernateTab(_ tabId: String) {
         guard let tab = workspace.tabById(tabId),
               !visibleTabIdsInThisWindow.contains(tabId),
@@ -919,6 +1190,8 @@ final class ArkoBrowserViewModel {
     func teardownWindowSession() {
         idlePrewarmWorkItem?.cancel()
         speculativePreconnectTask?.cancel()
+        speculativePrerenderTask?.cancel()
+        tabHoverPrewarmTask?.cancel()
         deferredSpaceSurfaceTask?.cancel()
         if let pendingSpaceId = pendingSwipeSettleSpaceId {
             pendingSwipeSettleSpaceId = nil

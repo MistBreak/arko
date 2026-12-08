@@ -9,6 +9,7 @@ public actor ArkoPersistenceActor {
     private var pendingTabsById: [String: ArkoTabRecord] = [:]
     private var pendingTabOrderedIds: [String] = []
     private var pendingTouchTabMs: [String: Int64] = [:]
+    private var pendingActiveTabBySpace: [String: String] = [:]
     private var pendingPreferences: ArkoNativePreferences?
     private var flushTask: Task<Void, Never>?
 
@@ -58,14 +59,50 @@ public actor ArkoPersistenceActor {
             }
         }
 
-        if let prefs = pendingPreferences {
+        if var prefs = pendingPreferences {
             pendingPreferences = nil
+            if !pendingActiveTabBySpace.isEmpty {
+                for (spId, tid) in pendingActiveTabBySpace {
+                    prefs.activeTabBySpace[spId] = tid
+                }
+                pendingActiveTabBySpace.removeAll(keepingCapacity: true)
+            }
             store.savePreferences(prefs)
+        } else if !pendingActiveTabBySpace.isEmpty {
+            var prefs = store.loadPreferences()
+            var mutated = false
+            for (spId, tid) in pendingActiveTabBySpace where prefs.activeTabBySpace[spId] != tid {
+                prefs.activeTabBySpace[spId] = tid
+                mutated = true
+            }
+            pendingActiveTabBySpace.removeAll(keepingCapacity: true)
+            if mutated {
+                store.savePreferences(prefs)
+            }
         }
     }
 
     public func savePreferences(_ prefs: ArkoNativePreferences) {
-        pendingPreferences = prefs
+        var merged = prefs
+        if !pendingActiveTabBySpace.isEmpty {
+            for (spId, tid) in pendingActiveTabBySpace where merged.activeTabBySpace[spId] == nil {
+                merged.activeTabBySpace[spId] = tid
+            }
+            pendingActiveTabBySpace.removeAll(keepingCapacity: true)
+        }
+        pendingPreferences = merged
+        scheduleCoalescedFlushIfNeeded()
+    }
+
+    /// Persists active tab selection for a Space off `@MainActor` without mutating `@Observable` `workspace.preferences` on tab clicks.
+    public func recordActiveTabSelection(spaceId: String, tabId: String) {
+        guard !spaceId.isEmpty, !tabId.isEmpty else { return }
+        if var prefs = pendingPreferences {
+            prefs.activeTabBySpace[spaceId] = tabId
+            pendingPreferences = prefs
+        } else {
+            pendingActiveTabBySpace[spaceId] = tabId
+        }
         scheduleCoalescedFlushIfNeeded()
     }
 
@@ -232,7 +269,7 @@ public actor ArkoPersistenceActor {
         includeCookies: Bool = true,
         includePasswords: Bool = true,
         includeSiteStorage: Bool? = nil,
-        includeExtensions: Bool = true,
+        includeExtensions: Bool = false,
         replaceStarterSpaces: Bool = true,
         onlySessionsAndPasswords: Bool = false,
         extensionManager: ArkoExtensionManager? = nil,

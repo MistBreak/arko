@@ -392,6 +392,7 @@ const arkoApi: ArkoAPI = {
   pinTab: (tabId, pinned) => ipcRenderer.invoke('arko:pin-tab', tabId, pinned),
   setTabPinState: (tabId, mode) => ipcRenderer.invoke('arko:set-tab-pin-state', tabId, mode),
   resetPinnedTab: (tabId) => ipcRenderer.invoke('arko:reset-pinned-tab', tabId),
+  closePinnedTab: (tabId) => ipcRenderer.invoke('arko:close-pinned-tab', tabId),
   preconnectUrl: (urlOrInput) => ipcRenderer.send('arko:preconnect-url', urlOrInput),
   navigate: (input, tabId) => ipcRenderer.invoke('arko:navigate', input, tabId),
   goBack: () => ipcRenderer.invoke('arko:go-back'),

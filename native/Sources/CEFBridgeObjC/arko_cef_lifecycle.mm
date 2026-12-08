@@ -26,104 +26,46 @@
 #include "arko_cef_bridge.h"
 #include "arko_cef_internal.h"
 
-#if defined(ARKO_HAS_CEF_SDK)
-
-#include "include/cef_app.h"
-#include "include/cef_application_mac.h"
-#include "include/cef_command_line.h"
-#include "include/cef_cookie.h"
-#include "include/cef_version.h"
-#include "include/cef_version_info.h"
-#include "include/wrapper/cef_helpers.h"
-#include "include/wrapper/cef_library_loader.h"
-
-@interface ArkoCefApplication : NSApplication <CefAppProtocol> {
- @private
-  BOOL handlingSendEvent_;
-}
-@end
-
-@implementation ArkoCefApplication
-
-- (BOOL)isHandlingSendEvent {
-  return handlingSendEvent_;
-}
-
-- (void)setHandlingSendEvent:(BOOL)handlingSendEvent {
-  handlingSendEvent_ = handlingSendEvent;
-}
-
-- (void)sendEvent:(NSEvent*)event {
-  CefScopedSendingEvent sendingEventScoper;
-  [super sendEvent:event];
-}
-
-@end
-
-namespace arko_cef_internal {
-
-ArkoCefCallbacks g_callbacks = {};
-std::atomic<bool> g_cef_initialized{false};
-std::atomic<int> g_loading_surface_count{0};
-
-namespace {
-
-std::unique_ptr<CefScopedLibraryLoader> g_cef_loader;
-bool g_sandbox_enabled = false;
-std::string g_root_cache_path;
-std::string g_autoload_extension_paths;
-std::string g_runtime_chromium_version =
-    std::to_string(CHROME_VERSION_MAJOR) + "." +
-    std::to_string(CHROME_VERSION_MINOR) + "." +
-    std::to_string(CHROME_VERSION_BUILD) + "." +
-    std::to_string(CHROME_VERSION_PATCH);
-
-os_unfair_lock g_pump_lock = OS_UNFAIR_LOCK_INIT;
-CFRunLoopRef g_main_runloop = nullptr;
-CFRunLoopSourceRef g_pump_source = nullptr;
-CFRunLoopTimerRef g_pump_timer = nullptr;
-bool g_is_pumping_work = false;
-std::atomic<bool> g_reentrancy_detected{false};
-bool g_timer_pending = false;
-CFAbsoluteTime g_scheduled_fire_time = 0.0;
-
-os_unfair_lock g_context_lock = OS_UNFAIR_LOCK_INIT;
-std::unordered_map<std::string, CefRefPtr<CefRequestContext>> g_partition_contexts;
-std::unordered_map<std::string, CefRefPtr<CefDownloadItemCallback>> g_active_downloads;
-std::unordered_map<std::string, CFAbsoluteTime> g_recent_preconnect_ts;
+namespace arko_adblock_core {
 
 std::atomic<bool> g_adblock_enabled{true};
 os_unfair_lock g_adblock_lock = OS_UNFAIR_LOCK_INIT;
 std::unordered_set<std::string>* g_adblock_disabled_domains = nullptr;
-CefRefPtr<CefResourceRequestHandler> g_shared_cancel_handler;
 
-class ArkoSharedCancelResourceRequestHandler : public CefResourceRequestHandler {
- public:
-  ArkoSharedCancelResourceRequestHandler() = default;
-  ReturnValue OnBeforeResourceLoad(
-      CefRefPtr<CefBrowser> /*browser*/,
-      CefRefPtr<CefFrame> /*frame*/,
-      CefRefPtr<CefRequest> /*request*/,
-      CefRefPtr<CefCallback> /*callback*/) override {
-    return RV_CANCEL;
-  }
-
- private:
-  IMPLEMENT_REFCOUNTING(ArkoSharedCancelResourceRequestHandler);
-};
-
+// High-latency third-party ad, telemetry, beacon & session-replay domains (Global + CN).
+// Evaluated strictly for THIRD-PARTY subresources in O(depth) (~2-3 hash probes max).
 constexpr std::string_view kBlockedThirdPartyTrackerDomains[] = {
     "doubleclick.net",         "googlesyndication.com",
     "googleadservices.com",    "google-analytics.com",
     "googletagmanager.com",    "googletagservices.com",
-    "connect.facebook.net",    "adnxs.com",
-    "criteo.com",              "criteo.net",
-    "taboola.com",             "outbrain.com",
-    "rubiconproject.com",      "pubmatic.com",
-    "openx.net",               "adsrvr.org",
-    "moatads.com",             "scorecardresearch.com",
-    "quantserve.com",          "hotjar.com",
-    "clarity.ms",              "amazon-adsystem.com"};
+    "2mdn.net",                "connect.facebook.net",
+    "adnxs.com",               "criteo.com",
+    "criteo.net",              "taboola.com",
+    "outbrain.com",            "rubiconproject.com",
+    "pubmatic.com",            "openx.net",
+    "adsrvr.org",              "moatads.com",
+    "scorecardresearch.com",   "quantserve.com",
+    "hotjar.com",              "clarity.ms",
+    "amazon-adsystem.com",     "bat.bing.com",
+    "ads-twitter.com",         "analytics.tiktok.com",
+    "adroll.com",              "casalemedia.com",
+    "indexww.com",             "3lift.com",
+    "sharethrough.com",        "teads.tv",
+    "smartadserver.com",       "liadm.com",
+    "rlcdn.com",               "krxd.net",
+    "bluekai.com",             "demdex.net",
+    "omtrdc.net",              "adform.net",
+    "bidswitch.net",           "advertising.com",
+    "fullstory.com",           "mouseflow.com",
+    "luckyorange.net",         "inspectlet.com",
+    "hm.baidu.com",            "pos.baidu.com",
+    "cpro.baidu.com",          "eclick.baidu.com",
+    "dup.baidustatic.com",     "cnzz.com",
+    "umeng.com",               "umengcloud.com",
+    "tanx.com",                "mmstat.com",
+    "mediav.com",              "miaozhen.com",
+    "admaster.com.cn",         "gridsumdissector.com",
+    "allyes.com"};
 
 const std::unordered_set<std::string_view>& BlockedTrackerDomainSet() {
   static std::unordered_set<std::string_view>* s_set = nullptr;
@@ -181,7 +123,32 @@ bool HostMatchesDomainSuffix(std::string_view host, std::string_view domain) {
   return false;
 }
 
-// O(depth) label-boundary suffix hash lookup (~2-3 probes max regardless of rule count).
+// Zero-allocation registrable domain (`eTLD+1`) slice supporting common 2-part public suffixes.
+std::string_view ExtractRegistrableSiteView(std::string_view host) {
+  const size_t last_dot = host.rfind('.');
+  if (last_dot == std::string_view::npos || last_dot == 0) {
+    return host;
+  }
+  const size_t second_last_dot = host.rfind('.', last_dot - 1);
+  if (second_last_dot == std::string_view::npos) {
+    return host;
+  }
+  const std::string_view tail2 = host.substr(second_last_dot + 1);
+  const bool is_multipart_tld =
+      tail2 == "com.cn" || tail2 == "net.cn" || tail2 == "org.cn" ||
+      tail2 == "gov.cn" || tail2 == "com.hk" || tail2 == "com.tw" ||
+      tail2 == "co.uk" || tail2 == "org.uk" || tail2 == "co.jp" ||
+      tail2 == "co.kr" || tail2 == "com.au" || tail2 == "com.sg";
+  if (is_multipart_tld) {
+    if (second_last_dot == 0) return host;
+    const size_t third_last_dot = host.rfind('.', second_last_dot - 1);
+    return (third_last_dot == std::string_view::npos)
+               ? host
+               : host.substr(third_last_dot + 1);
+  }
+  return host.substr(second_last_dot + 1);
+}
+
 std::string_view MatchDomainSuffixInSet(
     std::string_view host,
     const std::unordered_set<std::string_view>& domain_set) {
@@ -197,6 +164,275 @@ std::string_view MatchDomainSuffixInSet(
   }
   return {};
 }
+
+bool ShouldBlockThirdPartyURLImpl(std::string_view request_url,
+                                  std::string_view page_or_initiator_url) {
+  if (!g_adblock_enabled.load(std::memory_order_relaxed)) {
+    return false;
+  }
+  char req_buf[256];
+  const std::string_view req_host = ExtractLowerHostStack(request_url, req_buf);
+  if (req_host.empty()) {
+    return false;
+  }
+
+  // Fast O(1) same-host check before hash probing when initiator is same host!
+  char page_buf[256];
+  const std::string_view page_host =
+      ExtractLowerHostStack(page_or_initiator_url, page_buf);
+  if (page_host.empty() || req_host == page_host) {
+    return false;
+  }
+
+  const std::string_view matched_tracker =
+      MatchDomainSuffixInSet(req_host, BlockedTrackerDomainSet());
+  if (matched_tracker.empty()) {
+    return false;
+  }
+
+  if (HostMatchesDomainSuffix(page_host, matched_tracker) ||
+      ExtractRegistrableSiteView(req_host) ==
+          ExtractRegistrableSiteView(page_host)) {
+    return false;
+  }
+
+  os_unfair_lock_lock(&g_adblock_lock);
+  bool allowlisted = false;
+  if (g_adblock_disabled_domains && !g_adblock_disabled_domains->empty()) {
+    std::string_view cur = page_host;
+    while (!cur.empty()) {
+      if (g_adblock_disabled_domains->find(std::string(cur)) !=
+          g_adblock_disabled_domains->end()) {
+        allowlisted = true;
+        break;
+      }
+      const size_t dot = cur.find('.');
+      if (dot == std::string_view::npos) break;
+      cur.remove_prefix(dot + 1);
+    }
+  }
+  os_unfair_lock_unlock(&g_adblock_lock);
+  return !allowlisted;
+}
+
+void SetAdblockRulesImpl(bool enabled, const char* disabled_domains_csv) {
+  g_adblock_enabled.store(enabled, std::memory_order_relaxed);
+  std::unordered_set<std::string> parsed;
+  if (disabled_domains_csv && *disabled_domains_csv != '\0') {
+    std::stringstream ss(disabled_domains_csv);
+    std::string item;
+    while (std::getline(ss, item, ',')) {
+      std::string clean;
+      clean.reserve(item.size());
+      for (unsigned char c : item) {
+        if (!std::isspace(c)) {
+          clean.push_back(
+              static_cast<char>((c >= 'A' && c <= 'Z') ? (c | 0x20) : c));
+        }
+      }
+      while (!clean.empty() && clean.back() == '.') {
+        clean.pop_back();
+      }
+      if (clean.size() > 4 && clean.compare(0, 4, "www.") == 0) {
+        clean.erase(0, 4);
+      }
+      if (!clean.empty()) {
+        parsed.insert(std::move(clean));
+      }
+    }
+  }
+  os_unfair_lock_lock(&g_adblock_lock);
+  if (!g_adblock_disabled_domains) {
+    g_adblock_disabled_domains = new std::unordered_set<std::string>();
+  }
+  *g_adblock_disabled_domains = std::move(parsed);
+  os_unfair_lock_unlock(&g_adblock_lock);
+}
+
+}  // namespace arko_adblock_core
+
+extern "C" {
+
+void arko_cef_set_adblock_rules(bool enabled, const char* disabled_domains_csv) {
+  arko_adblock_core::SetAdblockRulesImpl(enabled, disabled_domains_csv);
+}
+
+bool arko_cef_should_block_third_party_url(const char* request_url,
+                                           const char* page_or_initiator_url) {
+  if (!request_url || !page_or_initiator_url) return false;
+  return arko_adblock_core::ShouldBlockThirdPartyURLImpl(request_url,
+                                                         page_or_initiator_url);
+}
+
+}  // extern "C"
+
+#if defined(ARKO_HAS_CEF_SDK)
+
+#include "include/cef_app.h"
+#include "include/cef_application_mac.h"
+#include "include/cef_browser.h"
+#include "include/cef_client.h"
+#include "include/cef_command_line.h"
+#include "include/cef_cookie.h"
+#include "include/cef_life_span_handler.h"
+#include "include/cef_request_handler.h"
+#include "include/cef_version.h"
+#include "include/cef_version_info.h"
+#include "include/wrapper/cef_helpers.h"
+#include "include/wrapper/cef_library_loader.h"
+
+@interface ArkoCefApplication : NSApplication <CefAppProtocol> {
+ @private
+  BOOL handlingSendEvent_;
+}
+@end
+
+@implementation ArkoCefApplication
+
+- (BOOL)isHandlingSendEvent {
+  return handlingSendEvent_;
+}
+
+- (void)setHandlingSendEvent:(BOOL)handlingSendEvent {
+  handlingSendEvent_ = handlingSendEvent;
+}
+
+// Arko hosts web content inside borderless `CEF_RUNTIME_STYLE_CHROME` child
+// NSWindows layered above the SwiftUI main window. Clicking from one of these
+// windows into another (sidebar -> page, page -> sidebar) lands on a non-key
+// window, where AppKit only forwards the click if the hit view opts into
+// `acceptsFirstMouse:` (SwiftUI internals and Chromium's
+// RenderWidgetHostViewCocoa usually don't), so the first click is swallowed
+// and only makes the window key. Promote the target window to key before
+// dispatching, so every in-app click goes straight through.
+static BOOL ArkoIsPointOnStandardWindowButtons(NSWindow* win,
+                                               NSPoint windowPoint) {
+  const NSWindowButton buttonTypes[] = {NSWindowCloseButton,
+                                        NSWindowMiniaturizeButton,
+                                        NSWindowZoomButton};
+  for (NSWindowButton kind : buttonTypes) {
+    NSButton* btn = [win standardWindowButton:kind];
+    if (btn && !btn.isHidden) {
+      NSPoint pt = [btn convertPoint:windowPoint fromView:nil];
+      if (NSPointInRect(pt, NSInsetRect(btn.bounds, -2.0, -2.0))) {
+        return YES;
+      }
+    }
+  }
+  return NO;
+}
+
+static BOOL ArkoSharesTopLevelWindowTree(NSWindow* a, NSWindow* b) {
+  if (!a || !b) {
+    return NO;
+  }
+  NSWindow* rootA = a;
+  while (rootA.parentWindow) {
+    rootA = rootA.parentWindow;
+  }
+  NSWindow* rootB = b;
+  while (rootB.parentWindow) {
+    rootB = rootB.parentWindow;
+  }
+  return rootA == rootB;
+}
+
+static BOOL ArkoShouldPromoteWindowForMouseDown(NSApplication* app,
+                                                NSEvent* event) {
+  const NSEventType type = event.type;
+  if (type != NSEventTypeLeftMouseDown && type != NSEventTypeRightMouseDown &&
+      type != NSEventTypeOtherMouseDown) {
+    return NO;
+  }
+  NSWindow* target = event.window;
+  if (!target || target.isKeyWindow || !target.isVisible ||
+      target.ignoresMouseEvents || !target.canBecomeKeyWindow) {
+    return NO;
+  }
+  // Keep macOS cross-app activation semantics, ⌘-click (click without
+  // activating), and separate `⌘N` top-level windows untouched; only promote
+  // seamlessly between child/parent layers of the active browser window.
+  if (!app.isActive || app.modalWindow != nil ||
+      (event.modifierFlags & NSEventModifierFlagCommand) != 0) {
+    return NO;
+  }
+  if (target.attachedSheet != nil ||
+      ArkoIsPointOnStandardWindowButtons(target, event.locationInWindow)) {
+    return NO;
+  }
+  NSWindow* currentKey = app.keyWindow;
+  if (currentKey != nil) {
+    if (currentKey.attachedSheet != nil || currentKey.isSheet) {
+      return NO;
+    }
+    if (!ArkoSharesTopLevelWindowTree(target, currentKey)) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+- (void)sendEvent:(NSEvent*)event {
+  CefScopedSendingEvent sendingEventScoper;
+  if (ArkoShouldPromoteWindowForMouseDown(self, event)) {
+    [event.window makeKeyWindow];
+  }
+  [super sendEvent:event];
+}
+
+@end
+
+namespace arko_cef_internal {
+
+ArkoCefCallbacks g_callbacks = {};
+std::atomic<bool> g_cef_initialized{false};
+std::atomic<int> g_loading_surface_count{0};
+
+namespace {
+
+std::unique_ptr<CefScopedLibraryLoader> g_cef_loader;
+bool g_sandbox_enabled = false;
+std::string g_root_cache_path;
+std::string g_autoload_extension_paths;
+std::string g_runtime_chromium_version =
+    std::to_string(CHROME_VERSION_MAJOR) + "." +
+    std::to_string(CHROME_VERSION_MINOR) + "." +
+    std::to_string(CHROME_VERSION_BUILD) + "." +
+    std::to_string(CHROME_VERSION_PATCH);
+
+os_unfair_lock g_pump_lock = OS_UNFAIR_LOCK_INIT;
+CFRunLoopRef g_main_runloop = nullptr;
+CFRunLoopSourceRef g_pump_source = nullptr;
+CFRunLoopTimerRef g_pump_timer = nullptr;
+bool g_is_pumping_work = false;
+std::atomic<bool> g_reentrancy_detected{false};
+bool g_timer_pending = false;
+CFAbsoluteTime g_scheduled_fire_time = 0.0;
+
+os_unfair_lock g_context_lock = OS_UNFAIR_LOCK_INIT;
+std::unordered_map<std::string, CefRefPtr<CefRequestContext>> g_partition_contexts;
+std::unordered_map<std::string, CefRefPtr<CefDownloadItemCallback>> g_active_downloads;
+std::unordered_map<std::string, CFAbsoluteTime> g_recent_preconnect_ts;
+
+os_unfair_lock g_adblock_handler_lock = OS_UNFAIR_LOCK_INIT;
+CefRefPtr<CefResourceRequestHandler> g_shared_cancel_handler;
+
+class ArkoSharedCancelResourceRequestHandler : public CefResourceRequestHandler {
+ public:
+  ArkoSharedCancelResourceRequestHandler() = default;
+  ReturnValue OnBeforeResourceLoad(
+      CefRefPtr<CefBrowser> /*browser*/,
+      CefRefPtr<CefFrame> /*frame*/,
+      CefRefPtr<CefRequest> /*request*/,
+      CefRefPtr<CefCallback> /*callback*/) override {
+    return RV_CANCEL;
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(ArkoSharedCancelResourceRequestHandler);
+};
+
+using arko_adblock_core::ExtractLowerHostStack;
 
 class ArkoNoopResolveCallback : public CefResolveCallback {
  public:
@@ -312,12 +548,153 @@ std::string SanitizePartitionFolder(const std::string& raw) {
   return out;
 }
 
+void PurgeStaleChromiumBrowserSessions(const std::string& root_cache_path) {
+  if (root_cache_path.empty()) return;
+  std::error_code ec;
+  const std::filesystem::path root_dir(root_cache_path);
+  if (!std::filesystem::exists(root_dir, ec)) return;
+
+  // Arko manages 100% of its own Spaces & Tabs in `arko-native.sqlite3`.
+  // Chromium's `Sessions/` SNSS files (`Session_*`, `Tabs_*`) only record top-level
+  // unmanaged Chrome `Browser` windows and must never resurrect ghost windows on boot.
+  std::filesystem::remove_all(root_dir / "Default" / "Sessions", ec);
+  for (const auto& entry : std::filesystem::directory_iterator(root_dir, ec)) {
+    if (!entry.is_directory(ec)) continue;
+    const std::string dir_name = entry.path().filename().string();
+    if (dir_name.rfind("Profile_", 0) == 0) {
+      std::filesystem::remove_all(entry.path() / "Sessions", ec);
+    }
+  }
+}
+
+void HideUnmanagedChromeBrowserWindow(CefRefPtr<CefBrowser> browser) {
+  if (!browser) return;
+  CefRefPtr<CefBrowserHost> host = browser->GetHost();
+  if (!host) return;
+  id raw_handle = (__bridge id)host->GetWindowHandle();
+  NSWindow* win = nil;
+  if ([raw_handle isKindOfClass:[NSWindow class]]) {
+    win = (NSWindow*)raw_handle;
+  } else if ([raw_handle isKindOfClass:[NSView class]]) {
+    win = [(NSView*)raw_handle window];
+  }
+  if (win && win.parentWindow == nil) {
+    NSString* cls = NSStringFromClass([win class]) ?: @"";
+    if (![cls hasPrefix:@"Arko"]) {
+      win.hasShadow = NO;
+      win.alphaValue = 0.0;
+      win.ignoresMouseEvents = YES;
+      [win setFrame:NSMakeRect(-16000, -16000, 120, 120) display:NO];
+      [win orderOut:nil];
+    }
+  }
+}
+
+// Intercepts and immediately suppresses any unmanaged top-level Chrome `Browser`
+// window spawned outside Arko's explicit `CefBrowserView` surface host (e.g.,
+// background MV3 extension `chrome.tabs.create` / `onInstalled` welcome spam,
+// Chromium startup session restore, or stray Chrome UI window commands).
+class ArkoUnmanagedChromeBrowserSuppressorClient : public CefClient,
+                                                   public CefLifeSpanHandler,
+                                                   public CefRequestHandler {
+ public:
+  ArkoUnmanagedChromeBrowserSuppressorClient() = default;
+
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+
+  bool OnBeforePopup(CefRefPtr<CefBrowser> /*browser*/,
+                     CefRefPtr<CefFrame> /*frame*/,
+                     int /*popup_id*/,
+                     const CefString& /*target_url*/,
+                     const CefString& /*target_frame_name*/,
+                     WindowOpenDisposition /*target_disposition*/,
+                     bool /*user_gesture*/,
+                     const CefPopupFeatures& /*popupFeatures*/,
+                     CefWindowInfo& /*windowInfo*/,
+                     CefRefPtr<CefClient>& /*client*/,
+                     CefBrowserSettings& /*settings*/,
+                     CefRefPtr<CefDictionaryValue>& /*extra_info*/,
+                     bool* /*no_javascript_access*/) override {
+    return true;
+  }
+
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
+    CEF_REQUIRE_UI_THREAD();
+    if (!browser) return;
+    if (CefRefPtr<CefFrame> main_frame = browser->GetMainFrame()) {
+      const std::string initial_url = main_frame->GetURL().ToString();
+      if (initial_url.rfind("devtools://", 0) == 0) {
+        return;
+      }
+    }
+    NSWindow* previous_key_win = [NSApp keyWindow];
+    HideUnmanagedChromeBrowserWindow(browser);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      HideUnmanagedChromeBrowserWindow(browser);
+      if (browser) {
+        if (CefRefPtr<CefBrowserHost> host = browser->GetHost()) {
+          host->CloseBrowser(true);
+        }
+      }
+      if (previous_key_win && previous_key_win.isVisible) {
+        NSString* prev_cls = NSStringFromClass([previous_key_win class]) ?: @"";
+        if ([prev_cls hasPrefix:@"Arko"]) {
+          [previous_key_win makeKeyAndOrderFront:nil];
+        }
+      }
+      ScheduleMessagePumpWorkOnMainRunLoop(0);
+    });
+  }
+
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
+                      CefRefPtr<CefFrame> /*frame*/,
+                      CefRefPtr<CefRequest> request,
+                      bool /*user_gesture*/,
+                      bool /*is_redirect*/) override {
+    CEF_REQUIRE_UI_THREAD();
+    if (request) {
+      const std::string nav_url = request->GetURL().ToString();
+      if (nav_url.rfind("devtools://", 0) == 0) {
+        return false;
+      }
+    }
+    HideUnmanagedChromeBrowserWindow(browser);
+    return true;
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(ArkoUnmanagedChromeBrowserSuppressorClient);
+};
+
 class ArkoBrowserProcessApp : public CefApp, public CefBrowserProcessHandler {
  public:
-  ArkoBrowserProcessApp() = default;
+  ArkoBrowserProcessApp()
+      : default_unmanaged_client_(
+            new ArkoUnmanagedChromeBrowserSuppressorClient()) {}
 
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override {
     return this;
+  }
+
+  CefRefPtr<CefClient> GetDefaultClient() override {
+    return default_unmanaged_client_;
+  }
+
+  bool OnAlreadyRunningAppRelaunch(
+      CefRefPtr<CefCommandLine> /*command_line*/,
+      const CefString& /*current_directory*/) override {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [NSApp activateIgnoringOtherApps:YES];
+      for (NSWindow* win in [NSApp windows]) {
+        NSString* cls = NSStringFromClass([win class]) ?: @"";
+        if ([cls hasPrefix:@"Arko"] && win.canBecomeMainWindow) {
+          [win makeKeyAndOrderFront:nil];
+          break;
+        }
+      }
+    });
+    return true;
   }
 
   void OnBeforeCommandLineProcessing(
@@ -327,6 +704,9 @@ class ArkoBrowserProcessApp : public CefApp, public CefBrowserProcessHandler {
       command_line->AppendSwitch("use-mock-keychain");
       command_line->AppendSwitch("no-first-run");
       command_line->AppendSwitch("no-default-browser-check");
+      command_line->AppendSwitch("noerrdialogs");
+      command_line->AppendSwitch("hide-crash-restore-bubble");
+      command_line->AppendSwitch("disable-session-crashed-bubble");
       command_line->AppendSwitch("disable-background-networking");
       command_line->AppendSwitch("disable-component-update");
       command_line->AppendSwitch("disable-sync");
@@ -338,6 +718,10 @@ class ArkoBrowserProcessApp : public CefApp, public CefBrowserProcessHandler {
                                           "no-user-gesture-required");
       command_line->AppendSwitch("enable-gpu-rasterization");
       command_line->AppendSwitch("enable-zero-copy");
+      command_line->AppendSwitch("enable-quic");
+      command_line->AppendSwitchWithValue("disk-cache-size", "536870912");
+      command_line->AppendSwitchWithValue("enable-features",
+                                          "BackForwardCache,ParallelDownloading");
       command_line->AppendSwitch("extensions-on-chrome-urls");
       command_line->AppendSwitchWithValue("extensions-install-verification",
                                           "none");
@@ -353,6 +737,7 @@ class ArkoBrowserProcessApp : public CefApp, public CefBrowserProcessHandler {
   }
 
  private:
+  CefRefPtr<CefClient> default_unmanaged_client_;
   IMPLEMENT_REFCOUNTING(ArkoBrowserProcessApp);
 };
 
@@ -660,56 +1045,23 @@ void UnregisterActiveDownload(const std::string& dl_id) {
 }
 
 CefRefPtr<CefResourceRequestHandler> SharedCancelResourceRequestHandler() {
-  os_unfair_lock_lock(&g_adblock_lock);
+  os_unfair_lock_lock(&g_adblock_handler_lock);
   if (!g_shared_cancel_handler) {
     g_shared_cancel_handler = new ArkoSharedCancelResourceRequestHandler();
   }
   CefRefPtr<CefResourceRequestHandler> ref = g_shared_cancel_handler;
-  os_unfair_lock_unlock(&g_adblock_lock);
+  os_unfair_lock_unlock(&g_adblock_handler_lock);
   return ref;
+}
+
+bool IsAdblockEnabledFast() {
+  return arko_adblock_core::g_adblock_enabled.load(std::memory_order_relaxed);
 }
 
 bool ShouldBlockThirdPartyTrackerURL(std::string_view request_url,
                                      std::string_view page_or_initiator_url) {
-  if (!g_adblock_enabled.load(std::memory_order_relaxed)) {
-    return false;
-  }
-  char req_buf[256];
-  const std::string_view req_host = ExtractLowerHostStack(request_url, req_buf);
-  if (req_host.empty()) {
-    return false;
-  }
-
-  const std::string_view matched_tracker =
-      MatchDomainSuffixInSet(req_host, BlockedTrackerDomainSet());
-  if (matched_tracker.empty()) {
-    return false;
-  }
-
-  char page_buf[256];
-  const std::string_view page_host =
-      ExtractLowerHostStack(page_or_initiator_url, page_buf);
-  if (page_host.empty() || HostMatchesDomainSuffix(page_host, matched_tracker)) {
-    return false;
-  }
-
-  os_unfair_lock_lock(&g_adblock_lock);
-  bool allowlisted = false;
-  if (g_adblock_disabled_domains && !g_adblock_disabled_domains->empty()) {
-    std::string_view cur = page_host;
-    while (!cur.empty()) {
-      if (g_adblock_disabled_domains->find(std::string(cur)) !=
-          g_adblock_disabled_domains->end()) {
-        allowlisted = true;
-        break;
-      }
-      const size_t dot = cur.find('.');
-      if (dot == std::string_view::npos) break;
-      cur.remove_prefix(dot + 1);
-    }
-  }
-  os_unfair_lock_unlock(&g_adblock_lock);
-  return !allowlisted;
+  return arko_adblock_core::ShouldBlockThirdPartyURLImpl(
+      request_url, page_or_initiator_url);
 }
 
 }  // namespace arko_cef_internal
@@ -806,6 +1158,7 @@ bool arko_cef_initialize(const char* root_cache_path,
   settings.log_severity = LOGSEVERITY_WARNING;
 
   if (!g_root_cache_path.empty()) {
+    PurgeStaleChromiumBrowserSessions(g_root_cache_path);
     CefString(&settings.root_cache_path) = g_root_cache_path;
     std::filesystem::path default_cache =
         std::filesystem::path(g_root_cache_path) / "Default";
@@ -898,9 +1251,9 @@ void arko_cef_shutdown(void) {
   g_partition_contexts.clear();
   os_unfair_lock_unlock(&g_context_lock);
 
-  os_unfair_lock_lock(&g_adblock_lock);
+  os_unfair_lock_lock(&g_adblock_handler_lock);
   g_shared_cancel_handler = nullptr;
-  os_unfair_lock_unlock(&g_adblock_lock);
+  os_unfair_lock_unlock(&g_adblock_handler_lock);
 
   g_active_downloads.clear();
 
@@ -1125,41 +1478,6 @@ void arko_cef_preconnect_origin(const char* partition_id,
   ScheduleMessagePumpWorkOnMainRunLoop(0);
 }
 
-void arko_cef_set_adblock_rules(bool enabled,
-                                const char* disabled_domains_csv) {
-  g_adblock_enabled.store(enabled, std::memory_order_relaxed);
-  std::unordered_set<std::string> parsed;
-  if (disabled_domains_csv && *disabled_domains_csv != '\0') {
-    std::stringstream ss(disabled_domains_csv);
-    std::string item;
-    while (std::getline(ss, item, ',')) {
-      std::string clean;
-      clean.reserve(item.size());
-      for (unsigned char c : item) {
-        if (!std::isspace(c)) {
-          clean.push_back(
-              static_cast<char>((c >= 'A' && c <= 'Z') ? (c | 0x20) : c));
-        }
-      }
-      while (!clean.empty() && clean.back() == '.') {
-        clean.pop_back();
-      }
-      if (clean.size() > 4 && clean.compare(0, 4, "www.") == 0) {
-        clean.erase(0, 4);
-      }
-      if (!clean.empty()) {
-        parsed.insert(std::move(clean));
-      }
-    }
-  }
-  os_unfair_lock_lock(&g_adblock_lock);
-  if (!g_adblock_disabled_domains) {
-    g_adblock_disabled_domains = new std::unordered_set<std::string>();
-  }
-  *g_adblock_disabled_domains = std::move(parsed);
-  os_unfair_lock_unlock(&g_adblock_lock);
-}
-
 }  // extern "C"
 
 #else  // !defined(ARKO_HAS_CEF_SDK)
@@ -1182,7 +1500,6 @@ void arko_cef_export_partition_cookies_async(const char*, int64_t) {}
 void arko_cef_flush_partition_cookies(const char*) {}
 void arko_cef_flush_partition_cookies_async(const char*, int64_t) {}
 void arko_cef_preconnect_origin(const char*, const char*) {}
-void arko_cef_set_adblock_rules(bool, const char*) {}
 
 }  // extern "C"
 

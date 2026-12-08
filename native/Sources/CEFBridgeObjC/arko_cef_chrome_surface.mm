@@ -642,6 +642,14 @@ class ArkoChromeBrowserViewDelegate : public CefBrowserViewDelegate {
   IMPLEMENT_REFCOUNTING(ArkoChromeBrowserViewDelegate);
 };
 
+class ArkoExplicitStandaloneClient : public CefClient {
+ public:
+  ArkoExplicitStandaloneClient() = default;
+
+ private:
+  IMPLEMENT_REFCOUNTING(ArkoExplicitStandaloneClient);
+};
+
 class ArkoStandaloneChromeWindowDelegate : public CefWindowDelegate {
  public:
   ArkoStandaloneChromeWindowDelegate(CefRefPtr<CefBrowserView> browser_view,
@@ -904,6 +912,17 @@ class ArkoSurfaceClient : public CefClient,
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
 
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
+  void OnBeforeDevToolsPopup(CefRefPtr<CefBrowser> /*browser*/,
+                             CefWindowInfo& /*windowInfo*/,
+                             CefRefPtr<CefClient>& client,
+                             CefBrowserSettings& /*settings*/,
+                             CefRefPtr<CefDictionaryValue>& /*extra_info*/,
+                             bool* use_default_window) override {
+    client = new ArkoExplicitStandaloneClient();
+    if (use_default_window) {
+      *use_default_window = true;
+    }
+  }
   bool OnBeforePopup(CefRefPtr<CefBrowser> browser,
                      CefRefPtr<CefFrame> frame,
                      int popup_id,
@@ -963,7 +982,7 @@ class ArkoSurfaceClient : public CefClient,
       bool is_download,
       const CefString& request_initiator,
       bool& /*disable_default_handling*/) override {
-    if (is_navigation || is_download || !request) {
+    if (is_navigation || is_download || !request || !IsAdblockEnabledFast()) {
       return nullptr;
     }
     const std::string req_url = request->GetURL().ToString();
@@ -1111,11 +1130,14 @@ bool ArkoDevToolsObserver::OnDevToolsMessage(CefRefPtr<CefBrowser> browser,
 struct ArkoCefSurfaceOpaque {
   std::string tab_id;
   std::string partition_id;
+  std::string initial_start_url;
   std::string pending_url;
   std::string bootstrap_script;
   bool is_dark = true;
   bool is_shadow_agent = false;
   bool pending_focus = false;
+  bool currently_visible = true;
+  uint64_t visibility_generation = 0;
   double zoom_factor = 1.0;
   bool audio_muted = false;
   ArkoCefContainerView* __strong container_view = nil;
@@ -1128,6 +1150,76 @@ struct ArkoCefSurfaceOpaque {
 namespace {
 
 std::vector<ArkoCefSurfaceOpaque*> g_live_surfaces;
+// Keeps up to 3 most-recently-used background foreground tabs Viz-warm in VRAM for 18s
+// so clicking back and forth across active tabs presents Frame 0 at 0ms with zero blank flash!
+constexpr size_t kMaxMruWarmHiddenCefSurfaces = 3;
+constexpr int64_t kMruHiddenGraceNanoseconds = 18LL * NSEC_PER_SEC;
+std::vector<ArkoCefSurfaceOpaque*> g_mru_warm_hidden_surfaces;
+
+void RemoveFromMruWarmHiddenRing(ArkoCefSurfaceOpaque* surf) {
+  auto it = std::find(g_mru_warm_hidden_surfaces.begin(),
+                      g_mru_warm_hidden_surfaces.end(), surf);
+  if (it != g_mru_warm_hidden_surfaces.end()) {
+    g_mru_warm_hidden_surfaces.erase(it);
+  }
+}
+
+void ApplyDeferredWasHiddenNow(ArkoCefSurfaceOpaque* surf) {
+  if (!surf || surf->currently_visible) return;
+  RemoveFromMruWarmHiddenRing(surf);
+  if (surf->client) {
+    if (auto browser = surf->client->browser()) {
+      if (auto host = browser->GetHost()) {
+        host->WasHidden(true);
+      }
+    }
+  }
+}
+
+void HandleMruSurfaceVisibilityChange(ArkoCefSurfaceOpaque* surf, bool visible) {
+  if (!surf) return;
+  surf->currently_visible = visible;
+  const uint64_t gen = ++surf->visibility_generation;
+
+  if (visible) {
+    RemoveFromMruWarmHiddenRing(surf);
+    if (surf->client) {
+      if (auto browser = surf->client->browser()) {
+        if (auto host = browser->GetHost()) {
+          host->WasHidden(false);
+        }
+      }
+    }
+    return;
+  }
+
+  if (surf->is_shadow_agent) {
+    ApplyDeferredWasHiddenNow(surf);
+    return;
+  }
+
+  RemoveFromMruWarmHiddenRing(surf);
+  g_mru_warm_hidden_surfaces.push_back(surf);
+  while (g_mru_warm_hidden_surfaces.size() > kMaxMruWarmHiddenCefSurfaces) {
+    ArkoCefSurfaceOpaque* evicted = g_mru_warm_hidden_surfaces.front();
+    g_mru_warm_hidden_surfaces.erase(g_mru_warm_hidden_surfaces.begin());
+    if (evicted && evicted != surf) {
+      evicted->visibility_generation++;
+      ApplyDeferredWasHiddenNow(evicted);
+    }
+  }
+
+  dispatch_after(
+      dispatch_time(DISPATCH_TIME_NOW, kMruHiddenGraceNanoseconds),
+      dispatch_get_main_queue(), ^{
+        auto live_it =
+            std::find(g_live_surfaces.begin(), g_live_surfaces.end(), surf);
+        if (live_it == g_live_surfaces.end()) return;
+        if (!surf->currently_visible && surf->visibility_generation == gen) {
+          ApplyDeferredWasHiddenNow(surf);
+        }
+      });
+}
 
 void EmitAxSnapshotCallback(int64_t request_id, bool ok, const std::string& json) {
   if (!g_callbacks.on_ax_snapshot_result) return;
@@ -1318,9 +1410,11 @@ bool ArkoSurfaceClient::EnsureIsolatedBridgeAttached(CefRefPtr<CefBrowserHost> h
     // Heavy `Accessibility`, `Target.setAutoAttach`, and `Network` domains stay OFF until needed!
     SendCdpCommand(host, "", "Page.enable", nil);
     SendCdpCommand(host, "", "Runtime.enable", nil);
-    // Eliminate V8's default 200-frame async Promise stack trace capture overhead while `Runtime` is enabled!
+    // Eliminate V8's default 200-frame async Promise stack trace capture & custom formatter overhead while `Runtime` is enabled!
     SendCdpCommand(host, "", "Runtime.setMaxCallStackSizeToCapture",
                    @{@"size" : @0});
+    SendCdpCommand(host, "", "Runtime.setCustomObjectFormatterEnabled",
+                   @{@"enabled" : @NO});
     SendCdpCommand(host, "", "Runtime.addBinding", @{
       @"name" : @"__arkoIsolatedHostBridge",
       @"executionContextName" : @"arko_isolated"
@@ -2399,8 +2493,36 @@ void ArkoSurfaceClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   browser_ = browser;
   if (!owner_) return;
 
+  // Dispatch any pending navigation URL FIRST so Chromium's network IO thread begins
+  // DNS/TLS/HTTP3 fetch before any DevTools JSON commands touch the renderer!
+  bool has_immediate_real_nav =
+      (!owner_->initial_start_url.empty() &&
+       owner_->initial_start_url != "about:blank");
+  if (!owner_->pending_url.empty()) {
+    const std::string target = owner_->pending_url;
+    owner_->pending_url.clear();
+    if (target != "about:blank") {
+      has_immediate_real_nav = true;
+    }
+    if (auto main_frame = browser_->GetMainFrame()) {
+      main_frame->LoadURL(target);
+    }
+  }
+
   if (auto host = browser_->GetHost()) {
-    EnsureIsolatedBridgeAttached(host);
+    if (!has_immediate_real_nav || owner_->is_shadow_agent) {
+      // Idle `about:blank` warm-pool surface or shadow agent: pre-register isolated bridge immediately!
+      EnsureIsolatedBridgeAttached(host);
+    } else {
+      // Cold foreground navigation: yield current RunLoop turn so WindowServer attach & HTTP request fly out at 0ms!
+      CefRefPtr<ArkoSurfaceClient> weak_self = this;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (!weak_self || !weak_self->owner_ || !weak_self->browser_) return;
+        if (auto live_host = weak_self->browser_->GetHost()) {
+          weak_self->EnsureIsolatedBridgeAttached(live_host);
+        }
+      });
+    }
     if (!owner_->is_shadow_agent && owner_->container_view) {
       [owner_->container_view syncEmbeddedChromeWindow];
     }
@@ -2413,18 +2535,17 @@ void ArkoSurfaceClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
     }
     if (owner_->pending_focus && !owner_->is_shadow_agent) {
       owner_->pending_focus = false;
+      if (NSApp.isActive && owner_->container_view) {
+        NSWindow* childWin = owner_->container_view.hostedChromeWindow;
+        if (childWin && childWin.isVisible && !childWin.ignoresMouseEvents &&
+            !childWin.isKeyWindow && childWin.canBecomeKeyWindow) {
+          [childWin makeKeyWindow];
+        }
+      }
       host->SetFocus(true);
       if (owner_->chrome_browser_view) {
         owner_->chrome_browser_view->RequestFocus();
       }
-    }
-  }
-
-  if (!owner_->pending_url.empty()) {
-    const std::string target = owner_->pending_url;
-    owner_->pending_url.clear();
-    if (auto main_frame = browser_->GetMainFrame()) {
-      main_frame->LoadURL(target);
     }
   }
 }
@@ -2756,11 +2877,24 @@ void ArkoSurfaceClient::OnLoadEnd(CefRefPtr<CefBrowser> /*browser*/,
                                   CefRefPtr<CefFrame> frame,
                                   int /*httpStatusCode*/) {
   CEF_REQUIRE_UI_THREAD();
-  // `Page.addScriptToEvaluateOnNewDocument` (`runImmediately: YES`) already compiles & runs
-  // the isolated bootstrap script automatically on document creation; only evaluate manually
-  // as a fallback if `arko_isolated` hasn't reported an execution context ID yet.
-  if (frame && frame->IsMain() && isolated_context_id_ == 0) {
-    InjectBootstrapIntoIsolatedWorld();
+  if (frame && frame->IsMain()) {
+    if (browser_) {
+      if (auto host = browser_->GetHost()) {
+        EnsureIsolatedBridgeAttached(host);
+      }
+    }
+    // `Page.addScriptToEvaluateOnNewDocument` (`runImmediately: YES`) already compiles & runs
+    // the isolated bootstrap script automatically on document creation; only evaluate manually
+    // as a fallback if `arko_isolated` hasn't reported an execution context ID yet,
+    // otherwise flush any queued early page-meta messages.
+    if (isolated_context_id_ == 0) {
+      InjectBootstrapIntoIsolatedWorld();
+    } else {
+      EvaluateJsViaCdpAsync(
+          0,
+          "globalThis.$arko && globalThis.$arko.flushPendingHostMessages && globalThis.$arko.flushPendingHostMessages();",
+          true, true);
+    }
   }
 }
 
@@ -2971,6 +3105,8 @@ bool ArkoSurfaceClient::OnChromeCommand(
 
 void TeardownMountedSurfaceBrowser(ArkoCefSurfaceOpaque* surface) {
   if (!surface) return;
+  RemoveFromMruWarmHiddenRing(surface);
+  surface->visibility_generation++;
   if (surface->chrome_window_delegate) {
     surface->chrome_window_delegate->DetachContainer();
     surface->chrome_window_delegate = nullptr;
@@ -2992,17 +3128,16 @@ void TeardownMountedSurfaceBrowser(ArkoCefSurfaceOpaque* surface) {
 void MountPureChromeSurfaceBrowser(ArkoCefSurfaceOpaque* surf,
                                    const std::string& start_url) {
   TeardownMountedSurfaceBrowser(surf);
+  surf->initial_start_url = start_url;
   surf->client = new ArkoSurfaceClient(surf);
 
   if (surf->container_view) {
-    CefRefPtr<ArkoSurfaceClient> weak_client = surf->client;
+    ArkoCefSurfaceOpaque* raw_surf = surf;
     surf->container_view.onVisibilityChanged = ^(BOOL visible) {
-      if (!weak_client) return;
-      if (auto browser = weak_client->browser()) {
-        if (auto host = browser->GetHost()) {
-          host->WasHidden(!visible);
-        }
-      }
+      auto live_it =
+          std::find(g_live_surfaces.begin(), g_live_surfaces.end(), raw_surf);
+      if (live_it == g_live_surfaces.end()) return;
+      HandleMruSurfaceVisibilityChange(raw_surf, visible ? true : false);
     };
   }
 
@@ -3176,6 +3311,13 @@ void arko_cef_surface_stop_loading(ArkoCefSurfaceRef surface) {
 
 void arko_cef_surface_focus(ArkoCefSurfaceRef surface) {
   if (!surface || !surface->client || surface->is_shadow_agent) return;
+  if (NSApp.isActive && surface->container_view) {
+    NSWindow* childWin = surface->container_view.hostedChromeWindow;
+    if (childWin && childWin.isVisible && !childWin.ignoresMouseEvents &&
+        !childWin.isKeyWindow && childWin.canBecomeKeyWindow) {
+      [childWin makeKeyWindow];
+    }
+  }
   if (auto browser = surface->client->browser()) {
     if (auto host = browser->GetHost()) {
       host->SetFocus(true);
@@ -3265,7 +3407,8 @@ void arko_cef_surface_open_devtools(ArkoCefSurfaceRef surface) {
     if (auto host = browser->GetHost()) {
       CefWindowInfo win_info;
       CefBrowserSettings settings;
-      host->ShowDevTools(win_info, nullptr, settings, CefPoint());
+      CefRefPtr<CefClient> devtools_client = new ArkoExplicitStandaloneClient();
+      host->ShowDevTools(win_info, devtools_client, settings, CefPoint());
     }
   }
 }
@@ -3359,8 +3502,9 @@ bool arko_cef_open_chrome_runtime_window(const char* url,
   CefBrowserSettings browser_settings;
   CefRefPtr<ArkoChromeBrowserViewDelegate> view_delegate =
       new ArkoChromeBrowserViewDelegate(show_chrome_toolbar);
+  CefRefPtr<CefClient> explicit_client = new ArkoExplicitStandaloneClient();
   CefRefPtr<CefBrowserView> browser_view = CefBrowserView::CreateBrowserView(
-      nullptr, url, browser_settings, nullptr, req_ctx, view_delegate);
+      explicit_client, url, browser_settings, nullptr, req_ctx, view_delegate);
   if (!browser_view) {
     return false;
   }

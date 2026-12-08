@@ -214,38 +214,59 @@ extension ArkoBrowserViewModel {
     }
 
     func openChromeExtensionsNativeManager() {
-        let opened = surfaceBackend.openChromeRuntimeWindow(
-            url: "chrome://extensions",
-            partition: activeSpace.profileDirectory,
-            title: "Arko — Chrome Extensions Manager",
-            width: 980,
-            height: 700,
-            showToolbar: true
-        )
-        if !opened {
+        guard surfaceBackend.isCefAvailable else {
+            settingsSelectedTab = "extensions"
             settingsOpen = true
             onLayoutChangeRequested?(false, false)
+            return
+        }
+        settingsOpen = false
+        extensionsPopoverOpen = false
+        let targetURL = "chrome://extensions"
+        if let existing = activeSpaceTabs.first(where: { $0.url.lowercased().hasPrefix("chrome://extensions") }) {
+            selectTab(existing.id)
+        } else if let cur = activeTab, cur.url == "arko://newtab" {
+            navigateActiveOrTargetTab(input: targetURL, targetTabId: cur.id)
+        } else {
+            _ = createTab(url: targetURL, tier: .today, activate: true)
         }
     }
 
     func openChromePasswordManager(forPartition explicitPartition: String? = nil, profileLabel: String? = nil) {
-        let partition = explicitPartition ?? activeSpace.profileDirectory
-        let titleSuffix = (profileLabel?.isEmpty == false) ? " (\(profileLabel!))" : ""
-        let opened = surfaceBackend.openChromeRuntimeWindow(
-            url: "chrome://password-manager/passwords",
-            partition: partition,
-            title: (isZh ? "Arko — 密码管理器" : "Arko — Password Manager") + titleSuffix,
-            width: 980,
-            height: 700,
-            showToolbar: true
-        )
-        if !opened {
+        guard surfaceBackend.isCefAvailable else {
             showToast(
                 isZh
                     ? "当前运行在纯 WebKit 轻量模式，请使用打包后的 Arko.app 以打开 Chromium 密码管理器"
                     : "Chromium Password Manager requires the bundled CEF runtime inside Arko.app"
             )
+            return
         }
+        let targetPartition = explicitPartition ?? activeSpace.profileDirectory
+        settingsOpen = false
+        if activeSpace.profileDirectory != targetPartition,
+           let matchingSpace = spaces.first(where: { $0.profileDirectory == targetPartition }) {
+            switchSpace(to: matchingSpace.id)
+        }
+        if activeSpace.profileDirectory == targetPartition {
+            let targetURL = "chrome://password-manager/passwords"
+            if let existing = activeSpaceTabs.first(where: { $0.url.lowercased().hasPrefix("chrome://password-manager") }) {
+                selectTab(existing.id)
+            } else if let cur = activeTab, cur.url == "arko://newtab" {
+                navigateActiveOrTargetTab(input: targetURL, targetTabId: cur.id)
+            } else {
+                _ = createTab(url: targetURL, tier: .today, activate: true)
+            }
+            return
+        }
+        let titleSuffix = (profileLabel?.isEmpty == false) ? " (\(profileLabel!))" : ""
+        _ = surfaceBackend.openChromeRuntimeWindow(
+            url: "chrome://password-manager/passwords",
+            partition: targetPartition,
+            title: (isZh ? "Arko — 密码管理器" : "Arko — Password Manager") + titleSuffix,
+            width: 980,
+            height: 700,
+            showToolbar: false
+        )
     }
 
     func openChromeWebStoreWindow() {
@@ -461,10 +482,10 @@ extension ArkoBrowserViewModel {
                 includeCookies: includeCookies && isChromiumSource,
                 includePasswords: includePasswords && cefAvailable && isChromiumSource,
                 includeSiteStorage: includeCookies && cefAvailable && isChromiumSource,
-                includeExtensions: isChromiumSource && !onlySessionsAndPasswords,
+                includeExtensions: false,
                 replaceStarterSpaces: replaceStarterSpaces,
                 onlySessionsAndPasswords: onlySessionsAndPasswords,
-                extensionManager: self.extensionManager,
+                extensionManager: nil,
                 isCefPartitionLoaded: { part in
                     part.withCString { cPart in
                         arko_cef_is_partition_context_loaded(cPart)
@@ -855,7 +876,7 @@ extension ArkoBrowserViewModel {
 
     // MARK: - Local `127.0.0.1` CLI/MCP Control Bridge Handler
 
-    private func resolveTargetTab(from args: [String: Any]) -> ArkoTabRecord? {
+    func resolveTargetTab(from args: [String: Any]) -> ArkoTabRecord? {
         if let tid = args["tabId"] as? String, !tid.isEmpty {
             return tabs.first(where: { $0.id == tid })
         }
@@ -872,6 +893,23 @@ extension ArkoBrowserViewModel {
     func handleExternalControlCommand(name: String, argsJson: String) async throws -> String {
         let args = (argsJson.data(using: .utf8))
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+
+        // External-agent permission gate (Claude Code / Codex / CLI / MCP clients).
+        // Reads and reversible browser-state changes run immediately; page mutations suspend
+        // here until the user answers the approval card, or are refused by policy.
+        let agentDescriptor = makeAgentDescriptor(tool: name, args: args)
+        if case .denied(let reason) = await authorizeExternalAgentAction(agentDescriptor) {
+            let deniedObj: [String: Any] = [
+                "ok": false,
+                "error": reason,
+                "output": reason,
+                "blocked": true,
+                "tool": name
+            ]
+            let deniedData = (try? JSONSerialization.data(withJSONObject: deniedObj)) ?? Data("{}".utf8)
+            return String(data: deniedData, encoding: .utf8) ?? "{}"
+        }
+
         let resultObj: Any
         switch name {
         case "browser.status":
@@ -1347,6 +1385,10 @@ extension ArkoBrowserViewModel {
             let enter = (args["pressEnter"] as? Bool) ?? false
             let ok = await surface.executeAgentAction(action: actName, refId: parsedRef, value: resolvedVal, pressEnter: enter)
             resultObj = ["ok": ok, "output": ok ? "Executed \(actName)" : "Failed \(actName)"]
+        case "get_agent_permission_policy":
+            return agentPermissionPolicyJSON()
+        case "read_agent_audit_log":
+            return agentAuditLogJSON(limit: (args["limit"] as? Int) ?? 50)
         default:
             resultObj = ["ok": false, "error": "Unknown tool: \(name)", "output": "Unknown tool: \(name)"]
         }

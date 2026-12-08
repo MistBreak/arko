@@ -329,7 +329,7 @@ public enum ArkoNativeImporter {
         includeSafeStorageCookies: Bool = false,
         includeSavedPasswords: Bool = false,
         includeSiteStorage: Bool? = nil,
-        includeExtensions: Bool = true,
+        includeExtensions: Bool = false,
         replaceStarterSpaces: Bool = true,
         onlySessionsAndPasswords: Bool = false,
         explicitSafeStoragePassword: String? = nil,

@@ -352,7 +352,8 @@ public final class ArkoNativeRuntime: @unchecked Sendable {
     public static func resolveEngine(
         preference: SpaceEnginePreference,
         url: String,
-        cefAvailable: Bool
+        cefAvailable: Bool,
+        existingBackend: WebSurfaceBackendKind? = nil
     ) -> WebSurfaceBackendKind {
         guard cefAvailable else { return .nativeWebKit120Hz }
 
@@ -363,11 +364,7 @@ public final class ArkoNativeRuntime: @unchecked Sendable {
             return .nativeWebKit120Hz
         }
 
-        if lower.hasPrefix("chrome://") ||
-            lower.hasPrefix("chrome-extension://") ||
-            lower.contains("chromewebstore.google.com") ||
-            lower.contains("chrome.google.com/webstore") ||
-            lower.contains("accounts.google.com") {
+        if isMandatoryCefRuntimeURL(lower) {
             return .embeddedCEF
         }
 
@@ -377,11 +374,163 @@ public final class ArkoNativeRuntime: @unchecked Sendable {
         case .chromiumFull:
             return .embeddedCEF
         case .auto:
+            // In-Tab Engine Affinity: when navigating inside an already-live tab in `.auto` mode,
+            // avoid tearing down the live renderer (which breaks Back/Forward BFCache & adds ~200ms
+            // cross-engine swap latency) unless the target URL specifically requires full Chromium!
+            if let existingBackend {
+                if existingBackend == .embeddedCEF {
+                    return .embeddedCEF
+                }
+                if existingBackend == .nativeWebKit120Hz && !requiresFullChromiumInAutoMode(lower) {
+                    return .nativeWebKit120Hz
+                }
+            }
             if isWebKitLowPowerPreferredURL(lower) {
                 return .nativeWebKit120Hz
             }
             return .embeddedCEF
         }
+    }
+
+    public static func isMandatoryCefRuntimeURL(_ lowerURL: String) -> Bool {
+        lowerURL.hasPrefix("chrome://") ||
+            lowerURL.hasPrefix("chrome-extension://") ||
+            lowerURL.contains("chromewebstore.google.com") ||
+            lowerURL.contains("chrome.google.com/webstore") ||
+            lowerURL.contains("accounts.google.com")
+    }
+
+    private static let chromiumHeavyAppHostSuffixes: [String] = [
+        "figma.com",
+        "meet.google.com",
+        "docs.google.com",
+        "drive.google.com",
+        "mail.google.com",
+        "discord.com",
+        "slack.com",
+        "notion.so",
+        "feishu.cn",
+        "larksuite.com",
+        "linear.app",
+        "youtube.com",
+        "bilibili.com",
+        "twitch.tv",
+        "spotify.com",
+        "netflix.com",
+        "vercel.com",
+        "codesandbox.io",
+        "stackblitz.com"
+    ]
+
+    public static func requiresFullChromiumInAutoMode(_ lowerURL: String) -> Bool {
+        if isMandatoryCefRuntimeURL(lowerURL) {
+            return true
+        }
+        guard let components = URLComponents(string: lowerURL),
+              let host = components.host?.lowercased(),
+              !host.isEmpty
+        else {
+            return false
+        }
+        if host == "localhost" || host == "127.0.0.1" || host == "0.0.0.0" || host.hasSuffix(".local") {
+            return true
+        }
+        for suffix in chromiumHeavyAppHostSuffixes {
+            if host == suffix || host.hasSuffix("." + suffix) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Evaluates whether an Omnibox candidate is safe and high-confidence enough for hidden background
+    /// Speculative Prerendering (`GET` idempotent document load, non-incognito, zero auth/logout/checkout side-effects).
+    public static func shouldSpeculativelyPrerender(
+        rawQuery: String,
+        targetURL: String,
+        isFromHistoryOrBookmark: Bool,
+        isIncognito: Bool
+    ) -> Bool {
+        guard !isIncognito else { return false }
+        let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard q.count >= 3,
+              !q.hasPrefix("/"),
+              !q.hasPrefix("?"),
+              !q.hasPrefix("@"),
+              !q.contains(" ")
+        else { return false }
+
+        let cleanTarget = targetURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerTarget = cleanTarget.lowercased()
+        guard let comps = URLComponents(string: cleanTarget),
+              let scheme = comps.scheme?.lowercased(),
+              let host = comps.host?.lowercased(),
+              !host.isEmpty
+        else { return false }
+
+        let isLocal = (host == "localhost" || host == "127.0.0.1" || host == "0.0.0.0")
+        guard scheme == "https" || (scheme == "http" && isLocal) else {
+            return false
+        }
+
+        // Never speculatively prerender URLs whose GET navigation could mutate state or trigger auth/payment flows!
+        let pathAndQuery = (comps.path + "?" + (comps.query ?? "")).lowercased()
+        let unsafeTokens = [
+            "logout", "log-out", "signout", "sign-out", "unsubscribe",
+            "delete", "remove", "cancel", "revoke", "reset",
+            "oauth", "authorize", "callback", "sso", "saml",
+            "checkout", "payment", "pay", "confirm", "verify", "token="
+        ]
+        for tok in unsafeTokens where pathAndQuery.contains(tok) {
+            return false
+        }
+
+        if isFromHistoryOrBookmark {
+            let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+            let strippedQuery = q
+                .replacingOccurrences(of: "https://", with: "")
+                .replacingOccurrences(of: "http://", with: "")
+                .replacingOccurrences(of: "www.", with: "")
+            return cleanHost.hasPrefix(strippedQuery) ||
+                lowerTarget.contains("://\(strippedQuery)") ||
+                lowerTarget.contains("://www.\(strippedQuery)")
+        }
+
+        // Direct typed domain: require >= 4 chars and a valid explicit TLD or localhost port
+        guard q.count >= 4 else { return false }
+        if isLocal {
+            return comps.port != nil || q.hasPrefix("localhost")
+        }
+        guard let lastDot = host.lastIndex(of: ".") else { return false }
+        let tld = String(host[host.index(after: lastDot)...])
+        let highConfidenceTLDs: Set<String> = [
+            "com", "cn", "org", "net", "io", "dev", "ai", "app",
+            "edu", "gov", "co", "me", "tv", "gg", "sh", "uk", "jp", "de", "hk", "tw"
+        ]
+        return highConfidenceTLDs.contains(tld)
+    }
+
+    public static func urlsMatchForSpeculativeAdoption(_ prerenderedURL: String, _ requestedURL: String) -> Bool {
+        func normalize(_ raw: String) -> String {
+            var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            while s.count > 8 && s.hasSuffix("/") {
+                s.removeLast()
+            }
+            if let comps = URLComponents(string: s),
+               let scheme = comps.scheme?.lowercased(),
+               let host = comps.host?.lowercased() {
+                let cleanHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+                let portPart = comps.port.map { ":\($0)" } ?? ""
+                var pathPart = comps.percentEncodedPath
+                while pathPart.hasSuffix("/") { pathPart.removeLast() }
+                let queryPart = comps.percentEncodedQuery.map { "?\($0)" } ?? ""
+                return "\(scheme)://\(cleanHost)\(portPart)\(pathPart)\(queryPart)"
+            }
+            return s.lowercased()
+        }
+        let a = normalize(prerenderedURL)
+        let b = normalize(requestedURL)
+        return !a.isEmpty && a == b
     }
 
     private static let webkitLowPowerHostSuffixes: [String] = [

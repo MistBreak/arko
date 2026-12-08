@@ -67,6 +67,7 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
         isDark: Bool,
         language: String,
         selectionToolbarEnabled: Bool,
+        isPinnedTab: Bool = false,
         isShadowAgent: Bool = false
     ) {
         self.tabId = tabId
@@ -75,6 +76,7 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
         self.isDarkTheme = isDark
         self.currentLanguage = language
         self.selectionToolbarEnabled = isShadowAgent ? false : selectionToolbarEnabled
+        self.isPinnedContext = isShadowAgent ? false : isPinnedTab
         self.isShadowAgentSurface = isShadowAgent
         let resolvedInitial = initialURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "about:blank" : initialURL
         self.currentURL = resolvedInitial == "about:blank" ? "" : resolvedInitial
@@ -83,7 +85,7 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
             language: language,
             isDark: isDark,
             selectionToolbarEnabled: isShadowAgent ? false : selectionToolbarEnabled,
-            isPinnedTab: false,
+            isPinnedTab: self.isPinnedContext,
             isShadowAgent: isShadowAgent
         )
         self.rawSurface = tabId.withCString { cTab in
@@ -741,10 +743,15 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
         initialURL: String = "about:blank",
         isDark: Bool,
         language: String,
-        selectionToolbarEnabled: Bool
+        selectionToolbarEnabled: Bool,
+        isPinnedTab: Bool = false,
+        adBlockEnabled: Bool = true,
+        adBlockDisabledDomains: [String] = []
     ) -> WebSurfaceHandle {
+        updateGlobalAdBlockRules(enabled: adBlockEnabled, disabledDomains: adBlockDisabledDomains)
         if !tabId.hasPrefix("shadow-"), let warm = warmPoolByPartition.removeValue(forKey: partition) {
             warm.rebind(tabId: tabId)
+            warm.setPinnedNavigationContext(isPinnedTab)
             warm.applyTheme(isDark: isDark, language: language, selectionToolbarEnabled: selectionToolbarEnabled)
             activeHandles[tabId] = warm
             if !initialURL.isEmpty && initialURL != "about:blank" {
@@ -761,10 +768,32 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
             isDark: isDark,
             language: language,
             selectionToolbarEnabled: selectionToolbarEnabled,
+            isPinnedTab: isPinnedTab,
             isShadowAgent: tabId.hasPrefix("shadow-")
         )
         activeHandles[tabId] = handle
         return handle
+    }
+
+    func acquireSurface(
+        tabId: String,
+        partition: String,
+        initialURL: String,
+        isDark: Bool,
+        language: String,
+        selectionToolbarEnabled: Bool
+    ) -> WebSurfaceHandle {
+        acquireSurface(
+            tabId: tabId,
+            partition: partition,
+            initialURL: initialURL,
+            isDark: isDark,
+            language: language,
+            selectionToolbarEnabled: selectionToolbarEnabled,
+            isPinnedTab: false,
+            adBlockEnabled: true,
+            adBlockDisabledDomains: []
+        )
     }
 
     func acquireShadowSurface(
@@ -822,7 +851,7 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
         language: String,
         selectionToolbarEnabled: Bool
     ) {
-        guard warmPoolByPartition[partition] == nil, warmPoolByPartition.count < 2 else { return }
+        guard warmPoolByPartition[partition] == nil, warmPoolByPartition.count < 3 else { return }
         let warm = CEFWebSurfaceHandleImpl(
             tabId: "",
             partition: partition,
@@ -867,24 +896,42 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
                 arko_cef_preconnect_origin(cPart, cOrigin)
             }
         }
-        guard let warm = warmPoolByPartition[partition],
-              let rawSurface = warm.rawSurface,
-              warm.currentURL.isEmpty || warm.currentURL == "about:blank",
-              warm.preconnectedOrigins.count < 6,
-              warm.preconnectedOrigins.insert(originURL).inserted,
+        let targetHandle: CEFWebSurfaceHandleImpl?
+        if let warm = warmPoolByPartition[partition],
+           (warm.currentURL.isEmpty || warm.currentURL == "about:blank") {
+            targetHandle = warm
+        } else {
+            targetHandle = activeHandles.values.first(where: {
+                !$0.isShadowAgentSurface && $0.partition == partition && !$0.currentURL.isEmpty && $0.currentURL != "about:blank"
+            })
+        }
+        guard let hostHandle = targetHandle,
+              let rawSurface = hostHandle.rawSurface,
+              hostHandle.preconnectedOrigins.count < 8,
+              hostHandle.preconnectedOrigins.insert(originURL).inserted,
               let encoded = try? JSONSerialization.data(withJSONObject: [originURL]),
               let arrJson = String(data: encoded, encoding: .utf8)
         else { return }
+        // Warm BOTH the credentialed main-frame socket pool (no `crossOrigin` attribute, matching top-level
+        // document navigation with cookies!) AND the anonymous CORS subresource socket pool!
         let js = """
         (() => {
           const [href] = \(arrJson);
           const root = document.head || document.documentElement;
           if (!root) return;
-          const l = document.createElement('link');
-          l.rel = 'preconnect';
-          l.href = href;
-          l.crossOrigin = 'anonymous';
-          root.appendChild(l);
+          const l1 = document.createElement('link');
+          l1.rel = 'dns-prefetch';
+          l1.href = href;
+          root.appendChild(l1);
+          const l2 = document.createElement('link');
+          l2.rel = 'preconnect';
+          l2.href = href;
+          root.appendChild(l2);
+          const l3 = document.createElement('link');
+          l3.rel = 'preconnect';
+          l3.href = href;
+          l3.crossOrigin = 'anonymous';
+          root.appendChild(l3);
         })();
         """
         js.withCString { cJs in

@@ -88,6 +88,29 @@ Read context from web apps the user is already signed into inside Arko:
 "$arko" connected google-calendar
 ```
 
+## Permission Gate (external agents)
+
+Arko gates **external** agent actions. Reads and reversible browser-state changes run immediately;
+anything that writes into a page (click, fill, select, check, press a key, run JavaScript, navigate,
+close tabs, edit bookmarks) **suspends until the user approves it inside the Arko window**.
+
+```bash
+"$arko" policy            # current mode (ask | readOnly | allowAll), grants, pending approvals
+"$arko" audit --limit 20  # what earlier agent actions did and how they resolved
+```
+
+What this means for you:
+
+- **A blocked call is not an error to retry blindly.** If a mutation returns `blocked: true` or
+  "denied by the user", stop and report it. Do not retry the same action, and do not try to work
+  around it (for example by switching to `eval` to perform the same click).
+- **Approvals are user-side only.** There is no tool, flag, or CLI command that approves a pending
+  request — only the user can, in the Arko window. Waiting is the correct behaviour.
+- **Timeouts deny.** If the user does not answer within the policy timeout (default 60s), the action
+  is denied. Ask the user before retrying.
+- **Read-only mode** (`policy` shows `readOnly`) refuses every state change. Do reads only.
+- **Mutations on banking, payment and credential pages are always refused**, in every mode.
+
 ## Guardrails & Notes
 
 - **Target specific tabs**: Pass `--tab <tabId>` to any command (`inspect`, `click`, `fill`, `read`, `screenshot`, `eval`, `console`) to operate on a specific tab without switching focus.

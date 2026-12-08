@@ -114,7 +114,9 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
     // Fine-Grained O(1) Per-Tab Live Telemetry Slots & Lazy Workspace Indexes (`@ObservationIgnored` prevents O(N*W) broadcasts!)
     @ObservationIgnored private var liveSlotsByTabId: [String: ArkoTabLiveSlot] = [:]
     @ObservationIgnored var liveLastActiveMsByTabId: [String: Int64] = [:]
+    @ObservationIgnored var liveActiveTabBySpace: [String: String] = [:]
     @ObservationIgnored var hibernatedInteractionStateByTabId: [String: Data] = [:]
+    @ObservationIgnored var pinnedHomeTitleByTabId: [String: String] = [:]
     @ObservationIgnored private(set) var tabsGeneration: UInt64 = 0
     @ObservationIgnored private(set) var bookmarksGeneration: UInt64 = 0
     @ObservationIgnored private var tabsIndexDirty: Bool = true
@@ -276,30 +278,10 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
 
         let loadedPrefs = resolvedStore.loadPreferences()
         self.preferences = loadedPrefs
+        self.liveActiveTabBySpace = loadedPrefs.activeTabBySpace
         self.cachedLanguage = loadedPrefs.language
         self.cachedTheme = loadedPrefs.theme
-        var initialExtensions = resolvedExtMgr.loadInstalledExtensions()
-
-        // Seamless one-time backfill for users who already completed browser migration before extension import existed
-        if store == nil && extensionManager == nil && initialExtensions.isEmpty {
-            let backfillKey = "arko.extensions.autoBackfillV1"
-            if !UserDefaults.standard.bool(forKey: backfillKey) {
-                let existingSpaces = resolvedStore.loadSpaces()
-                let hasArcSpaces = existingSpaces.contains(where: { $0.id.hasPrefix("arc-") })
-                let alreadySetUp = loadedPrefs.onboardingCompleted || hasArcSpaces || !resolvedStore.loadBookmarks().isEmpty
-                if alreadySetUp {
-                    UserDefaults.standard.set(true, forKey: backfillKey)
-                    let outcome = ArkoNativeImporter.backfillExtensionsFromDetectedBrowsers(
-                        into: resolvedExtMgr,
-                        preferArc: hasArcSpaces
-                    )
-                    if outcome.count > 0 {
-                        initialExtensions = resolvedExtMgr.reloadInstalledExtensions()
-                    }
-                }
-            }
-        }
-        self.installedExtensions = initialExtensions
+        self.installedExtensions = resolvedExtMgr.loadInstalledExtensions()
 
         self.surfaceBackend = WebSurfaceBackendFactory.makeBackend(
             runtime: runtime,
@@ -390,6 +372,12 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
             }
         }
         tabs = cleanedTabs
+        pinnedHomeTitleByTabId.removeAll(keepingCapacity: true)
+        for t in cleanedTabs where t.tier != .today {
+            if !ArkoBrowserViewModel.hasURLDivergedFromPinned(url: t.url, pinnedURL: t.pinnedUrl), !t.title.isEmpty {
+                pinnedHomeTitleByTabId[t.id] = t.title
+            }
+        }
         folders = store.loadTabFolders()
         splitBySpace = store.loadSplitViews()
         bookmarks = store.loadBookmarks()
@@ -416,6 +404,9 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
             }
         }
 
+        for (spId, tid) in preferences.activeTabBySpace {
+            liveActiveTabBySpace[spId] = tid
+        }
         store.savePreferences(preferences)
         let defaultSpace = spaces.first(where: { $0.id == preferences.activeSpaceId }) ?? spaces.first
         let activeSpaceTabs = defaultSpace.map { sp in tabs.filter { $0.spaceId == sp.id } } ?? []
@@ -476,6 +467,13 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         guard let idx = tabIndex(for: tabId),
               tabs[idx].title != title
         else { return }
+        if tabs[idx].tier != .today {
+            if !ArkoBrowserViewModel.hasURLDivergedFromPinned(url: tabs[idx].url, pinnedURL: tabs[idx].pinnedUrl) {
+                pinnedHomeTitleByTabId[tabId] = title
+            } else if pinnedHomeTitleByTabId[tabId] == nil, !tabs[idx].title.isEmpty {
+                pinnedHomeTitleByTabId[tabId] = tabs[idx].title
+            }
+        }
         tabs[idx].title = title
         let updatedTab = tabs[idx]
         let visitURL = updatedTab.url
@@ -486,6 +484,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
     }
 
     func surface(_ tabId: String, didUpdateURL url: String, canGoBack: Bool, canGoForward: Bool) {
+        if tabId.hasPrefix("__speculative") { return }
         if let eph = ephemeralEventHandlers[tabId] {
             eph.onURLChange?(url, canGoBack, canGoForward)
             return
@@ -511,6 +510,12 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         }
         let urlChanged = (tabs[idx].url != url)
         if urlChanged {
+            if tabs[idx].tier != .today,
+               pinnedHomeTitleByTabId[tabId] == nil,
+               !ArkoBrowserViewModel.hasURLDivergedFromPinned(url: tabs[idx].url, pinnedURL: tabs[idx].pinnedUrl),
+               !tabs[idx].title.isEmpty {
+                pinnedHomeTitleByTabId[tabId] = tabs[idx].title
+            }
             tabs[idx].url = url
         }
         let isPinnedCtx = (tabs[idx].tier == .pinned || tabs[idx].tier == .favorites) && preferences.enablePeekOnPinnedExternalLinks
@@ -526,6 +531,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
     }
 
     func surface(_ tabId: String, didUpdateLoading isLoading: Bool, progress: Double) {
+        if tabId.hasPrefix("__speculative") { return }
         if let eph = ephemeralEventHandlers[tabId] {
             eph.onLoadingChange?(isLoading, progress)
             return
@@ -636,6 +642,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
     }
 
     func surface(_ tabId: String, didUpdateAudioPlaying isPlaying: Bool) {
+        if tabId.hasPrefix("__speculative") { return }
         let slot = tabSlot(for: tabId)
         if runtime.upsertTabTelemetry(
             tabKey: tabId,
@@ -694,7 +701,11 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
             } else if (windowCoordinator?.mainCompositors.count ?? 1) > 1 && owner.activeSpaceTabs.count <= 1 {
                 comp.mainWindow.performClose(nil)
             } else if let active = owner.activeTab {
-                owner.closeTab(active.id)
+                if active.tier != .today {
+                    owner.closePinnedTabSession(active.id)
+                } else {
+                    owner.closeTab(active.id)
+                }
             }
         case "reopen-closed-tab":
             owner.reopenLastClosedTab()
@@ -917,6 +928,9 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         maintenanceTask?.cancel()
         memoryPressureSource?.cancel()
         controlServer?.stop()
+        for (spId, tid) in preferences.activeTabBySpace {
+            liveActiveTabBySpace[spId] = tid
+        }
         store.savePreferences(preferences)
         ephemeralEventHandlers.removeAll()
         for surface in surfacesByTabId.values {

@@ -63,6 +63,7 @@ void RegisterActiveDownload(const std::string& dl_id,
 void UnregisterActiveDownload(const std::string& dl_id);
 void DestroyAllLiveSurfaces();
 bool HasAnyLoadingLiveSurface();
+bool IsAdblockEnabledFast();
 bool ShouldBlockThirdPartyTrackerURL(std::string_view request_url,
                                      std::string_view page_or_initiator_url);
 CefRefPtr<CefResourceRequestHandler> SharedCancelResourceRequestHandler();

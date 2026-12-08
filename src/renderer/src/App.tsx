@@ -1574,6 +1574,7 @@ export const App: React.FC = () => {
       setSidebarPeekOpen(false)
     },
     onCloseTab: (id: string) => void window.arko.closeTab(id),
+    onClosePinnedTab: (id: string) => void window.arko.closePinnedTab(id),
     onSetTabPinState: (id: string, mode: TabPinMode) => void window.arko.setTabPinState(id, mode),
     onResetPinnedTab: (id: string) => {
       void window.arko.resetPinnedTab(id)

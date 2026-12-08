@@ -394,13 +394,17 @@ extension ArkoBrowserViewModel {
         if windowActiveTabBySpace[targetSpaceId] != tabId {
             windowActiveTabBySpace[targetSpaceId] = tabId
         }
-        if preferences.activeTabBySpace[targetSpaceId] != tabId {
-            preferences.activeTabBySpace[targetSpaceId] = tabId
-            prefsDirty = true
-        }
+        workspace.liveActiveTabBySpace[targetSpaceId] = tabId
         if prefsDirty {
-            let savedPrefs = preferences
+            var savedPrefs = preferences
+            for (spId, tid) in workspace.liveActiveTabBySpace {
+                savedPrefs.activeTabBySpace[spId] = tid
+            }
+            preferences.activeTabBySpace[targetSpaceId] = tabId
             Task { await persistence.savePreferences(savedPrefs) }
+        } else {
+            // Bypass `@Observable` `workspace.preferences` mutation on same-Space tab clicks so 0 unrelated views re-diff!
+            Task { await persistence.recordActiveTabSelection(spaceId: targetSpaceId, tabId: tabId) }
         }
 
         if Self.isChatURL(tabs[idx].url), let tid = Self.threadIdFromChatURL(tabs[idx].url) {
@@ -489,8 +493,8 @@ extension ArkoBrowserViewModel {
             }
             workspace.notifyAllWindowsLayoutChanged(animated: false, lockPrimaryWidth: false)
         } else {
-            let handle = ensureSurface(for: tabs[idx])
-            if !wasInternal {
+            let (handle, createdNew) = ensureSurfaceWithStatus(for: tabs[idx])
+            if !createdNew {
                 handle?.load(url: nextURL)
             }
             workspace.notifyAllWindowsLayoutChanged(animated: false, lockPrimaryWidth: false)
@@ -521,6 +525,8 @@ extension ArkoBrowserViewModel {
         if let surface = workspace.surfacesByTabId.removeValue(forKey: tabId) {
             surface.teardown()
         }
+        workspace.hibernatedInteractionStateByTabId.removeValue(forKey: tabId)
+        workspace.pinnedHomeTitleByTabId.removeValue(forKey: tabId)
         workspace.removeTabSlot(for: tabId)
 
         if var sp = splitBySpace[removed.spaceId], sp.enabled {
@@ -566,11 +572,39 @@ extension ArkoBrowserViewModel {
                 let archId = archivedTabs.remove(at: archIdx).id
                 Task { await persistence.deleteArchivedTab(id: archId) }
             }
+            let targetSpace = spaces.contains(where: { $0.id == last.spaceId }) ? last.spaceId : activeSpace.id
+            if last.tier != .today {
+                let validFolderId = last.folderId.flatMap { fid in
+                    folders.contains(where: { $0.id == fid && $0.spaceId == targetSpace }) ? fid : nil
+                }
+                let restoredURL = last.pinnedUrl ?? last.url
+                let restored = ArkoTabRecord(
+                    id: last.id,
+                    spaceId: targetSpace,
+                    tier: last.tier,
+                    folderId: validFolderId,
+                    url: restoredURL,
+                    pinnedUrl: restoredURL,
+                    title: last.title,
+                    faviconURL: last.faviconURL,
+                    themeHex: last.themeHex,
+                    isAudioMuted: last.isAudioMuted,
+                    sortOrder: last.sortOrder
+                )
+                tabs.append(restored)
+                if !restored.title.isEmpty {
+                    workspace.pinnedHomeTitleByTabId[restored.id] = restored.title
+                }
+                Task { await persistence.upsertTab(restored) }
+                workspace.notifyAllWindowsLayoutChanged(animated: false, lockPrimaryWidth: false)
+                showToast(isZh ? "↩️ 已恢复固定的标签页" : "↩️ Restored pinned tab")
+                return
+            }
             _ = insertAndActivateTab(
                 url: last.url,
                 title: last.title,
                 tier: .today,
-                spaceId: activeSpace.id,
+                spaceId: targetSpace,
                 activate: true
             )
             showToast(isZh ? "↩️ 已恢复刚关闭的标签页" : "↩️ Reopened closed tab")
@@ -598,13 +632,141 @@ extension ArkoBrowserViewModel {
     func setTabTier(_ tabId: String, tier: ArcTabTier) {
         guard let idx = tabs.firstIndex(where: { $0.id == tabId }) else { return }
         tabs[idx].tier = tier
-        if tier != .today && tabs[idx].pinnedUrl == nil {
-            tabs[idx].pinnedUrl = tabs[idx].url
+        if tier != .today {
+            if tabs[idx].pinnedUrl == nil {
+                tabs[idx].pinnedUrl = tabs[idx].url
+            }
+            if !tabs[idx].title.isEmpty {
+                workspace.pinnedHomeTitleByTabId[tabId] = tabs[idx].title
+            }
+        } else {
+            workspace.pinnedHomeTitleByTabId.removeValue(forKey: tabId)
         }
         let updatedTab = tabs[idx]
         Task { await persistence.upsertTab(updatedTab) }
         let isPinnedCtx = (tier == .pinned || tier == .favorites) && preferences.enablePeekOnPinnedExternalLinks
         workspace.surfacesByTabId[tabId]?.setPinnedNavigationContext(isPinnedCtx)
+    }
+
+    func closePinnedTabSession(_ tabId: String) {
+        guard let idx = tabs.firstIndex(where: { $0.id == tabId }) else { return }
+        guard tabs[idx].tier != .today else {
+            closeTab(tabId)
+            return
+        }
+
+        let spId = tabs[idx].spaceId
+        let tier = tabs[idx].tier
+
+        // 1. Reset diverged URL & title back to the pinned bookmark home state
+        if let pinnedURL = tabs[idx].pinnedUrl, !pinnedURL.isEmpty, pinnedURL != "about:blank" {
+            var didMutateRecord = false
+            if tabs[idx].url != pinnedURL {
+                tabs[idx].url = pinnedURL
+                tabs[idx].themeHex = nil
+                didMutateRecord = true
+            }
+            if let homeTitle = workspace.pinnedHomeTitleByTabId[tabId],
+               !homeTitle.isEmpty,
+               tabs[idx].title != homeTitle {
+                tabs[idx].title = homeTitle
+                didMutateRecord = true
+            }
+            if didMutateRecord {
+                let updatedTab = tabs[idx]
+                Task { await persistence.upsertTab(updatedTab) }
+            }
+        }
+
+        // 2. Unload live WebSurface & clear hibernated state while keeping the pinned entry in place
+        workspace.hibernatedInteractionStateByTabId.removeValue(forKey: tabId)
+        if let surface = workspace.surfacesByTabId.removeValue(forKey: tabId) {
+            surface.teardown()
+        }
+        if let slot = workspace.peekTabSlot(for: tabId) {
+            if slot.hasLiveSurface { slot.hasLiveSurface = false }
+            if slot.isLoading { slot.isLoading = false }
+            if slot.progress != 0.0 { slot.progress = 0.0 }
+            if slot.isAudioPlaying { slot.isAudioPlaying = false }
+            if slot.canGoBack { slot.canGoBack = false }
+            if slot.canGoForward { slot.canGoForward = false }
+        }
+
+        // 3. Collapse any Split View displaying this pinned tab
+        var prefsDirty = false
+        for (splitSpaceId, var sp) in splitBySpace where sp.enabled && (sp.leftTabId == tabId || sp.rightTabId == tabId) {
+            let survivor = sp.leftTabId == tabId ? sp.rightTabId : sp.leftTabId
+            sp.enabled = false
+            sp.leftTabId = nil
+            sp.rightTabId = nil
+            splitBySpace[splitSpaceId] = sp
+            let savedSplit = sp
+            Task { await persistence.saveSplitView(savedSplit) }
+            if let survivor, workspace.tabById(survivor) != nil {
+                for session in workspace.activeWindowSessions {
+                    if session.windowActiveTabBySpace[splitSpaceId] == tabId || session.windowActiveTabBySpace[splitSpaceId] == nil {
+                        session.windowActiveTabBySpace[splitSpaceId] = survivor
+                    }
+                }
+                if preferences.activeTabBySpace[splitSpaceId] != survivor {
+                    preferences.activeTabBySpace[splitSpaceId] = survivor
+                    prefsDirty = true
+                }
+            }
+        }
+
+        // 4. Switch active focus away if this pinned tab was currently selected,
+        //    preferring another already-open tab in the Space without waking closed pinned tabs.
+        let candidateSpaces: [ArcSpaceModel] = {
+            if tier == .favorites {
+                let profId = workspace.spaceById(spId)?.profileId ?? activeSpace.profileId
+                return spaces.filter { $0.profileId == profId }
+            }
+            if let sp = workspace.spaceById(spId) {
+                return [sp]
+            }
+            return [activeSpace]
+        }()
+
+        var sessionSelections: [(ArkoBrowserViewModel, String)] = []
+        for sp in candidateSpaces {
+            let openFallback = workspace.sortedTabs(forSpaceId: sp.id)
+                .filter { candidate in
+                    guard candidate.id != tabId else { return false }
+                    if workspace.surfacesByTabId[candidate.id] != nil { return true }
+                    if candidate.tier == .today && Self.isInternalURL(candidate.url) { return true }
+                    return false
+                }
+                .max { workspace.effectiveLastActiveMs(for: $0) < workspace.effectiveLastActiveMs(for: $1) }
+
+            for session in workspace.activeWindowSessions {
+                if session.resolvedActiveTabId(forSpace: sp) == tabId {
+                    if let nextOpen = openFallback {
+                        sessionSelections.append((session, nextOpen.id))
+                    } else {
+                        session.windowActiveTabBySpace[sp.id] = ""
+                        if preferences.activeTabBySpace[sp.id] != "" {
+                            preferences.activeTabBySpace[sp.id] = ""
+                            prefsDirty = true
+                        }
+                    }
+                }
+            }
+            if preferences.activeTabBySpace[sp.id] == tabId {
+                preferences.activeTabBySpace[sp.id] = openFallback?.id ?? ""
+                prefsDirty = true
+            }
+        }
+
+        for (session, nextTabId) in sessionSelections {
+            session.selectTab(nextTabId)
+        }
+
+        if prefsDirty {
+            let savedPrefs = preferences
+            Task { await persistence.savePreferences(savedPrefs) }
+        }
+        workspace.notifyAllWindowsLayoutChanged(animated: false, lockPrimaryWidth: false)
     }
 
     func resetPinnedTab(_ tabId: String) {
@@ -876,8 +1038,15 @@ extension ArkoBrowserViewModel {
 
         if let targetTier, localTabs[srcGlobalIdx].tier != targetTier {
             localTabs[srcGlobalIdx].tier = targetTier
-            if targetTier != .today && localTabs[srcGlobalIdx].pinnedUrl == nil {
-                localTabs[srcGlobalIdx].pinnedUrl = localTabs[srcGlobalIdx].url
+            if targetTier != .today {
+                if localTabs[srcGlobalIdx].pinnedUrl == nil {
+                    localTabs[srcGlobalIdx].pinnedUrl = localTabs[srcGlobalIdx].url
+                }
+                if !localTabs[srcGlobalIdx].title.isEmpty {
+                    workspace.pinnedHomeTitleByTabId[sourceTabId] = localTabs[srcGlobalIdx].title
+                }
+            } else {
+                workspace.pinnedHomeTitleByTabId.removeValue(forKey: sourceTabId)
             }
             if targetTier == .favorites {
                 localTabs[srcGlobalIdx].folderId = nil

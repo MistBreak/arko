@@ -4029,6 +4029,60 @@ export class BrowserManager {
     this.navigate(tab.pinnedUrl, tab.id)
   }
 
+  public closePinnedTabSession(tabId: string): void {
+    const tab = this.tabs.find((t) => t.id === tabId)
+    if (!tab) return
+    if (!tab.isPinned && !tab.isFavorite) {
+      this.closeTab(tabId)
+      return
+    }
+
+    const profileId = tab.profileId
+    if (tab.pinnedUrl && tab.url !== tab.pinnedUrl) {
+      tab.url = tab.pinnedUrl
+      tab.pageTone = undefined
+      tab.pageTopColor = null
+    }
+    tab.isLoading = false
+    tab.isAudioPlaying = false
+    tab.canGoBack = false
+    tab.canGoForward = false
+    this.destroyTabView(tabId)
+
+    const sp = this.getSplitView(profileId)
+    if (sp.enabled && (sp.leftTabId === tabId || sp.rightTabId === tabId)) {
+      const otherId = sp.leftTabId === tabId ? sp.rightTabId : sp.leftTabId
+      sp.enabled = false
+      sp.leftTabId = null
+      sp.rightTabId = null
+      sp.activePane = 'left'
+      if (otherId && this.tabs.some((t) => t.id === otherId)) {
+        this.activeTabByProfile[profileId] = otherId
+      }
+    }
+
+    if (this.activeTabByProfile[profileId] === tabId) {
+      const openCandidates = this.tabs
+        .filter(
+          (t) =>
+            t.profileId === profileId &&
+            t.id !== tabId &&
+            (this.views.has(t.id) || (!t.isPinned && !t.isFavorite && isInternalDiaUrl(t.url)))
+        )
+        .sort((a, b) => b.lastAccessedAt - a.lastAccessedAt)
+
+      if (openCandidates.length > 0) {
+        this.activeTabByProfile[profileId] = openCandidates[0].id
+      } else {
+        delete this.activeTabByProfile[profileId]
+      }
+    }
+
+    this.persistTabs()
+    this.syncViewsLayout()
+    this.broadcastState()
+  }
+
   public navigate(input: string, targetTabId?: string): void {
     const tab = targetTabId
       ? this.tabs.find((t) => t.id === targetTabId)

@@ -164,6 +164,18 @@ struct NativeTopOverlaysContainerView: View {
                 }
             }
 
+            // External Agent Approval Card (Claude Code / Codex / `arko` CLI / MCP mutations)
+            if let pending = vm.pendingAgentApprovals.first {
+                ZStack(alignment: .top) {
+                    Color.black.opacity(0.18)
+                        .ignoresSafeArea()
+
+                    ArkoAgentApprovalCardView(vm: vm, pending: pending)
+                        .padding(.top, 64)
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             // Space Switch Bottom HUD Pill (Minimalist Dot + Name)
             VStack {
                 Spacer()

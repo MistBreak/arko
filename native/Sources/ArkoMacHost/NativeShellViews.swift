@@ -741,11 +741,15 @@ final class SidebarCarouselCanvasNSView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         // Gate click/hover hit-testing during active horizontal swipe, and route exclusively to `primaryHost` at rest!
+        // AppKit passes `point` in `superview`'s coordinate space (`PlatformViewHost`, unflipped), so convert from `superview` first.
         if Swift.abs(vm.sidebarCarousel.visualOffset) > 1.5 {
             return nil
         }
-        let ptInPrimary = primaryHost.convert(point, from: self)
-        return primaryHost.hitTest(ptInPrimary)
+        let ptInSelf = convert(point, from: superview)
+        guard bounds.contains(ptInSelf) else {
+            return nil
+        }
+        return primaryHost.hitTest(ptInSelf)
     }
 
     private func ensureHostBoundsSize(_ size: NSSize) {
@@ -2803,7 +2807,9 @@ private struct SidebarTabRowView: View {
     let drag: SidebarDragController
 
     @State private var isHovered: Bool = false
+    @State private var isActionButtonHovered: Bool = false
     @State private var cachedSlideRect: CGRect = .zero
+    @GestureState private var isGesturePressActive: Bool = false
     @State private var pressHandledInGesture: Bool = false
     @State private var wasSelectedAtGestureStart: Bool = false
     @State private var didCrossDragThreshold: Bool = false
@@ -2822,8 +2828,20 @@ private struct SidebarTabRowView: View {
         let isBeingDragged = vm.draggingTabId == tab.id
         let rowInsertionHint: SidebarInsertionHint? = (isInteractive && drag.insertionHint?.tabId == tab.id) ? drag.insertionHint : nil
         let slot = vm.tabSlot(for: tab.id)
+        let hasLiveSurface = slot.hasLiveSurface
         let isPlayingAudio = slot.isAudioPlaying || tab.isAudioMuted
+        let hasDivergedFromPinned = tab.tier == .pinned && ArkoBrowserViewModel.hasURLDivergedFromPinned(
+            url: tab.url,
+            pinnedURL: tab.pinnedUrl
+        )
+        let isPinnedOpen = tab.tier == .pinned && vm.isPinnedTabOpen(
+            tab,
+            hasLiveSurface: hasLiveSurface,
+            isSelected: isSelected,
+            inSplit: splitRole != nil
+        )
         let isUnloadedToday = !isSelected && tab.tier == .today && vm.isTabSleeping(tab)
+        let isClosedPinned = !isSelected && tab.tier == .pinned && !isPinnedOpen
         let titleColor: Color = {
             if isSelected {
                 return isDark ? Color.white : Color(white: 0.06)
@@ -2831,19 +2849,18 @@ private struct SidebarTabRowView: View {
             if activeHover {
                 return isDark ? Color.white.opacity(0.96) : Color(white: 0.06).opacity(0.96)
             }
+            if isClosedPinned {
+                return isDark ? Color.white.opacity(0.76) : Color(white: 0.14).opacity(0.78)
+            }
             if isUnloadedToday {
                 return isDark ? Color.white.opacity(0.82) : Color(white: 0.12).opacity(0.84)
             }
-            return isDark ? Color.white.opacity(0.88) : Color(white: 0.10).opacity(0.88)
-        }()
-        let hasDivergedFromPinned: Bool = {
-            guard tab.tier == .pinned, let pinned = tab.pinnedUrl else { return false }
-            let normA = pinned.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let normB = tab.url.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            return normA != normB && tab.url != "about:blank"
+            return isDark ? Color.white.opacity(0.90) : Color(white: 0.08).opacity(0.90)
         }()
 
-        HStack(spacing: 9.5) {
+        let hasTrailingActionButtons = isPlayingAudio || activeHover
+
+        HStack(spacing: 4) {
             HStack(spacing: 9.5) {
                 if slot.isLoading {
                     DiaMinimalSpinner(
@@ -2854,9 +2871,14 @@ private struct SidebarTabRowView: View {
                     .frame(width: 17.5, height: 17.5)
                 } else {
                     TabLeadingGlyph(tab: tab, size: 15.5)
-                        .opacity(isUnloadedToday && !activeHover ? 0.92 : 1.0)
+                        .opacity((isUnloadedToday || isClosedPinned) && !activeHover ? 0.88 : 1.0)
                         .overlay(alignment: .bottomTrailing) {
-                            if hasDivergedFromPinned && !activeHover {
+                            if isPinnedOpen && !isSelected && !activeHover {
+                                Circle()
+                                    .fill(hasDivergedFromPinned ? accent : Color.primary.opacity(0.55))
+                                    .frame(width: 4, height: 4)
+                                    .offset(x: 1, y: 1)
+                            } else if hasDivergedFromPinned && !activeHover {
                                 Circle()
                                     .fill(accent)
                                     .frame(width: 4, height: 4)
@@ -2884,17 +2906,25 @@ private struct SidebarTabRowView: View {
                         .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.10)))
                 }
             }
-            .frame(maxHeight: .infinity)
+            .padding(.leading, CGFloat(10.0 + Double(min(indentDepth, 5) * 15)))
+            .padding(.trailing, hasTrailingActionButtons ? 5.5 : 8.5)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0.0, coordinateSpace: .named("arkoSlideSpace"))
                     .onChanged { value in
                         guard isInteractive else { return }
+                        if !isGesturePressActive {
+                            pressHandledInGesture = false
+                            didCrossDragThreshold = false
+                            wasSelectedAtGestureStart = false
+                        }
                         if !pressHandledInGesture {
                             pressHandledInGesture = true
                             didCrossDragThreshold = false
-                            wasSelectedAtGestureStart = isSelected
-                            if !NSEvent.modifierFlags.contains(.control), !isSelected, !drag.isActive {
+                            let liveSelected = !vm.commandBarOpen && (vm.resolvedActiveTabId(forSpace: space) == tab.id)
+                            wasSelectedAtGestureStart = liveSelected
+                            if !NSEvent.modifierFlags.contains(.control), !liveSelected, !drag.isActive {
                                 // Instant 0ms Arc/Dia-grade tab activation on mouseDown!
                                 vm.selectTab(tab.id)
                             }
@@ -2910,6 +2940,9 @@ private struct SidebarTabRowView: View {
                         drag.beginDragIfNeeded(tab: tab, initialRect: startInSidebar, isFavoriteTile: false, vm: vm)
                         let ptrInSidebar = CGPoint(x: value.location.x + stageOrigin.x, y: value.location.y + stageOrigin.y)
                         drag.updateDrag(translation: value.translation, pointerInSidebar: ptrInSidebar, vm: vm)
+                    }
+                    .updating($isGesturePressActive) { _, state, _ in
+                        state = true
                     }
                     .onEnded { value in
                         let hadStartedSelected = wasSelectedAtGestureStart
@@ -2927,6 +2960,13 @@ private struct SidebarTabRowView: View {
                         }
                     }
             )
+            .onChange(of: isGesturePressActive) { _, active in
+                if !active {
+                    pressHandledInGesture = false
+                    wasSelectedAtGestureStart = false
+                    didCrossDragThreshold = false
+                }
+            }
 
             if isPlayingAudio {
                 Button {
@@ -2943,21 +2983,37 @@ private struct SidebarTabRowView: View {
             }
 
             if tab.tier == .pinned {
-                if hasDivergedFromPinned && activeHover {
+                if activeHover {
                     Button {
-                        vm.resetPinnedTab(tab.id)
+                        if isPinnedOpen {
+                            withAnimation(.spring(response: 0.18, dampingFraction: 0.9)) {
+                                vm.closePinnedTabSession(tab.id)
+                            }
+                        } else {
+                            withAnimation(.spring(response: 0.20, dampingFraction: 0.9)) {
+                                vm.closeTab(tab.id)
+                            }
+                        }
                     } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                        Image(systemName: isPinnedOpen ? "minus" : "xmark")
+                            .font(.system(size: isPinnedOpen ? 10 : 9.5, weight: .bold))
+                            .foregroundStyle(isActionButtonHovered ? Color.primary.opacity(0.92) : Color.secondary)
                             .frame(width: 21, height: 21)
                             .background(
                                 RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                    .fill(Color.primary.opacity(0.08))
+                                    .fill(Color.primary.opacity(isActionButtonHovered ? 0.14 : 0.08))
                             )
+                            .contentTransition(.symbolEffect(.replace))
                     }
                     .buttonStyle(.plain)
-                    .help(vm.isZh ? "还原至固定初始网址" : "Reset to Pinned URL")
+                    .onHover { inside in
+                        isActionButtonHovered = inside
+                    }
+                    .help(
+                        isPinnedOpen
+                            ? (vm.isZh ? "关闭标签页（保留在书签固定区）" : "Close Tab (Keep Pinned)")
+                            : (vm.isZh ? "从书签固定区移除" : "Remove Pinned Tab")
+                    )
                 }
             } else if activeHover {
                 Button {
@@ -2967,19 +3023,21 @@ private struct SidebarTabRowView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(isActionButtonHovered ? Color.primary.opacity(0.92) : Color.secondary)
                         .frame(width: 21, height: 21)
                         .background(
                             RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                .fill(Color.primary.opacity(0.08))
+                                .fill(Color.primary.opacity(isActionButtonHovered ? 0.14 : 0.08))
                         )
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    isActionButtonHovered = inside
+                }
                 .help(vm.isZh ? "关闭标签页 (⌘W)" : "Close Tab (⌘W)")
             }
         }
-        .padding(.leading, CGFloat(10.0 + Double(min(indentDepth, 5) * 15)))
-        .padding(.trailing, 8.5)
+        .padding(.trailing, hasTrailingActionButtons ? 8.5 : 0)
         .frame(height: 36)
         .background {
             if isBeingDragged {
@@ -3046,6 +3104,10 @@ private struct SidebarTabRowView: View {
         .onHover { inside in
             guard isInteractive else { return }
             isHovered = inside
+            if !inside {
+                isActionButtonHovered = false
+            }
+            vm.notifyTabHoverChanged(tab: tab, isHovered: inside)
         }
         .onDrop(of: [.text, .url], isTargeted: nil) { providers in
             ArkoSidebarDropPayloadHelper.consumeProviders(
@@ -3183,6 +3245,7 @@ private struct FavoriteGlassTileView: View {
 
     @State private var brandTint: FaviconBrandTint?
     @State private var isHovered: Bool = false
+    @GestureState private var isGesturePressActive: Bool = false
     @State private var pressHandledInGesture: Bool = false
     @State private var didCrossDragThreshold: Bool = false
 
@@ -3256,13 +3319,18 @@ private struct FavoriteGlassTileView: View {
                 DragGesture(minimumDistance: 0.0, coordinateSpace: .named(inSlideSpace ? "arkoSlideSpace" : "arkoSidebarSpace"))
                     .onChanged { value in
                         guard isInteractive else { return }
+                        if !isGesturePressActive {
+                            pressHandledInGesture = false
+                            didCrossDragThreshold = false
+                        }
                         if !pressHandledInGesture {
                             pressHandledInGesture = true
                             didCrossDragThreshold = false
                             if !NSEvent.modifierFlags.contains(.control), !drag.isActive {
+                                let liveSelected = !vm.commandBarOpen && (vm.resolvedActiveTabId(forSpace: vm.spaces.first(where: { $0.id == spaceId }) ?? vm.activeSpace) == fav.id)
                                 if (NSApp.currentEvent?.clickCount ?? 1) >= 2 && hasDivergedFromPinned {
                                     vm.resetPinnedTab(fav.id)
-                                } else if !isSelected {
+                                } else if !liveSelected {
                                     // Instant 0ms Favorite tile activation on mouseDown!
                                     onSelect()
                                 }
@@ -3285,6 +3353,9 @@ private struct FavoriteGlassTileView: View {
                         drag.beginDragIfNeeded(tab: fav, initialRect: initRect, isFavoriteTile: true, vm: vm)
                         drag.updateDrag(translation: value.translation, pointerInSidebar: ptrInSidebar, vm: vm)
                     }
+                    .updating($isGesturePressActive) { _, state, _ in
+                        state = true
+                    }
                     .onEnded { value in
                         let dragged = didCrossDragThreshold
                         pressHandledInGesture = false
@@ -3297,6 +3368,12 @@ private struct FavoriteGlassTileView: View {
                         }
                     }
             )
+            .onChange(of: isGesturePressActive) { _, active in
+                if !active {
+                    pressHandledInGesture = false
+                    didCrossDragThreshold = false
+                }
+            }
 
             if isAudio && !isBeingDragged {
                 Button {
@@ -3325,6 +3402,7 @@ private struct FavoriteGlassTileView: View {
         .onHover { inside in
             guard isInteractive else { return }
             isHovered = inside
+            vm.notifyTabHoverChanged(tab: fav, isHovered: inside)
         }
         .onDrop(of: [.text, .url], isTargeted: nil) { providers in
             ArkoSidebarDropPayloadHelper.consumeProviders(

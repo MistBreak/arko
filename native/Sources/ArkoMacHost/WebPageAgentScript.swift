@@ -105,13 +105,33 @@ enum WebPageAgentScript {
           };
 
           const SENSITIVE_RE = /(password|passwd|passcode|cvv|cvc|cc-number|card[-_]?number|ssn|totp|otp)/i;
+          const pendingHostQueue = [];
+          const flushPendingHostMessages = () => {
+            if (typeof __arkoIsolatedHostBridge !== "function" || pendingHostQueue.length === 0) return 0;
+            let sent = 0;
+            while (pendingHostQueue.length > 0) {
+              const nextMsg = pendingHostQueue.shift();
+              try {
+                __arkoIsolatedHostBridge(nextMsg);
+                sent++;
+              } catch (_) {}
+            }
+            return sent;
+          };
           const post = (payload) => {
             try {
               if (typeof __arkoIsolatedHostBridge === "function") {
+                flushPendingHostMessages();
                 __arkoIsolatedHostBridge(typeof payload === "string" ? payload : JSON.stringify(payload));
                 return;
               }
-              window.webkit?.messageHandlers?.arkoPageBridge?.postMessage(payload);
+              if (window.webkit?.messageHandlers?.arkoPageBridge) {
+                window.webkit.messageHandlers.arkoPageBridge.postMessage(payload);
+                return;
+              }
+              const serialized = typeof payload === "string" ? payload : JSON.stringify(payload);
+              if (pendingHostQueue.length >= 12) pendingHostQueue.shift();
+              pendingHostQueue.push(serialized);
             } catch (_) {}
           };
 
@@ -829,7 +849,8 @@ enum WebPageAgentScript {
               queryEditableTarget,
               extractStructuredData,
               applyInlineText,
-              executeAgentAction
+              executeAgentAction,
+              flushPendingHostMessages
             }),
             writable: false,
             configurable: false

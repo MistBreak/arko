@@ -47,12 +47,58 @@ private final class OverlayRootPassthroughView: NSView {
     }
 }
 
+@MainActor
+protocol ArkoFirstMouseDispatchingWindow: AnyObject {
+    var isDispatchingNonKeyMouseDown: Bool { get }
+}
+
+/// Primary browser `NSWindow` that seamlessly reclaims `keyWindow` focus before dispatching mouse clicks
+/// whenever an embedded `CEF_RUNTIME_STYLE_CHROME` child `NSWindow` (or HUD overlay child window) currently holds key focus,
+/// and enables 1-click tab selection inside SwiftUI `ScrollView`s even when activating Arko from another app.
+@MainActor
+private final class ArkoMainWindow: NSWindow, ArkoFirstMouseDispatchingWindow {
+    private(set) var isDispatchingNonKeyMouseDown: Bool = false
+
+    private func isPointOnStandardWindowButtons(_ windowPoint: NSPoint) -> Bool {
+        let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        for kind in types {
+            if let btn = standardWindowButton(kind), !btn.isHidden {
+                let pt = btn.convert(windowPoint, from: nil)
+                if btn.bounds.insetBy(dx: -2, dy: -2).contains(pt) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if (event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown),
+           !isKeyWindow,
+           attachedSheet == nil,
+           !event.modifierFlags.contains(.command),
+           !isPointOnStandardWindowButtons(event.locationInWindow) {
+            if NSApp.isActive {
+                makeKey()
+            }
+            if !isKeyWindow && event.type == .leftMouseDown {
+                isDispatchingNonKeyMouseDown = true
+                defer { isDispatchingNonKeyMouseDown = false }
+                super.sendEvent(event)
+                return
+            }
+        }
+        super.sendEvent(event)
+    }
+}
+
 /// Topmost transparent child `NSWindow` ordered above all `CEF_RUNTIME_STYLE_CHROME` child windows in WindowServer.
 /// Eliminates the legacy `modalOverlayOccluded` blank-screen hack so `⌘T` Command Bar, Hover-Peek Sidebar,
 /// `⌘J` Inline Write, Find Bar, and Peek Cards float live with backdrop blur above active Chromium & WebKit tabs!
 @MainActor
-private final class ArkoHardwareOverlayWindow: NSWindow {
+private final class ArkoHardwareOverlayWindow: NSWindow, ArkoFirstMouseDispatchingWindow {
     var allowsKeyFocus: (() -> Bool)?
+    private(set) var isDispatchingNonKeyMouseDown: Bool = false
 
     override var canBecomeKey: Bool {
         allowsKeyFocus?() ?? false
@@ -60,6 +106,24 @@ private final class ArkoHardwareOverlayWindow: NSWindow {
 
     override var canBecomeMain: Bool {
         false
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if (event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown),
+           !isKeyWindow,
+           canBecomeKey,
+           !event.modifierFlags.contains(.command) {
+            if NSApp.isActive {
+                makeKey()
+            }
+            if !isKeyWindow && event.type == .leftMouseDown {
+                isDispatchingNonKeyMouseDown = true
+                defer { isDispatchingNonKeyMouseDown = false }
+                super.sendEvent(event)
+                return
+            }
+        }
+        super.sendEvent(event)
     }
 }
 
@@ -159,8 +223,28 @@ private final class InteractiveSashView: NSView {
 }
 
 @MainActor
+private final class ChromelessFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        // SwiftUI's internal `HostingScrollView` / `PlatformGroupContainer` returns `false` from `acceptsFirstMouse(for:)`.
+        // During a cross-app activating click (`!window.isKeyWindow`), returning `self` allows AppKit to query our
+        // `acceptsFirstMouse -> true` and route the first click directly to SwiftUI's gesture recognizers!
+        if !(hit is NSTextView),
+           !(hit is NSTextField),
+           (window as? ArkoFirstMouseDispatchingWindow)?.isDispatchingNonKeyMouseDown == true {
+            return self
+        }
+        return hit
+    }
+}
+
+@MainActor
 func makeChromelessHostingView<Content: View>(rootView: Content) -> NSHostingView<Content> {
-    let hv = NSHostingView(rootView: rootView)
+    let hv = ChromelessFirstMouseHostingView(rootView: rootView)
     if #available(macOS 13.0, *) {
         hv.safeAreaRegions = []
     }
@@ -193,14 +277,24 @@ private final class PassthroughOverlayHostingView<Content: View>: NSHostingView<
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
+        let resolvedHit: NSView?
         if shouldCaptureAllEvents?() == true {
-            return super.hitTest(point)
+            resolvedHit = super.hitTest(point)
+        } else {
+            let ptInSelf = convert(point, from: superview)
+            if let rect = activeRectProvider?(), rect.contains(ptInSelf) {
+                resolvedHit = super.hitTest(point)
+            } else {
+                resolvedHit = nil
+            }
         }
-        let ptInSelf = convert(point, from: superview)
-        if let rect = activeRectProvider?(), rect.contains(ptInSelf) {
-            return super.hitTest(point)
+        if let hit = resolvedHit,
+           !(hit is NSTextView),
+           !(hit is NSTextField),
+           (window as? ArkoFirstMouseDispatchingWindow)?.isDispatchingNonKeyMouseDown == true {
+            return self
         }
-        return nil
+        return resolvedHit
     }
 }
 
@@ -661,6 +755,8 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
     private var carouselSpringVelocity: Double = 0.0
     private var carouselLastTickTime: CFTimeInterval = 0.0
     private var dragSessionCleanupTimer: Timer?
+    private weak var pendingMouseUpSurfaceFocus: WebSurfaceHandle?
+    private var pendingSurfaceFocusReleaseTimer: Timer?
 
     private var mouseSwipeTrackingActive: Bool = false
     private var mouseSwipeAxisLocked: Bool = false
@@ -730,7 +826,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
 
     private func setupWindowAndViewHierarchy() {
         let initialRect = NSRect(x: 0, y: 0, width: 1440, height: 920)
-        let win = NSWindow(
+        let win = ArkoMainWindow(
             contentRect: initialRect,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
@@ -1027,9 +1123,13 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                 self.vm.peekState != nil ||
                 self.vm.activeExtensionPopup != nil ||
                 self.vm.findBarOpen ||
+                self.vm.mruSwitcherOpen ||
                 self.vm.siteBoostPopoverOpen ||
                 (self.vm.extensionsPopoverOpen && self.vm.preferences.compactTopBar) ||
-                self.vm.inlineWriteHUD != nil
+                self.vm.siteControlsMenuOpen ||
+                self.vm.inlineWriteHUD != nil ||
+                self.vm.quickSelectionHUD != nil ||
+                (self.vm.preferences.sidebarCollapsed && self.vm.sidebarHoverPeekOpen)
         }
         hudWin.contentView = overlayRootView
         self.hardwareOverlayWindow = hudWin
@@ -1086,13 +1186,18 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         }
         vm.onSurfaceFocusRequested = { [weak self] handle in
             guard let self else { return }
-            let hostWindow = handle.nativeView.window ?? self.mainWindow
-            if hostWindow === self.hardwareOverlayWindow,
-               handle.activeBackendKind == .nativeWebKit120Hz,
-               hostWindow?.isKeyWindow == false {
-                hostWindow?.makeKey()
+            // Never rip `keyWindow` away from `mainWindow` / `hardwareOverlayWindow` to an embedded CEF child `NSWindow`
+            // while the left mouse button is still pressed (e.g. 0ms `mouseDown` tab activation in `SidebarTabRowView`),
+            // which otherwise cancels SwiftUI's active `DragGesture` mid-click or mid-drag!
+            if (NSEvent.pressedMouseButtons & 1) != 0 {
+                self.pendingMouseUpSurfaceFocus = handle
+                self.armPendingSurfaceFocusReleaseWatchdog()
+                return
             }
-            handle.focusResponder(in: hostWindow)
+            self.pendingMouseUpSurfaceFocus = nil
+            self.pendingSurfaceFocusReleaseTimer?.invalidate()
+            self.pendingSurfaceFocusReleaseTimer = nil
+            self.focusSurfaceImmediately(handle)
         }
         vm.onSpaceCarouselAnimateRequested = { [weak self] seedOffsetPx, previousSpace in
             guard let self else { return }
@@ -1348,8 +1453,60 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                 }
             }
             self.schedulePostDragCleanup()
+            self.scheduleFlushPendingSurfaceFocusOnRelease()
             return event
         }
+    }
+
+    private func focusSurfaceImmediately(_ handle: WebSurfaceHandle) {
+        guard !handle.nativeView.isHidden, handle.nativeView.window != nil else { return }
+        let hostWindow = handle.nativeView.window ?? self.mainWindow
+        if hostWindow === self.hardwareOverlayWindow,
+           handle.activeBackendKind == .nativeWebKit120Hz,
+           hostWindow?.isKeyWindow == false {
+            hostWindow?.makeKey()
+        }
+        handle.focusResponder(in: hostWindow)
+    }
+
+    private func scheduleFlushPendingSurfaceFocusOnRelease() {
+        guard pendingMouseUpSurfaceFocus != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.flushPendingSurfaceFocusIfReady()
+        }
+    }
+
+    private func armPendingSurfaceFocusReleaseWatchdog() {
+        guard pendingSurfaceFocusReleaseTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.pendingMouseUpSurfaceFocus == nil {
+                    self.pendingSurfaceFocusReleaseTimer?.invalidate()
+                    self.pendingSurfaceFocusReleaseTimer = nil
+                    return
+                }
+                if (NSEvent.pressedMouseButtons & 1) == 0 {
+                    self.flushPendingSurfaceFocusIfReady()
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pendingSurfaceFocusReleaseTimer = timer
+    }
+
+    private func flushPendingSurfaceFocusIfReady() {
+        guard (NSEvent.pressedMouseButtons & 1) == 0 else { return }
+        pendingSurfaceFocusReleaseTimer?.invalidate()
+        pendingSurfaceFocusReleaseTimer = nil
+        guard let handle = pendingMouseUpSurfaceFocus else { return }
+        pendingMouseUpSurfaceFocus = nil
+        guard vm.draggingTabId == nil,
+              vm.draggingFolderId == nil,
+              !vm.commandBarOpen,
+              mainWindow.attachedSheet == nil
+        else { return }
+        focusSurfaceImmediately(handle)
     }
 
     private func ensureDragCleanupWatchdogRunning() {
@@ -2810,6 +2967,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             vm.siteControlsMenuOpen ||
             vm.inlineWriteHUD != nil ||
             vm.quickSelectionHUD != nil ||
+            !vm.pendingAgentApprovals.isEmpty ||
             (vm.preferences.sidebarCollapsed && vm.sidebarHoverPeekOpen)
         )
 
@@ -2928,6 +3086,9 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         stopCarouselSpringTimer()
         dragSessionCleanupTimer?.invalidate()
         dragSessionCleanupTimer = nil
+        pendingSurfaceFocusReleaseTimer?.invalidate()
+        pendingSurfaceFocusReleaseTimer = nil
+        pendingMouseUpSurfaceFocus = nil
         if let scrollMonitorToken {
             NSEvent.removeMonitor(scrollMonitorToken)
             self.scrollMonitorToken = nil

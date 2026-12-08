@@ -12,13 +12,12 @@ import {
   FolderPlus,
   Link2,
   Loader2,
+  Minus,
   PanelLeft,
   PanelTop,
   Pencil,
   Pin,
-  PinOff,
   Plus,
-  RotateCcw,
   Settings,
   SlidersHorizontal,
   Trash2,
@@ -96,6 +95,7 @@ interface Props {
   onRenameProfileInline?: (profileId: string, name: string) => void
   onSelectTab: (tabId: string) => void
   onCloseTab: (tabId: string) => void
+  onClosePinnedTab?: (tabId: string) => void
   onSetTabPinState: (tabId: string, mode: TabPinMode) => void
   onResetPinnedTab: (tabId: string) => void
   onClearUnpinnedTabs: (profileId: string) => void
@@ -566,6 +566,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
   onRenameProfileInline,
   onSelectTab,
   onCloseTab,
+  onClosePinnedTab,
   onSetTabPinState,
   onResetPinnedTab,
   onClearUnpinnedTabs,
@@ -1835,33 +1836,35 @@ const VerticalSidebarInner: React.FC<Props> = ({
 
           {zone === 'pinned' ? (
             <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
-              {hasDriftedFromPinned && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onResetPinnedTab(tab.id)
-                  }}
-                  title={tr(
-                    lang,
-                    'Reset to initial pinned URL',
-                    '已偏离初始固定页 · 点击还原初始网址'
-                  )}
-                  className="opacity-65 hover:opacity-100 w-[18px] h-[18px] flex items-center justify-center rounded-[5px] hover:bg-black/[0.07] dark:hover:bg-white/[0.12] transition"
-                >
-                  <RotateCcw size={11} />
-                </button>
-              )}
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation()
-                  onSetTabPinState(tab.id, 'unpinned')
+                  const isPinnedOpen = Boolean(
+                    tab.isLoaded || isActive || splitRole || hasDriftedFromPinned
+                  )
+                  if (isPinnedOpen && onClosePinnedTab) {
+                    onClosePinnedTab(tab.id)
+                  } else {
+                    onCloseTab(tab.id)
+                  }
                 }}
-                title={tr(lang, 'Unpin tab', '取消固定标签页')}
-                className="opacity-65 hover:opacity-100 w-[18px] h-[18px] flex items-center justify-center rounded-[5px] hover:bg-black/[0.07] dark:hover:bg-white/[0.12] transition"
+                title={
+                  tab.isLoaded || isActive || splitRole || hasDriftedFromPinned
+                    ? tr(
+                        lang,
+                        'Close Tab (Keep Pinned)',
+                        '关闭标签页（保留在书签固定区）'
+                      )
+                    : tr(lang, 'Remove Pinned Tab', '从书签固定区移除')
+                }
+                className="opacity-65 hover:opacity-100 w-[20px] h-[20px] flex items-center justify-center rounded-[5.5px] bg-black/[0.05] dark:bg-white/[0.07] hover:bg-black/[0.11] dark:hover:bg-white/[0.14] transition"
               >
-                <PinOff size={11.5} />
+                {tab.isLoaded || isActive || splitRole || hasDriftedFromPinned ? (
+                  <Minus size={11.5} strokeWidth={2.3} />
+                ) : (
+                  <X size={11.5} strokeWidth={2.2} />
+                )}
               </button>
             </div>
           ) : (

@@ -268,6 +268,10 @@ void arko_cef_preconnect_origin(const char* partition_id, const char* origin_url
 /// Updates IO-thread third-party ad & tracker blocking rules across all embedded Chromium surfaces.
 void arko_cef_set_adblock_rules(bool enabled, const char* disabled_domains_csv);
 
+/// Pure C++20 O(depth) third-party ad/tracker URL evaluator (exposed for deterministic unit verification).
+bool arko_cef_should_block_third_party_url(const char* request_url,
+                                           const char* page_or_initiator_url);
+
 #ifdef __cplusplus
 }
 #endif

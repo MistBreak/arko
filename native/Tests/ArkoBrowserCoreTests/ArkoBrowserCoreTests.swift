@@ -842,12 +842,16 @@ final class ArkoBrowserCoreTests: XCTestCase {
         )
         XCTAssertTrue(DiaAIService.renderPriorTurnText(executedTurn).contains("EXECUTED: click [e7]"))
 
-        // 7. MCP 2024-11-05 `tools/list` schema validation (18 Route-A tools including Shadow Agent, Network APIs & OpLog)
-        XCTAssertEqual(ArkoLocalControlServer.toolDefinitions.count, 18)
+        // 7. MCP 2024-11-05 `tools/list` schema validation (20 Route-A tools including Shadow Agent,
+        // Network APIs, OpLog, and the external-agent permission policy + audit trail)
+        XCTAssertEqual(ArkoLocalControlServer.toolDefinitions.count, 20)
         for def in ArkoLocalControlServer.toolDefinitions {
             XCTAssertNotNil(def["name"] as? String)
             XCTAssertNotNil(def["inputSchema"] as? [String: Any])
         }
+        let toolNames = Set(ArkoLocalControlServer.toolDefinitions.compactMap { $0["name"] as? String })
+        XCTAssertTrue(toolNames.contains("get_agent_permission_policy"))
+        XCTAssertTrue(toolNames.contains("read_agent_audit_log"))
 
         let sampleDmg = tempDir.appendingPathComponent("Arko-0.5.0-arm64.dmg")
         try Data("arko-release-binary-payload".utf8).write(to: sampleDmg)
@@ -2663,5 +2667,195 @@ final class ArkoBrowserCoreTests: XCTestCase {
 
         let out2 = DiaAIService.extractRichOutput(from: "结果如下\n<ARKO-FOLLOWU")
         XCTAssertEqual(out2.cleanMarkdown, "结果如下")
+    }
+
+    func testBrowserImportSkipsExtensionsByDefaultToPreventFirstRunPopupStorm() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("arko-no-auto-ext-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let chromeRoot = tempRoot.appendingPathComponent("ChromeUserData", isDirectory: true)
+        let defaultProfile = chromeRoot.appendingPathComponent("Default", isDirectory: true)
+        let extVerDir = defaultProfile
+            .appendingPathComponent("Extensions", isDirectory: true)
+            .appendingPathComponent("cjpalhdlnbpafiamejdnhcphjbkeiagm", isDirectory: true)
+            .appendingPathComponent("1.0.0_0", isDirectory: true)
+        try fm.createDirectory(at: extVerDir, withIntermediateDirectories: true)
+        try Data("""
+        {
+          "manifest_version": 3,
+          "name": "Sample Welcome Spammer",
+          "version": "1.0.0"
+        }
+        """.utf8).write(to: extVerDir.appendingPathComponent("manifest.json"))
+
+        let cefRoot = tempRoot.appendingPathComponent("CEFUserData", isDirectory: true)
+        let extMgr = ArkoExtensionManager(extensionsDirectoryURL: cefRoot.appendingPathComponent("ArkoExtensions", isDirectory: true))
+        let store = try ArkoSQLiteStore(
+            databaseURL: tempRoot.appendingPathComponent("arko.sqlite3"),
+            useSystemKeychain: false
+        )
+
+        let candidate = DetectedBrowserCandidate(kind: .chrome, rootPath: chromeRoot.path)
+        let summary = ArkoNativeImporter.importFromBrowser(
+            candidate,
+            into: store,
+            includeSafeStorageCookies: false,
+            cefUserDataRoot: cefRoot,
+            extensionManager: extMgr,
+            isCefPartitionLoaded: { _ in false }
+        )
+
+        XCTAssertEqual(summary.importedExtensions, 0, "Default browser import must never auto-import extensions")
+        XCTAssertTrue(extMgr.loadInstalledExtensions().isEmpty)
+        XCTAssertEqual(extMgr.autoloadExtensionPathsCSV(), "")
+    }
+
+    func testNavigationSpeedP0ToP2AdblockEngineAffinityZeroBroadcastTabSelectAndSpeculativePrerender() async throws {
+        // 1. P0: Off-main-thread active-tab selection coalescing in ArkoPersistenceActor
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arko-nav-speed-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = try ArkoSQLiteStore(
+            databaseURL: tempDir.appendingPathComponent("nav-speed.sqlite3"),
+            useSystemKeychain: false
+        )
+        let actor = ArkoPersistenceActor(store: store)
+        await actor.recordActiveTabSelection(spaceId: "space-personal", tabId: "tab-fast-1")
+        await actor.recordActiveTabSelection(spaceId: "space-work", tabId: "tab-fast-2")
+        await actor.flushPendingWrites()
+
+        let loadedPrefs = store.loadPreferences()
+        XCTAssertEqual(loadedPrefs.activeTabBySpace["space-personal"], "tab-fast-1")
+        XCTAssertEqual(loadedPrefs.activeTabBySpace["space-work"], "tab-fast-2")
+
+        // 2. P1: Expanded C++20 O(depth) Global + CN Third-Party Tracker Blocker & Same-Host Short-Circuit
+        defer { arko_cef_set_adblock_rules(true, "") }
+        arko_cef_set_adblock_rules(true, "trusted-news.example.com")
+
+        XCTAssertTrue(arko_cef_should_block_third_party_url(
+            "https://hm.baidu.com/hm.js?abc123",
+            "https://blog.example.cn/post/42"
+        ))
+        XCTAssertTrue(arko_cef_should_block_third_party_url(
+            "https://s4.cnzz.com/z_stat.php",
+            "https://portal.example.cn/"
+        ))
+        XCTAssertTrue(arko_cef_should_block_third_party_url(
+            "https://edge.fullstory.com/s/fs.js",
+            "https://shop.example.com/item"
+        ))
+        // First-party / same-site resources must NEVER be blocked
+        XCTAssertFalse(arko_cef_should_block_third_party_url(
+            "https://blog.example.cn/static/app.bundle.js",
+            "https://blog.example.cn/post/42"
+        ))
+        XCTAssertFalse(arko_cef_should_block_third_party_url(
+            "https://hm.baidu.com/hm.js",
+            "https://www.baidu.com/s?wd=arko"
+        ))
+        // User-allowlisted site must bypass third-party blocking
+        XCTAssertFalse(arko_cef_should_block_third_party_url(
+            "https://www.googletagmanager.com/gtm.js",
+            "https://sub.trusted-news.example.com/article"
+        ))
+        // Global disable fast-exit
+        arko_cef_set_adblock_rules(false, "")
+        XCTAssertFalse(arko_cef_should_block_third_party_url(
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://blog.example.cn/"
+        ))
+
+        // 3. P1: In-Tab Engine Affinity in `.auto` mode avoids mid-tab cross-engine teardown
+        XCTAssertEqual(
+            ArkoNativeRuntime.resolveEngine(
+                preference: .auto,
+                url: "https://en.wikipedia.org/wiki/Swift_(programming_language)",
+                cefAvailable: true,
+                existingBackend: nil
+            ),
+            .nativeWebKit120Hz
+        )
+        XCTAssertEqual(
+            ArkoNativeRuntime.resolveEngine(
+                preference: .auto,
+                url: "https://en.wikipedia.org/wiki/Swift_(programming_language)",
+                cefAvailable: true,
+                existingBackend: .embeddedCEF
+            ),
+            .embeddedCEF
+        )
+        XCTAssertEqual(
+            ArkoNativeRuntime.resolveEngine(
+                preference: .auto,
+                url: "https://chrismorgan.info/blog/",
+                cefAvailable: true,
+                existingBackend: .nativeWebKit120Hz
+            ),
+            .nativeWebKit120Hz
+        )
+        XCTAssertEqual(
+            ArkoNativeRuntime.resolveEngine(
+                preference: .auto,
+                url: "https://www.bilibili.com/video/BV1xx411c7mD",
+                cefAvailable: true,
+                existingBackend: .nativeWebKit120Hz
+            ),
+            .embeddedCEF
+        )
+        XCTAssertEqual(
+            ArkoNativeRuntime.resolveEngine(
+                preference: .auto,
+                url: "http://localhost:5173",
+                cefAvailable: true,
+                existingBackend: .nativeWebKit120Hz
+            ),
+            .embeddedCEF
+        )
+
+        // 4. P2: High-Confidence Omnibox Speculative Prerender Gate & URL Matching
+        XCTAssertTrue(ArkoNativeRuntime.shouldSpeculativelyPrerender(
+            rawQuery: "gith",
+            targetURL: "https://github.com/MistBreak/arko",
+            isFromHistoryOrBookmark: true,
+            isIncognito: false
+        ))
+        XCTAssertTrue(ArkoNativeRuntime.shouldSpeculativelyPrerender(
+            rawQuery: "bilibili.com",
+            targetURL: "https://bilibili.com",
+            isFromHistoryOrBookmark: false,
+            isIncognito: false
+        ))
+        XCTAssertFalse(ArkoNativeRuntime.shouldSpeculativelyPrerender(
+            rawQuery: "github.com",
+            targetURL: "https://github.com",
+            isFromHistoryOrBookmark: true,
+            isIncognito: true
+        ))
+        XCTAssertFalse(ArkoNativeRuntime.shouldSpeculativelyPrerender(
+            rawQuery: "github.com/logout",
+            targetURL: "https://github.com/logout",
+            isFromHistoryOrBookmark: true,
+            isIncognito: false
+        ))
+        XCTAssertFalse(ArkoNativeRuntime.shouldSpeculativelyPrerender(
+            rawQuery: "shop.com/checkout",
+            targetURL: "https://shop.com/checkout/step1",
+            isFromHistoryOrBookmark: false,
+            isIncognito: false
+        ))
+        XCTAssertFalse(ArkoNativeRuntime.shouldSpeculativelyPrerender(
+            rawQuery: "legacy.example.com",
+            targetURL: "http://legacy.example.com/home",
+            isFromHistoryOrBookmark: false,
+            isIncognito: false
+        ))
+        XCTAssertTrue(ArkoNativeRuntime.urlsMatchForSpeculativeAdoption(
+            "https://www.github.com/MistBreak/arko/",
+            "https://github.com/MistBreak/arko"
+        ))
     }
 }

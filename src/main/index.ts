@@ -828,6 +828,10 @@ function registerIpcHandlers(
     browserManager?.resetPinnedTab(tabId)
   })
 
+  ipcMain.handle('arko:close-pinned-tab', (_e, tabId: string) => {
+    browserManager?.closePinnedTabSession(tabId)
+  })
+
   ipcMain.handle('arko:navigate', (_e, input: string, tabId?: string) => {
     browserManager?.navigate(input, tabId)
   })

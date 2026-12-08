@@ -186,6 +186,19 @@ protocol WebSurfaceBackend: AnyObject {
         enginePreference: SpaceEnginePreference,
         isDark: Bool,
         language: String,
+        selectionToolbarEnabled: Bool,
+        isPinnedTab: Bool,
+        adBlockEnabled: Bool,
+        adBlockDisabledDomains: [String]
+    ) -> WebSurfaceHandle
+
+    func acquireSurface(
+        tabId: String,
+        partition: String,
+        initialURL: String,
+        enginePreference: SpaceEnginePreference,
+        isDark: Bool,
+        language: String,
         selectionToolbarEnabled: Bool
     ) -> WebSurfaceHandle
 
@@ -230,6 +243,26 @@ protocol WebSurfaceBackend: AnyObject {
         partition: String,
         enginePreference: SpaceEnginePreference
     )
+
+    func speculativePrerender(
+        url: String,
+        partition: String,
+        enginePreference: SpaceEnginePreference,
+        isDark: Bool,
+        language: String,
+        selectionToolbarEnabled: Bool,
+        adBlockEnabled: Bool,
+        adBlockDisabledDomains: [String]
+    )
+
+    func consumeSpeculativeSurface(
+        forTabId tabId: String,
+        matchingURL url: String,
+        partition: String,
+        desiredBackend: WebSurfaceBackendKind
+    ) -> WebSurfaceHandle?
+
+    func cancelSpeculativePrerender()
 
     @discardableResult
     func openChromeRuntimeWindow(
@@ -297,6 +330,54 @@ extension WebSurfaceBackend {
         partition: String,
         enginePreference: SpaceEnginePreference
     ) {}
+
+    func speculativePrerender(
+        url: String,
+        partition: String,
+        enginePreference: SpaceEnginePreference,
+        isDark: Bool,
+        language: String,
+        selectionToolbarEnabled: Bool,
+        adBlockEnabled: Bool,
+        adBlockDisabledDomains: [String]
+    ) {}
+
+    func consumeSpeculativeSurface(
+        forTabId tabId: String,
+        matchingURL url: String,
+        partition: String,
+        desiredBackend: WebSurfaceBackendKind
+    ) -> WebSurfaceHandle? {
+        nil
+    }
+
+    func cancelSpeculativePrerender() {}
+
+    func acquireSurface(
+        tabId: String,
+        partition: String,
+        initialURL: String,
+        enginePreference: SpaceEnginePreference,
+        isDark: Bool,
+        language: String,
+        selectionToolbarEnabled: Bool,
+        isPinnedTab: Bool,
+        adBlockEnabled: Bool,
+        adBlockDisabledDomains: [String]
+    ) -> WebSurfaceHandle {
+        let handle = acquireSurface(
+            tabId: tabId,
+            partition: partition,
+            initialURL: initialURL,
+            enginePreference: enginePreference,
+            isDark: isDark,
+            language: language,
+            selectionToolbarEnabled: selectionToolbarEnabled
+        )
+        handle.setPinnedNavigationContext(isPinnedTab)
+        handle.applyAdTrackerBlocking(enabled: adBlockEnabled, disabledDomains: adBlockDisabledDomains)
+        return handle
+    }
 
     func acquireSurface(
         tabId: String,
@@ -420,10 +501,20 @@ enum ArkoAdTrackerBlockerRegistry {
     private static let blockedThirdPartyDomains: [String] = [
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "google-analytics.com", "googletagmanager.com", "googletagservices.com",
-        "connect.facebook.net", "adnxs.com", "criteo.com", "criteo.net",
+        "2mdn.net", "connect.facebook.net", "adnxs.com", "criteo.com", "criteo.net",
         "taboola.com", "outbrain.com", "rubiconproject.com", "pubmatic.com",
         "openx.net", "adsrvr.org", "moatads.com", "scorecardresearch.com",
-        "quantserve.com", "hotjar.com", "clarity.ms", "amazon-adsystem.com"
+        "quantserve.com", "hotjar.com", "clarity.ms", "amazon-adsystem.com",
+        "bat.bing.com", "ads-twitter.com", "analytics.tiktok.com", "adroll.com",
+        "casalemedia.com", "indexww.com", "3lift.com", "sharethrough.com",
+        "teads.tv", "smartadserver.com", "liadm.com", "rlcdn.com",
+        "krxd.net", "bluekai.com", "demdex.net", "omtrdc.net",
+        "adform.net", "bidswitch.net", "advertising.com",
+        "fullstory.com", "mouseflow.com", "luckyorange.net", "inspectlet.com",
+        "hm.baidu.com", "pos.baidu.com", "cpro.baidu.com", "eclick.baidu.com",
+        "dup.baidustatic.com", "cnzz.com", "umeng.com", "umengcloud.com",
+        "tanx.com", "mmstat.com", "mediav.com", "miaozhen.com",
+        "admaster.com.cn", "gridsumdissector.com", "allyes.com"
     ]
 
     static func normalizedCacheKey(disabledDomains: [String]) -> (key: String, normalizedAllow: [String]) {
@@ -434,7 +525,7 @@ enum ArkoAdTrackerBlockerRegistry {
                     .filter { !$0.isEmpty }
             )
         ).sorted()
-        return ("arko-adblock-v1:" + normalizedAllow.joined(separator: ","), normalizedAllow)
+        return ("arko-adblock-v2:" + normalizedAllow.joined(separator: ","), normalizedAllow)
     }
 
     static func cachedRuleList(disabledDomains: [String]) -> WKContentRuleList? {
@@ -1736,13 +1827,23 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
     }
 
     func preconnectOrigin(_ originURL: String, partition: String) {
-        guard let warm = warmPoolByPartition[partition],
-              warm.currentURL.isEmpty || warm.currentURL == "about:blank",
-              warm.preconnectedOrigins.count < 6,
-              warm.preconnectedOrigins.insert(originURL).inserted,
+        let hostHandle: WKWebSurfaceHandleImpl?
+        if let warm = warmPoolByPartition[partition],
+           (warm.currentURL.isEmpty || warm.currentURL == "about:blank") {
+            hostHandle = warm
+        } else {
+            hostHandle = activeHandlesByTab.values.first(where: {
+                $0.partition == partition && !$0.currentURL.isEmpty && $0.currentURL != "about:blank"
+            })
+        }
+        guard let targetHandle = hostHandle,
+              targetHandle.preconnectedOrigins.count < 8,
+              targetHandle.preconnectedOrigins.insert(originURL).inserted,
               let encoded = try? JSONSerialization.data(withJSONObject: [originURL]),
               let arrJson = String(data: encoded, encoding: .utf8)
         else { return }
+        // Warm BOTH the credentialed main-frame socket pool (no `crossOrigin` attribute, matching top-level
+        // document navigation with cookies!) AND the anonymous CORS subresource socket pool!
         let js = """
         (() => {
           const [href] = \(arrJson);
@@ -1755,11 +1856,15 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
           const l2 = document.createElement('link');
           l2.rel = 'preconnect';
           l2.href = href;
-          l2.crossOrigin = 'anonymous';
           root.appendChild(l2);
+          const l3 = document.createElement('link');
+          l3.rel = 'preconnect';
+          l3.href = href;
+          l3.crossOrigin = 'anonymous';
+          root.appendChild(l3);
         })();
         """
-        warm.webView.evaluateJavaScript(js, completionHandler: nil)
+        targetHandle.webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     func shutdown() {
@@ -1775,8 +1880,19 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
 /// inside the same window and Split View!
 @MainActor
 final class CompositeWebSurfaceBackend: WebSurfaceBackend {
+    static let speculativeTabId = "__speculative_prerender__"
+
+    private struct SpeculativePrerenderSlot {
+        let handle: WebSurfaceHandle
+        var requestedURL: String
+        let partition: String
+        let backendKind: WebSurfaceBackendKind
+        var updatedAt: CFAbsoluteTime
+    }
+
     let webkitBackend: WKWebSurfaceBackend
     let cefBackend: CEFWebSurfaceBackend?
+    private var speculativeSlot: SpeculativePrerenderSlot?
 
     var kind: WebSurfaceBackendKind {
         cefBackend != nil ? .embeddedCEF : .nativeWebKit120Hz
@@ -1805,7 +1921,10 @@ final class CompositeWebSurfaceBackend: WebSurfaceBackend {
         enginePreference: SpaceEnginePreference,
         isDark: Bool,
         language: String,
-        selectionToolbarEnabled: Bool
+        selectionToolbarEnabled: Bool,
+        isPinnedTab: Bool,
+        adBlockEnabled: Bool,
+        adBlockDisabledDomains: [String]
     ) -> WebSurfaceHandle {
         let resolvedKind = ArkoNativeRuntime.resolveEngine(
             preference: enginePreference,
@@ -1819,7 +1938,10 @@ final class CompositeWebSurfaceBackend: WebSurfaceBackend {
                 initialURL: initialURL,
                 isDark: isDark,
                 language: language,
-                selectionToolbarEnabled: selectionToolbarEnabled
+                selectionToolbarEnabled: selectionToolbarEnabled,
+                isPinnedTab: isPinnedTab,
+                adBlockEnabled: adBlockEnabled,
+                adBlockDisabledDomains: adBlockDisabledDomains
             )
         }
         let handle = webkitBackend.acquireSurface(
@@ -1829,6 +1951,12 @@ final class CompositeWebSurfaceBackend: WebSurfaceBackend {
             language: language,
             selectionToolbarEnabled: selectionToolbarEnabled
         )
+        // Attach compiled `WKContentRuleList` & pinned navigation flag BEFORE firing `startInitialLoad`
+        // so first-wave subresources are blocked immediately and WebKit avoids mid-navigation rule resync!
+        handle.applyAdTrackerBlocking(enabled: adBlockEnabled, disabledDomains: adBlockDisabledDomains)
+        if isPinnedTab {
+            handle.setPinnedNavigationContext(true)
+        }
         if !initialURL.isEmpty && initialURL != "about:blank" {
             if let wkHandle = handle as? WKWebSurfaceHandleImpl {
                 wkHandle.startInitialLoad(initialURL)
@@ -1837,6 +1965,29 @@ final class CompositeWebSurfaceBackend: WebSurfaceBackend {
             }
         }
         return handle
+    }
+
+    func acquireSurface(
+        tabId: String,
+        partition: String,
+        initialURL: String,
+        enginePreference: SpaceEnginePreference,
+        isDark: Bool,
+        language: String,
+        selectionToolbarEnabled: Bool
+    ) -> WebSurfaceHandle {
+        acquireSurface(
+            tabId: tabId,
+            partition: partition,
+            initialURL: initialURL,
+            enginePreference: enginePreference,
+            isDark: isDark,
+            language: language,
+            selectionToolbarEnabled: selectionToolbarEnabled,
+            isPinnedTab: false,
+            adBlockEnabled: true,
+            adBlockDisabledDomains: []
+        )
     }
 
     func acquireSurface(
@@ -1899,8 +2050,100 @@ final class CompositeWebSurfaceBackend: WebSurfaceBackend {
     }
 
     func evictWarmPool() {
+        cancelSpeculativePrerender()
         cefBackend?.evictWarmPool()
         webkitBackend.evictWarmPool()
+    }
+
+    func speculativePrerender(
+        url: String,
+        partition: String,
+        enginePreference: SpaceEnginePreference,
+        isDark: Bool,
+        language: String,
+        selectionToolbarEnabled: Bool,
+        adBlockEnabled: Bool,
+        adBlockDisabledDomains: [String]
+    ) {
+        let lowerPart = partition.lowercased()
+        guard !lowerPart.contains("incognito"), !lowerPart.contains("ephemeral") else { return }
+
+        let desiredKind = ArkoNativeRuntime.resolveEngine(
+            preference: enginePreference,
+            url: url,
+            cefAvailable: cefBackend != nil
+        )
+        let now = CFAbsoluteTimeGetCurrent()
+
+        if var existing = speculativeSlot {
+            if existing.partition == partition && existing.backendKind == desiredKind {
+                if ArkoNativeRuntime.urlsMatchForSpeculativeAdoption(existing.requestedURL, url) {
+                    return
+                }
+                existing.requestedURL = url
+                existing.updatedAt = now
+                speculativeSlot = existing
+                existing.handle.applyAdTrackerBlocking(enabled: adBlockEnabled, disabledDomains: adBlockDisabledDomains)
+                existing.handle.setAudioMuted(true)
+                existing.handle.load(url: url)
+                return
+            }
+            speculativeSlot = nil
+            existing.handle.teardown()
+        }
+
+        let handle = acquireSurface(
+            tabId: Self.speculativeTabId,
+            partition: partition,
+            initialURL: url,
+            enginePreference: enginePreference,
+            isDark: isDark,
+            language: language,
+            selectionToolbarEnabled: selectionToolbarEnabled,
+            isPinnedTab: false,
+            adBlockEnabled: adBlockEnabled,
+            adBlockDisabledDomains: adBlockDisabledDomains
+        )
+        // Always mute speculative background prerenders so autoplay media never leaks sound before `Enter`!
+        handle.setAudioMuted(true)
+        speculativeSlot = SpeculativePrerenderSlot(
+            handle: handle,
+            requestedURL: url,
+            partition: partition,
+            backendKind: handle.activeBackendKind,
+            updatedAt: now
+        )
+    }
+
+    func consumeSpeculativeSurface(
+        forTabId tabId: String,
+        matchingURL url: String,
+        partition: String,
+        desiredBackend: WebSurfaceBackendKind
+    ) -> WebSurfaceHandle? {
+        guard let slot = speculativeSlot else { return nil }
+        let age = CFAbsoluteTimeGetCurrent() - slot.updatedAt
+        if age > 45.0 {
+            speculativeSlot = nil
+            slot.handle.teardown()
+            return nil
+        }
+        guard slot.partition == partition,
+              slot.backendKind == desiredBackend,
+              (ArkoNativeRuntime.urlsMatchForSpeculativeAdoption(slot.requestedURL, url) ||
+               ArkoNativeRuntime.urlsMatchForSpeculativeAdoption(slot.handle.currentURL, url))
+        else {
+            return nil
+        }
+        speculativeSlot = nil
+        slot.handle.rebind(tabId: tabId)
+        return slot.handle
+    }
+
+    func cancelSpeculativePrerender() {
+        guard let slot = speculativeSlot else { return }
+        speculativeSlot = nil
+        slot.handle.teardown()
     }
 
     func preconnect(
@@ -2116,6 +2359,7 @@ final class CompositeWebSurfaceBackend: WebSurfaceBackend {
     }
 
     func shutdown() {
+        cancelSpeculativePrerender()
         cefBackend?.shutdown()
         webkitBackend.shutdown()
     }

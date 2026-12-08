@@ -880,6 +880,19 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
                     "type": "object",
                     "properties": ["action": ["type": "string", "enum": ["list", "add", "remove"]], "url": ["type": "string"], "title": ["type": "string"], "query": ["type": "string"]]
                 ]
+            ],
+            [
+                "name": "get_agent_permission_policy",
+                "description": "Read the external-agent permission policy (ask | readOnly | allowAll), scoped always-allow grants, and any approval requests currently waiting for the user.",
+                "inputSchema": ["type": "object", "properties": [:] as [String: Any]]
+            ],
+            [
+                "name": "read_agent_audit_log",
+                "description": "Read the audit trail of external-agent actions and how each was resolved (allow, approved, denied, timeout, blocked).",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": ["limit": ["type": "number"]]
+                ]
             ]
         ]
     }

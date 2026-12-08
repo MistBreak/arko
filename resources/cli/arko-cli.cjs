@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict'
 
-const { spawn } = require('child_process')
+const { spawn, spawnSync } = require('child_process')
 const fs = require('fs')
 const http = require('http')
 const os = require('os')
@@ -153,6 +153,30 @@ async function ensureConnected(allowAutoLaunch = true) {
   )
 }
 
+// Tools that may suspend on the in-app approval card. Arko's default approval timeout is
+// 60s, so these calls must wait longer than that or the CLI would give up while the user
+// is still deciding.
+const APPROVAL_AWARE_TOOLS = new Set([
+  'interact_with_page',
+  'agent.act',
+  'evaluate_page_script',
+  'page.eval',
+  'open_or_navigate_tab',
+  'tabs.open',
+  'manage_tabs',
+  'manage_bookmarks',
+  'control_browser_view',
+  'run_shadow_task',
+  'shadow.run'
+])
+const APPROVAL_AWARE_TIMEOUT_MS = 120000
+
+function timeoutForTool(name, explicit) {
+  const base = typeof explicit === 'number' && explicit > 0 ? explicit : 35000
+  // An explicit caller timeout must never cut an approval wait short.
+  return APPROVAL_AWARE_TOOLS.has(String(name)) ? Math.max(base, APPROVAL_AWARE_TIMEOUT_MS) : base
+}
+
 async function callTool(name, args, opts = {}) {
   const { endpoint } = await ensureConnected(opts.allowAutoLaunch !== false)
   const res = await httpRequestJson(
@@ -160,7 +184,7 @@ async function callTool(name, args, opts = {}) {
     'POST',
     '/v1/call',
     { name, arguments: args || {} },
-    opts.timeoutMs || 35000
+    timeoutForTool(name, opts.timeoutMs)
   )
   if (res.statusCode >= 400 || !res.data) {
     throw new Error(
@@ -278,7 +302,10 @@ Core Commands:
   bookmarks [list|add|remove] [query/url]  List, add, or remove bookmarks
   tools [--json]                           List all raw JSON-Schema tool definitions
   call <tool_name> ['{"arg":1}']           Invoke any tool directly with JSON arguments
+  policy [--json]                          Show the external-agent permission policy and pending approvals
+  audit [--limit <n>] [--json]              Show the external-agent audit trail (what agents did, how it resolved)
   install                                  Install 'arko' launcher into ~/.local/bin and Agent Skill
+  agent-setup [claude|codex|all] [--run]   Print (or run) MCP registration for Claude Code / Codex
   mcp                                      Run stdio Model Context Protocol (MCP) server bridge
 
 Global Options:
@@ -480,6 +507,18 @@ const OFFLINE_FALLBACK_MCP_TOOLS = [
       },
       required: ['expression']
     }
+  },
+  {
+    name: 'get_agent_permission_policy',
+    description:
+      'Read the external-agent permission policy (ask | readOnly | allowAll), scoped always-allow grants, and pending approval requests.',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'read_agent_audit_log',
+    description:
+      'Read the audit trail of external-agent actions and how each was resolved (allow, approved, denied, timeout, blocked).',
+    inputSchema: { type: 'object', properties: { limit: { type: 'number' } } }
   }
 ]
 
@@ -530,7 +569,8 @@ async function handleMcpJsonRpcMessage(msg, allowAutoLaunch) {
   // For tools/call and any other RPCs, connect (and auto-launch Arko if needed)
   try {
     const { endpoint } = await ensureConnected(allowAutoLaunch)
-    const res = await httpRequestJson(endpoint, 'POST', '/v1/mcp', msg, 40000)
+    const toolName = msg && msg.params ? msg.params.name : undefined
+    const res = await httpRequestJson(endpoint, 'POST', '/v1/mcp', msg, timeoutForTool(toolName, 40000))
     if (res.data) return res.data
     return null
   } catch (err) {
@@ -633,6 +673,87 @@ function runMcpStdioBridge(allowAutoLaunch) {
   process.stdin.resume()
 }
 
+function shellQuote(value) {
+  return /^[w@%+=:,./-]+$/.test(value) ? value : `'${String(value).replace(/'/g, "'\\''")}'`
+}
+
+function resolveMcpLauncher() {
+  const home = os.homedir()
+  const launcherPath =
+    process.platform === 'win32'
+      ? path.join(
+          process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'),
+          'Microsoft',
+          'WindowsApps',
+          'arko.cmd'
+        )
+      : path.join(home, '.local', 'bin', 'arko')
+
+  if (fs.existsSync(launcherPath)) {
+    return { command: launcherPath, args: ['mcp'] }
+  }
+  // Fall back to this script so the printed command always works.
+  return { command: process.execPath, args: [path.resolve(__filename), 'mcp'] }
+}
+
+function buildAgentSetupPlan() {
+  const { command, args } = resolveMcpLauncher()
+  const serverArgv = [command, ...args]
+  const serverShell = serverArgv.map(shellQuote).join(' ')
+  return {
+    claude: {
+      label: 'Claude Code',
+      bin: 'claude',
+      argv: ['mcp', 'add', '--scope', 'user', 'arko', '--', ...serverArgv],
+      shell: `claude mcp add --scope user arko -- ${serverShell}`,
+      verify: 'claude mcp list'
+    },
+    codex: {
+      label: 'Codex',
+      bin: 'codex',
+      argv: ['mcp', 'add', 'arko', '--', ...serverArgv],
+      shell: `codex mcp add arko -- ${serverShell}`,
+      verify: 'codex mcp list'
+    }
+  }
+}
+
+function runAgentSetup(positionals, flags) {
+  const which = (positionals[1] || flags.agent || 'all').toString().toLowerCase()
+  if (!['claude', 'codex', 'all'].includes(which)) {
+    throw new Error('Usage: arko agent-setup [claude|codex|all] [--run]')
+  }
+  const plan = buildAgentSetupPlan()
+  const targets = which === 'all' ? ['claude', 'codex'] : [which]
+  const shouldRun = Boolean(flags.run)
+  const lines = []
+
+  for (const key of targets) {
+    const entry = plan[key]
+    lines.push(`${entry.label}:`)
+    lines.push(`  ${entry.shell}`)
+    if (!shouldRun) {
+      lines.push(`  verify with: ${entry.verify}`)
+      continue
+    }
+    const probe = spawnSync(entry.bin, ['--version'], { stdio: 'ignore' })
+    if (probe.error) {
+      lines.push(`  skipped: ${entry.bin} not found on PATH — run the command above yourself`)
+      continue
+    }
+    const res = spawnSync(entry.bin, entry.argv, { stdio: 'pipe', encoding: 'utf-8' })
+    if (res.status === 0) {
+      lines.push('  registered (already present is fine — re-run after removing it to update)')
+      lines.push(`  verify with: ${entry.verify}`)
+    } else {
+      const errText = (res.stderr || res.stdout || '').trim().split('\n').slice(-3).join(' | ')
+      lines.push(`  failed (exit ${res.status}): ${errText || 'no output'}`)
+    }
+  }
+
+  process.stdout.write(lines.join('\n') + '\n')
+}
+
 async function main() {
   const { positionals, flags } = parseCliArgs(process.argv.slice(2))
   const cmd = (positionals[0] || '').toLowerCase()
@@ -651,6 +772,27 @@ async function main() {
 
   if (cmd === 'install') {
     installCliLocally()
+    return
+  }
+
+  if (cmd === 'agent-setup' || cmd === 'agent') {
+    runAgentSetup(positionals, flags)
+    return
+  }
+
+  if (cmd === 'policy') {
+    const res = await callTool('get_agent_permission_policy', {}, { allowAutoLaunch })
+    printResult(res, asJson)
+    return
+  }
+
+  if (cmd === 'audit') {
+    const res = await callTool(
+      'read_agent_audit_log',
+      { limit: flags.limit !== undefined ? Number(flags.limit) : 50 },
+      { allowAutoLaunch }
+    )
+    printResult(res, asJson)
     return
   }
 

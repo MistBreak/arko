@@ -65,6 +65,12 @@ extension ArkoBrowserViewModel {
     }
 
     func closeCommandBar(restoreWebFocus: Bool = true) {
+        speculativePrerenderTask?.cancel()
+        speculativePrerenderTask = nil
+        if restoreWebFocus {
+            // User explicitly dismissed `⌘T` / `⌘L` (e.g. Esc or click outside) without committing navigation
+            surfaceBackend.cancelSpeculativePrerender()
+        }
         guard commandBarOpen else { return }
         commandBarOpen = false
         commandBarForceSuggestions = false
@@ -354,6 +360,9 @@ extension ArkoBrowserViewModel {
             ? preservedInitialURL
             : commandBarQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         closeCommandBar(restoreWebFocus: false)
+        // Guarantee any unconsumed speculative prerender surface (if user selected a non-matching row or AI skill)
+        // is cleaned up at the end of command execution!
+        defer { surfaceBackend.cancelSpeculativePrerender() }
 
         if explicitItem == nil && runSlashSkillIfLocal(raw) {
             return

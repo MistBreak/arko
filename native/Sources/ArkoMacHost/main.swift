@@ -272,7 +272,11 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         if let active = vm.activeTab {
-            vm.closeTab(active.id)
+            if active.tier != .today {
+                vm.closePinnedTabSession(active.id)
+            } else {
+                vm.closeTab(active.id)
+            }
         }
     }
 
