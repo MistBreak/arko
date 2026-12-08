@@ -882,18 +882,18 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         if webView.bounds.width > 4 && webView.bounds.height > 4 {
             config.rect = webView.bounds
         }
-        if let nsImage = try? await withCheckedThrowingContinuation({ (cont: CheckedContinuation<NSImage, Error>) in
+        if let png = try? await withCheckedThrowingContinuation({ (cont: CheckedContinuation<Data, Error>) in
             webView.takeSnapshot(with: config) { image, error in
-                if let image {
-                    cont.resume(returning: image)
+                if let image,
+                   let tiff = image.tiffRepresentation,
+                   let rep = NSBitmapImageRep(data: tiff),
+                   let pngData = rep.representation(using: .png, properties: [:]) {
+                    cont.resume(returning: pngData)
                 } else {
                     cont.resume(throwing: error ?? NSError(domain: "WKWebSurfaceHandle", code: 1))
                 }
             }
-        }),
-           let tiff = nsImage.tiffRepresentation,
-           let rep = NSBitmapImageRep(data: tiff),
-           let png = rep.representation(using: .png, properties: [:]) {
+        }) {
             return png
         }
 
@@ -1061,7 +1061,7 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         _ webView: WKWebView,
         runJavaScriptAlertPanelWithMessage message: String,
         initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping @MainActor () -> Void
+        completionHandler: @escaping () -> Void
     ) {
         let alert = NSAlert()
         alert.messageText = frame.request.url?.host ?? "Page Alert"
@@ -1075,7 +1075,7 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         _ webView: WKWebView,
         runJavaScriptConfirmPanelWithMessage message: String,
         initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping @MainActor (Bool) -> Void
+        completionHandler: @escaping (Bool) -> Void
     ) {
         let alert = NSAlert()
         alert.messageText = frame.request.url?.host ?? "Confirm"
@@ -1090,7 +1090,7 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         runJavaScriptTextInputPanelWithPrompt prompt: String,
         defaultText: String?,
         initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping @MainActor (String?) -> Void
+        completionHandler: @escaping (String?) -> Void
     ) {
         let alert = NSAlert()
         alert.messageText = frame.request.url?.host ?? "Prompt"
