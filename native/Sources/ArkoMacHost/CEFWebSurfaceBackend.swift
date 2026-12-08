@@ -31,6 +31,8 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
     private var currentLanguage: String
     private var selectionToolbarEnabled: Bool
     private var isPinnedContext: Bool = false
+    private var appliedAudioMuted: Bool = false
+    fileprivate var preconnectedOrigins = Set<String>()
 
     private(set) var currentURL: String = ""
     private(set) var currentTitle: String = ""
@@ -72,7 +74,7 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
         self.backend = backend
         self.isDarkTheme = isDark
         self.currentLanguage = language
-        self.selectionToolbarEnabled = selectionToolbarEnabled
+        self.selectionToolbarEnabled = isShadowAgent ? false : selectionToolbarEnabled
         self.isShadowAgentSurface = isShadowAgent
         let resolvedInitial = initialURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "about:blank" : initialURL
         self.currentURL = resolvedInitial == "about:blank" ? "" : resolvedInitial
@@ -81,7 +83,8 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
             language: language,
             isDark: isDark,
             selectionToolbarEnabled: isShadowAgent ? false : selectionToolbarEnabled,
-            isPinnedTab: false
+            isPinnedTab: false,
+            isShadowAgent: isShadowAgent
         )
         self.rawSurface = tabId.withCString { cTab in
             partition.withCString { cPart in
@@ -105,13 +108,15 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
     }
 
     func setPinnedNavigationContext(_ isPinnedOrFavorite: Bool) {
+        guard isPinnedContext != isPinnedOrFavorite else { return }
         isPinnedContext = isPinnedOrFavorite
         guard let rawSurface else { return }
         let updatedBootstrap = WebPageAgentScript.source(
             language: currentLanguage,
             isDark: isDarkTheme,
             selectionToolbarEnabled: selectionToolbarEnabled,
-            isPinnedTab: isPinnedContext
+            isPinnedTab: isPinnedContext,
+            isShadowAgent: isShadowAgentSurface
         )
         updatedBootstrap.withCString { cScript in
             arko_cef_surface_set_bootstrap_script(rawSurface, cScript)
@@ -147,6 +152,16 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
 
     private var didExplicitlyLoadInitialURL: Bool = false
 
+    fileprivate func startInitialLoadFromWarmPool(url: String) {
+        guard let rawSurface, !url.isEmpty, url != "about:blank" else { return }
+        didExplicitlyLoadInitialURL = false
+        currentURL = url
+        preconnectedOrigins.removeAll()
+        url.withCString { cUrl in
+            arko_cef_surface_load_url(rawSurface, cUrl)
+        }
+    }
+
     func load(url: String) {
         guard let rawSurface, !url.isEmpty else { return }
         if !didExplicitlyLoadInitialURL && currentURL == url && url != "about:blank" {
@@ -155,6 +170,7 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
         }
         didExplicitlyLoadInitialURL = true
         currentURL = url
+        preconnectedOrigins.removeAll()
         url.withCString { cUrl in
             arko_cef_surface_load_url(rawSurface, cUrl)
         }
@@ -191,27 +207,40 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
     }
 
     func setAudioMuted(_ muted: Bool) {
+        guard appliedAudioMuted != muted else { return }
+        appliedAudioMuted = muted
         guard let rawSurface else { return }
         arko_cef_surface_set_audio_muted(rawSurface, muted)
     }
 
+    func applyAdTrackerBlocking(enabled: Bool, disabledDomains: [String]) {
+        backend?.updateGlobalAdBlockRules(enabled: enabled, disabledDomains: disabledDomains)
+    }
+
     func applyTheme(isDark: Bool, language: String, selectionToolbarEnabled: Bool) {
+        let effectiveSelection = isShadowAgentSurface ? false : selectionToolbarEnabled
+        guard self.isDarkTheme != isDark ||
+            self.currentLanguage != language ||
+            self.selectionToolbarEnabled != effectiveSelection
+        else { return }
         self.isDarkTheme = isDark
         self.currentLanguage = language
-        self.selectionToolbarEnabled = selectionToolbarEnabled
+        self.selectionToolbarEnabled = effectiveSelection
         guard let rawSurface else { return }
+        arko_cef_surface_set_dark_theme(rawSurface, isDark)
         let updatedBootstrap = WebPageAgentScript.source(
             language: language,
             isDark: isDark,
-            selectionToolbarEnabled: isShadowAgentSurface ? false : selectionToolbarEnabled,
-            isPinnedTab: isPinnedContext
+            selectionToolbarEnabled: effectiveSelection,
+            isPinnedTab: isPinnedContext,
+            isShadowAgent: isShadowAgentSurface
         )
         updatedBootstrap.withCString { cScript in
             arko_cef_surface_set_bootstrap_script(rawSurface, cScript)
         }
         let langEscaped = language == "en" ? "en" : "zh-CN"
         let pinnedBool = isPinnedContext ? "true" : "false"
-        let js = "globalThis.$arko && globalThis.$arko.updateOverlayConfig({isDark:\(isDark ? "true" : "false"),lang:'\(langEscaped)',selectionEnabled:\(selectionToolbarEnabled ? "true" : "false"),isPinnedTab:\(pinnedBool)});"
+        let js = "globalThis.$arko && globalThis.$arko.updateOverlayConfig({isDark:\(isDark ? "true" : "false"),lang:'\(langEscaped)',selectionEnabled:\(effectiveSelection ? "true" : "false"),isPinnedTab:\(pinnedBool)});"
         js.withCString { cJs in
             arko_cef_surface_execute_js(rawSurface, cJs)
         }
@@ -472,6 +501,7 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
     private var nextFindGeneration: UInt64 = 1
     private var pendingFinds: [String: (generation: UInt64, cont: CheckedContinuation<FindInPageResult, Never>)] = [:]
     private var lastFindQueryByTab: [String: String] = [:]
+    private var appliedAdBlockSignature: String = ""
 
     static var sharedActiveInstance: CEFWebSurfaceBackend?
 
@@ -718,7 +748,7 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
             warm.applyTheme(isDark: isDark, language: language, selectionToolbarEnabled: selectionToolbarEnabled)
             activeHandles[tabId] = warm
             if !initialURL.isEmpty && initialURL != "about:blank" {
-                warm.load(url: initialURL)
+                warm.startInitialLoadFromWarmPool(url: initialURL)
             }
             return warm
         }
@@ -776,6 +806,16 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
         )
     }
 
+    private var lastPreconnectTimestampByKey: [String: CFAbsoluteTime] = [:]
+
+    func evictWarmPool() {
+        for (_, warm) in warmPoolByPartition {
+            warm.teardown()
+        }
+        warmPoolByPartition.removeAll()
+        lastPreconnectTimestampByKey.removeAll()
+    }
+
     func prewarmSurface(
         for partition: String,
         isDark: Bool,
@@ -793,6 +833,63 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
             isShadowAgent: false
         )
         warmPoolByPartition[partition] = warm
+    }
+
+    func updateGlobalAdBlockRules(enabled: Bool, disabledDomains: [String]) {
+        let normalizedCSV = Array(
+            Set(
+                disabledDomains
+                    .map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "www.", with: "") }
+                    .filter { !$0.isEmpty }
+            )
+        ).sorted().joined(separator: ",")
+        let sig = "\(enabled ? 1 : 0)|\(normalizedCSV)"
+        guard appliedAdBlockSignature != sig else { return }
+        appliedAdBlockSignature = sig
+        normalizedCSV.withCString { cCsv in
+            arko_cef_set_adblock_rules(enabled, cCsv)
+        }
+    }
+
+    func preconnectOrigin(_ originURL: String, partition: String) {
+        let dedupKey = "\(partition)|\(originURL)"
+        let now = CFAbsoluteTimeGetCurrent()
+        if let prev = lastPreconnectTimestampByKey[dedupKey], (now - prev) < 25.0 {
+            return
+        }
+        if lastPreconnectTimestampByKey.count > 64 {
+            lastPreconnectTimestampByKey = lastPreconnectTimestampByKey.filter { (now - $0.value) < 25.0 }
+        }
+        lastPreconnectTimestampByKey[dedupKey] = now
+
+        partition.withCString { cPart in
+            originURL.withCString { cOrigin in
+                arko_cef_preconnect_origin(cPart, cOrigin)
+            }
+        }
+        guard let warm = warmPoolByPartition[partition],
+              let rawSurface = warm.rawSurface,
+              warm.currentURL.isEmpty || warm.currentURL == "about:blank",
+              warm.preconnectedOrigins.count < 6,
+              warm.preconnectedOrigins.insert(originURL).inserted,
+              let encoded = try? JSONSerialization.data(withJSONObject: [originURL]),
+              let arrJson = String(data: encoded, encoding: .utf8)
+        else { return }
+        let js = """
+        (() => {
+          const [href] = \(arrJson);
+          const root = document.head || document.documentElement;
+          if (!root) return;
+          const l = document.createElement('link');
+          l.rel = 'preconnect';
+          l.href = href;
+          l.crossOrigin = 'anonymous';
+          root.appendChild(l);
+        })();
+        """
+        js.withCString { cJs in
+            arko_cef_surface_execute_js(rawSurface, cJs)
+        }
     }
 
     @discardableResult

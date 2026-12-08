@@ -4,16 +4,54 @@ import Foundation
 /// Provides Dia-style closed Shadow DOM `<arko-browser-layer>` selection bar, `⌘J` inline-write pill,
 /// adaptive top-bar color sampling, clean Reader extraction, and AX semantic node harvesting.
 enum WebPageAgentScript {
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var memoizedSources: [Int: String] = [:]
+
     static func source(
         language: String,
         isDark: Bool,
         selectionToolbarEnabled: Bool,
-        isPinnedTab: Bool = false
+        isPinnedTab: Bool = false,
+        isShadowAgent: Bool = false
     ) -> String {
-        let langJson = language == "en" ? "\"en\"" : "\"zh-CN\""
+        let isEn = (language == "en")
+        let key = (isEn ? 1 : 0)
+            | (isDark ? 2 : 0)
+            | (selectionToolbarEnabled ? 4 : 0)
+            | (isPinnedTab ? 8 : 0)
+            | (isShadowAgent ? 16 : 0)
+        cacheLock.lock()
+        if let hit = memoizedSources[key] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+
+        let built = buildSource(
+            isEn: isEn,
+            isDark: isDark,
+            selectionToolbarEnabled: isShadowAgent ? false : selectionToolbarEnabled,
+            isPinnedTab: isPinnedTab,
+            isShadowAgent: isShadowAgent
+        )
+        cacheLock.lock()
+        memoizedSources[key] = built
+        cacheLock.unlock()
+        return built
+    }
+
+    private static func buildSource(
+        isEn: Bool,
+        isDark: Bool,
+        selectionToolbarEnabled: Bool,
+        isPinnedTab: Bool,
+        isShadowAgent: Bool
+    ) -> String {
+        let langJson = isEn ? "\"en\"" : "\"zh-CN\""
         let darkBool = isDark ? "true" : "false"
         let selBool = selectionToolbarEnabled ? "true" : "false"
         let pinnedBool = isPinnedTab ? "true" : "false"
+        let shadowBool = isShadowAgent ? "true" : "false"
 
         return """
         (() => {
@@ -24,6 +62,7 @@ enum WebPageAgentScript {
             isDark: \(darkBool),
             selectionEnabled: \(selBool),
             isPinnedTab: \(pinnedBool),
+            isShadow: \(shadowBool),
             selectedText: "",
             activeEditable: null,
             headObserverAttached: false
@@ -399,33 +438,72 @@ enum WebPageAgentScript {
           }, { passive: true });
 
           let lastMetaSig = "";
-          const samplePageChromeMeta = () => {
-            const icons = Array.from(document.querySelectorAll('link[rel*="icon"]'))
-              .map((n) => n.href)
-              .filter(Boolean);
-            if (icons.length === 0 && location.origin.startsWith("http")) {
-              icons.push(location.origin + "/favicon.ico");
+          const scoreIconLink = (n) => {
+            const rel = (n.getAttribute("rel") || "").toLowerCase();
+            const type = (n.getAttribute("type") || "").toLowerCase();
+            const sizes = (n.getAttribute("sizes") || "").toLowerCase();
+            const href = (n.href || "").toLowerCase();
+            if (type.includes("svg") || href.endsWith(".svg")) return 95;
+            const w = parseInt(sizes.split("x")[0], 10);
+            if (!Number.isNaN(w) && w > 0) {
+              if (w >= 48 && w <= 192) return 90;
+              if (w >= 32) return 82;
+              if (w < 24) return 20;
             }
-            let topColor = cssColorToHex(document.querySelector('meta[name="theme-color"]')?.getAttribute("content") || "");
-            if (!topColor && document.body) {
-              const el = document.elementFromPoint(Math.min(200, window.innerWidth / 2), 6) || document.body;
-              let cur = el;
-              while (cur && cur !== document.documentElement) {
-                const hex = cssColorToHex(getComputedStyle(cur).backgroundColor);
-                if (hex) { topColor = hex; break; }
-                cur = cur.parentElement;
-              }
-            }
-            const topIcons = icons.slice(0, 3);
+            if (rel.includes("apple-touch-icon")) return 75;
+            if (href.endsWith(".png")) return 60;
+            return 40;
+          };
+          let idleColorTimer = null;
+          const emitPageMetaIfChanged = (topIcons, topColor) => {
             const sig = `${topIcons.join("|")}::${topColor}`;
             if (sig !== lastMetaSig) {
               lastMetaSig = sig;
               post({ type: "page-meta", favicons: topIcons, themeColor: topColor });
             }
+          };
+
+          const samplePageChromeMeta = () => {
+            if (state.isShadow) return;
+            const icons = Array.from(document.querySelectorAll('link[rel*="icon"]'))
+              .filter((n) => Boolean(n.href))
+              .sort((a, b) => scoreIconLink(b) - scoreIconLink(a))
+              .map((n) => n.href);
+            if (icons.length === 0 && location.origin.startsWith("http")) {
+              icons.push(location.origin + "/favicon.ico");
+            }
+            const topIcons = icons.slice(0, 3);
+            const metaColor = cssColorToHex(document.querySelector('meta[name="theme-color"]')?.getAttribute("content") || "");
+            if (metaColor) {
+              emitPageMetaIfChanged(topIcons, metaColor);
+            } else {
+              emitPageMetaIfChanged(topIcons, "");
+              // Defer `elementFromPoint` + `getComputedStyle` fallback to browser idle time
+              // so DOMContentLoaded / FCP / LCP never suffer a forced synchronous layout reflow!
+              if (!idleColorTimer) {
+                const runIdle = typeof requestIdleCallback === "function"
+                  ? (fn) => requestIdleCallback(fn, { timeout: 600 })
+                  : (fn) => setTimeout(fn, 140);
+                idleColorTimer = runIdle(() => {
+                  idleColorTimer = null;
+                  if (!document.body) return;
+                  let sampled = "";
+                  const el = document.elementFromPoint(Math.min(200, window.innerWidth / 2), 6) || document.body;
+                  let cur = el;
+                  while (cur && cur !== document.documentElement) {
+                    const hex = cssColorToHex(getComputedStyle(cur).backgroundColor);
+                    if (hex) { sampled = hex; break; }
+                    cur = cur.parentElement;
+                  }
+                  if (sampled) emitPageMetaIfChanged(topIcons, sampled);
+                });
+              }
+            }
             checkMediaPlaying();
           };
 
           const observeHeadMetaMutations = () => {
+            if (state.isShadow) return;
             const head = document.head;
             if (!head || state.headObserverAttached) return;
             state.headObserverAttached = true;
@@ -437,14 +515,16 @@ enum WebPageAgentScript {
             obs.observe(head, { subtree: true, childList: true, attributes: true, attributeFilter: ["href", "content"] });
           };
 
-          if (document.readyState === "loading") {
-            document.addEventListener("DOMContentLoaded", () => {
+          if (!state.isShadow) {
+            if (document.readyState === "loading") {
+              document.addEventListener("DOMContentLoaded", () => {
+                samplePageChromeMeta();
+                observeHeadMetaMutations();
+              }, { once: true });
+            } else {
               samplePageChromeMeta();
               observeHeadMetaMutations();
-            }, { once: true });
-          } else {
-            samplePageChromeMeta();
-            observeHeadMetaMutations();
+            }
           }
 
           const updateOverlayConfig = (cfg) => {

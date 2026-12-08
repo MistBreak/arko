@@ -98,6 +98,7 @@ final class ArkoShadowAgentPool {
         var latestTitle = ""
         var latestURL = targetURL
         var didFinishLoad = false
+        var loadWaiter: CheckedContinuation<Void, Never>?
 
         workspace.ephemeralEventHandlers[shadowId] = ArkoSharedWorkspace.EphemeralSurfaceCallbacks(
             onTitleChange: { t in
@@ -107,8 +108,11 @@ final class ArkoShadowAgentPool {
                 if !u.isEmpty && u != "about:blank" { latestURL = u }
             },
             onLoadingChange: { loading, prog in
-                if !loading && prog >= 0.95 {
+                if !loading && prog >= 0.95 && !didFinishLoad {
                     didFinishLoad = true
+                    let cont = loadWaiter
+                    loadWaiter = nil
+                    cont?.resume()
                 }
             },
             onOpenNewTab: nil
@@ -135,12 +139,52 @@ final class ArkoShadowAgentPool {
             )
         }
 
-        let deadline = Date().addingTimeInterval(max(1.5, min(20.0, timeoutSeconds)))
-        while !didFinishLoad && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 120_000_000)
+        let clampedTimeoutNs = UInt64(max(1.5, min(20.0, timeoutSeconds)) * 1_000_000_000)
+        if !didFinishLoad {
+            let timeoutTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: clampedTimeoutNs)
+                if let cont = loadWaiter {
+                    loadWaiter = nil
+                    cont.resume()
+                }
+            }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    if didFinishLoad || Task.isCancelled {
+                        cont.resume()
+                    } else {
+                        loadWaiter = cont
+                    }
+                }
+            } onCancel: {
+                Task { @MainActor in
+                    if let cont = loadWaiter {
+                        loadWaiter = nil
+                        cont.resume()
+                    }
+                }
+            }
+            timeoutTask.cancel()
         }
+
+        if Task.isCancelled {
+            workspace.ephemeralEventHandlers.removeValue(forKey: shadowId)
+            surface.teardown()
+            return ShadowTaskResultItem(
+                url: targetURL,
+                finalURL: latestURL,
+                title: latestTitle,
+                excerpt: "",
+                interactiveCount: 0,
+                interactiveNodesPreview: [],
+                networkAPIs: [],
+                webMCPToolsJSON: "[]",
+                promotedTabId: nil
+            )
+        }
+
         // Brief settle window for SPA XHR/GraphQL responses & hydration
-        try? await Task.sleep(nanoseconds: 220_000_000)
+        try? await Task.sleep(nanoseconds: 140_000_000)
 
         workspace.ephemeralEventHandlers.removeValue(forKey: shadowId)
 

@@ -58,6 +58,10 @@ extension ArkoBrowserViewModel {
         commandBarSelectedIndex = 0
         commandBarFocusTrigger &+= 1
         commandBarOpen = true
+        // Eagerly prewarm a standby WebSurface on the next turn while the user types in `⌘T` / `⌘L`!
+        DispatchQueue.main.async { [weak self] in
+            self?.prewarmActiveSpaceSurfaceIfNeeded()
+        }
     }
 
     func closeCommandBar(restoreWebFocus: Bool = true) {
@@ -70,13 +74,34 @@ extension ArkoBrowserViewModel {
     }
 
     var commandBarSuggestions: [OmniboxSuggestionItem] {
-        // Dia calm Smart Bar behavior: when clicking the top URL bar on an active web page,
-        // keep the popup compact & fused with the top bar until the user edits, clears, or presses DownArrow.
-        if isCommandBarUnchangedInitialURL && !commandBarForceSuggestions {
+        // Touch tracked `@Observable` dependencies first so SwiftUI stays subscribed cleanly
+        let unchanged = isCommandBarUnchangedInitialURL
+        let forced = commandBarForceSuggestions
+        if unchanged && !forced {
             return []
         }
+        let rawQuery = commandBarQuery
+        _ = cachedOmniboxHistory
+        _ = tabs
+        _ = bookmarks
+        let curTabId = activeTab?.id ?? ""
+        let lang = isZh ? "zh" : "en"
+        let eng = preferences.searchEngine
+        let memoKey = "\(rawQuery)|\(unchanged ? 1 : 0)|\(forced ? 1 : 0)|\(curTabId)|\(lang)|\(eng)|\(omniboxHistoryGeneration)|\(workspace.tabsGeneration)|\(workspace.bookmarksGeneration)"
+        if memoizedOmniboxKey == memoKey {
+            return memoizedOmniboxSuggestions
+        }
+        let computed = computeCommandBarSuggestionsUncached(rawQuery: rawQuery, unchangedInitial: unchanged)
+        memoizedOmniboxKey = memoKey
+        memoizedOmniboxSuggestions = computed
+        return computed
+    }
 
-        let q = commandBarQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func computeCommandBarSuggestionsUncached(
+        rawQuery: String,
+        unchangedInitial: Bool
+    ) -> [OmniboxSuggestionItem] {
+        let q = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         var items: [OmniboxSuggestionItem] = []
         var seenURLs = Set<String>()
 
@@ -150,8 +175,8 @@ extension ArkoBrowserViewModel {
             return Array(items.prefix(6))
         }
 
-        let effectiveRawTarget = isCommandBarUnchangedInitialURL ? commandBarInitialURL : q
-        let decision = ArkoNativeRuntime.classifyOmnibox(effectiveRawTarget, searchEngine: preferences.searchEngine)
+        let effectiveRawTarget = unchangedInitial ? commandBarInitialURL : q
+        let decision = classifyOmniboxMemoized(effectiveRawTarget)
         switch decision.intent {
         case .directUrl, .internalRoute:
             items.append(
@@ -247,7 +272,7 @@ extension ArkoBrowserViewModel {
                     id: "wsspace-\(sp.id)",
                     kind: .workspaceCommand(actionId: "switch-space:\(sp.id)"),
                     title: isZh ? "切换到空间：\(sp.iconEmoji) \(sp.name)" : "Switch to Space: \(sp.iconEmoji) \(sp.name)",
-                    subtitle: "Arc Space",
+                    subtitle: "Arko Space",
                     targetValue: sp.id,
                     iconSystemName: "arrow.triangle.swap"
                 )
@@ -256,7 +281,10 @@ extension ArkoBrowserViewModel {
 
         let skipTabId = activeTab?.id
         for tab in tabs where !Self.isInternalURL(tab.url) && tab.id != skipTabId {
-            if tab.title.lowercased().contains(lowerQ) || tab.url.lowercased().contains(lowerQ) {
+            if items.count >= 6 { break }
+            // Zero-allocation case-insensitive search (eliminates thousands of `.lowercased()` heap String copies per keystroke!)
+            if tab.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil ||
+                tab.url.range(of: q, options: [.caseInsensitive]) != nil {
                 let domain = Self.displayDomain(for: tab.url)
                 items.append(
                     OmniboxSuggestionItem(
@@ -271,39 +299,47 @@ extension ArkoBrowserViewModel {
             }
         }
 
-        for bm in bookmarks where !seenURLs.contains(bm.url) {
-            if bm.title.lowercased().contains(lowerQ) || bm.url.lowercased().contains(lowerQ) {
-                let domain = Self.displayDomain(for: bm.url)
-                let cleanSub = domain.isEmpty ? Self.stripDisplayProtocol(bm.url) : domain
-                items.append(
-                    OmniboxSuggestionItem(
-                        id: "bm-q-\(bm.id)",
-                        kind: .bookmark,
-                        title: bm.title.isEmpty ? cleanSub : bm.title,
-                        subtitle: cleanSub,
-                        targetValue: bm.url,
-                        iconSystemName: "star"
+        if items.count < 6 {
+            for bm in bookmarks where !seenURLs.contains(bm.url) {
+                if items.count >= 6 { break }
+                if bm.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil ||
+                    bm.url.range(of: q, options: [.caseInsensitive]) != nil {
+                    let domain = Self.displayDomain(for: bm.url)
+                    let cleanSub = domain.isEmpty ? Self.stripDisplayProtocol(bm.url) : domain
+                    items.append(
+                        OmniboxSuggestionItem(
+                            id: "bm-q-\(bm.id)",
+                            kind: .bookmark,
+                            title: bm.title.isEmpty ? cleanSub : bm.title,
+                            subtitle: cleanSub,
+                            targetValue: bm.url,
+                            iconSystemName: "star"
+                        )
                     )
-                )
-                seenURLs.insert(bm.url)
+                    seenURLs.insert(bm.url)
+                }
             }
         }
 
-        for h in cachedOmniboxHistory where !seenURLs.contains(h.url) {
-            if h.title.lowercased().contains(lowerQ) || h.url.lowercased().contains(lowerQ) {
-                let domain = Self.displayDomain(for: h.url)
-                let cleanSub = domain.isEmpty ? Self.stripDisplayProtocol(h.url) : domain
-                items.append(
-                    OmniboxSuggestionItem(
-                        id: "h-\(h.url)",
-                        kind: .history,
-                        title: h.title.isEmpty ? cleanSub : h.title,
-                        subtitle: cleanSub,
-                        targetValue: h.url,
-                        iconSystemName: "clock"
+        if items.count < 6 {
+            for h in cachedOmniboxHistory where !seenURLs.contains(h.url) {
+                if items.count >= 6 { break }
+                if h.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil ||
+                    h.url.range(of: q, options: [.caseInsensitive]) != nil {
+                    let domain = Self.displayDomain(for: h.url)
+                    let cleanSub = domain.isEmpty ? Self.stripDisplayProtocol(h.url) : domain
+                    items.append(
+                        OmniboxSuggestionItem(
+                            id: "h-\(h.url)",
+                            kind: .history,
+                            title: h.title.isEmpty ? cleanSub : h.title,
+                            subtitle: cleanSub,
+                            targetValue: h.url,
+                            iconSystemName: "clock"
+                        )
                     )
-                )
-                seenURLs.insert(h.url)
+                    seenURLs.insert(h.url)
+                }
             }
         }
         return Array(items.prefix(6))

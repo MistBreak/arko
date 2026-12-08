@@ -1527,7 +1527,7 @@ struct ArkoSiteBoostEditorCard: View {
 
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label(vm.isZh ? "Arc 网页外观增强 (Site Boost)" : "Arc Site Boost", systemImage: "paintbrush.pointed.fill")
+                Label(vm.isZh ? "Arko 网页外观增强 (Site Boost)" : "Arko Site Boost", systemImage: "paintbrush.pointed.fill")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(accent)
                 Spacer()
@@ -1881,7 +1881,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
             }
 
             DiaSiteMenuRow(
-                title: vm.isZh ? "在 Little Arc 快查窗打开" : "Open in Little Arc",
+                title: vm.isZh ? "在 Little Arko 快查窗打开" : "Open in Little Arko",
                 leadingSymbol: "pip.exit",
                 isDark: isDark,
                 primaryFg: primaryFg

@@ -37,6 +37,7 @@ struct ActiveExtensionPopupState: Equatable, Identifiable {
 @Observable
 final class ArkoTabLiveSlot {
     let tabId: String
+    var hasLiveSurface: Bool = false
     var isLoading: Bool = false
     var progress: Double = 0.0
     var canGoBack: Bool = false
@@ -81,25 +82,112 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
     private(set) var cachedLanguage: String
     private(set) var cachedTheme: ArkoThemePreference
     var profiles: [ArcProfileModel] = []
-    var spaces: [ArcSpaceModel] = []
-    var tabs: [ArkoTabRecord] = []
+    var spaces: [ArcSpaceModel] = [] {
+        didSet {
+            spaceByIdDirty = true
+        }
+    }
+    var tabs: [ArkoTabRecord] = [] {
+        didSet {
+            tabsGeneration &+= 1
+            tabsIndexDirty = true
+        }
+    }
     var folders: [ArkoTabFolderRecord] = []
     var splitBySpace: [String: ArkoSplitViewRecord] = [:]
-    var bookmarks: [ArkoBookmarkRecord] = []
+    var bookmarks: [ArkoBookmarkRecord] = [] {
+        didSet {
+            bookmarksGeneration &+= 1
+            bookmarksIndexDirty = true
+        }
+    }
     var memories: [DiaMemoryRecord] = []
     var archivedTabs: [ArkoArchivedTabRecord] = []
     var airTrafficRules: [ArkoAirTrafficRuleRecord] = []
     var siteBoosts: [ArkoSiteBoostRecord] = []
     var chatThreads: [DiaChatThreadRecord] = []
     var installedExtensions: [ArkoExtensionRecord] = []
+    var cachedRecentHistoryForTools: [ArkoHistoryRecord] = []
     private var maintenanceTask: Task<Void, Never>?
     private var memoryPressureSource: DispatchSourceMemoryPressure?
 
-    // Fine-Grained O(1) Per-Tab Live Telemetry Slots (`@ObservationIgnored` prevents O(N*W) dictionary broadcasts!)
+    // Fine-Grained O(1) Per-Tab Live Telemetry Slots & Lazy Workspace Indexes (`@ObservationIgnored` prevents O(N*W) broadcasts!)
     @ObservationIgnored private var liveSlotsByTabId: [String: ArkoTabLiveSlot] = [:]
     @ObservationIgnored var liveLastActiveMsByTabId: [String: Int64] = [:]
+    @ObservationIgnored var hibernatedInteractionStateByTabId: [String: Data] = [:]
+    @ObservationIgnored private(set) var tabsGeneration: UInt64 = 0
+    @ObservationIgnored private(set) var bookmarksGeneration: UInt64 = 0
+    @ObservationIgnored private var tabsIndexDirty: Bool = true
+    @ObservationIgnored private var spaceByIdDirty: Bool = true
+    @ObservationIgnored private var bookmarksIndexDirty: Bool = true
+    @ObservationIgnored private var cachedTabIndexById: [String: Int] = [:]
+    @ObservationIgnored private var cachedSortedTabsBySpaceId: [String: [ArkoTabRecord]] = [:]
+    @ObservationIgnored private var cachedSpaceById: [String: ArcSpaceModel] = [:]
+    @ObservationIgnored private var cachedBookmarkedURLs: Set<String> = []
     var downloads: [DownloadStatusItem] = []
     var closedTabStack: [ArkoTabRecord] = []
+
+    private func rebuildTabIndexesIfNeeded() {
+        guard tabsIndexDirty else { return }
+        tabsIndexDirty = false
+        cachedTabIndexById.removeAll(keepingCapacity: true)
+        var grouped: [String: [ArkoTabRecord]] = [:]
+        for (i, tab) in tabs.enumerated() {
+            cachedTabIndexById[tab.id] = i
+            grouped[tab.spaceId, default: []].append(tab)
+        }
+        for (spId, list) in grouped {
+            grouped[spId] = list.sorted { $0.sortOrder < $1.sortOrder }
+        }
+        cachedSortedTabsBySpaceId = grouped
+    }
+
+    func tabIndex(for id: String) -> Int? {
+        rebuildTabIndexesIfNeeded()
+        if let idx = cachedTabIndexById[id], idx < tabs.count, tabs[idx].id == id {
+            return idx
+        }
+        return nil
+    }
+
+    func tabById(_ id: String) -> ArkoTabRecord? {
+        guard let idx = tabIndex(for: id) else { return nil }
+        return tabs[idx]
+    }
+
+    func sortedTabs(forSpaceId spaceId: String) -> [ArkoTabRecord] {
+        rebuildTabIndexesIfNeeded()
+        return cachedSortedTabsBySpaceId[spaceId] ?? []
+    }
+
+    func spaceById(_ id: String) -> ArcSpaceModel? {
+        if spaceByIdDirty {
+            spaceByIdDirty = false
+            cachedSpaceById.removeAll(keepingCapacity: true)
+            for sp in spaces {
+                cachedSpaceById[sp.id] = sp
+            }
+        }
+        return cachedSpaceById[id]
+    }
+
+    func isURLBookmarked(_ url: String) -> Bool {
+        if bookmarksIndexDirty {
+            bookmarksIndexDirty = false
+            cachedBookmarkedURLs.removeAll(keepingCapacity: true)
+            for bm in bookmarks {
+                cachedBookmarkedURLs.insert(bm.url)
+            }
+        }
+        return cachedBookmarkedURLs.contains(url)
+    }
+
+    func pushClosedTabToUndoStack(_ tab: ArkoTabRecord) {
+        closedTabStack.append(tab)
+        if closedTabStack.count > 50 {
+            closedTabStack.removeFirst(closedTabStack.count - 50)
+        }
+    }
 
     func effectiveLastActiveMs(for tab: ArkoTabRecord) -> Int64 {
         liveLastActiveMsByTabId[tab.id] ?? tab.lastActiveEpochMs
@@ -111,6 +199,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         }
         let created = ArkoTabLiveSlot(tabId: tabId)
         if let surf = surfacesByTabId[tabId] {
+            created.hasLiveSurface = true
             created.activeBackend = surf.activeBackendKind
         }
         liveSlotsByTabId[tabId] = created
@@ -124,6 +213,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
     func removeTabSlot(for tabId: String) {
         liveSlotsByTabId.removeValue(forKey: tabId)
         liveLastActiveMsByTabId.removeValue(forKey: tabId)
+        hibernatedInteractionStateByTabId.removeValue(forKey: tabId)
         runtime.removeTabTelemetry(for: tabId)
     }
 
@@ -135,8 +225,28 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         return ids
     }
 
-    // Live WebSurface Handles (Single Source of Truth — zero duplicate C++ tab state mirror)
-    var surfacesByTabId: [String: WebSurfaceHandle] = [:]
+    // Live WebSurface Handles (`@ObservationIgnored` prevents waking/hibernating one tab from invalidating
+    // every Today tab row across all 3 carousel Space slides and all open windows; per-tab `ArkoTabLiveSlot.hasLiveSurface`
+    // scopes sleep-badge invalidation strictly to the single affected tab!)
+    @ObservationIgnored var surfacesByTabId: [String: WebSurfaceHandle] = [:] {
+        didSet {
+            for (tid, _) in oldValue where surfacesByTabId[tid] == nil {
+                if let slot = liveSlotsByTabId[tid] {
+                    if slot.hasLiveSurface { slot.hasLiveSurface = false }
+                    if slot.isLoading { slot.isLoading = false }
+                    if slot.progress != 0.0 { slot.progress = 0.0 }
+                    if slot.isAudioPlaying { slot.isAudioPlaying = false }
+                }
+            }
+            for (tid, handle) in surfacesByTabId where oldValue[tid] !== handle {
+                let slot = tabSlot(for: tid)
+                if !slot.hasLiveSurface { slot.hasLiveSurface = true }
+                if slot.activeBackend != handle.activeBackendKind {
+                    slot.activeBackend = handle.activeBackendKind
+                }
+            }
+        }
+    }
 
     // Registered Multi-Window Sessions & Ephemeral Surfaces (Peek / Little Arc / Extension Popups)
     private struct WeakWindowSession {
@@ -288,7 +398,11 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         airTrafficRules = store.loadAirTrafficRules()
         siteBoosts = store.loadSiteBoosts()
         chatThreads = store.loadChatThreads()
-        installedExtensions = extensionManager.loadInstalledExtensions()
+        Task { [weak self] in
+            guard let self else { return }
+            let rows = await self.persistence.searchHistory(query: "", limit: 150)
+            self.cachedRecentHistoryForTools = rows
+        }
 
         for sp in spaces {
             let spTabs = tabs.filter { $0.spaceId == sp.id }
@@ -311,15 +425,20 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
             bookmarks: bookmarks
         )
 
+        CEFWebSurfaceBackend.sharedActiveInstance?.updateGlobalAdBlockRules(
+            enabled: preferences.blockAdsAndTrackersByDefault,
+            disabledDomains: preferences.adBlockDisabledDomains
+        )
+
         let willShowFirstRunOnboarding = !preferences.onboardingCompleted && spaces.count <= 3 && tabs.count <= 6
         if let defaultSpace, !willShowFirstRunOnboarding {
             let profDir = defaultSpace.profileDirectory
             let isDark = effectiveIsDark
             let lang = preferences.language
             let selToolbar = preferences.selectionToolbarEnabled
-            // Defer warm-pool renderer creation well past initial user interaction (2.8s calm idle)
-            // and skip during first-run onboarding so Chromium profile directories stay unlocked for 0-relaunch Arc import!
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.80) { [weak self] in
+            // Prewarm standby renderer processes right after initial window layout (0.45s)
+            // while skipping during first-run onboarding so Chromium profile directories stay unlocked for 0-relaunch Arc import!
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
                 guard let self else { return }
                 let stillInOnboarding = self.activeWindowSessions.contains(where: { $0.onboardingMode != nil })
                 guard !stillInOnboarding else { return }
@@ -354,7 +473,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
             eph.onTitleChange?(title)
             return
         }
-        guard let idx = tabs.firstIndex(where: { $0.id == tabId }),
+        guard let idx = tabIndex(for: tabId),
               tabs[idx].title != title
         else { return }
         tabs[idx].title = title
@@ -386,7 +505,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
             if slot.canGoForward != canGoForward { slot.canGoForward = canGoForward }
             if slot.activeBackend != backendKind { slot.activeBackend = backendKind }
         }
-        guard let idx = tabs.firstIndex(where: { $0.id == tabId }) else { return }
+        guard let idx = tabIndex(for: tabId) else { return }
         if url == "about:blank" && tabs[idx].url != "about:blank" {
             return
         }
@@ -430,7 +549,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
 
         // Apply Arc Site Boosts inside Isolated World (MV3 extensions run natively via Chromium ExtensionSystem & WKWebExtensionController!)
         if !isLoading,
-           let tab = tabs.first(where: { $0.id == tabId }),
+           let tab = tabById(tabId),
            let handle = surfacesByTabId[tabId] {
             let boostCss = matchingBoostStylesheet(for: tab.url)
             var fallbackExtScript: String? = nil
@@ -484,7 +603,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
     }
 
     func surface(_ tabId: String, didExtractMeta favicons: [String], themeColor: String?) {
-        guard let idx = tabs.firstIndex(where: { $0.id == tabId }) else { return }
+        guard let idx = tabIndex(for: tabId) else { return }
         var item = tabs[idx]
         var changed = false
         if let firstIcon = favicons.first, !firstIcon.isEmpty, item.faviconURL != firstIcon {
@@ -639,7 +758,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
             guard controlServer == nil else { return }
             let liveChromium = CEFWebSurfaceBackend.liveChromiumVersionFallback(runtime.chromiumBaselineVersion)
             let server = ArkoLocalControlServer(
-                appVersion: "0.6.0",
+                appVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.1",
                 chromiumVersion: liveChromium
             ) { [weak self] name, argsJson in
                 guard let self else { return "{}" }
@@ -666,9 +785,18 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         }
 
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
-        source.setEventHandler { [weak self] in
+        source.setEventHandler { [weak self, weak source] in
+            let flags = source?.data ?? .warning
+            let isCritical = flags.contains(.critical)
             Task { @MainActor [weak self] in
-                self?.hibernateIdleBackgroundTabs(underMemoryPressure: true)
+                guard let self else { return }
+                ArkoFaviconCache.shared.purgeMemoryCache()
+                ArkoExtensionIconCache.shared.purgeMemoryCache()
+                self.surfaceBackend.evictWarmPool()
+                self.hibernateIdleBackgroundTabs(
+                    underMemoryPressure: true,
+                    criticalMemoryPressure: isCritical
+                )
             }
         }
         source.resume()
@@ -693,6 +821,9 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         }
         guard !stale.isEmpty else { return }
 
+        let staleIds = Set(stale.map(\.id))
+        var newArchives: [ArkoArchivedTabRecord] = []
+        newArchives.reserveCapacity(stale.count)
         for victim in stale {
             let arch = ArkoArchivedTabRecord(
                 spaceId: victim.spaceId,
@@ -702,19 +833,59 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
                 archivedAtMs: nowEpochMs,
                 reason: "auto-archive"
             )
-            archivedTabs.insert(arch, at: 0)
-            Task { await persistence.upsertArchivedTab(arch) }
-            primaryOrKeySession?.closeTab(victim.id, recordInArchive: false)
+            newArchives.append(arch)
+            if let surf = surfacesByTabId.removeValue(forKey: victim.id) {
+                surf.teardown()
+            }
+            removeTabSlot(for: victim.id)
         }
+        archivedTabs.insert(contentsOf: newArchives.reversed(), at: 0)
+        tabs.removeAll { staleIds.contains($0.id) }
+
+        var prefsDirty = false
+        for sp in spaces {
+            let spTabs = sortedTabs(forSpaceId: sp.id)
+            if spTabs.isEmpty {
+                let fallback = ArkoTabRecord(spaceId: sp.id, tier: .today, url: "arko://newtab", title: "New Tab")
+                tabs.append(fallback)
+                preferences.activeTabBySpace[sp.id] = fallback.id
+                prefsDirty = true
+                Task { await persistence.upsertTab(fallback) }
+            } else if let curActive = preferences.activeTabBySpace[sp.id], staleIds.contains(curActive) {
+                preferences.activeTabBySpace[sp.id] = spTabs[0].id
+                prefsDirty = true
+            }
+        }
+
+        let idsToDelete = Array(staleIds)
+        let savedPrefs = prefsDirty ? preferences : nil
+        Task {
+            for arch in newArchives {
+                await persistence.upsertArchivedTab(arch)
+            }
+            await persistence.deleteTabsBatch(ids: idsToDelete)
+            if let savedPrefs {
+                await persistence.savePreferences(savedPrefs)
+            }
+        }
+        notifyAllWindowsLayoutChanged(animated: false, lockPrimaryWidth: false)
     }
 
     func hibernateIdleBackgroundTabs(
         nowEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
-        underMemoryPressure: Bool
+        underMemoryPressure: Bool,
+        criticalMemoryPressure: Bool = false
     ) {
         let mins = preferences.tabSleepMinutes
         if !underMemoryPressure && mins <= 0 { return }
-        let idleLimitMs = underMemoryPressure ? 120_000 : (Int64(mins) * 60_000)
+        let idleLimitMs: Int64
+        if criticalMemoryPressure {
+            idleLimitMs = 0
+        } else if underMemoryPressure {
+            idleLimitMs = 60_000
+        } else {
+            idleLimitMs = Int64(mins) * 60_000
+        }
 
         var visibleAcrossAll = Set<String>()
         for session in activeWindowSessions {
@@ -727,6 +898,9 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
             if tab.tier == .favorites && !underMemoryPressure { continue }
             if (nowEpochMs - effectiveLastActiveMs(for: tab)) >= idleLimitMs {
                 if let handle = surfacesByTabId.removeValue(forKey: tab.id) {
+                    if let snap = handle.exportInteractionStateData() {
+                        hibernatedInteractionStateByTabId[tab.id] = snap
+                    }
                     handle.teardown()
                 }
             }
@@ -743,6 +917,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         maintenanceTask?.cancel()
         memoryPressureSource?.cancel()
         controlServer?.stop()
+        store.savePreferences(preferences)
         ephemeralEventHandlers.removeAll()
         for surface in surfacesByTabId.values {
             surface.teardown()
@@ -752,14 +927,15 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
     }
 }
 
-// MARK: - 3. Little Arc Floating Quick-Lookup Window (`LittleArcWindowController`)
-// Triggered by external app URL opens (`application(_:open:)`) or `⌥⌘N`, with 1-click Zero-Reload Space handoff!
+// MARK: - 3. Little Arko Floating Quick-Lookup Window (`LittleArcWindowController`)
+// Triggered by external app URL opens (`application(_:open:)`) or `⌥⌘N`, with in-place Space/Profile switching & 1-click Zero-Reload Space handoff!
 
 @MainActor
 @Observable
 final class LittleArcSessionModel {
     let id: String = "little-\(UUID().uuidString.lowercased())"
     let workspace: ArkoSharedWorkspace
+    let initialURL: String
     var currentURL: String
     var currentTitle: String
     var isLoading: Bool = true
@@ -770,6 +946,7 @@ final class LittleArcSessionModel {
 
     init(workspace: ArkoSharedWorkspace, initialURL: String, targetSpaceId: String) {
         self.workspace = workspace
+        self.initialURL = initialURL
         self.currentURL = initialURL
         self.currentTitle = ArkoBrowserViewModel.displayDomain(for: initialURL)
         self.targetSpaceId = targetSpaceId
@@ -780,6 +957,14 @@ final class LittleArcSessionModel {
             ?? workspace.spaces.first
             ?? ArcSpaceModel(id: "space-personal", name: "Personal", iconEmoji: "🌿", themeHex: "#6366F1", profileDirectory: "Profile-Personal")
     }
+
+    func profileBadge(for space: ArcSpaceModel) -> String? {
+        if space.incognito {
+            return workspace.isZh ? "无痕" : "Incognito"
+        }
+        guard workspace.profiles.count > 1 else { return nil }
+        return workspace.profiles.first(where: { $0.id == space.profileId || $0.partitionKey == space.profileDirectory })?.name
+    }
 }
 
 private struct LittleArcHeaderBarView: View {
@@ -787,12 +972,15 @@ private struct LittleArcHeaderBarView: View {
     let onBack: () -> Void
     let onForward: () -> Void
     let onReload: () -> Void
+    let onSwitchSpace: (String) -> Void
     let onPromoteToSpace: (String) -> Void
     let onClose: () -> Void
 
     var body: some View {
         let isZh = model.workspace.isZh
-        let accent = Color(arkoHex: model.targetSpace.themeHex)
+        let activeSpace = model.targetSpace
+        let accent = Color(arkoHex: activeSpace.themeHex)
+        let spaces = model.workspace.spaces
 
         ZStack(alignment: .bottom) {
             HStack(spacing: 6) {
@@ -826,7 +1014,7 @@ private struct LittleArcHeaderBarView: View {
                 }
 
                 HStack(spacing: 5) {
-                    Text("⚡ Little Arc")
+                    Text("⚡ Little Arko")
                         .font(.system(size: 10.5, weight: .bold, design: .rounded))
                         .foregroundStyle(accent)
                         .padding(.horizontal, 6.5)
@@ -844,42 +1032,127 @@ private struct LittleArcHeaderBarView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                // Space Picker + 1-Click Promote Capsule
-                HStack(spacing: 4) {
-                    Button {
-                        onPromoteToSpace(model.targetSpace.id)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(model.targetSpace.iconEmoji)
-                                .font(.system(size: 11.5))
-                            Text(isZh ? "归入 \(model.targetSpace.name)" : "Open in \(model.targetSpace.name)")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Image(systemName: "arrow.up.forward")
-                                .font(.system(size: 9.5, weight: .bold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4.5)
-                        .background(Capsule().fill(accent))
-                    }
-                    .buttonStyle(.plain)
-                    .help(isZh ? "一键转入主窗口指定 Space 并保留页面状态 (⌘O)" : "Promote to Space in Main Window (⌘O)")
-
-                    Menu {
-                        ForEach(model.workspace.spaces) { sp in
-                            Button("\(sp.iconEmoji) \(isZh ? "归入 " : "Open in ")\(sp.name)") {
-                                model.targetSpaceId = sp.id
-                                onPromoteToSpace(sp.id)
+                // Arc-Style In-Place Space Switcher + 1-Click Promote Capsule
+                HStack(spacing: 6) {
+                    if spaces.count > 1 && spaces.count <= 5 {
+                        HStack(spacing: 2) {
+                            ForEach(Array(spaces.enumerated()), id: \.element.id) { idx, sp in
+                                let isSelected = sp.id == activeSpace.id
+                                let spColor = Color(arkoHex: sp.themeHex)
+                                Button {
+                                    onSwitchSpace(sp.id)
+                                } label: {
+                                    HStack(spacing: 3.5) {
+                                        Text(sp.iconEmoji)
+                                            .font(.system(size: 11.5))
+                                        if isSelected {
+                                            Text(sp.name)
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    .foregroundStyle(isSelected ? spColor : .primary.opacity(0.72))
+                                    .padding(.horizontal, isSelected ? 7.5 : 5.5)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        Capsule()
+                                            .fill(isSelected ? spColor.opacity(0.18) : Color.clear)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .help(
+                                    isZh
+                                        ? "切换到空间「\(sp.name)」\(model.profileBadge(for: sp).map { " (\($0))" } ?? "") (⌃\(idx + 1))"
+                                        : "Switch Space to \(sp.name)\(model.profileBadge(for: sp).map { " (\($0))" } ?? "") (⌃\(idx + 1))"
+                                )
                             }
                         }
-                    } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 22, height: 22)
+                        .padding(2)
+                        .background(
+                            Capsule()
+                                .fill(Color.primary.opacity(0.06))
+                        )
+                    } else if spaces.count > 5 {
+                        Menu {
+                            Section(isZh ? "切换当前空间与登录态" : "Switch Space & Profile") {
+                                ForEach(spaces) { sp in
+                                    let badge = model.profileBadge(for: sp).map { " · \($0)" } ?? ""
+                                    let prefix = (sp.id == activeSpace.id) ? "✓ " : ""
+                                    Button("\(prefix)\(sp.iconEmoji) \(sp.name)\(badge)") {
+                                        onSwitchSpace(sp.id)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(activeSpace.iconEmoji)
+                                    .font(.system(size: 11.5))
+                                Text(activeSpace.name)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .bold))
+                            }
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 8.5)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(accent.opacity(0.15)))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
+
+                    HStack(spacing: 2) {
+                        Button {
+                            onPromoteToSpace(activeSpace.id)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(isZh ? "归入 \(activeSpace.name)" : "Open in \(activeSpace.name)")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .lineLimit(1)
+                                Image(systemName: "arrow.up.forward")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule().fill(accent))
+                        }
+                        .buttonStyle(.plain)
+                        .help(isZh ? "一键转入主窗口「\(activeSpace.name)」空间并保留页面状态 (⌘O)" : "Promote to \(activeSpace.name) in Main Window (⌘O)")
+
+                        if spaces.count > 1 {
+                            Menu {
+                                Section(isZh ? "切换快查窗当前空间 (同步登录态)" : "Switch Space in Little Arko") {
+                                    ForEach(spaces) { sp in
+                                        let badge = model.profileBadge(for: sp).map { " · \($0)" } ?? ""
+                                        let prefix = (sp.id == activeSpace.id) ? "✓ " : ""
+                                        Button("\(prefix)\(sp.iconEmoji) \(sp.name)\(badge)") {
+                                            onSwitchSpace(sp.id)
+                                        }
+                                    }
+                                }
+                                Divider()
+                                Section(isZh ? "直接归入主窗口指定空间" : "Open in Main Window Space") {
+                                    ForEach(spaces) { sp in
+                                        Button("\(sp.iconEmoji) \(isZh ? "归入 " : "Open in ")\(sp.name) ↗") {
+                                            model.targetSpaceId = sp.id
+                                            onPromoteToSpace(sp.id)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 20, height: 22)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 10)
@@ -927,13 +1200,14 @@ final class LittleArcWindowController: NSObject, NSWindowDelegate {
         self.model = sessionModel
         self.webClipView = SurfaceClipContainerView(cornerRadius: 10, isDark: workspace.effectiveIsDark)
 
-        var controllerRef: LittleArcWindowController?
+        weak var controllerRef: LittleArcWindowController?
         self.headerHost = makeChromelessHostingView(
             rootView: LittleArcHeaderBarView(
                 model: sessionModel,
                 onBack: { controllerRef?.surfaceHandle?.goBack() },
                 onForward: { controllerRef?.surfaceHandle?.goForward() },
                 onReload: { controllerRef?.surfaceHandle?.reload() },
+                onSwitchSpace: { spId in controllerRef?.switchSpace(to: spId) },
                 onPromoteToSpace: { spId in controllerRef?.promoteToMainWindow(spaceId: spId) },
                 onClose: { controllerRef?.window.performClose(nil) }
             )
@@ -945,19 +1219,18 @@ final class LittleArcWindowController: NSObject, NSWindowDelegate {
     }
 
     private func setupWindowAndSurface(cleanURL: String) {
-        let rect = NSRect(x: 0, y: 0, width: 720, height: 560)
-        let win = NSPanel(
+        let rect = NSRect(x: 0, y: 0, width: 760, height: 580)
+        let win = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        win.title = "Little Arc"
+        win.title = "Little Arko"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
-        win.isFloatingPanel = false
-        win.hidesOnDeactivate = false
-        win.minSize = NSSize(width: 460, height: 360)
+        win.isReleasedWhenClosed = false
+        win.minSize = NSSize(width: 500, height: 360)
         win.isOpaque = false
         win.backgroundColor = .clear
         win.appearance = NSAppearance(named: model.workspace.effectiveIsDark ? .darkAqua : .aqua)
@@ -977,18 +1250,15 @@ final class LittleArcWindowController: NSObject, NSWindowDelegate {
         rootView.addSubview(headerHost)
         rootView.addSubview(webClipView)
 
-        let handle = model.workspace.surfaceBackend.acquireSurface(
-            tabId: model.id,
-            partition: model.targetSpace.profileDirectory,
-            initialURL: cleanURL,
-            enginePreference: model.targetSpace.preferredEngine,
-            isDark: model.workspace.effectiveIsDark,
-            language: model.workspace.preferences.language,
-            selectionToolbarEnabled: model.workspace.preferences.selectionToolbarEnabled
-        )
-        self.surfaceHandle = handle
-        webClipView.addSubview(handle.nativeView)
+        win.contentView = rootView
+        win.center()
+        self.window = win
+        layoutSubviews()
 
+        mountSurface(for: model.targetSpace, urlToLoad: cleanURL)
+    }
+
+    private func registerEphemeralCallbacks() {
         model.workspace.ephemeralEventHandlers[model.id] = ArkoSharedWorkspace.EphemeralSurfaceCallbacks(
             onTitleChange: { [weak self] t in self?.model.currentTitle = t },
             onURLChange: { [weak self] u, back, fwd in
@@ -1006,13 +1276,128 @@ final class LittleArcWindowController: NSObject, NSWindowDelegate {
                 self?.surfaceHandle?.load(url: nextURL)
             }
         )
+    }
 
-        win.contentView = rootView
-        win.center()
-        self.window = win
+    private func mountSurface(for space: ArcSpaceModel, urlToLoad: String) {
+        registerEphemeralCallbacks()
+        let ws = model.workspace
+        let handle = ws.surfaceBackend.acquireSurface(
+            tabId: model.id,
+            partition: space.profileDirectory,
+            initialURL: urlToLoad,
+            enginePreference: space.preferredEngine,
+            isDark: ws.effectiveIsDark,
+            language: ws.preferences.language,
+            selectionToolbarEnabled: ws.preferences.selectionToolbarEnabled
+        )
+        self.surfaceHandle = handle
+        webClipView.addSubview(handle.nativeView)
         layoutSubviews()
+        handle.load(url: urlToLoad)
+        handle.syncGeometry()
+    }
 
-        handle.load(url: cleanURL)
+    func handleWindowDidAppear() {
+        layoutSubviews()
+        surfaceHandle?.syncGeometry()
+        surfaceHandle?.focusResponder(in: window)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.layoutSubviews()
+            self.surfaceHandle?.syncGeometry()
+        }
+    }
+
+    private func preferredReloadURLForProfileSwitch() -> String {
+        let cur = model.currentURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cur.isEmpty || cur == "about:blank" {
+            return model.initialURL
+        }
+        // When switching Profile/Space right on an initial OAuth login screen (e.g. Google Accounts),
+        // replay the clean initial OAuth entry URL so session-bound query tokens don't mismatch the new cookie jar!
+        if !model.canGoBack {
+            let initHost = URL(string: model.initialURL)?.host?.lowercased() ?? ""
+            let curHost = URL(string: cur)?.host?.lowercased() ?? ""
+            if (!initHost.isEmpty && initHost == curHost && curHost.contains("accounts.google.com")) ||
+                model.initialURL.lowercased().contains("oauth") ||
+                model.initialURL.lowercased().contains("client_id=") {
+                return model.initialURL
+            }
+        }
+        return cur
+    }
+
+    /// Arc-style in-place Space switching inside Little Arko:
+    /// - Updates target Space & window accent immediately.
+    /// - If the new Space binds to a different Profile (`profileDirectory`) or rendering engine,
+    ///   seamlessly hot-swaps the WebSurface to that Space's cookie/session partition!
+    func switchSpace(to spaceId: String) {
+        let ws = model.workspace
+        guard let newSpace = ws.spaces.first(where: { $0.id == spaceId }),
+              newSpace.id != model.targetSpaceId
+        else { return }
+
+        let oldSpace = model.targetSpace
+        model.targetSpaceId = newSpace.id
+
+        let targetURL = preferredReloadURLForProfileSwitch()
+        let desiredEngine = ArkoNativeRuntime.resolveEngine(
+            preference: newSpace.preferredEngine,
+            url: targetURL,
+            cefAvailable: ws.surfaceBackend.isCefAvailable
+        )
+        let partitionChanged = oldSpace.profileDirectory != newSpace.profileDirectory
+        let engineChanged = surfaceHandle?.activeBackendKind != desiredEngine
+
+        guard partitionChanged || engineChanged else {
+            return
+        }
+
+        if let prev = surfaceHandle {
+            surfaceHandle = nil
+            prev.nativeView.removeFromSuperview()
+            prev.teardown()
+        }
+        model.isLoading = true
+        model.progress = 0.2
+
+        Task { @MainActor [weak self] in
+            await ws.surfaceBackend.syncCookiesBetweenEngines(for: newSpace.profileDirectory)
+            guard let self, self.model.targetSpaceId == newSpace.id else { return }
+            self.mountSurface(for: newSpace, urlToLoad: targetURL)
+            self.surfaceHandle?.focusResponder(in: self.window)
+        }
+    }
+
+    func cycleSpace(delta: Int) {
+        let list = model.workspace.spaces
+        guard list.count > 1 else { return }
+        let curIdx = list.firstIndex(where: { $0.id == model.targetSpaceId }) ?? 0
+        let nextIdx = ((curIdx + delta) % list.count + list.count) % list.count
+        switchSpace(to: list[nextIdx].id)
+    }
+
+    func switchToSpaceAtIndex(_ oneBasedIndex: Int) {
+        let list = model.workspace.spaces
+        let idx = oneBasedIndex - 1
+        guard idx >= 0 && idx < list.count else { return }
+        switchSpace(to: list[idx].id)
+    }
+
+    func copyCurrentURL() {
+        let u = model.currentURL.isEmpty ? model.initialURL : model.currentURL
+        guard !u.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(u, forType: .string)
+    }
+
+    func adjustZoom(delta: CGFloat?) {
+        guard let surf = surfaceHandle else { return }
+        if let delta {
+            surf.pageZoom = max(0.5, min(2.5, surf.pageZoom + delta))
+        } else {
+            surf.pageZoom = 1.0
+        }
     }
 
     private func layoutSubviews() {
@@ -1029,6 +1414,7 @@ final class LittleArcWindowController: NSObject, NSWindowDelegate {
         )
         webClipView.frame = webRect
         surfaceHandle?.nativeView.frame = NSRect(x: 0, y: 0, width: webRect.width, height: webRect.height)
+        surfaceHandle?.syncGeometry()
     }
 
     /// Zero-reload handoff: promotes Little Arc's live WebSurface straight into the target Space in a Main Window!
@@ -1172,6 +1558,7 @@ final class ArkoWindowCoordinator {
         }
         littleArcControllers.append(ctrl)
         ctrl.window.makeKeyAndOrderFront(nil)
+        ctrl.handleWindowDidAppear()
         NSApp?.activate(ignoringOtherApps: true)
         return ctrl
     }

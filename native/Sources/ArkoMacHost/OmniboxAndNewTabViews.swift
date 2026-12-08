@@ -259,6 +259,9 @@ struct DiaNewTabSurfaceView: View {
         }
         .onAppear {
             composerFocused = true
+            DispatchQueue.main.async {
+                vm.prewarmActiveSpaceSurfaceIfNeeded()
+            }
         }
     }
 
@@ -445,6 +448,9 @@ struct DiaNewTabSurfaceView: View {
                     showSkillMenu = trimmed.hasPrefix("/") && !trimmed.contains(" ")
                     if next.hasSuffix("@") {
                         contextPickerOpen = true
+                    }
+                    if !trimmed.isEmpty {
+                        vm.scheduleSpeculativePreconnect(forRawInput: trimmed)
                     }
                 }
                 .onSubmit {
@@ -872,7 +878,7 @@ struct ArcCommandPaletteCard: View {
         if let forcedMode { return forcedMode == "ai" }
         if trimmedQuery.isEmpty { return false }
         if trimmedQuery.hasPrefix("/") || trimmedQuery.contains("@") { return true }
-        let dec = ArkoNativeRuntime.classifyOmnibox(trimmedQuery, searchEngine: vm.preferences.searchEngine)
+        let dec = vm.classifyOmniboxMemoized(trimmedQuery)
         return dec.intent == .diaAiPrompt
     }
 
@@ -1216,7 +1222,7 @@ struct ArcCommandPaletteCard: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(fg.opacity(0.45))
         } else if !trimmedQuery.isEmpty && !effectiveIsAI &&
-                    ArkoNativeRuntime.classifyOmnibox(trimmedQuery, searchEngine: vm.preferences.searchEngine).intent == .directUrl {
+                    vm.classifyOmniboxMemoized(trimmedQuery).intent == .directUrl {
             Image(systemName: "globe")
                 .font(.system(size: isAnchoredTopBar ? 11.5 : 13.5, weight: .medium))
                 .foregroundStyle(vm.isCommandBarUnchangedInitialURL ? fg.opacity(0.45) : accent)

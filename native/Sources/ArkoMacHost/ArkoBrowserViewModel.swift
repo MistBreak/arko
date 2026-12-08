@@ -122,11 +122,22 @@ final class ArkoBrowserViewModel {
     var commandBarFocusTrigger: Int = 0
     var commandBarQuery = "" {
         didSet {
-            refreshOmniboxHistorySuggestionsAsync()
+            if commandBarQuery != oldValue {
+                refreshOmniboxHistorySuggestionsAsync()
+            }
         }
     }
     var commandBarSelectedIndex = 0
-    var cachedOmniboxHistory: [ArkoHistoryRecord] = []
+    var cachedOmniboxHistory: [ArkoHistoryRecord] = [] {
+        didSet {
+            omniboxHistoryGeneration &+= 1
+        }
+    }
+    @ObservationIgnored private(set) var omniboxHistoryGeneration: UInt64 = 0
+    @ObservationIgnored var memoizedOmniboxKey: String = ""
+    @ObservationIgnored var memoizedOmniboxSuggestions: [OmniboxSuggestionItem] = []
+    @ObservationIgnored var memoizedDecisionKey: String = ""
+    @ObservationIgnored var memoizedDecision: OmniboxDecision?
 
     var mruSwitcherOpen = false {
         didSet { if mruSwitcherOpen != oldValue { onOverlayStateChanged?() } }
@@ -181,7 +192,7 @@ final class ArkoBrowserViewModel {
         }
     }
     var updateState = ArkoUpdateState(
-        currentVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
+        currentVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.1"
     )
     var spaceEditorTargetId: String? = nil
     var spaceEditorMode: String = "menu"
@@ -240,6 +251,7 @@ final class ArkoBrowserViewModel {
     @ObservationIgnored var deferredSpaceSurfaceTask: Task<Void, Never>?
     @ObservationIgnored var pendingSwipeSettleSpaceId: String? = nil
     @ObservationIgnored var omniboxHistoryTask: Task<Void, Never>?
+    @ObservationIgnored var speculativePreconnectTask: Task<Void, Never>?
     @ObservationIgnored var mruAutoCommitTask: Task<Void, Never>?
     @ObservationIgnored var streamingTask: Task<Void, Never>?
     @ObservationIgnored var quickSelectionTask: Task<Void, Never>?
@@ -298,15 +310,93 @@ final class ArkoBrowserViewModel {
         refreshOmniboxHistorySuggestionsAsync()
     }
 
+    func classifyOmniboxMemoized(_ rawInput: String) -> OmniboxDecision {
+        let eng = preferences.searchEngine
+        let key = "\(eng)|\(rawInput)"
+        if memoizedDecisionKey == key, let hit = memoizedDecision {
+            return hit
+        }
+        let computed = ArkoNativeRuntime.classifyOmnibox(rawInput, searchEngine: eng)
+        memoizedDecisionKey = key
+        memoizedDecision = computed
+        return computed
+    }
+
     func refreshOmniboxHistorySuggestionsAsync() {
         let q = commandBarQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let lim = q.isEmpty ? 4 : 5
         omniboxHistoryTask?.cancel()
+        guard commandBarOpen || cachedOmniboxHistory.isEmpty else { return }
         omniboxHistoryTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            if !q.isEmpty {
+                try? await Task.sleep(nanoseconds: 32_000_000)
+                guard !Task.isCancelled else { return }
+            }
             let rows = await self.persistence.searchHistory(query: q, limit: lim)
             if !Task.isCancelled {
                 self.cachedOmniboxHistory = rows
+                if self.commandBarOpen && !q.isEmpty {
+                    self.scheduleSpeculativePreconnect(forRawInput: q)
+                }
+            }
+        }
+    }
+
+    func prewarmActiveSpaceSurfaceIfNeeded() {
+        guard onboardingMode == nil else { return }
+        let sp = activeSpace
+        surfaceBackend.prewarmSurface(
+            for: sp.profileDirectory,
+            isDark: effectiveIsDark,
+            language: preferences.language,
+            selectionToolbarEnabled: preferences.selectionToolbarEnabled
+        )
+    }
+
+    func scheduleSpeculativePreconnect(forRawInput raw: String) {
+        speculativePreconnectTask?.cancel()
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard onboardingMode == nil,
+              trimmed.count >= 4,
+              !trimmed.hasPrefix("/"),
+              !trimmed.hasPrefix("?"),
+              !trimmed.hasPrefix("@")
+        else { return }
+
+        speculativePreconnectTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 65_000_000)
+            guard let self, !Task.isCancelled, self.onboardingMode == nil else { return }
+            let sp = self.activeSpace
+            let decision = self.classifyOmniboxMemoized(trimmed)
+            if decision.intent == .directUrl {
+                self.surfaceBackend.preconnect(
+                    to: decision.normalizedTarget,
+                    partition: sp.profileDirectory,
+                    enginePreference: sp.preferredEngine
+                )
+            } else if decision.intent == .webSearch {
+                // Preconnect to active search engine origin while user is still typing a search query!
+                self.surfaceBackend.preconnect(
+                    to: decision.normalizedTarget,
+                    partition: sp.profileDirectory,
+                    enginePreference: sp.preferredEngine
+                )
+            }
+            if self.commandBarOpen,
+               let topSuggestion = self.commandBarSuggestions.first {
+                switch topSuggestion.kind {
+                case .directNavigate, .bookmark, .history:
+                    if topSuggestion.targetValue != decision.normalizedTarget {
+                        self.surfaceBackend.preconnect(
+                            to: topSuggestion.targetValue,
+                            partition: sp.profileDirectory,
+                            enginePreference: sp.preferredEngine
+                        )
+                    }
+                default:
+                    break
+                }
             }
         }
     }
@@ -432,8 +522,8 @@ final class ArkoBrowserViewModel {
     }
 
     func tabs(forSpace space: ArcSpaceModel) -> [ArkoTabRecord] {
-        tabs.filter { $0.spaceId == space.id }
-            .sorted { $0.sortOrder < $1.sortOrder }
+        _ = tabs
+        return workspace.sortedTabs(forSpaceId: space.id)
     }
 
     var favoriteTabs: [ArkoTabRecord] {
@@ -441,16 +531,24 @@ final class ArkoBrowserViewModel {
     }
 
     func favoriteTabs(forSpace space: ArcSpaceModel) -> [ArkoTabRecord] {
+        _ = tabs
         let curProfId = space.profileId
-        let sameProfileSpaceIds = Set(spaces.filter { $0.profileId == curProfId }.map(\.id))
-        var seenURLs = Set<String>()
-        return tabs
-            .filter { $0.tier == .favorites && ($0.spaceId == space.id || sameProfileSpaceIds.contains($0.spaceId)) }
-            .sorted {
-                if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
-                return $0.id < $1.id
+        var sameProfileSpaceIds = Set<String>()
+        for s in spaces where s.profileId == curProfId {
+            sameProfileSpaceIds.insert(s.id)
+        }
+        var candidates: [ArkoTabRecord] = []
+        for spId in sameProfileSpaceIds {
+            for t in workspace.sortedTabs(forSpaceId: spId) where t.tier == .favorites {
+                candidates.append(t)
             }
-            .filter { seenURLs.insert($0.url).inserted }
+        }
+        candidates.sort {
+            if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
+            return $0.id < $1.id
+        }
+        var seenURLs = Set<String>()
+        return candidates.filter { seenURLs.insert($0.url).inserted }
     }
 
     var pinnedTabs: [ArkoTabRecord] {
@@ -490,38 +588,40 @@ final class ArkoBrowserViewModel {
     /// Resolves the selected tab ID for `space` WITHOUT reading `windowActiveSpaceId` or `activeSpace`,
     /// preventing carousel slides from invalidating their SwiftUI body on Space commit!
     func resolvedActiveTabId(forSpace space: ArcSpaceModel) -> String? {
+        _ = tabs
         let spId = space.id
         if let preferredId = windowActiveTabBySpace[spId] ?? preferences.activeTabBySpace[spId],
-           let hit = tabs.first(where: { $0.id == preferredId }) {
+           let hit = workspace.tabById(preferredId) {
             if hit.spaceId == spId {
                 return hit.id
             }
             if hit.tier == .favorites,
-               spaces.first(where: { $0.id == hit.spaceId })?.profileId == space.profileId {
+               workspace.spaceById(hit.spaceId)?.profileId == space.profileId {
                 return hit.id
             }
         }
-        return tabs(forSpace: space).first?.id ?? favoriteTabs(forSpace: space).first?.id
+        return workspace.sortedTabs(forSpaceId: spId).first?.id ?? favoriteTabs(forSpace: space).first?.id
     }
 
     var activeTab: ArkoTabRecord? {
+        _ = tabs
         let curSpace = activeSpace
         guard let tid = resolvedActiveTabId(forSpace: curSpace) else { return nil }
-        return tabs.first(where: { $0.id == tid })
+        return workspace.tabById(tid)
     }
 
     var leftSplitTab: ArkoTabRecord? {
+        _ = tabs
         let sp = activeSplitView
-        guard sp.enabled, let id = sp.leftTabId else { return nil }
-        let spId = sp.spaceId
-        return tabs.first(where: { $0.id == id && ($0.spaceId == spId || $0.tier == .favorites) })
+        guard sp.enabled, let id = sp.leftTabId, let hit = workspace.tabById(id) else { return nil }
+        return (hit.spaceId == sp.spaceId || hit.tier == .favorites) ? hit : nil
     }
 
     var rightSplitTab: ArkoTabRecord? {
+        _ = tabs
         let sp = activeSplitView
-        guard sp.enabled, let id = sp.rightTabId else { return nil }
-        let spId = sp.spaceId
-        return tabs.first(where: { $0.id == id && ($0.spaceId == spId || $0.tier == .favorites) })
+        guard sp.enabled, let id = sp.rightTabId, let hit = workspace.tabById(id) else { return nil }
+        return (hit.spaceId == sp.spaceId || hit.tier == .favorites) ? hit : nil
     }
 
     var activeSpaceChatThreads: [DiaChatThreadRecord] {
@@ -559,8 +659,9 @@ final class ArkoBrowserViewModel {
     }
 
     var isCurrentTabBookmarked: Bool {
+        _ = bookmarks
         guard let url = activeTab?.url, !Self.isInternalURL(url) else { return false }
-        return bookmarks.contains(where: { $0.url == url })
+        return workspace.isURLBookmarked(url)
     }
 
     var isTopBarDark: Bool {
@@ -628,8 +729,7 @@ final class ArkoBrowserViewModel {
         case .createSpace(let name, let emoji, let themeHex, let incognito):
             createSpace(name: name, emoji: emoji, themeHex: themeHex, incognito: incognito)
         case .deleteSpace(let spaceId):
-            spaces.removeAll { $0.id == spaceId }
-            Task { await persistence.deleteSpace(id: spaceId) }
+            deleteSpaceAndSwitch(id: spaceId)
         case .createTab(let url, let tier, let activate, let inSpaceId):
             _ = createTab(url: url, tier: tier, inSpace: inSpaceId, activate: activate)
         case .selectTab(let tabId):
@@ -685,6 +785,8 @@ final class ArkoBrowserViewModel {
             }
             existing.teardown()
             workspace.surfacesByTabId.removeValue(forKey: tab.id)
+            let syncPart = sp.profileDirectory
+            Task { await surfaceBackend.syncCookiesBetweenEngines(for: syncPart) }
         }
         let handle = surfaceBackend.acquireSurface(
             tabId: tab.id,
@@ -703,7 +805,12 @@ final class ArkoBrowserViewModel {
             enabled: preferences.blockAdsAndTrackersByDefault,
             disabledDomains: preferences.adBlockDisabledDomains
         )
-        handle.load(url: tab.url)
+        if let savedState = workspace.hibernatedInteractionStateByTabId.removeValue(forKey: tab.id),
+           handle.restoreInteractionStateData(savedState) {
+            // Restored full WKWebView back-forward list & scroll position from pre-hibernation snapshot!
+        } else {
+            handle.load(url: tab.url)
+        }
 
         let profDir = sp.profileDirectory
         let dark = effectiveIsDark
@@ -720,7 +827,7 @@ final class ArkoBrowserViewModel {
             )
         }
         idlePrewarmWorkItem = prewarmWork
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.40, execute: prewarmWork)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30, execute: prewarmWork)
 
         evictColdSurfacesIfNeeded(protecting: tab.id)
         return handle
@@ -746,18 +853,30 @@ final class ArkoBrowserViewModel {
         }
     }
 
-    private func evictColdSurfacesIfNeeded(protecting extraTabId: String? = nil) {
+    func evictColdSurfacesIfNeeded(protecting extraTabId: String? = nil) {
         guard workspace.surfacesByTabId.count > 16 else { return }
 
         var protectedRecordIds = workspace.visibleTabIdsInOtherWindows(excluding: sessionId)
         protectedRecordIds.formUnion(visibleTabIdsInThisWindow)
         if let extraTabId { protectedRecordIds.insert(extraTabId) }
-        for fav in tabs where fav.tier == .favorites { protectedRecordIds.insert(fav.id) }
+        // Only exempt `.favorites` belonging to Profiles currently displayed in open windows
+        // so 3+ imported Arc Profiles don't pin 24+ background renderer processes forever.
+        var activeProfileIds = Set<String>([activeSpace.profileId])
+        for session in workspace.activeWindowSessions {
+            activeProfileIds.insert(session.activeSpace.profileId)
+        }
+        var activeProfileSpaceIds = Set<String>()
+        for sp in spaces where activeProfileIds.contains(sp.profileId) {
+            activeProfileSpaceIds.insert(sp.id)
+        }
+        for fav in tabs where fav.tier == .favorites && activeProfileSpaceIds.contains(fav.spaceId) {
+            protectedRecordIds.insert(fav.id)
+        }
         protectedRecordIds.formUnion(workspace.audioPlayingTabIds)
 
-        let activityById = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, workspace.effectiveLastActiveMs(for: $0)) })
-        let liveTabs = workspace.surfacesByTabId.keys.map { tid in
-            (id: tid, lastActiveEpochMs: activityById[tid] ?? 0)
+        let liveTabs = workspace.surfacesByTabId.keys.map { tid -> (id: String, lastActiveEpochMs: Int64) in
+            let ts = workspace.tabById(tid).map { workspace.effectiveLastActiveMs(for: $0) } ?? 0
+            return (id: tid, lastActiveEpochMs: ts)
         }
         let coldIds = ArkoNativeRuntime.selectColdTabIdsForHibernation(
             liveTabs: liveTabs,
@@ -766,17 +885,20 @@ final class ArkoBrowserViewModel {
         )
         for rid in coldIds {
             if let handle = workspace.surfacesByTabId.removeValue(forKey: rid) {
+                if let snap = handle.exportInteractionStateData() {
+                    workspace.hibernatedInteractionStateByTabId[rid] = snap
+                }
                 handle.teardown()
             }
         }
     }
 
     func isTabSleeping(_ tab: ArkoTabRecord) -> Bool {
-        !Self.isInternalURL(tab.url) && workspace.surfacesByTabId[tab.id] == nil
+        !Self.isInternalURL(tab.url) && !workspace.tabSlot(for: tab.id).hasLiveSurface
     }
 
     func hibernateTab(_ tabId: String) {
-        guard let tab = tabs.first(where: { $0.id == tabId }),
+        guard let tab = workspace.tabById(tabId),
               !visibleTabIdsInThisWindow.contains(tabId),
               !workspace.visibleTabIdsInOtherWindows(excluding: sessionId).contains(tabId)
         else {
@@ -784,6 +906,9 @@ final class ArkoBrowserViewModel {
             return
         }
         if let handle = workspace.surfacesByTabId.removeValue(forKey: tab.id) {
+            if let snap = handle.exportInteractionStateData() {
+                workspace.hibernatedInteractionStateByTabId[tab.id] = snap
+            }
             handle.teardown()
             showToast(isZh ? "🌙 已休眠「\(tab.title)」释放渲染进程内存" : "🌙 Hibernated \"\(tab.title)\" to free memory")
         }
@@ -793,6 +918,7 @@ final class ArkoBrowserViewModel {
 
     func teardownWindowSession() {
         idlePrewarmWorkItem?.cancel()
+        speculativePreconnectTask?.cancel()
         deferredSpaceSurfaceTask?.cancel()
         if let pendingSpaceId = pendingSwipeSettleSpaceId {
             pendingSwipeSettleSpaceId = nil

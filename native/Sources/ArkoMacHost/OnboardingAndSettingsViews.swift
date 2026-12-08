@@ -2437,7 +2437,7 @@ struct ArkoOnboardingWizardView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(accent)
                         .frame(width: 16)
-                    Text(vm.isZh ? "外部应用点击链接时优先唤起轻量 Little Arc 快查悬浮窗" : "Open external app links in lightweight Little Arc quick windows")
+                    Text(vm.isZh ? "外部应用点击链接时优先唤起轻量 Little Arko 快查悬浮窗" : "Open external app links in lightweight Little Arko quick windows")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.primary.opacity(0.86))
                     Spacer()
@@ -3065,12 +3065,12 @@ struct ArkoTwoColumnSettingsModalView: View {
         settingsCard(title: vm.isZh ? "窗口与智能交互行为" : "Window & Interaction Behavior") {
             Toggle(vm.isZh ? "启用网页划词悬浮 AI 胶囊工具条" : "Show floating AI pill on text selection", isOn: $vm.preferences.selectionToolbarEnabled)
             Divider()
-            Toggle(vm.isZh ? "外部应用点击链接时唤起轻量 Little Arc 快查窗" : "Open external links in Little Arc quick window", isOn: $vm.preferences.openExternalLinksInLittleArc)
+            Toggle(vm.isZh ? "外部应用点击链接时唤起轻量 Little Arko 快查窗" : "Open external links in Little Arko quick window", isOn: $vm.preferences.openExternalLinksInLittleArc)
             Divider()
             Toggle(vm.isZh ? "启用本地 127.0.0.1 CLI / MCP 安全操控桥" : "Enable local 127.0.0.1 CLI / MCP control bridge", isOn: $vm.preferences.externalControlEnabled)
             Divider()
             HStack {
-                Text(vm.isZh ? "Arc 今日临时标签自动归档阈值" : "Arc Today Tabs Auto-Archive")
+                Text(vm.isZh ? "Arko 今日临时标签自动归档阈值" : "Arko Today Tabs Auto-Archive")
                 Spacer()
                 Picker("", selection: $vm.preferences.autoArchiveHours) {
                     Text(vm.isZh ? "12 小时（推荐）" : "12 Hours").tag(12)
@@ -3630,15 +3630,15 @@ struct ArkoTwoColumnSettingsModalView: View {
         let rows: [(chord: String, zh: String, en: String)] = [
             ("⌘T", "打开悬浮命令面板 / 新建标签页", "New Tab / Floating Command Bar"),
             ("⌘L", "聚焦智能地址栏 (支持 URL / 搜索 / AI)", "Focus Smart Bar (URL / Search / AI)"),
-            ("⇧⌘L", "一键切换 Arc 垂直侧边栏 ↔ Chrome 经典水平顶栏", "Switch Vertical Sidebar ↔ Chrome Horizontal Tabs"),
+            ("⇧⌘L", "一键切换 Arko 垂直侧边栏 ↔ Chrome 经典水平顶栏", "Switch Vertical Sidebar ↔ Chrome Horizontal Tabs"),
             ("⇧⌘B", "展开 / 收起紧凑单层顶栏", "Toggle Compact Top Bar"),
             ("⌘S", "收起 / 展开左侧空间侧边栏", "Collapse / Expand Sidebar"),
             ("⌘E", "打开 / 收起右侧 Dia AI 伴读侧栏", "Toggle Dia AI Copilot Sidebar"),
             ("⌘J", "在网页输入框光标旁唤起无遮罩内联帮写", "Inline Write at Webpage Cursor"),
             ("⌃⇧\\", "开启 / 退出左右并排分屏视图", "Toggle Side-by-Side Split View"),
             ("⇧⌘R", "进入沉浸式纯净阅读视图", "Toggle Calm Reader View"),
-            ("⌘O", "将 Peek 预览卡或 Little Arc 无缝展开为标签页", "Promote Peek / Little Arc to Full Tab"),
-            ("⌥⌘N", "新建轻量 Little Arc 快查悬浮窗", "New Little Arc Lookup Window"),
+            ("⌘O", "将 Peek 预览卡或 Little Arko 无缝展开为标签页", "Promote Peek / Little Arko to Full Tab"),
+            ("⌥⌘N", "新建轻量 Little Arko 快查悬浮窗", "New Little Arko Lookup Window"),
             ("⌥⌘[ / ]", "切换到上 / 下一个独立空间 (Space)", "Previous / Next Space"),
             ("⌘Y", "打开书签与历史 FTS5 资料库", "Open Bookmarks & History Library"),
             ("⇧⌘K", "管理已连接的工作流工具", "Manage Connected Tools")
@@ -3996,7 +3996,7 @@ struct ArcAirTrafficAndBoostsSettingsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text(vm.isZh ? "Arc 航班管制路由 (Air Traffic Control · 自动将指定网址分发到目标空间)" : "Arc Air Traffic Control (Auto-Route URLs to Spaces)")
+            Text(vm.isZh ? "Arko 航班管制路由 (Air Traffic Control · 自动将指定网址分发到目标空间)" : "Arko Air Traffic Control (Auto-Route URLs to Spaces)")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 4)

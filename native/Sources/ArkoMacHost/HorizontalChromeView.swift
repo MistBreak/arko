@@ -58,7 +58,7 @@ struct ArkoTabContextMenuContent: View {
                 Button {
                     _ = vm.dispatch(.openLittleArc(url: tab.url))
                 } label: {
-                    Label(vm.isZh ? "弹出为 Little Arc 快查窗" : "Pop Out to Little Arc", systemImage: "pip.exit")
+                    Label(vm.isZh ? "弹出为 Little Arko 快查窗" : "Pop Out to Little Arko", systemImage: "pip.exit")
                 }
             }
 
@@ -95,7 +95,7 @@ struct ArkoTabContextMenuContent: View {
                 )
             }
 
-            if !ArkoBrowserViewModel.isInternalURL(tab.url) && vm.surfacesByTabId[tab.id] != nil {
+            if !ArkoBrowserViewModel.isInternalURL(tab.url) && !vm.isTabSleeping(tab) {
                 Button {
                     vm.hibernateTab(tab.id)
                 } label: {
@@ -1021,7 +1021,7 @@ struct DiaHorizontalChromeBarView: View {
                     .background(RoundedRectangle(cornerRadius: 6.5, style: .continuous).fill(Color.primary.opacity(0.05)))
             }
             .buttonStyle(.plain)
-            .help(vm.isZh ? "切换为 Arc 垂直空间侧边栏 (⇧⌘L)" : "Switch to Arc Vertical Sidebar (⇧⌘L)")
+            .help(vm.isZh ? "切换为 Arko 垂直空间侧边栏 (⇧⌘L)" : "Switch to Arko Vertical Sidebar (⇧⌘L)")
 
             // Minimalist Typographic Space Switcher (`● SpaceName`)
             Button {
@@ -1540,7 +1540,7 @@ struct DiaHorizontalChromeBarView: View {
                         .frame(width: 14, height: 14)
                 } else {
                     TabLeadingGlyph(tab: tab, size: 13)
-                        .opacity(isSleeping ? 0.52 : 1.0)
+                        .opacity(isSleeping ? 0.88 : 1.0)
                 }
 
                 if isSleeping {

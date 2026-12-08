@@ -160,12 +160,16 @@ protocol WebSurfaceHandle: AnyObject {
     func applyInlineText(_ text: String, mode: String) async -> Bool
     func executeAgentAction(action: String, refId: Int?, value: String?, pressEnter: Bool) async -> Bool
     func captureViewportPNG() async -> Data?
+    func exportInteractionStateData() -> Data?
+    func restoreInteractionStateData(_ data: Data) -> Bool
     func syncGeometry()
     func teardown()
 }
 
 extension WebSurfaceHandle {
     func syncGeometry() {}
+    func exportInteractionStateData() -> Data? { nil }
+    func restoreInteractionStateData(_ data: Data) -> Bool { false }
 }
 
 @MainActor
@@ -217,6 +221,14 @@ protocol WebSurfaceBackend: AnyObject {
         isDark: Bool,
         language: String,
         selectionToolbarEnabled: Bool
+    )
+
+    func evictWarmPool()
+
+    func preconnect(
+        to url: String,
+        partition: String,
+        enginePreference: SpaceEnginePreference
     )
 
     @discardableResult
@@ -277,6 +289,14 @@ extension WebSurfaceBackend {
     }
 
     func syncCookiesBetweenEngines(for partition: String) async {}
+
+    func evictWarmPool() {}
+
+    func preconnect(
+        to url: String,
+        partition: String,
+        enginePreference: SpaceEnginePreference
+    ) {}
 
     func acquireSurface(
         tabId: String,
@@ -406,7 +426,7 @@ enum ArkoAdTrackerBlockerRegistry {
         "quantserve.com", "hotjar.com", "clarity.ms", "amazon-adsystem.com"
     ]
 
-    static func ruleList(disabledDomains: [String]) async -> WKContentRuleList? {
+    static func normalizedCacheKey(disabledDomains: [String]) -> (key: String, normalizedAllow: [String]) {
         let normalizedAllow = Array(
             Set(
                 disabledDomains
@@ -414,7 +434,15 @@ enum ArkoAdTrackerBlockerRegistry {
                     .filter { !$0.isEmpty }
             )
         ).sorted()
-        let cacheKey = "arko-adblock-v1:" + normalizedAllow.joined(separator: ",")
+        return ("arko-adblock-v1:" + normalizedAllow.joined(separator: ","), normalizedAllow)
+    }
+
+    static func cachedRuleList(disabledDomains: [String]) -> WKContentRuleList? {
+        compiledCache[normalizedCacheKey(disabledDomains: disabledDomains).key]
+    }
+
+    static func ruleList(disabledDomains: [String]) async -> WKContentRuleList? {
+        let (cacheKey, normalizedAllow) = normalizedCacheKey(disabledDomains: disabledDomains)
         if let hit = compiledCache[cacheKey] {
             return hit
         }
@@ -448,21 +476,23 @@ enum ArkoAdTrackerBlockerRegistry {
             ]
         ])
 
+        guard let store = WKContentRuleListStore.default() else { return nil }
+
+        // Fast path: check WebKit's mmap disk-cached bytecode rule list before re-compiling JSON from scratch!
+        if let existingDiskList = try? await store.contentRuleList(forIdentifier: cacheKey) {
+            compiledCache[cacheKey] = existingDiskList
+            return existingDiskList
+        }
+
         guard let jsonData = try? JSONSerialization.data(withJSONObject: rules),
-              let jsonStr = String(data: jsonData, encoding: .utf8),
-              let store = WKContentRuleListStore.default()
+              let jsonStr = String(data: jsonData, encoding: .utf8)
         else { return nil }
 
-        return await withCheckedContinuation { cont in
-            store.compileContentRuleList(forIdentifier: cacheKey, encodedContentRuleList: jsonStr) { list, _ in
-                Task { @MainActor in
-                    if let list {
-                        compiledCache[cacheKey] = list
-                    }
-                    cont.resume(returning: list)
-                }
-            }
+        if let compiled = try? await store.compileContentRuleList(forIdentifier: cacheKey, encodedContentRuleList: jsonStr) {
+            compiledCache[cacheKey] = compiled
+            return compiled
         }
+        return nil
     }
 }
 
@@ -549,18 +579,23 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
     private func installKVOObservers() {
         observations.append(
             webView.observe(\.title, options: [.new]) { [weak self] wv, _ in
-                Task { @MainActor [weak self] in
+                let emit = { @MainActor [weak self] in
                     guard let self, !self.tabId.isEmpty else { return }
                     let t = wv.title ?? ""
                     if !t.isEmpty {
                         self.delegate?.surface(self.tabId, didUpdateTitle: t)
                     }
                 }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { emit() }
+                } else {
+                    Task { @MainActor in emit() }
+                }
             }
         )
         observations.append(
             webView.observe(\.url, options: [.new]) { [weak self] wv, _ in
-                Task { @MainActor [weak self] in
+                let emit = { @MainActor [weak self] in
                     guard let self, !self.tabId.isEmpty else { return }
                     let u = wv.url?.absoluteString ?? ""
                     if !u.isEmpty {
@@ -572,27 +607,55 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
                         )
                     }
                 }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { emit() }
+                } else {
+                    Task { @MainActor in emit() }
+                }
             }
         )
         observations.append(
             webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, _ in
-                Task { @MainActor [weak self] in
+                let emit = { @MainActor [weak self] in
                     guard let self, !self.tabId.isEmpty else { return }
                     self.delegate?.surface(self.tabId, didUpdateLoading: wv.isLoading, progress: wv.estimatedProgress)
+                }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { emit() }
+                } else {
+                    Task { @MainActor in emit() }
                 }
             }
         )
         observations.append(
             webView.observe(\.isLoading, options: [.new]) { [weak self] wv, _ in
-                Task { @MainActor [weak self] in
+                let emit = { @MainActor [weak self] in
                     guard let self, !self.tabId.isEmpty else { return }
                     self.delegate?.surface(self.tabId, didUpdateLoading: wv.isLoading, progress: wv.estimatedProgress)
+                }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { emit() }
+                } else {
+                    Task { @MainActor in emit() }
                 }
             }
         )
     }
 
     private var isPinnedContext: Bool = false
+    private var appliedAudioMuted: Bool = false
+    private var appliedThemeSignature: String = ""
+    private var appliedAdBlockSignature: String = "disabled"
+    private var hasEnteredAutoPiPBackground: Bool = false
+    private var initialDispatchedURL: String = ""
+    private var didConsumeInitialLoadDedup: Bool = false
+    private var cachedFindCountSignature: String = ""
+    private var cachedFindMatchCount: Int = 1
+    fileprivate var preconnectedOrigins = Set<String>()
+
+    fileprivate func seedInitialThemeSignature(_ sig: String) {
+        appliedThemeSignature = sig
+    }
 
     func rebind(tabId newTabId: String) {
         let prevId = self.tabId
@@ -601,7 +664,9 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
     }
 
     func setPinnedNavigationContext(_ isPinnedOrFavorite: Bool) {
+        guard isPinnedContext != isPinnedOrFavorite else { return }
         isPinnedContext = isPinnedOrFavorite
+        appliedThemeSignature = ""
         let flag = isPinnedOrFavorite ? "true" : "false"
         webView.evaluateJavaScript(
             "globalThis.$arko && globalThis.$arko.updateOverlayConfig({isPinnedTab:\(flag)});",
@@ -611,8 +676,23 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         )
     }
 
+    fileprivate func startInitialLoad(_ url: String) {
+        guard !url.isEmpty, url != "about:blank", let parsed = URL(string: url) else { return }
+        initialDispatchedURL = url
+        didConsumeInitialLoadDedup = false
+        preconnectedOrigins.removeAll()
+        webView.load(URLRequest(url: parsed))
+    }
+
     func load(url: String) {
-        guard let parsed = URL(string: url) else { return }
+        guard !url.isEmpty, let parsed = URL(string: url) else { return }
+        if !didConsumeInitialLoadDedup && initialDispatchedURL == url && url != "about:blank" {
+            didConsumeInitialLoadDedup = true
+            return
+        }
+        didConsumeInitialLoadDedup = true
+        initialDispatchedURL = url
+        preconnectedOrigins.removeAll()
         webView.load(URLRequest(url: parsed))
     }
 
@@ -637,6 +717,8 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
     }
 
     func setAudioMuted(_ muted: Bool) {
+        guard appliedAudioMuted != muted else { return }
+        appliedAudioMuted = muted
         let flag = muted ? "true" : "false"
         webView.evaluateJavaScript(
             "document.querySelectorAll('video,audio').forEach(e=>{e.muted=\(flag);});",
@@ -645,12 +727,26 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
     }
 
     func applyAdTrackerBlocking(enabled: Bool, disabledDomains: [String]) {
+        let nextSig = enabled
+            ? ArkoAdTrackerBlockerRegistry.normalizedCacheKey(disabledDomains: disabledDomains).key
+            : "disabled"
+        guard appliedAdBlockSignature != nextSig else { return }
+        appliedAdBlockSignature = nextSig
+
         let controller = webView.configuration.userContentController
-        controller.removeAllContentRuleLists()
-        guard enabled else { return }
+        guard enabled else {
+            controller.removeAllContentRuleLists()
+            return
+        }
+        if let cached = ArkoAdTrackerBlockerRegistry.cachedRuleList(disabledDomains: disabledDomains) {
+            controller.removeAllContentRuleLists()
+            controller.add(cached)
+            return
+        }
         Task { @MainActor [weak self] in
             guard let list = await ArkoAdTrackerBlockerRegistry.ruleList(disabledDomains: disabledDomains),
-                  let self
+                  let self,
+                  self.appliedAdBlockSignature == nextSig
             else { return }
             self.webView.configuration.userContentController.removeAllContentRuleLists()
             self.webView.configuration.userContentController.add(list)
@@ -658,6 +754,12 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
     }
 
     func requestAutoPiPTransition(enteringBackground: Bool) {
+        if enteringBackground {
+            hasEnteredAutoPiPBackground = true
+        } else {
+            guard hasEnteredAutoPiPBackground else { return }
+            hasEnteredAutoPiPBackground = false
+        }
         let js: String
         if enteringBackground {
             js = """
@@ -697,10 +799,13 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
     }
 
     func applyTheme(isDark: Bool, language: String, selectionToolbarEnabled: Bool) {
+        let langEscaped = language == "en" ? "en" : "zh-CN"
+        let sig = "\(isDark ? 1 : 0)|\(langEscaped)|\(selectionToolbarEnabled ? 1 : 0)|\(isPinnedContext ? 1 : 0)"
+        guard appliedThemeSignature != sig else { return }
+        appliedThemeSignature = sig
         webView.underPageBackgroundColor = isDark
             ? NSColor(srgbRed: 0.067, green: 0.067, blue: 0.075, alpha: 1.0)
             : .white
-        let langEscaped = language == "en" ? "en" : "zh-CN"
         let pinnedBool = isPinnedContext ? "true" : "false"
         let js = "globalThis.$arko && globalThis.$arko.updateOverlayConfig({isDark:\(isDark ? "true" : "false"),lang:'\(langEscaped)',selectionEnabled:\(selectionToolbarEnabled ? "true" : "false"),isPinnedTab:\(pinnedBool)});"
         webView.evaluateJavaScript(js, in: nil, in: Self.isolatedAgentWorld, completionHandler: nil)
@@ -728,11 +833,15 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         guard found else {
             return FindInPageResult(found: false, matchCount: 0, activeOrdinal: 0)
         }
+        let countSig = "\(webView.url?.absoluteString ?? "")|\(trimmed.lowercased())"
+        if cachedFindCountSignature == countSig {
+            return FindInPageResult(found: true, matchCount: cachedFindMatchCount, activeOrdinal: 1)
+        }
         let total = (try? await webView.callAsyncJavaScript(
             """
             const q = String(needle || "").toLowerCase();
             if (!q || !document.body) return 1;
-            const hay = (document.body.innerText || "").toLowerCase();
+            const hay = (document.body.textContent || "").toLowerCase();
             let count = 0, pos = 0;
             while ((pos = hay.indexOf(q, pos)) !== -1 && count < 999) { count++; pos += q.length; }
             return Math.max(1, count);
@@ -741,6 +850,8 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
             in: nil,
             contentWorld: .page
         ) as? Int) ?? 1
+        cachedFindCountSignature = countSig
+        cachedFindMatchCount = total
         return FindInPageResult(found: true, matchCount: total, activeOrdinal: 1)
     }
 
@@ -877,6 +988,17 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         return (res as? Bool) ?? false
     }
 
+    func exportInteractionStateData() -> Data? {
+        webView.interactionState as? Data
+    }
+
+    func restoreInteractionStateData(_ data: Data) -> Bool {
+        guard !data.isEmpty else { return false }
+        webView.interactionState = data
+        didConsumeInitialLoadDedup = true
+        return true
+    }
+
     func captureViewportPNG() async -> Data? {
         let config = WKSnapshotConfiguration()
         if webView.bounds.width > 4 && webView.bounds.height > 4 {
@@ -884,10 +1006,10 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         }
         if let png = try? await withCheckedThrowingContinuation({ (cont: CheckedContinuation<Data, Error>) in
             webView.takeSnapshot(with: config) { image, error in
+                // Encode directly from CGImage -> PNG without allocating a ~30MB uncompressed TIFF intermediate buffer!
                 if let image,
-                   let tiff = image.tiffRepresentation,
-                   let rep = NSBitmapImageRep(data: tiff),
-                   let pngData = rep.representation(using: .png, properties: [:]) {
+                   let cgImg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                   let pngData = NSBitmapImageRep(cgImage: cgImg).representation(using: .png, properties: [:]) {
                     cont.resume(returning: pngData)
                 } else {
                     cont.resume(throwing: error ?? NSError(domain: "WKWebSurfaceHandle", code: 1))
@@ -1005,7 +1127,16 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
             deferredWV.uiDelegate = self
             deferredWV.navigationDelegate = self
             deferredWV.customUserAgent = webView.customUserAgent
-            deferredBlankTabWebViews[ObjectIdentifier(deferredWV)] = (deferredWV, inBackground)
+            let key = ObjectIdentifier(deferredWV)
+            deferredBlankTabWebViews[key] = (deferredWV, inBackground)
+            // Reclaim abandoned `window.open('', '_blank')` WebContent processes if JS never navigates within 15s
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard let self, let orphan = self.deferredBlankTabWebViews.removeValue(forKey: key) else { return }
+                orphan.webView.stopLoading()
+                orphan.webView.navigationDelegate = nil
+                orphan.webView.uiDelegate = nil
+            }
             return deferredWV
         }
 
@@ -1057,11 +1188,68 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         }
     }
 
+    #if compiler(>=6.2)
     func webView(
         _ webView: WKWebView,
         runJavaScriptAlertPanelWithMessage message: String,
         initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping () -> Void
+        completionHandler: @escaping @MainActor @Sendable () -> Void
+    ) {
+        presentJavaScriptAlert(message: message, frame: frame, completionHandler: completionHandler)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor @Sendable (Bool) -> Void
+    ) {
+        presentJavaScriptConfirm(message: message, frame: frame, completionHandler: completionHandler)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor @Sendable (String?) -> Void
+    ) {
+        presentJavaScriptPrompt(prompt: prompt, defaultText: defaultText, frame: frame, completionHandler: completionHandler)
+    }
+    #else
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @Sendable () -> Void
+    ) {
+        presentJavaScriptAlert(message: message, frame: frame, completionHandler: completionHandler)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @Sendable (Bool) -> Void
+    ) {
+        presentJavaScriptConfirm(message: message, frame: frame, completionHandler: completionHandler)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @Sendable (String?) -> Void
+    ) {
+        presentJavaScriptPrompt(prompt: prompt, defaultText: defaultText, frame: frame, completionHandler: completionHandler)
+    }
+    #endif
+
+    private func presentJavaScriptAlert(
+        message: String,
+        frame: WKFrameInfo,
+        completionHandler: () -> Void
     ) {
         let alert = NSAlert()
         alert.messageText = frame.request.url?.host ?? "Page Alert"
@@ -1071,11 +1259,10 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         completionHandler()
     }
 
-    func webView(
-        _ webView: WKWebView,
-        runJavaScriptConfirmPanelWithMessage message: String,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping (Bool) -> Void
+    private func presentJavaScriptConfirm(
+        message: String,
+        frame: WKFrameInfo,
+        completionHandler: (Bool) -> Void
     ) {
         let alert = NSAlert()
         alert.messageText = frame.request.url?.host ?? "Confirm"
@@ -1085,12 +1272,11 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
     }
 
-    func webView(
-        _ webView: WKWebView,
-        runJavaScriptTextInputPanelWithPrompt prompt: String,
+    private func presentJavaScriptPrompt(
+        prompt: String,
         defaultText: String?,
-        initiatedByFrame frame: WKFrameInfo,
-        completionHandler: @escaping (String?) -> Void
+        frame: WKFrameInfo,
+        completionHandler: (String?) -> Void
     ) {
         let alert = NSAlert()
         alert.messageText = frame.request.url?.host ?? "Prompt"
@@ -1273,9 +1459,22 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
 
         let fileName = destURL.lastPathComponent
         let destPath = destURL.path
+        final class DownloadProgressThrottle: @unchecked Sendable {
+            let lock = NSLock()
+            var lastEmitTime: CFAbsoluteTime = 0
+        }
+        let throttle = DownloadProgressThrottle()
         downloadObservers[dlId] = download.progress.observe(\.completedUnitCount, options: [.new]) { [weak self] prog, _ in
             let done = prog.completedUnitCount
             let tot = max(0, prog.totalUnitCount)
+            let now = CFAbsoluteTimeGetCurrent()
+            throttle.lock.lock()
+            let shouldEmit = (tot > 0 && done >= tot) || (now - throttle.lastEmitTime >= 0.08)
+            if shouldEmit {
+                throttle.lastEmitTime = now
+            }
+            throttle.lock.unlock()
+            guard shouldEmit else { return }
             Task { @MainActor [weak self] in
                 self?.delegate?.surfaceDidUpdateDownload(
                     DownloadStatusItem(
@@ -1342,6 +1541,38 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
     private var activeHandlesByTab: [String: WKWebSurfaceHandleImpl] = [:]
     private var warmPoolByPartition: [String: WKWebSurfaceHandleImpl] = [:]
     private var extensionControllers: [String: AnyObject] = [:]
+    private static var sharedUserScripts: [String: WKUserScript] = [:]
+
+    private static func sharedAgentUserScript(
+        language: String,
+        isDark: Bool,
+        selectionToolbarEnabled: Bool
+    ) -> WKUserScript {
+        let key = "\(language == "en" ? "en" : "zh")|\(isDark ? 1 : 0)|\(selectionToolbarEnabled ? 1 : 0)"
+        if let cached = sharedUserScripts[key] {
+            return cached
+        }
+        let scriptSource = WebPageAgentScript.source(
+            language: language,
+            isDark: isDark,
+            selectionToolbarEnabled: selectionToolbarEnabled
+        )
+        let userScript = WKUserScript(
+            source: scriptSource,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true,
+            in: WKWebSurfaceHandleImpl.isolatedAgentWorld
+        )
+        sharedUserScripts[key] = userScript
+        return userScript
+    }
+
+    func evictWarmPool() {
+        for (_, warm) in warmPoolByPartition {
+            warm.teardown()
+        }
+        warmPoolByPartition.removeAll()
+    }
 
     init(chromiumVersion: String, autoloadExtensionPathsCSV: String = "") {
         self.chromiumVersion = chromiumVersion
@@ -1350,6 +1581,10 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
             .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        // Pre-compile default content blocker list off the critical navigation path!
+        Task { @MainActor in
+            _ = await ArkoAdTrackerBlockerRegistry.ruleList(disabledDomains: [])
+        }
     }
 
     @available(macOS 15.4, *)
@@ -1402,16 +1637,10 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
         cfg.defaultWebpagePreferences.allowsContentJavaScript = true
         cfg.applicationNameForUserAgent = "Chrome/\(chromiumVersion) Safari/537.36"
 
-        let scriptSource = WebPageAgentScript.source(
+        let userScript = Self.sharedAgentUserScript(
             language: language,
             isDark: isDark,
             selectionToolbarEnabled: selectionToolbarEnabled
-        )
-        let userScript = WKUserScript(
-            source: scriptSource,
-            injectionTime: .atDocumentEnd,
-            forMainFrameOnly: true,
-            in: WKWebSurfaceHandleImpl.isolatedAgentWorld
         )
         cfg.userContentController.addUserScript(userScript)
         return cfg
@@ -1439,12 +1668,16 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
             language: language,
             selectionToolbarEnabled: selectionToolbarEnabled
         )
+        let langEscaped = language == "en" ? "en" : "zh-CN"
         let surface = WKWebSurfaceHandleImpl(
             tabId: tabId,
             partition: partition,
             configuration: cfg,
             chromiumVersion: chromiumVersion,
             isDark: isDark
+        )
+        surface.seedInitialThemeSignature(
+            "\(isDark ? 1 : 0)|\(langEscaped)|\(selectionToolbarEnabled ? 1 : 0)|0"
         )
         surface.backend = self
         surface.delegate = delegate
@@ -1488,6 +1721,7 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
             language: language,
             selectionToolbarEnabled: selectionToolbarEnabled
         )
+        let langEscaped = language == "en" ? "en" : "zh-CN"
         let warm = WKWebSurfaceHandleImpl(
             tabId: "",
             partition: partition,
@@ -1495,7 +1729,37 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
             chromiumVersion: chromiumVersion,
             isDark: isDark
         )
+        warm.seedInitialThemeSignature(
+            "\(isDark ? 1 : 0)|\(langEscaped)|\(selectionToolbarEnabled ? 1 : 0)|0"
+        )
         warmPoolByPartition[partition] = warm
+    }
+
+    func preconnectOrigin(_ originURL: String, partition: String) {
+        guard let warm = warmPoolByPartition[partition],
+              warm.currentURL.isEmpty || warm.currentURL == "about:blank",
+              warm.preconnectedOrigins.count < 6,
+              warm.preconnectedOrigins.insert(originURL).inserted,
+              let encoded = try? JSONSerialization.data(withJSONObject: [originURL]),
+              let arrJson = String(data: encoded, encoding: .utf8)
+        else { return }
+        let js = """
+        (() => {
+          const [href] = \(arrJson);
+          const root = document.head || document.documentElement;
+          if (!root) return;
+          const l1 = document.createElement('link');
+          l1.rel = 'dns-prefetch';
+          l1.href = href;
+          root.appendChild(l1);
+          const l2 = document.createElement('link');
+          l2.rel = 'preconnect';
+          l2.href = href;
+          l2.crossOrigin = 'anonymous';
+          root.appendChild(l2);
+        })();
+        """
+        warm.webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     func shutdown() {
@@ -1566,7 +1830,11 @@ final class CompositeWebSurfaceBackend: WebSurfaceBackend {
             selectionToolbarEnabled: selectionToolbarEnabled
         )
         if !initialURL.isEmpty && initialURL != "about:blank" {
-            handle.load(url: initialURL)
+            if let wkHandle = handle as? WKWebSurfaceHandleImpl {
+                wkHandle.startInitialLoad(initialURL)
+            } else {
+                handle.load(url: initialURL)
+            }
         }
         return handle
     }
@@ -1621,13 +1889,46 @@ final class CompositeWebSurfaceBackend: WebSurfaceBackend {
                 language: language,
                 selectionToolbarEnabled: selectionToolbarEnabled
             )
+        }
+        webkitBackend.prewarmSurface(
+            for: partition,
+            isDark: isDark,
+            language: language,
+            selectionToolbarEnabled: selectionToolbarEnabled
+        )
+    }
+
+    func evictWarmPool() {
+        cefBackend?.evictWarmPool()
+        webkitBackend.evictWarmPool()
+    }
+
+    func preconnect(
+        to url: String,
+        partition: String,
+        enginePreference: SpaceEnginePreference
+    ) {
+        guard let comps = URLComponents(string: url),
+              let scheme = comps.scheme?.lowercased(),
+              (scheme == "https" || scheme == "http"),
+              let host = comps.host?.lowercased(),
+              !host.isEmpty,
+              host != "localhost",
+              host != "127.0.0.1",
+              host != "0.0.0.0"
+        else { return }
+        let portSuffix = comps.port.map { ":\($0)" } ?? ""
+        let originURL = "\(scheme)://\(host)\(portSuffix)"
+
+        let resolvedKind = ArkoNativeRuntime.resolveEngine(
+            preference: enginePreference,
+            url: url,
+            cefAvailable: cefBackend != nil
+        )
+        if resolvedKind != .nativeWebKit120Hz, let cef = cefBackend {
+            cef.preconnectOrigin(originURL, partition: partition)
         } else {
-            webkitBackend.prewarmSurface(
-                for: partition,
-                isDark: isDark,
-                language: language,
-                selectionToolbarEnabled: selectionToolbarEnabled
-            )
+            webkitBackend.preconnectOrigin(originURL, partition: partition)
         }
     }
 

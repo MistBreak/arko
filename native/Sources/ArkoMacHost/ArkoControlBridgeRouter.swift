@@ -34,7 +34,7 @@ extension ArkoBrowserViewModel {
     var evaluatedConnectedTools: [ArkoConnectedToolItem] {
         ArkoConnectedToolsService.evaluateTools(
             tabs: activeSpaceTabs,
-            recentHistory: store.searchHistory(query: "", limit: 150),
+            recentHistory: workspace.cachedRecentHistoryForTools,
             preferences: preferences
         )
     }
@@ -703,6 +703,7 @@ extension ArkoBrowserViewModel {
                 if let surf = self.workspace.surfacesByTabId.removeValue(forKey: tid) {
                     surf.teardown()
                 }
+                self.workspace.removeTabSlot(for: tid)
             }
 
             let validSpaceIds = Set(reloadedSpaces.map(\.id))

@@ -415,33 +415,103 @@ final class ArkoFaviconCache {
         brandTints[key]
     }
 
-    /// Pre-populates in-memory `NSImage` entries for the active Space's cached disk icons right at startup
-    /// so Frame 1 renders crisp site icons & brand colors with zero `.task` storms or monogram flicker,
-    /// then warms remaining Spaces' disk-cached icons off-main-thread in a quiet background batch.
+    /// Releases all in-memory decoded favicon bitmaps under macOS memory pressure (disk cache & manifest remain warm).
+    func purgeMemoryCache() {
+        memoryImages.removeAll()
+        memoryInsertionOrder.removeAll()
+        if failedKeys.count > 256 {
+            failedKeys.removeAll()
+        }
+        if missingOnDiskKeys.count > 512 {
+            missingOnDiskKeys.removeAll()
+        }
+    }
+
+    private struct DecodedFaviconBitmap: Sendable {
+        let cgImage: CGImage?
+        let fallbackData: Data?
+        let pointSize: CGFloat
+
+        nonisolated func makeNSImageForSampling() -> NSImage? {
+            if let cgImage {
+                return NSImage(cgImage: cgImage, size: NSSize(width: pointSize, height: pointSize))
+            }
+            if let fallbackData, let img = NSImage(data: fallbackData), img.size.width > 1 {
+                return img
+            }
+            return nil
+        }
+
+        @MainActor
+        func makeNSImage() -> NSImage? {
+            if let cgImage {
+                return NSImage(cgImage: cgImage, size: NSSize(width: pointSize, height: pointSize))
+            }
+            if let fallbackData, let img = NSImage(data: fallbackData), img.size.width > 1 {
+                return img
+            }
+            return nil
+        }
+    }
+
+    private struct WarmedFaviconEntry: Sendable {
+        let key: String
+        let filename: String
+        let bitmap: DecodedFaviconBitmap
+        let sampledTint: FaviconBrandTint?
+    }
+
+    /// Decodes compressed PNG/ICO/WebP bytes completely off-main-thread into an eager BGRA8888 `CGImage`
+    /// (`Sendable` across macOS 15 Swift 6.0 & macOS 26 Swift 6.2) so `NSImage` first-paint CoreAnimation commit
+    /// takes 0 µs on `@MainActor` and drops compressed `NSData`!
+    nonisolated private static func decodeEagerBitmap(from data: Data, pointSize: CGFloat = 32.0) -> DecodedFaviconBitmap? {
+        guard !data.isEmpty else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceShouldCache: true,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        if let src = CGImageSourceCreateWithData(data as CFData, options as CFDictionary) {
+            let thumbOpts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: Int(pointSize * 2.0)
+            ]
+            if let cgImg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary),
+               cgImg.width > 1, cgImg.height > 1 {
+                return DecodedFaviconBitmap(cgImage: cgImg, fallbackData: nil, pointSize: pointSize)
+            }
+            if let cgImg = CGImageSourceCreateImageAtIndex(src, 0, options as CFDictionary),
+               cgImg.width > 1, cgImg.height > 1 {
+                return DecodedFaviconBitmap(cgImage: cgImg, fallbackData: nil, pointSize: pointSize)
+            }
+        }
+        if let fallback = NSImage(data: data), fallback.size.width > 1 {
+            return DecodedFaviconBitmap(cgImage: nil, fallbackData: data, pointSize: pointSize)
+        }
+        return nil
+    }
+
+    /// Pre-populates in-memory `NSImage` entries asynchronously off `@MainActor` (active Space prioritized at `.userInitiated`,
+    /// remaining Spaces & bookmarks at `.utility`) so startup never blocks `applicationDidFinishLaunching` on disk I/O!
     func hydrateFromDiskForStartup(
         activeSpaceTabs: [ArkoTabRecord],
         allTabs: [ArkoTabRecord],
         bookmarks: [ArkoBookmarkRecord]
     ) {
-        var hydratedSync = 0
-        for tab in activeSpaceTabs {
-            guard hydratedSync < 48 else { break }
-            guard !tab.url.isEmpty, tab.url != "arko://newtab", !tab.url.hasPrefix("arko://") else { continue }
-            let key = Self.cacheKey(explicitFaviconURL: tab.faviconURL, pageURL: tab.url)
-            guard memoryImages[key] == nil else { continue }
-            let filename = Self.diskFilename(forKey: key)
-            guard knownDiskFilenames.contains(filename) else { continue }
-            let fileURL = cacheDir.appendingPathComponent(filename)
-            if let img = NSImage(contentsOf: fileURL), img.size.width > 1 {
-                let tint = brandTints[key] ?? FaviconBrandTint(r: 0.5, g: 0.5, b: 0.55, isVibrant: false)
-                recordMemoryEntry(img, tint: tint, forKey: key, filename: filename, persistManifest: false)
-                hydratedSync += 1
-            }
-        }
-
-        // Collect remaining disk-cached keys across other Spaces & Bookmarks to warm asynchronously off `@MainActor`
+        var priorityDiskItems: [(key: String, filename: String, fileURL: URL, needsTintSample: Bool)] = []
         var pendingDiskItems: [(key: String, filename: String, fileURL: URL, needsTintSample: Bool)] = []
         var seenKeys = Set(memoryImages.keys)
+
+        for tab in activeSpaceTabs {
+            guard priorityDiskItems.count < 48 else { break }
+            guard !tab.url.isEmpty, tab.url != "arko://newtab", !tab.url.hasPrefix("arko://") else { continue }
+            let key = Self.cacheKey(explicitFaviconURL: tab.faviconURL, pageURL: tab.url)
+            guard seenKeys.insert(key).inserted else { continue }
+            let filename = Self.diskFilename(forKey: key)
+            guard knownDiskFilenames.contains(filename) else { continue }
+            priorityDiskItems.append((key, filename, cacheDir.appendingPathComponent(filename), brandTints[key] == nil))
+        }
 
         for tab in allTabs {
             guard pendingDiskItems.count < 320 else { break }
@@ -461,46 +531,72 @@ final class ArkoFaviconCache {
             pendingDiskItems.append((key, filename, cacheDir.appendingPathComponent(filename), brandTints[key] == nil))
         }
 
-        guard !pendingDiskItems.isEmpty else { return }
-        let itemsToWarm = pendingDiskItems
-        Task.detached(priority: .utility) {
-            var loadedBatch: [(key: String, filename: String, data: Data, sampledTint: FaviconBrandTint?)] = []
-            loadedBatch.reserveCapacity(itemsToWarm.count)
-            for item in itemsToWarm {
-                guard let data = try? Data(contentsOf: item.fileURL), !data.isEmpty else { continue }
-                var sampled: FaviconBrandTint? = nil
-                if item.needsTintSample, let img = NSImage(data: data), img.size.width > 1 {
-                    sampled = Self.sampleBrandTint(from: img)
-                }
-                loadedBatch.append((item.key, item.filename, data, sampled))
-            }
-            guard !loadedBatch.isEmpty else { return }
-            let finalizedBatch = loadedBatch
-            await MainActor.run {
-                let cache = ArkoFaviconCache.shared
-                var didSampleNewTint = false
-                for entry in finalizedBatch {
-                    guard cache.memoryImages[entry.key] == nil,
-                          let img = NSImage(data: entry.data),
-                          img.size.width > 1
-                    else { continue }
-                    let tint = cache.brandTints[entry.key]
-                        ?? entry.sampledTint
-                        ?? FaviconBrandTint(r: 0.5, g: 0.5, b: 0.55, isVibrant: false)
-                    if entry.sampledTint != nil { didSampleNewTint = true }
-                    cache.recordMemoryEntry(
-                        img,
-                        tint: tint,
-                        forKey: entry.key,
-                        filename: entry.filename,
-                        persistManifest: false
+        func warmBatchAsync(
+            _ items: [(key: String, filename: String, fileURL: URL, needsTintSample: Bool)],
+            priority: TaskPriority
+        ) {
+            guard !items.isEmpty else { return }
+            Task.detached(priority: priority) {
+                var loadedBatch: [WarmedFaviconEntry] = []
+                loadedBatch.reserveCapacity(items.count)
+                for item in items {
+                    guard let rawDisk = try? Data(contentsOf: item.fileURL), !rawDisk.isEmpty else { continue }
+                    let data: Data
+                    var sampled: FaviconBrandTint? = nil
+                    if Self.isAlreadyNormalizedPNG(rawDisk) {
+                        data = rawDisk
+                    } else if let (upgraded, upgradedTint) = Self.normalizeAndPersistImageBytes(rawDisk, to: item.fileURL) {
+                        data = upgraded
+                        if item.needsTintSample {
+                            sampled = upgradedTint
+                        }
+                    } else {
+                        data = rawDisk
+                    }
+                    guard let decodedBitmap = Self.decodeEagerBitmap(from: data) else { continue }
+                    if item.needsTintSample && sampled == nil,
+                       let sampleImg = decodedBitmap.makeNSImageForSampling() {
+                        sampled = Self.sampleBrandTint(from: sampleImg)
+                    }
+                    loadedBatch.append(
+                        WarmedFaviconEntry(
+                            key: item.key,
+                            filename: item.filename,
+                            bitmap: decodedBitmap,
+                            sampledTint: sampled
+                        )
                     )
                 }
-                if didSampleNewTint {
-                    cache.scheduleBrandTintsManifestSave()
+                guard !loadedBatch.isEmpty else { return }
+                let finalizedBatch = loadedBatch
+                await MainActor.run {
+                    let cache = ArkoFaviconCache.shared
+                    var didSampleNewTint = false
+                    for entry in finalizedBatch {
+                        guard cache.memoryImages[entry.key] == nil,
+                              let image = entry.bitmap.makeNSImage()
+                        else { continue }
+                        let tint = cache.brandTints[entry.key]
+                            ?? entry.sampledTint
+                            ?? FaviconBrandTint(r: 0.5, g: 0.5, b: 0.55, isVibrant: false)
+                        if entry.sampledTint != nil { didSampleNewTint = true }
+                        cache.recordMemoryEntry(
+                            image,
+                            tint: tint,
+                            forKey: entry.key,
+                            filename: entry.filename,
+                            persistManifest: false
+                        )
+                    }
+                    if didSampleNewTint {
+                        cache.scheduleBrandTintsManifestSave()
+                    }
                 }
             }
         }
+
+        warmBatchAsync(priorityDiskItems, priority: .userInitiated)
+        warmBatchAsync(pendingDiskItems, priority: .utility)
     }
 
     private func acquireNetworkFetchSlot() async {
@@ -545,22 +641,36 @@ final class ArkoFaviconCache {
             guard let self else { return }
             defer { self.inFlightTasks.removeValue(forKey: key) }
 
-            // 0. Check disk cache off the main thread (reusing persisted brand tint if already in manifest!)
+            // 0. Check disk cache off the main thread (decoding eager BGRA8888 bitmap off `@MainActor`!)
             if shouldCheckDisk {
-                let diskLoaded: (Data, FaviconBrandTint)? = await Task.detached(priority: .utility) {
-                    guard let data = try? Data(contentsOf: diskURL), !data.isEmpty else {
+                let diskLoaded: (DecodedFaviconBitmap, FaviconBrandTint)? = await Task.detached(priority: .utility) {
+                    guard let rawDisk = try? Data(contentsOf: diskURL), !rawDisk.isEmpty else {
                         return nil
                     }
-                    if let existingTint {
-                        return (data, existingTint)
+                    let resolvedData: Data
+                    var resolvedTint = existingTint
+                    if !Self.isAlreadyNormalizedPNG(rawDisk),
+                       let (upgraded, upgradedTint) = Self.normalizeAndPersistImageBytes(rawDisk, to: diskURL) {
+                        resolvedData = upgraded
+                        if resolvedTint == nil { resolvedTint = upgradedTint }
+                    } else {
+                        resolvedData = rawDisk
                     }
-                    guard let img = NSImage(data: data), img.size.width > 1 else {
+                    guard let bitmap = Self.decodeEagerBitmap(from: resolvedData) else {
                         return nil
                     }
-                    return (data, Self.sampleBrandTint(from: img))
+                    let tint: FaviconBrandTint
+                    if let resolvedTint {
+                        tint = resolvedTint
+                    } else if let sampleImg = bitmap.makeNSImageForSampling() {
+                        tint = Self.sampleBrandTint(from: sampleImg)
+                    } else {
+                        tint = FaviconBrandTint(r: 0.5, g: 0.5, b: 0.55, isVibrant: false)
+                    }
+                    return (bitmap, tint)
                 }.value
 
-                if let (diskData, tint) = diskLoaded, let img = NSImage(data: diskData), img.size.width > 1 {
+                if let (bitmap, tint) = diskLoaded, let img = bitmap.makeNSImage() {
                     self.recordMemoryEntry(
                         img,
                         tint: tint,
@@ -570,6 +680,9 @@ final class ArkoFaviconCache {
                     )
                     return
                 } else {
+                    if self.missingOnDiskKeys.count > 2048 {
+                        self.missingOnDiskKeys.removeAll(keepingCapacity: true)
+                    }
                     self.missingOnDiskKeys.insert(key)
                     self.knownDiskFilenames.remove(filename)
                 }
@@ -577,31 +690,40 @@ final class ArkoFaviconCache {
 
             // 1. Decode `data:image/...` inline URI off the main thread without network round-trip
             if let explicit = explicitFaviconURL, explicit.lowercased().hasPrefix("data:image") {
-                let decodedInline: (Data, FaviconBrandTint)? = await Task.detached(priority: .utility) {
-                    guard let raw = Self.decodeDataURIRawBytes(explicit) else { return nil }
-                    return Self.normalizeAndPersistImageBytes(raw, to: diskURL)
+                let decodedInline: (DecodedFaviconBitmap, FaviconBrandTint)? = await Task.detached(priority: .utility) {
+                    guard let raw = Self.decodeDataURIRawBytes(explicit),
+                          let (pngData, tint) = Self.normalizeAndPersistImageBytes(raw, to: diskURL),
+                          let bitmap = Self.decodeEagerBitmap(from: pngData)
+                    else { return nil }
+                    return (bitmap, tint)
                 }.value
-                if let (pngData, tint) = decodedInline, let img = NSImage(data: pngData), img.size.width > 1 {
+                if let (bitmap, tint) = decodedInline, let img = bitmap.makeNSImage() {
                     self.recordMemoryEntry(img, tint: tint, forKey: key, filename: filename, persistManifest: true)
                     return
                 }
             }
 
-            // 2. Build ordered candidate URLs & fetch with bounded concurrency + off-main-thread decode & tint sampling
+            // 2. Build ordered candidate URLs & fetch with bounded concurrency + off-main-thread eager bitmap decode
             let candidates = Self.buildCandidateURLs(explicitFaviconURL: explicitFaviconURL, pageURL: pageURL)
             guard !candidates.isEmpty else { return }
 
             await self.acquireNetworkFetchSlot()
-            let fetched: (Data, FaviconBrandTint)? = await Task.detached(priority: .utility) {
-                await Self.fetchDecodeAndPersistCandidates(candidates, session: session, to: diskURL)
+            let fetched: (DecodedFaviconBitmap, FaviconBrandTint)? = await Task.detached(priority: .utility) {
+                guard let (pngData, tint) = await Self.fetchDecodeAndPersistCandidates(candidates, session: session, to: diskURL),
+                      let bitmap = Self.decodeEagerBitmap(from: pngData)
+                else { return nil }
+                return (bitmap, tint)
             }.value
             self.releaseNetworkFetchSlot()
 
-            if let (pngData, tint) = fetched, let img = NSImage(data: pngData), img.size.width > 1 {
+            if let (bitmap, tint) = fetched, let img = bitmap.makeNSImage() {
                 self.recordMemoryEntry(img, tint: tint, forKey: key, filename: filename, persistManifest: true)
                 return
             }
 
+            if self.failedKeys.count > 1024 {
+                self.failedKeys.removeAll(keepingCapacity: true)
+            }
             self.failedKeys[key] = Date()
         }
 
@@ -695,13 +817,6 @@ final class ArkoFaviconCache {
         let session = self.fastPreloadSession
         let maxWorkers = min(8, totalCount)
 
-        struct ResolvedPreloadOutcome: Sendable {
-            let key: String
-            let filename: String
-            let pngData: Data?
-            let tint: FaviconBrandTint?
-        }
-
         var completedCount = 0
 
         await withTaskGroup(of: ResolvedPreloadOutcome.self) { group in
@@ -712,35 +827,17 @@ final class ArkoFaviconCache {
                 let hasDisk = existingDiskSet.contains(item.filename)
                 let savedTint = existingTints[item.key]
                 group.addTask(priority: .utility) {
-                    if hasDisk, let diskData = try? Data(contentsOf: item.fileURL), !diskData.isEmpty {
-                        if let savedTint {
-                            return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: diskData, tint: savedTint)
-                        }
-                        if let img = NSImage(data: diskData), img.size.width > 1 {
-                            return ResolvedPreloadOutcome(
-                                key: item.key,
-                                filename: item.filename,
-                                pngData: diskData,
-                                tint: Self.sampleBrandTint(from: img)
-                            )
-                        }
-                    }
-                    if let blob = item.offlineBlob,
-                       let (png, tint) = Self.normalizeAndPersistImageBytes(blob, to: item.fileURL) {
-                        return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
-                    }
-                    if let explicit = item.explicitFaviconURL,
-                       explicit.lowercased().hasPrefix("data:image"),
-                       let raw = Self.decodeDataURIRawBytes(explicit),
-                       let (png, tint) = Self.normalizeAndPersistImageBytes(raw, to: item.fileURL) {
-                        return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
-                    }
-                    let cands = Self.buildCandidateURLs(explicitFaviconURL: item.explicitFaviconURL, pageURL: item.pageURL)
-                    if !cands.isEmpty,
-                       let (png, tint) = await Self.fetchDecodeAndPersistCandidates(cands, session: session, to: item.fileURL) {
-                        return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
-                    }
-                    return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: nil, tint: nil)
+                    await Self.resolveSinglePreloadTarget(
+                        key: item.key,
+                        filename: item.filename,
+                        fileURL: item.fileURL,
+                        explicitFaviconURL: item.explicitFaviconURL,
+                        pageURL: item.pageURL,
+                        offlineBlob: item.offlineBlob,
+                        hasDisk: hasDisk,
+                        savedTint: savedTint,
+                        session: session
+                    )
                 }
             }
 
@@ -766,35 +863,17 @@ final class ArkoFaviconCache {
                     let hasDisk = existingDiskSet.contains(item.filename)
                     let savedTint = existingTints[item.key]
                     group.addTask(priority: .utility) {
-                        if hasDisk, let diskData = try? Data(contentsOf: item.fileURL), !diskData.isEmpty {
-                            if let savedTint {
-                                return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: diskData, tint: savedTint)
-                            }
-                            if let img = NSImage(data: diskData), img.size.width > 1 {
-                                return ResolvedPreloadOutcome(
-                                    key: item.key,
-                                    filename: item.filename,
-                                    pngData: diskData,
-                                    tint: Self.sampleBrandTint(from: img)
-                                )
-                            }
-                        }
-                        if let blob = item.offlineBlob,
-                           let (png, tint) = Self.normalizeAndPersistImageBytes(blob, to: item.fileURL) {
-                            return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
-                        }
-                        if let explicit = item.explicitFaviconURL,
-                           explicit.lowercased().hasPrefix("data:image"),
-                           let raw = Self.decodeDataURIRawBytes(explicit),
-                           let (png, tint) = Self.normalizeAndPersistImageBytes(raw, to: item.fileURL) {
-                            return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
-                        }
-                        let cands = Self.buildCandidateURLs(explicitFaviconURL: item.explicitFaviconURL, pageURL: item.pageURL)
-                        if !cands.isEmpty,
-                           let (png, tint) = await Self.fetchDecodeAndPersistCandidates(cands, session: session, to: item.fileURL) {
-                            return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
-                        }
-                        return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: nil, tint: nil)
+                        await Self.resolveSinglePreloadTarget(
+                            key: item.key,
+                            filename: item.filename,
+                            fileURL: item.fileURL,
+                            explicitFaviconURL: item.explicitFaviconURL,
+                            pageURL: item.pageURL,
+                            offlineBlob: item.offlineBlob,
+                            hasDisk: hasDisk,
+                            savedTint: savedTint,
+                            session: session
+                        )
                     }
                 }
             }
@@ -813,12 +892,18 @@ final class ArkoFaviconCache {
         if memoryImages[key] == nil {
             memoryInsertionOrder.append(key)
             if memoryInsertionOrder.count > 640 {
-                let evicted = memoryInsertionOrder.removeFirst()
-                memoryImages.removeValue(forKey: evicted)
+                let dropCount = min(64, memoryInsertionOrder.count - 576)
+                for i in 0..<dropCount {
+                    memoryImages.removeValue(forKey: memoryInsertionOrder[i])
+                }
+                memoryInsertionOrder.removeFirst(dropCount)
             }
         }
         memoryImages[key] = image
         let tintChanged = (brandTints[key] != tint)
+        if brandTints.count > 4096 && brandTints[key] == nil {
+            brandTints.removeAll(keepingCapacity: true)
+        }
         brandTints[key] = tint
         knownDiskFilenames.insert(filename)
         missingOnDiskKeys.remove(key)
@@ -887,19 +972,164 @@ final class ArkoFaviconCache {
         return candidates
     }
 
+    private struct ResolvedPreloadOutcome: Sendable {
+        let key: String
+        let filename: String
+        let pngData: Data?
+        let tint: FaviconBrandTint?
+    }
+
+    nonisolated private static func resolveSinglePreloadTarget(
+        key: String,
+        filename: String,
+        fileURL: URL,
+        explicitFaviconURL: String?,
+        pageURL: String,
+        offlineBlob: Data?,
+        hasDisk: Bool,
+        savedTint: FaviconBrandTint?,
+        session: URLSession
+    ) async -> ResolvedPreloadOutcome {
+        if hasDisk, let diskData = try? Data(contentsOf: fileURL), !diskData.isEmpty {
+            if !isAlreadyNormalizedPNG(diskData),
+               let (upgraded, upgradedTint) = normalizeAndPersistImageBytes(diskData, to: fileURL) {
+                return ResolvedPreloadOutcome(key: key, filename: filename, pngData: upgraded, tint: savedTint ?? upgradedTint)
+            }
+            if let savedTint {
+                return ResolvedPreloadOutcome(key: key, filename: filename, pngData: diskData, tint: savedTint)
+            }
+            if let img = NSImage(data: diskData), img.size.width > 1 {
+                return ResolvedPreloadOutcome(
+                    key: key,
+                    filename: filename,
+                    pngData: diskData,
+                    tint: sampleBrandTint(from: img)
+                )
+            }
+        }
+        // Use Retina-ready (>= 32px) offline Chromium Favicons immediately; hold < 32px (16x16) blobs as offline fallback
+        var lowResOfflineBlob: Data? = nil
+        if let blob = offlineBlob {
+            if maxBitmapDimension(of: blob) >= 32,
+               let (png, tint) = normalizeAndPersistImageBytes(blob, to: fileURL) {
+                return ResolvedPreloadOutcome(key: key, filename: filename, pngData: png, tint: tint)
+            }
+            lowResOfflineBlob = blob
+        }
+        if let explicit = explicitFaviconURL,
+           explicit.lowercased().hasPrefix("data:image"),
+           let raw = decodeDataURIRawBytes(explicit),
+           let (png, tint) = normalizeAndPersistImageBytes(raw, to: fileURL) {
+            return ResolvedPreloadOutcome(key: key, filename: filename, pngData: png, tint: tint)
+        }
+        let cands = buildCandidateURLs(explicitFaviconURL: explicitFaviconURL, pageURL: pageURL)
+        if !cands.isEmpty,
+           let (png, tint) = await fetchDecodeAndPersistCandidates(cands, session: session, to: fileURL) {
+            return ResolvedPreloadOutcome(key: key, filename: filename, pngData: png, tint: tint)
+        }
+        if let fallbackBlob = lowResOfflineBlob,
+           let (png, tint) = normalizeAndPersistImageBytes(fallbackBlob, to: fileURL) {
+            return ResolvedPreloadOutcome(key: key, filename: filename, pngData: png, tint: tint)
+        }
+        return ResolvedPreloadOutcome(key: key, filename: filename, pngData: nil, tint: nil)
+    }
+
+    nonisolated private static func isAlreadyNormalizedPNG(_ data: Data) -> Bool {
+        guard data.count >= 24 else { return false }
+        let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        for i in 0..<8 where data[data.startIndex + i] != pngMagic[i] {
+            return false
+        }
+        let base = data.startIndex
+        let w = (UInt32(data[base + 16]) << 24)
+            | (UInt32(data[base + 17]) << 16)
+            | (UInt32(data[base + 18]) << 8)
+            | UInt32(data[base + 19])
+        let h = (UInt32(data[base + 20]) << 24)
+            | (UInt32(data[base + 21]) << 16)
+            | (UInt32(data[base + 22]) << 8)
+            | UInt32(data[base + 23])
+        return w >= 2 && w <= 64 && h >= 2 && h <= 64
+    }
+
+    nonisolated private static func maxBitmapDimension(of rawData: Data) -> Int {
+        let reps = NSBitmapImageRep.imageReps(with: rawData).compactMap { $0 as? NSBitmapImageRep }
+        if let best = reps.max(by: { ($0.pixelsWide * $0.pixelsHigh) < ($1.pixelsWide * $1.pixelsHigh) }) {
+            return max(best.pixelsWide, best.pixelsHigh)
+        }
+        if let img = NSImage(data: rawData), img.size.width > 1 {
+            return max(64, Int(max(img.size.width, img.size.height).rounded()))
+        }
+        return 0
+    }
+
+    nonisolated private static func rasterizeCGImageToPNG(_ cgImg: CGImage, targetWidth: Int, targetHeight: Int) -> Data? {
+        let w = max(2, targetWidth)
+        let h = max(2, targetHeight)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.draw(cgImg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let scaledCG = ctx.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: scaledCG).representation(using: .png, properties: [:])
+    }
+
     nonisolated private static func normalizeAndPersistImageBytes(_ rawData: Data, to fileURL: URL) -> (Data, FaviconBrandTint)? {
         guard !rawData.isEmpty, rawData.count <= 524_288,
               let img = NSImage(data: rawData),
               img.size.width > 1, img.size.height > 1
         else { return nil }
-        let tint = sampleBrandTint(from: img)
+
+        let targetCap = 64
+        let bitmapReps = NSBitmapImageRep.imageReps(with: rawData).compactMap { $0 as? NSBitmapImageRep }
+        let bestRep = bitmapReps.max { ($0.pixelsWide * $0.pixelsHigh) < ($1.pixelsWide * $1.pixelsHigh) }
+
         let persisted: Data
-        if let rep = NSBitmapImageRep(data: rawData),
-           let png = rep.representation(using: .png, properties: [:]) {
-            persisted = png
+        if let rep = bestRep {
+            let pw = max(rep.pixelsWide, Int(rep.size.width.rounded()))
+            let ph = max(rep.pixelsHigh, Int(rep.size.height.rounded()))
+            if pw > targetCap || ph > targetCap, let cg = rep.cgImage {
+                let scale = Double(targetCap) / Double(max(pw, ph))
+                let tw = max(2, Int((Double(pw) * scale).rounded()))
+                let th = max(2, Int((Double(ph) * scale).rounded()))
+                if let downsampledPNG = rasterizeCGImageToPNG(cg, targetWidth: tw, targetHeight: th) {
+                    persisted = downsampledPNG
+                } else if let directPNG = rep.representation(using: .png, properties: [:]) {
+                    persisted = directPNG
+                } else {
+                    return nil
+                }
+            } else if bitmapReps.count == 1 && isAlreadyNormalizedPNG(rawData) {
+                persisted = rawData
+            } else if let directPNG = rep.representation(using: .png, properties: [:]) {
+                persisted = directPNG
+            } else {
+                return nil
+            }
         } else {
-            persisted = rawData
+            // Vector / SVG favicon without NSBitmapImageRep: rasterize cleanly at 64x64 (4x Retina)
+            var proposed = CGRect(x: 0, y: 0, width: targetCap, height: targetCap)
+            guard let vectorCG = img.cgImage(forProposedRect: &proposed, context: nil, hints: nil),
+                  let vectorPNG = rasterizeCGImageToPNG(vectorCG, targetWidth: targetCap, targetHeight: targetCap)
+            else {
+                return nil
+            }
+            persisted = vectorPNG
         }
+
+        let tintSource = NSImage(data: persisted) ?? img
+        let tint = sampleBrandTint(from: tintSource)
         try? persisted.write(to: fileURL, options: .atomic)
         return (persisted, tint)
     }
@@ -1038,6 +1268,11 @@ final class ArkoExtensionIconCache {
     private var iconsByKey: [String: NSImage] = [:]
     private var missingKeys: Set<String> = []
 
+    func purgeMemoryCache() {
+        iconsByKey.removeAll()
+        missingKeys.removeAll()
+    }
+
     func icon(for ext: ArkoExtensionRecord) -> NSImage? {
         guard let rel = ext.iconRelativePath?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
               !rel.isEmpty
@@ -1050,6 +1285,18 @@ final class ArkoExtensionIconCache {
             return nil
         }
         let fileURL = URL(fileURLWithPath: ext.directoryPath).appendingPathComponent(rel)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 64
+        ]
+        if let src = CGImageSourceCreateWithURL(fileURL as CFURL, nil),
+           let cgImg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) {
+            let img = NSImage(cgImage: cgImg, size: NSSize(width: 32, height: 32))
+            iconsByKey[key] = img
+            return img
+        }
         if let img = NSImage(contentsOf: fileURL) {
             iconsByKey[key] = img
             return img

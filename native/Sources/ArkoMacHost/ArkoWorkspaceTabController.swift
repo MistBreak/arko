@@ -350,17 +350,15 @@ extension ArkoBrowserViewModel {
     }
 
     func selectTab(_ tabId: String) {
-        guard let idx = tabs.firstIndex(where: { $0.id == tabId }) else { return }
+        guard let idx = workspace.tabIndex(for: tabId) else { return }
         let previousActiveTab = activeTab
         closePeek(notifyLayout: false)
         siteControlsMenuOpen = false
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        // Store live MRU/hibernation timestamp in `@ObservationIgnored` lookup table so clicking a tab
-        // does NOT mutate `@Observable workspace.tabs` or force 3 carousel Space slides to re-diff!
+        // Store live MRU/hibernation timestamp in `@ObservationIgnored` lookup table and persist via lightweight
+        // `touchTabLastActive` (skipping 12-column rewrite, JSONEncoder, and `workspace_oplog` churn on tab clicks!).
         workspace.liveLastActiveMsByTabId[tabId] = now
-        var touchedTab = tabs[idx]
-        touchedTab.lastActiveEpochMs = now
-        Task { await persistence.upsertTab(touchedTab) }
+        Task { await persistence.touchTabLastActive(id: tabId, epochMs: now) }
 
         for otherSession in workspace.activeWindowSessions where otherSession.sessionId != sessionId {
             if otherSession.visibleTabIdsInThisWindow.contains(tabId) {
@@ -506,7 +504,7 @@ extension ArkoBrowserViewModel {
         guard let idx = tabs.firstIndex(where: { $0.id == tabId }) else { return }
         let removed = tabs.remove(at: idx)
         if !Self.isInternalURL(removed.url) {
-            workspace.closedTabStack.append(removed)
+            workspace.pushClosedTabToUndoStack(removed)
             if recordInArchive && !activeSpace.incognito {
                 let arch = ArkoArchivedTabRecord(
                     spaceId: removed.spaceId,
@@ -626,7 +624,7 @@ extension ArkoBrowserViewModel {
 
         for removed in victims {
             if !Self.isInternalURL(removed.url) {
-                workspace.closedTabStack.append(removed)
+                workspace.pushClosedTabToUndoStack(removed)
                 if recordArchive {
                     newArchives.append(
                         ArkoArchivedTabRecord(
@@ -838,14 +836,15 @@ extension ArkoBrowserViewModel {
         guard spaces.count > 1, let idx = spaces.firstIndex(where: { $0.id == id }) else { return }
         let fallbackIdx = idx > 0 ? idx - 1 : 1
         let fallbackId = spaces[fallbackIdx].id
-        if windowActiveSpaceId == id {
-            switchSpace(to: fallbackId)
+        for session in workspace.activeWindowSessions where session.windowActiveSpaceId == id {
+            session.switchSpace(to: fallbackId)
         }
         let staleTabIds = tabs.filter { $0.spaceId == id }.map(\.id)
         for tid in staleTabIds {
             if let s = workspace.surfacesByTabId.removeValue(forKey: tid) {
                 s.teardown()
             }
+            workspace.removeTabSlot(for: tid)
         }
         tabs.removeAll { $0.spaceId == id }
         folders.removeAll { $0.spaceId == id }
@@ -1272,7 +1271,7 @@ extension ArkoBrowserViewModel {
         workspace.notifyAllWindowsLayoutChanged(animated: true, lockPrimaryWidth: true)
         showToast(mode == .horizontal
             ? (isZh ? "已切换至 Chrome 经典水平双栏布局" : "Switched to Chrome Classic Horizontal Tabs")
-            : (isZh ? "已切换至 Arc 垂直空间侧边栏布局" : "Switched to Arc Vertical Sidebar")
+            : (isZh ? "已切换至 Arko 垂直空间侧边栏布局" : "Switched to Arko Vertical Sidebar")
         )
     }
 
@@ -1641,6 +1640,10 @@ extension ArkoBrowserViewModel {
         let savedPrefs = preferences
         Task { await persistence.savePreferences(savedPrefs) }
 
+        CEFWebSurfaceBackend.sharedActiveInstance?.updateGlobalAdBlockRules(
+            enabled: preferences.blockAdsAndTrackersByDefault,
+            disabledDomains: preferences.adBlockDisabledDomains
+        )
         for handle in surfacesByTabId.values {
             handle.applyAdTrackerBlocking(
                 enabled: preferences.blockAdsAndTrackersByDefault,
@@ -1939,6 +1942,7 @@ extension ArkoBrowserViewModel {
         if activate {
             selectTab(rec.id)
         } else {
+            evictColdSurfacesIfNeeded(protecting: rec.id)
             workspace.notifyAllWindowsLayoutChanged()
         }
         return rec

@@ -749,11 +749,19 @@ final class SidebarCarouselCanvasNSView: NSView {
     }
 
     private func ensureHostBoundsSize(_ size: NSSize) {
-        guard size.width > 10 && size.height > 10, size != lastLaidOutSize else { return }
-        lastLaidOutSize = size
+        guard size.width > 10 && size.height > 10 else { return }
         let targetRect = NSRect(origin: .zero, size: size)
-        for host in [leadingHost, trailingHost, primaryHost] where host.frame != targetRect {
-            host.frame = targetRect
+        let isSwiping = Swift.abs(vm.sidebarCarousel.visualOffset) > 0.5 || vm.sidebarCarousel.isAnimating
+        let inLiveResize = window?.inLiveResize == true
+        if primaryHost.frame != targetRect {
+            primaryHost.frame = targetRect
+        }
+        // During live window resize at rest, skip synchronous SwiftUI re-layout on the 2 hidden neighbor Space slides!
+        if !inLiveResize || isSwiping {
+            lastLaidOutSize = size
+            for host in [leadingHost, trailingHost] where host.frame != targetRect {
+                host.frame = targetRect
+            }
         }
     }
 
@@ -2361,18 +2369,17 @@ struct SidebarSpaceSlideView: View {
                                         .font(.system(size: 12.5, weight: .medium))
                                         .foregroundStyle(
                                             isDark
-                                                ? Color.white.opacity((newTabRowHovered || isNewTabActive) ? 0.90 : 0.46)
-                                                : Color.black.opacity((newTabRowHovered || isNewTabActive) ? 0.82 : 0.42)
+                                                ? Color.white.opacity((newTabRowHovered || isNewTabActive) ? 0.92 : 0.58)
+                                                : Color.black.opacity((newTabRowHovered || isNewTabActive) ? 0.86 : 0.54)
                                         )
                                         .frame(width: 17.5, height: 17.5)
 
                                     Text(vm.isZh ? "新建标签页" : "New Tab")
                                         .font(.system(size: 13, weight: isNewTabActive ? .medium : .regular))
-                                        .tracking(-0.08)
                                         .foregroundStyle(
                                             isDark
-                                                ? Color.white.opacity((newTabRowHovered || isNewTabActive) ? 0.92 : 0.50)
-                                                : Color.black.opacity((newTabRowHovered || isNewTabActive) ? 0.84 : 0.48)
+                                                ? Color.white.opacity((newTabRowHovered || isNewTabActive) ? 0.95 : 0.64)
+                                                : Color.black.opacity((newTabRowHovered || isNewTabActive) ? 0.88 : 0.60)
                                         )
 
                                     Spacer(minLength: 4)
@@ -2518,8 +2525,8 @@ private struct SidebarFolderTreeNodeView: View {
 
     private var unifiedIconColor: Color {
         isDark
-            ? Color.white.opacity(isHovered ? 0.78 : 0.52)
-            : Color.black.opacity(isHovered ? 0.70 : 0.48)
+            ? Color.white.opacity(isHovered ? 0.86 : 0.66)
+            : Color.black.opacity(isHovered ? 0.78 : 0.58)
     }
 
     var body: some View {
@@ -2653,7 +2660,8 @@ private struct SidebarFolderTreeNodeView: View {
             SoftFadeTitleText(
                 text: folder.title,
                 font: .system(size: 13, weight: .medium),
-                color: isDark ? Color.white.opacity(isHovered ? 0.94 : 0.86) : Color(white: 0.14).opacity(isHovered ? 0.96 : 0.86),
+                color: isDark ? Color.white.opacity(isHovered ? 0.98 : 0.92) : Color(white: 0.10).opacity(isHovered ? 0.98 : 0.90),
+                tracking: 0,
                 fadeWidth: 16,
                 guaranteedFitWidth: max(56, CGFloat(116 - min(depth, 4) * 15))
             )
@@ -2662,7 +2670,7 @@ private struct SidebarFolderTreeNodeView: View {
             Image(systemName: "chevron.down")
                 .font(.system(size: 9, weight: .semibold))
                 .rotationEffect(.degrees(folder.isCollapsed ? -90 : 0))
-                .foregroundStyle(.secondary.opacity(isHovered ? 0.76 : 0.30))
+                .foregroundStyle(.secondary.opacity(isHovered ? 0.80 : 0.42))
         }
         .padding(.leading, CGFloat(10.0 + Double(depth * 15)))
         .padding(.trailing, 9.5)
@@ -2796,6 +2804,9 @@ private struct SidebarTabRowView: View {
 
     @State private var isHovered: Bool = false
     @State private var cachedSlideRect: CGRect = .zero
+    @State private var pressHandledInGesture: Bool = false
+    @State private var wasSelectedAtGestureStart: Bool = false
+    @State private var didCrossDragThreshold: Bool = false
 
     private var isDark: Bool { vm.effectiveIsDark }
 
@@ -2812,7 +2823,19 @@ private struct SidebarTabRowView: View {
         let rowInsertionHint: SidebarInsertionHint? = (isInteractive && drag.insertionHint?.tabId == tab.id) ? drag.insertionHint : nil
         let slot = vm.tabSlot(for: tab.id)
         let isPlayingAudio = slot.isAudioPlaying || tab.isAudioMuted
-        let isSleeping = !isSelected && vm.isTabSleeping(tab)
+        let isUnloadedToday = !isSelected && tab.tier == .today && vm.isTabSleeping(tab)
+        let titleColor: Color = {
+            if isSelected {
+                return isDark ? Color.white : Color(white: 0.06)
+            }
+            if activeHover {
+                return isDark ? Color.white.opacity(0.96) : Color(white: 0.06).opacity(0.96)
+            }
+            if isUnloadedToday {
+                return isDark ? Color.white.opacity(0.82) : Color(white: 0.12).opacity(0.84)
+            }
+            return isDark ? Color.white.opacity(0.88) : Color(white: 0.10).opacity(0.88)
+        }()
         let hasDivergedFromPinned: Bool = {
             guard tab.tier == .pinned, let pinned = tab.pinnedUrl else { return false }
             let normA = pinned.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -2821,45 +2844,89 @@ private struct SidebarTabRowView: View {
         }()
 
         HStack(spacing: 9.5) {
-            if slot.isLoading {
-                DiaMinimalSpinner(
-                    size: 14,
-                    lineWidth: 1.5,
-                    color: isDark ? Color.white.opacity(0.55) : Color.black.opacity(0.45)
+            HStack(spacing: 9.5) {
+                if slot.isLoading {
+                    DiaMinimalSpinner(
+                        size: 14,
+                        lineWidth: 1.5,
+                        color: isDark ? Color.white.opacity(0.55) : Color.black.opacity(0.45)
+                    )
+                    .frame(width: 17.5, height: 17.5)
+                } else {
+                    TabLeadingGlyph(tab: tab, size: 15.5)
+                        .opacity(isUnloadedToday && !activeHover ? 0.92 : 1.0)
+                        .overlay(alignment: .bottomTrailing) {
+                            if hasDivergedFromPinned && !activeHover {
+                                Circle()
+                                    .fill(accent)
+                                    .frame(width: 4, height: 4)
+                                    .offset(x: 1, y: 1)
+                            }
+                        }
+                }
+
+                SoftFadeTitleText(
+                    text: tab.title.isEmpty ? ArkoBrowserViewModel.displayDomain(for: tab.url) : tab.title,
+                    font: .system(size: 13, weight: isSelected ? .medium : .regular),
+                    color: titleColor,
+                    tracking: 0,
+                    fadeWidth: 18,
+                    guaranteedFitWidth: max(68, CGFloat(vm.preferences.sidebarWidth) - 104 - CGFloat(min(indentDepth, 5) * 15))
                 )
-                .frame(width: 17.5, height: 17.5)
-            } else {
-                TabLeadingGlyph(tab: tab, size: 15.5)
-                    .opacity(isSleeping ? 0.52 : 1.0)
-                    .overlay(alignment: .bottomTrailing) {
-                        if hasDivergedFromPinned && !activeHover {
-                            Circle()
-                                .fill(accent)
-                                .frame(width: 4, height: 4)
-                                .offset(x: 1, y: 1)
+                .equatable()
+
+                if let splitRole {
+                    Text(splitRole)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(isDark ? Color.white.opacity(0.80) : Color.black.opacity(0.70))
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 1.5)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.10)))
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0.0, coordinateSpace: .named("arkoSlideSpace"))
+                    .onChanged { value in
+                        guard isInteractive else { return }
+                        if !pressHandledInGesture {
+                            pressHandledInGesture = true
+                            didCrossDragThreshold = false
+                            wasSelectedAtGestureStart = isSelected
+                            if !NSEvent.modifierFlags.contains(.control), !isSelected, !drag.isActive {
+                                // Instant 0ms Arc/Dia-grade tab activation on mouseDown!
+                                vm.selectTab(tab.id)
+                            }
+                        }
+                        let dist = hypot(value.translation.width, value.translation.height)
+                        guard didCrossDragThreshold || dist >= 4.0 else { return }
+                        didCrossDragThreshold = true
+                        let stageOrigin = drag.carouselStageFrame.origin
+                        let baseSlideRect = cachedSlideRect.width > 20
+                            ? cachedSlideRect
+                            : CGRect(x: 8, y: max(0, value.startLocation.y - 18.0), width: max(160, vm.preferences.sidebarWidth - 16), height: 36)
+                        let startInSidebar = baseSlideRect.offsetBy(dx: stageOrigin.x, dy: stageOrigin.y)
+                        drag.beginDragIfNeeded(tab: tab, initialRect: startInSidebar, isFavoriteTile: false, vm: vm)
+                        let ptrInSidebar = CGPoint(x: value.location.x + stageOrigin.x, y: value.location.y + stageOrigin.y)
+                        drag.updateDrag(translation: value.translation, pointerInSidebar: ptrInSidebar, vm: vm)
+                    }
+                    .onEnded { value in
+                        let hadStartedSelected = wasSelectedAtGestureStart
+                        let dragged = didCrossDragThreshold
+                        pressHandledInGesture = false
+                        wasSelectedAtGestureStart = false
+                        didCrossDragThreshold = false
+                        guard isInteractive else { return }
+                        if dragged || drag.activeTabId == tab.id {
+                            let stageOrigin = drag.carouselStageFrame.origin
+                            let ptrInSidebar = CGPoint(x: value.location.x + stageOrigin.x, y: value.location.y + stageOrigin.y)
+                            drag.finishDrag(pointerInSidebar: ptrInSidebar, vm: vm)
+                        } else if hadStartedSelected && hasDivergedFromPinned && !NSEvent.modifierFlags.contains(.control) {
+                            vm.resetPinnedTab(tab.id)
                         }
                     }
-            }
-
-            SoftFadeTitleText(
-                text: tab.title.isEmpty ? ArkoBrowserViewModel.displayDomain(for: tab.url) : tab.title,
-                font: .system(size: 13, weight: isSelected ? .medium : .regular),
-                color: isDark
-                    ? Color.white.opacity(isSelected ? 0.98 : (isSleeping ? 0.46 : (activeHover ? 0.92 : 0.80)))
-                    : Color(white: 0.08).opacity(isSelected ? 0.98 : (isSleeping ? 0.48 : (activeHover ? 0.92 : 0.80))),
-                fadeWidth: 18,
-                guaranteedFitWidth: max(52, CGFloat(108 - min(indentDepth, 5) * 15))
             )
-            .equatable()
-
-            if let splitRole {
-                Text(splitRole)
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(isDark ? Color.white.opacity(0.80) : Color.black.opacity(0.70))
-                    .padding(.horizontal, 4.5)
-                    .padding(.vertical, 1.5)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.10)))
-            }
 
             if isPlayingAudio {
                 Button {
@@ -2954,9 +3021,9 @@ private struct SidebarTabRowView: View {
             }
         }
         .overlay {
-            if isSelected && !isBeingDragged && !isDark {
+            if isSelected && !isBeingDragged {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.black.opacity(0.045), lineWidth: 0.5)
+                    .strokeBorder(Color(arkoRGBA: theme.activeTabBorder), lineWidth: 0.5)
             }
         }
         .overlay(alignment: rowInsertionHint?.after == true ? .bottom : .top) {
@@ -2980,34 +3047,6 @@ private struct SidebarTabRowView: View {
             guard isInteractive else { return }
             isHovered = inside
         }
-        .onTapGesture {
-            guard isInteractive, !drag.isActive else { return }
-            if isSelected && hasDivergedFromPinned {
-                vm.resetPinnedTab(tab.id)
-            } else {
-                vm.selectTab(tab.id)
-            }
-        }
-        .gesture(
-            DragGesture(minimumDistance: 4.0, coordinateSpace: .named("arkoSlideSpace"))
-                .onChanged { value in
-                    guard isInteractive else { return }
-                    let stageOrigin = drag.carouselStageFrame.origin
-                    let baseSlideRect = cachedSlideRect.width > 20
-                        ? cachedSlideRect
-                        : CGRect(x: 8, y: max(0, value.startLocation.y - 18.0), width: max(160, vm.preferences.sidebarWidth - 16), height: 36)
-                    let startInSidebar = baseSlideRect.offsetBy(dx: stageOrigin.x, dy: stageOrigin.y)
-                    drag.beginDragIfNeeded(tab: tab, initialRect: startInSidebar, isFavoriteTile: false, vm: vm)
-                    let ptrInSidebar = CGPoint(x: value.location.x + stageOrigin.x, y: value.location.y + stageOrigin.y)
-                    drag.updateDrag(translation: value.translation, pointerInSidebar: ptrInSidebar, vm: vm)
-                }
-                .onEnded { value in
-                    guard isInteractive else { return }
-                    let stageOrigin = drag.carouselStageFrame.origin
-                    let ptrInSidebar = CGPoint(x: value.location.x + stageOrigin.x, y: value.location.y + stageOrigin.y)
-                    drag.finishDrag(pointerInSidebar: ptrInSidebar, vm: vm)
-                }
-        )
         .onDrop(of: [.text, .url], isTargeted: nil) { providers in
             ArkoSidebarDropPayloadHelper.consumeProviders(
                 providers,
@@ -3144,6 +3183,8 @@ private struct FavoriteGlassTileView: View {
 
     @State private var brandTint: FaviconBrandTint?
     @State private var isHovered: Bool = false
+    @State private var pressHandledInGesture: Bool = false
+    @State private var didCrossDragThreshold: Bool = false
 
     private var isDark: Bool { vm.effectiveIsDark }
 
@@ -3210,6 +3251,52 @@ private struct FavoriteGlassTileView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 10.5, style: .continuous))
+            .gesture(
+                DragGesture(minimumDistance: 0.0, coordinateSpace: .named(inSlideSpace ? "arkoSlideSpace" : "arkoSidebarSpace"))
+                    .onChanged { value in
+                        guard isInteractive else { return }
+                        if !pressHandledInGesture {
+                            pressHandledInGesture = true
+                            didCrossDragThreshold = false
+                            if !NSEvent.modifierFlags.contains(.control), !drag.isActive {
+                                if (NSApp.currentEvent?.clickCount ?? 1) >= 2 && hasDivergedFromPinned {
+                                    vm.resetPinnedTab(fav.id)
+                                } else if !isSelected {
+                                    // Instant 0ms Favorite tile activation on mouseDown!
+                                    onSelect()
+                                }
+                            }
+                        }
+                        let dist = hypot(value.translation.width, value.translation.height)
+                        guard didCrossDragThreshold || dist >= 3.5 else { return }
+                        didCrossDragThreshold = true
+                        let stageOrigin = inSlideSpace ? drag.carouselStageFrame.origin : .zero
+                        let startInSidebar = CGPoint(x: value.startLocation.x + stageOrigin.x, y: value.startLocation.y + stageOrigin.y)
+                        let ptrInSidebar = CGPoint(x: value.location.x + stageOrigin.x, y: value.location.y + stageOrigin.y)
+                        let slotRect = drag.favoriteSlotRect(at: slotIndex, totalCount: totalFavCount, spaceId: spaceId)
+                        let fallbackRect = CGRect(
+                            x: max(9, startInSidebar.x - 24),
+                            y: max(42, startInSidebar.y - tileHeight * 0.5),
+                            width: 48,
+                            height: tileHeight
+                        )
+                        let initRect = slotRect.width > 12 ? slotRect : fallbackRect
+                        drag.beginDragIfNeeded(tab: fav, initialRect: initRect, isFavoriteTile: true, vm: vm)
+                        drag.updateDrag(translation: value.translation, pointerInSidebar: ptrInSidebar, vm: vm)
+                    }
+                    .onEnded { value in
+                        let dragged = didCrossDragThreshold
+                        pressHandledInGesture = false
+                        didCrossDragThreshold = false
+                        guard isInteractive else { return }
+                        if dragged || drag.activeTabId == fav.id {
+                            let stageOrigin = inSlideSpace ? drag.carouselStageFrame.origin : .zero
+                            let ptrInSidebar = CGPoint(x: value.location.x + stageOrigin.x, y: value.location.y + stageOrigin.y)
+                            drag.finishDrag(pointerInSidebar: ptrInSidebar, vm: vm)
+                        }
+                    }
+            )
 
             if isAudio && !isBeingDragged {
                 Button {
@@ -3239,39 +3326,6 @@ private struct FavoriteGlassTileView: View {
             guard isInteractive else { return }
             isHovered = inside
         }
-        .onTapGesture {
-            guard isInteractive, !drag.isActive else { return }
-            if (NSApp.currentEvent?.clickCount ?? 1) >= 2 && hasDivergedFromPinned {
-                vm.resetPinnedTab(fav.id)
-            } else {
-                onSelect()
-            }
-        }
-        .gesture(
-            DragGesture(minimumDistance: 3.5, coordinateSpace: .named(inSlideSpace ? "arkoSlideSpace" : "arkoSidebarSpace"))
-                .onChanged { value in
-                    guard isInteractive else { return }
-                    let stageOrigin = inSlideSpace ? drag.carouselStageFrame.origin : .zero
-                    let startInSidebar = CGPoint(x: value.startLocation.x + stageOrigin.x, y: value.startLocation.y + stageOrigin.y)
-                    let ptrInSidebar = CGPoint(x: value.location.x + stageOrigin.x, y: value.location.y + stageOrigin.y)
-                    let slotRect = drag.favoriteSlotRect(at: slotIndex, totalCount: totalFavCount, spaceId: spaceId)
-                    let fallbackRect = CGRect(
-                        x: max(9, startInSidebar.x - 24),
-                        y: max(42, startInSidebar.y - tileHeight * 0.5),
-                        width: 48,
-                        height: tileHeight
-                    )
-                    let initRect = slotRect.width > 12 ? slotRect : fallbackRect
-                    drag.beginDragIfNeeded(tab: fav, initialRect: initRect, isFavoriteTile: true, vm: vm)
-                    drag.updateDrag(translation: value.translation, pointerInSidebar: ptrInSidebar, vm: vm)
-                }
-                .onEnded { value in
-                    guard isInteractive else { return }
-                    let stageOrigin = inSlideSpace ? drag.carouselStageFrame.origin : .zero
-                    let ptrInSidebar = CGPoint(x: value.location.x + stageOrigin.x, y: value.location.y + stageOrigin.y)
-                    drag.finishDrag(pointerInSidebar: ptrInSidebar, vm: vm)
-                }
-        )
         .onDrop(of: [.text, .url], isTargeted: nil) { providers in
             ArkoSidebarDropPayloadHelper.consumeProviders(
                 providers,

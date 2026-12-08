@@ -82,12 +82,12 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
 
         addShortcut(to: fileMenu, title: "New Window", key: "n", mask: [.command], action: #selector(newMainWindowAction))
         addShortcut(to: fileMenu, title: "New Incognito Space", key: "N", mask: [.command, .shift], action: #selector(newIncognitoSpaceAction))
-        addShortcut(to: fileMenu, title: "New Little Arc Lookup Window", key: "n", mask: [.command, .option], action: #selector(newLittleArcWindowAction))
+        addShortcut(to: fileMenu, title: "New Little Arko Lookup Window", key: "n", mask: [.command, .option], action: #selector(newLittleArcWindowAction))
         fileMenu.addItem(.separator())
         addShortcut(to: fileMenu, title: "New Tab / Command Bar", key: "t", mask: [.command], action: #selector(newTabCommandAction))
         addShortcut(to: fileMenu, title: "Focus Address Bar", key: "l", mask: [.command], action: #selector(focusOmniboxAction))
         addShortcut(to: fileMenu, title: "Copy Current Page URL", key: "C", mask: [.command, .shift], action: #selector(copyCurrentURLAction))
-        addShortcut(to: fileMenu, title: "Expand Peek / Promote Little Arc", key: "o", mask: [.command], action: #selector(promotePreviewAction))
+        addShortcut(to: fileMenu, title: "Expand Peek / Promote Little Arko", key: "o", mask: [.command], action: #selector(promotePreviewAction))
         addShortcut(to: fileMenu, title: "Pin / Unpin Current Tab", key: "D", mask: [.command, .shift], action: #selector(togglePinTabAction))
         addShortcut(to: fileMenu, title: "Close Tab or Window", key: "w", mask: [.command], action: #selector(closeActiveTabOrWindowAction))
         addShortcut(to: fileMenu, title: "Reopen Closed Tab", key: "T", mask: [.command, .shift], action: #selector(reopenClosedTabAction))
@@ -236,11 +236,15 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func newTabCommandAction() {
-        coordinator.ensureMainWindowSession().openCommandBar(forNewTab: true)
+        let session = coordinator.ensureMainWindowSession()
+        coordinator.bringMainWindowToFront(for: session)
+        session.openCommandBar(forNewTab: true)
     }
 
     @objc private func focusOmniboxAction() {
-        coordinator.ensureMainWindowSession().openCommandBar(forNewTab: false)
+        let session = coordinator.ensureMainWindowSession()
+        coordinator.bringMainWindowToFront(for: session)
+        session.openCommandBar(forNewTab: false)
     }
 
     @objc private func closeActiveTabOrWindowAction() {
@@ -305,6 +309,10 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func copyCurrentURLAction() {
+        if let little = coordinator.keyLittleArcController {
+            little.copyCurrentURL()
+            return
+        }
         coordinator.keyOrPrimaryViewModel?.copyCurrentPageURL()
     }
 
@@ -329,18 +337,34 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func stopLoadingAction() {
+        if let little = coordinator.keyLittleArcController {
+            little.surfaceHandle?.stopLoading()
+            return
+        }
         coordinator.keyOrPrimaryViewModel?.stopLoadingActiveTab()
     }
 
     @objc private func zoomInAction() {
+        if let little = coordinator.keyLittleArcController {
+            little.adjustZoom(delta: 0.1)
+            return
+        }
         coordinator.keyOrPrimaryViewModel?.adjustZoom(delta: 0.1)
     }
 
     @objc private func zoomOutAction() {
+        if let little = coordinator.keyLittleArcController {
+            little.adjustZoom(delta: -0.1)
+            return
+        }
         coordinator.keyOrPrimaryViewModel?.adjustZoom(delta: -0.1)
     }
 
     @objc private func zoomResetAction() {
+        if let little = coordinator.keyLittleArcController {
+            little.adjustZoom(delta: nil)
+            return
+        }
         coordinator.keyOrPrimaryViewModel?.resetZoom()
     }
 
@@ -365,6 +389,10 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func selectSpaceByNumberAction(_ sender: NSMenuItem) {
+        if let little = coordinator.keyLittleArcController {
+            little.switchToSpaceAtIndex(sender.tag)
+            return
+        }
         coordinator.keyOrPrimaryViewModel?.switchToSpaceAtIndex(sender.tag)
     }
 
@@ -433,10 +461,18 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func prevSpaceAction() {
+        if let little = coordinator.keyLittleArcController {
+            little.cycleSpace(delta: -1)
+            return
+        }
         coordinator.keyOrPrimaryViewModel?.cycleSpace(delta: -1)
     }
 
     @objc private func nextSpaceAction() {
+        if let little = coordinator.keyLittleArcController {
+            little.cycleSpace(delta: 1)
+            return
+        }
         coordinator.keyOrPrimaryViewModel?.cycleSpace(delta: 1)
     }
 
