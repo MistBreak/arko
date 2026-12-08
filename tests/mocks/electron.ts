@@ -47,3 +47,9 @@ export const shell = {
 }
 
 export class BrowserWindow {}
+
+export const net = {
+  fetch: async () => {
+    throw new Error('net.fetch is not available in unit tests')
+  }
+}

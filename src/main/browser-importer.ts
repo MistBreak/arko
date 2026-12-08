@@ -85,6 +85,16 @@ export interface ParsedBrowserImportPayload {
   error?: string
 }
 
+/**
+ * Arc keeps extension pages (e.g. `chrome-extension://<id>/app.html`) as first-class sidebar tabs
+ * in Top Favorites and Pinned lists, so sidebar tab imports accept them alongside http(s).
+ */
+function isImportableArcSidebarUrl(raw?: string | null): raw is string {
+  if (!raw || typeof raw !== 'string') return false
+  const trimmed = raw.trim()
+  return /^https?:\/\//i.test(trimmed) || /^chrome-extension:\/\/[a-p]{32}\//i.test(trimmed)
+}
+
 function isImportableWebUrl(raw?: string | null): raw is string {
   if (!raw || typeof raw !== 'string') return false
   const trimmed = raw.trim()
@@ -829,18 +839,23 @@ function parseSwiftCollectionToOrderedEntries(raw: unknown): Array<[string, any]
 }
 
 function extractStringIdSequence(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return []
+  const unwrapped =
+    raw && typeof raw === 'object' && !Array.isArray(raw) && Array.isArray((raw as any).value)
+      ? (raw as any).value
+      : raw
+  if (!Array.isArray(unwrapped)) return []
   const ids: string[] = []
-  // Check alternating [stringId, objectVal, ...] (Swift OrderedDictionary / IdentifiableArray)
-  if (raw.length >= 2 && typeof raw[0] === 'string' && raw[1] && typeof raw[1] === 'object') {
-    for (let i = 0; i + 1 < raw.length; i += 2) {
-      if (typeof raw[i] === 'string' && raw[i].trim()) {
-        ids.push(raw[i].trim())
-      }
-    }
-    if (ids.length > 0) return ids
+  // Reject alternating [stringId, objectVal, ...] Swift Dictionary maps (e.g. spaceModels)
+  // whose bucket iteration order is NOT visual sidebar order.
+  if (
+    unwrapped.length >= 2 &&
+    typeof unwrapped[0] === 'string' &&
+    unwrapped[1] &&
+    typeof unwrapped[1] === 'object'
+  ) {
+    return []
   }
-  for (const elem of raw) {
+  for (const elem of unwrapped) {
     if (typeof elem === 'string' && elem.trim()) {
       ids.push(elem.trim())
     } else if (elem && typeof elem === 'object') {
@@ -861,29 +876,44 @@ function extractStringIdSequence(raw: unknown): string[] {
 }
 
 /**
- * Extracts explicit visual Space order from StorableSidebar.json (`spaceModels` / `orderedSpaceIDs` / `spacesOrder`)
- * and optional sibling `StorableWindows.json` (`sidebarWindowState`) so Space order matches Arc's sidebar 1:1.
+ * Extracts explicit visual Space order from StorableSidebar.json (`orderedSpaceIDs` / `spacesOrder`)
+ * and optional sibling `StorableWindows.json` when `container.spaces` is not already an ordered array.
+ * Never reads `spaceModels` dictionaries, whose hash-bucket order scrambles Arc's sidebar order.
  */
 function extractExplicitArcSpaceOrder(
   sidebarJson: any,
   primaryContainer: any,
   sidebarFilePath: string
 ): string[] {
-  const candidates: unknown[] = [
+  const localExplicitCandidates: unknown[] = [
     primaryContainer?.orderedSpaceIDs,
     primaryContainer?.spacesOrder,
     primaryContainer?.spaceIDs,
-    primaryContainer?.spaceModels,
     sidebarJson?.sidebar?.orderedSpaceIDs,
-    sidebarJson?.sidebar?.spacesOrder,
-    sidebarJson?.sidebar?.spaceModels,
-    sidebarJson?.sidebarSyncState?.spaceModels,
+    sidebarJson?.sidebar?.spacesOrder
+  ]
+
+  for (const cand of localExplicitCandidates) {
+    const seq = extractStringIdSequence(cand)
+    if (seq.length >= 2) {
+      return seq
+    }
+  }
+
+  // In Arc's StorableSidebar.json, `container.spaces` is serialized as an ordered array
+  // (`[spaceId0, spaceObj0, spaceId1, spaceObj1, ...]`) reflecting live local Space order.
+  // Do not let stale CloudKit/Firebase sync snapshots override live local array order.
+  if (Array.isArray(primaryContainer?.spaces)) {
+    return []
+  }
+
+  const syncFallbackCandidates: unknown[] = [
+    sidebarJson?.sidebarSyncState?.container?.value?.orderedSpaceIDs,
     sidebarJson?.sidebarSyncState?.orderedSpaceIDs,
-    sidebarJson?.firebaseSyncState?.syncData?.spaceModels,
     sidebarJson?.firebaseSyncState?.syncData?.orderedSpaceIDs
   ]
 
-  for (const cand of candidates) {
+  for (const cand of syncFallbackCandidates) {
     const seq = extractStringIdSequence(cand)
     if (seq.length >= 2) {
       return seq
@@ -902,7 +932,7 @@ function extractExplicitArcSpaceOrder(
           for (const sub of node) walkWin(sub, depth + 1)
           return
         }
-        for (const key of ['orderedSpaceIDs', 'spacesOrder', 'spaceIDs', 'spaceModels']) {
+        for (const key of ['orderedSpaceIDs', 'spacesOrder', 'spaceIDs']) {
           if (key in node) {
             const seq = extractStringIdSequence(node[key])
             if (seq.length >= 2) foundLists.push(seq)
@@ -1057,7 +1087,7 @@ function isGlobalContainerMarker(node: unknown): boolean {
   return Boolean(node && typeof node === 'object' && !Array.isArray(node) && 'global' in node)
 }
 
-function parseArcStorableSidebar(sidebarFilePath: string): ArcParsedSidebar | null {
+export function parseArcStorableSidebar(sidebarFilePath: string): ArcParsedSidebar | null {
   const json = safeReadJson<any>(sidebarFilePath)
   const containers: any[] = Array.isArray(json?.sidebar?.containers)
     ? json.sidebar.containers
@@ -1152,7 +1182,7 @@ function parseArcStorableSidebar(sidebarFilePath: string): ArcParsedSidebar | nu
       if (tabData && typeof tabData === 'object') {
         const rawUrl =
           tabData.savedURL || tabData.url || tabData.activeURL || tabData.currentURL || item.url
-        if (isImportableWebUrl(rawUrl)) {
+        if (isImportableArcSidebarUrl(rawUrl)) {
           const cleanUrl = rawUrl.trim()
           const cleanTitle =
             String(
@@ -1237,6 +1267,7 @@ function parseArcStorableSidebar(sidebarFilePath: string): ArcParsedSidebar | nu
 
     // Parse topAppsContainerIDs (Arc Top Favorites Grid, keyed per Chromium profile)
     const favoritesByProfileDir = new Map<string, Array<{ url: string; title: string }>>()
+    const seenTopAppsContainers = new Set<string>()
     const rawTopApps = container.topAppsContainerIDs
     if (Array.isArray(rawTopApps)) {
       let pendingProfileDir = 'Default'
@@ -1245,14 +1276,19 @@ function parseArcStorableSidebar(sidebarFilePath: string): ArcParsedSidebar | nu
           pendingProfileDir = resolveArcProfileDirName(elem)
         } else if (typeof elem === 'string' && elem.trim()) {
           const cid = elem.trim()
-          if (itemsMap.has(cid) || childrenByParent.has(cid)) {
+          if (
+            !seenTopAppsContainers.has(cid) &&
+            (itemsMap.has(cid) || childrenByParent.has(cid))
+          ) {
+            seenTopAppsContainers.add(cid)
             const tabs = collectTabsFromNodeOrContainer(cid, [], new Set(), true)
             if (tabs.length > 0) {
               const existing = favoritesByProfileDir.get(pendingProfileDir) || []
-              const seen = new Set(existing.map((x) => x.url))
+              const existingUrls = new Set(existing.map((x) => x.url))
+              const isMergingSecondContainer = existing.length > 0
               for (const t of tabs) {
-                if (!seen.has(t.url)) {
-                  seen.add(t.url)
+                if (!isMergingSecondContainer || !existingUrls.has(t.url)) {
+                  existingUrls.add(t.url)
                   existing.push({ url: t.url, title: t.title })
                 }
               }
@@ -1333,7 +1369,7 @@ function parseArcStorableSidebar(sidebarFilePath: string): ArcParsedSidebar | nu
       const name = rawTitle || `Space ${idx + 1}`
       const emoji = extractArcSpaceEmoji(spaceObj, parsedSpaces.length)
       const accentColor = extractArcSpaceAccentHex(spaceObj, parsedSpaces.length)
-      const favorites = (favoritesByProfileDir.get(profileDir) || []).slice(0, 12)
+      const favorites = (favoritesByProfileDir.get(profileDir) || []).slice(0, 24)
 
       parsedSpaces.push({
         id: spaceId,

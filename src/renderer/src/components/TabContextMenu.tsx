@@ -106,8 +106,8 @@ export const TabContextMenu: React.FC<Props> = ({
           <span>{tr(lang, 'Open in Right Split View', '在右侧分屏并排打开')}</span>
         </button>
 
-        {/* Dia Simple Pin / Unpin Option */}
-        {!tab.isPinned && !tab.isFavorite ? (
+        {/* Arc / Dia Tiered Pin & Unpin Options */}
+        {!tab.isFavorite && (
           <button
             type="button"
             onClick={() => {
@@ -119,9 +119,27 @@ export const TabContextMenu: React.FC<Props> = ({
             }`}
           >
             <Pin size={13} className="opacity-65" />
-            <span>{tr(lang, 'Pin Tab', '固定标签页')}</span>
+            <span>{tr(lang, 'Pin to Top Bar', '固定到顶部图标栏')}</span>
           </button>
-        ) : (
+        )}
+
+        {!(tab.isPinned && !tab.isFavorite) && (
+          <button
+            type="button"
+            onClick={() => {
+              onSetTabPinState(tab.id, 'pinned')
+              onCloseMenu()
+            }}
+            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition ${
+              isDark ? 'hover:bg-white/[0.07]' : 'hover:bg-zinc-100'
+            }`}
+          >
+            <Pin size={13} className="opacity-65" />
+            <span>{tr(lang, 'Pin to Sidebar', '固定到当前空间列表')}</span>
+          </button>
+        )}
+
+        {(tab.isPinned || tab.isFavorite) && (
           <button
             type="button"
             onClick={() => {

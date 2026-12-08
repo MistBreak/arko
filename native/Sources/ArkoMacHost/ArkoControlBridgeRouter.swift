@@ -429,7 +429,7 @@ extension ArkoBrowserViewModel {
 
     func importBrowserDataAsync(
         _ candidate: DetectedBrowserCandidate,
-        includeCookies: Bool,
+        includeCookies: Bool = true,
         includePasswords: Bool = true,
         replaceStarterSpaces: Bool = true,
         onlySessionsAndPasswords: Bool = false,

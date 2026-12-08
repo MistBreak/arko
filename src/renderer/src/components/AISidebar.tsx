@@ -581,11 +581,11 @@ const AISidebarInner: React.FC<Props> = ({
 
       {/* Top Header */}
       <div
-        className={`app-drag h-[38px] px-3 flex items-center justify-between gap-2 border-b ${
+        className={`app-drag h-[46px] px-3.5 flex items-center justify-between gap-3 border-b ${
           isDark ? 'border-white/[0.06]' : 'border-black/[0.06]'
         }`}
       >
-        <div className="app-no-drag flex items-center gap-1.5 min-w-0 flex-1">
+        <div className="app-no-drag flex items-center gap-1.5 min-w-0">
           <MessageSquare size={13.5} className="opacity-60 shrink-0" />
           <select
             value={currentThread?.id || ''}
@@ -609,7 +609,7 @@ const AISidebarInner: React.FC<Props> = ({
           </select>
         </div>
 
-        <div className="app-no-drag flex items-center gap-0.5">
+        <div className="flex items-center gap-1">
           {currentThread && currentThread.messages.length > 0 && (
             <button
               onClick={handleExportThreadMarkdown}

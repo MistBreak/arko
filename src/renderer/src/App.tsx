@@ -357,7 +357,7 @@ export const App: React.FC = () => {
         setUpdateState(initial.updateState)
       }
       if (initial.settings.sidebarWidth) {
-        setSidebarWidth(Math.max(188, Math.min(420, initial.settings.sidebarWidth)))
+        setSidebarWidth(Math.max(176, Math.min(420, initial.settings.sidebarWidth)))
       }
       if (initial.settings.aiSidebarWidth) {
         setAiWidth(initial.settings.aiSidebarWidth)
@@ -1810,7 +1810,7 @@ export const App: React.FC = () => {
           style={{
             transition: 'padding 220ms cubic-bezier(0.22, 1, 0.36, 1)'
           }}
-          className={`flex-1 flex flex-col min-w-0 min-h-0 ${
+          className={`app-drag flex-1 flex flex-col min-w-0 min-h-0 ${
             isVertical
               ? `${isSidebarCollapsed ? 'pl-[6px]' : 'pl-0'} ${
                   state.aiSidebarOpen ? 'pr-0' : 'pr-[6px]'
@@ -1851,12 +1851,12 @@ export const App: React.FC = () => {
                   borderBottomColor: isTopBarDark
                     ? 'rgba(255, 255, 255, 0.08)'
                     : 'rgba(0, 0, 0, 0.065)',
-                  paddingLeft: state.platform === 'darwin' && isSidebarCollapsed ? 80 : 8,
-                  paddingRight: state.platform !== 'darwin' && !state.aiSidebarOpen ? 140 : 8,
+                  paddingLeft: state.platform === 'darwin' && isSidebarCollapsed ? 86 : 10,
+                  paddingRight: state.platform !== 'darwin' && !state.aiSidebarOpen ? 140 : 10,
                   transition:
                     'padding-left 220ms cubic-bezier(0.22, 1, 0.36, 1), padding-right 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, border-color 200ms ease'
                 }}
-                className={`relative app-drag h-[38px] border-b flex items-center gap-1 shrink-0 select-none ${
+                className={`relative app-drag h-[41px] border-b flex items-center gap-2.5 shrink-0 select-none ${
                   splitView.enabled
                     ? `rounded-[10px] border ${
                         isTopBarDark
@@ -1867,10 +1867,10 @@ export const App: React.FC = () => {
                 } ${isTopBarDark ? 'text-[#F4F4F5]' : 'text-[#18181B]'}`}
               >
                 {/* Left Navigation Cluster: (Smoothly Animated Profile Pill when collapsed) [◧] [<] [>] [↻] */}
-                <div className="app-no-drag flex items-center gap-0.5 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   <div
                     style={{
-                      maxWidth: isSidebarCollapsed ? 108 : 0,
+                      maxWidth: isSidebarCollapsed ? 112 : 0,
                       opacity: isSidebarCollapsed ? 1 : 0,
                       marginRight: isSidebarCollapsed ? 4 : 0,
                       transform: isSidebarCollapsed
@@ -1938,7 +1938,7 @@ export const App: React.FC = () => {
                         `${activeProfile.name} — Click to switch Profile · Right-click for Profile Settings`,
                         `${activeProfile.name} — 点击切换个人资料 · 右键打开资料设置`
                       )}
-                      className={`arc-pressable h-[24px] max-w-[100px] px-2.5 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium tracking-[-0.01em] leading-none truncate shrink-0 ${
+                      className={`app-no-drag arc-pressable h-[24px] max-w-[100px] px-2.5 rounded-full flex items-center gap-1.5 text-[11.5px] font-medium tracking-[-0.01em] leading-none truncate shrink-0 ${
                         isTopBarDark
                           ? 'bg-white/[0.09] text-zinc-100 hover:bg-white/[0.15]'
                           : 'bg-black/[0.05] text-zinc-800 hover:bg-black/[0.09]'
@@ -1962,7 +1962,7 @@ export const App: React.FC = () => {
                         ? tr(lang, 'Show Sidebar (⇧⌘S)', '展开侧边栏 (⇧⌘S)')
                         : tr(lang, 'Hide Sidebar (⇧⌘S)', '收起侧边栏 (⇧⌘S)')
                     }
-                    className={`arc-pressable w-7 h-7 flex items-center justify-center rounded-[7px] ${
+                    className={`app-no-drag arc-pressable w-7 h-7 flex items-center justify-center rounded-[7px] ${
                       isTopBarDark
                         ? 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
                         : 'text-zinc-600 hover:text-zinc-950 hover:bg-black/[0.05]'
@@ -1976,7 +1976,7 @@ export const App: React.FC = () => {
                     onClick={() => void window.arko.goBack()}
                     disabled={!activeTab?.canGoBack}
                     title={tr(lang, 'Back (⌘[)', '后退 (⌘[)')}
-                    className={`arc-pressable w-7 h-7 flex items-center justify-center rounded-[7px] disabled:opacity-25 disabled:pointer-events-none ${
+                    className={`app-no-drag arc-pressable w-7 h-7 flex items-center justify-center rounded-[7px] disabled:opacity-25 disabled:pointer-events-none ${
                       isTopBarDark
                         ? 'text-zinc-200 hover:text-white hover:bg-white/[0.08]'
                         : 'text-zinc-700 hover:text-zinc-950 hover:bg-black/[0.05]'
@@ -1990,7 +1990,7 @@ export const App: React.FC = () => {
                     onClick={() => void window.arko.goForward()}
                     disabled={!activeTab?.canGoForward}
                     title={tr(lang, 'Forward (⌘])', '前进 (⌘])')}
-                    className={`arc-pressable w-7 h-7 flex items-center justify-center rounded-[7px] disabled:opacity-25 disabled:pointer-events-none ${
+                    className={`app-no-drag arc-pressable w-7 h-7 flex items-center justify-center rounded-[7px] disabled:opacity-25 disabled:pointer-events-none ${
                       isTopBarDark
                         ? 'text-zinc-200 hover:text-white hover:bg-white/[0.08]'
                         : 'text-zinc-700 hover:text-zinc-950 hover:bg-black/[0.05]'
@@ -2004,7 +2004,7 @@ export const App: React.FC = () => {
                     onClick={() => void window.arko.reload()}
                     disabled={!activeTab || isInternalArkoUrl(activeTab.url)}
                     title={tr(lang, 'Reload (⌘R)', '刷新页面 (⌘R)')}
-                    className={`arc-pressable w-7 h-7 flex items-center justify-center rounded-[7px] disabled:opacity-25 disabled:pointer-events-none ${
+                    className={`app-no-drag arc-pressable w-7 h-7 flex items-center justify-center rounded-[7px] disabled:opacity-25 disabled:pointer-events-none ${
                       isTopBarDark
                         ? 'text-zinc-300 hover:text-white hover:bg-white/[0.08]'
                         : 'text-zinc-700 hover:text-zinc-950 hover:bg-black/[0.05]'
@@ -2023,7 +2023,7 @@ export const App: React.FC = () => {
                   data-arko-urlbar-anchor="true"
                   data-arko-urlbar-align="left"
                   onClick={handleOpenOmniboxCurrentTab}
-                  className={`app-no-drag group relative flex-1 min-w-0 h-[28px] px-2 rounded-[7px] flex items-center gap-1.5 text-[13px] tracking-[-0.008em] cursor-text overflow-hidden transition-colors ${
+                  className={`app-no-drag group relative flex-[0_1_420px] min-w-[140px] h-[28px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[13px] tracking-[-0.008em] cursor-text overflow-hidden transition-colors ${
                     omniboxAnim.mounted ? 'opacity-0 pointer-events-none' : ''
                   } ${
                     isTopBarDark
@@ -2167,8 +2167,11 @@ export const App: React.FC = () => {
                   )}
                 </div>
 
+                {/* Dedicated Flexible Window Drag Zone */}
+                <div className="flex-[1_0_64px] h-full" aria-hidden="true" />
+
                 {/* Right Dia Toolbar Cluster: Inline Extensions · Tools/Split · Avatar · Blue Chat Pill */}
-                <div className="app-no-drag flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   {connectedChromeTools.length > 0 && (
                     <button
                       type="button"
@@ -2381,7 +2384,7 @@ export const App: React.FC = () => {
                       }
                     : undefined
                 }
-                className={`arc-bar-enter h-9 px-3 flex items-center gap-2 text-xs shrink-0 ${
+                className={`app-no-drag arc-bar-enter h-9 px-3 flex items-center gap-2 text-xs shrink-0 ${
                   isVertical && !splitView.enabled
                     ? `border-b ${isTopBarDark ? 'text-zinc-100' : 'text-zinc-800'}`
                     : `mb-1.5 rounded-xl border ${
@@ -2469,7 +2472,7 @@ export const App: React.FC = () => {
               /* ==================== Split View Dual Viewport ==================== */
               <div
                 ref={splitContainerRef}
-                className="flex-1 flex min-w-0 min-h-0 select-none"
+                className="app-no-drag flex-1 flex min-w-0 min-h-0 select-none"
               >
                 {/* Left Split Pane */}
                 <div
@@ -2701,7 +2704,7 @@ export const App: React.FC = () => {
               <div
                 ref={singleViewportRef}
                 id="browser-viewport"
-                className={`relative flex-1 overflow-hidden ${
+                className={`app-no-drag relative flex-1 overflow-hidden ${
                   isVertical
                     ? ''
                     : `rounded-[10px] ${

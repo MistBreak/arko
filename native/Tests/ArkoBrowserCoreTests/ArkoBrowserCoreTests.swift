@@ -2470,4 +2470,86 @@ final class ArkoBrowserCoreTests: XCTestCase {
         XCTAssertEqual(floatingOpenPlan.primaryClipFrame.width, closedPlan.primaryClipFrame.width, accuracy: 0.01)
         XCTAssertLessThan(pinnedOpenPlan.primaryClipFrame.width, floatingOpenPlan.primaryClipFrame.width - 380.0)
     }
+
+    func testArcImporterPreservesSpaceOrderIgnoringScrambledSpaceModelsAndDuplicateFavorites() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("arko-arc-order-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let arcRoot = tempDir.appendingPathComponent("Arc", isDirectory: true)
+        try fm.createDirectory(at: arcRoot.appendingPathComponent("User Data/Default", isDirectory: true), withIntermediateDirectories: true)
+        try fm.createDirectory(at: arcRoot.appendingPathComponent("User Data/Profile 1", isDirectory: true), withIntermediateDirectories: true)
+        try fm.createDirectory(at: arcRoot.appendingPathComponent("User Data/Profile 2", isDirectory: true), withIntermediateDirectories: true)
+
+        let sidebarJSON = """
+        {
+          "sidebarSyncState": {
+            "spaceModels": [
+              "space-n0s", { "value": { "id": "space-n0s", "title": "N0S" } },
+              "space-personal", { "value": { "id": "space-personal", "title": "Personal" } },
+              "space-work", { "value": { "id": "space-work", "title": "Work" } }
+            ]
+          },
+          "sidebar": {
+            "containers": [
+              { "global": {} },
+              {
+                "topAppsContainerIDs": [
+                  { "custom": { "_0": { "directoryBasename": "Profile 1" } } }, "topapps-work"
+                ],
+                "spaces": [
+                  "space-personal", {
+                    "id": "space-personal",
+                    "title": "Personal",
+                    "profile": { "default": true },
+                    "containerIDs": ["pinned", "pin-personal"]
+                  },
+                  "space-work", {
+                    "id": "space-work",
+                    "title": "Work",
+                    "profile": { "custom": { "_0": { "directoryBasename": "Profile 1" } } },
+                    "containerIDs": ["pinned", "pin-work"]
+                  },
+                  "space-n0s", {
+                    "id": "space-n0s",
+                    "title": "N0S",
+                    "profile": { "custom": { "_0": { "directoryBasename": "Profile 2" } } },
+                    "containerIDs": ["pinned", "pin-n0s"]
+                  }
+                ],
+                "items": [
+                  "topapps-work", { "childrenIds": ["fav-g1", "fav-g2"] },
+                  "fav-g1", { "title": "Gemini 1", "data": { "tab": { "savedURL": "https://gemini.google.com/app" } } },
+                  "fav-g2", { "title": "Gemini 2", "data": { "tab": { "savedURL": "https://gemini.google.com/app" } } },
+                  "pin-personal", { "childrenIds": [] },
+                  "pin-work", { "childrenIds": [] },
+                  "pin-n0s", { "childrenIds": [] }
+                ]
+              }
+            ]
+          }
+        }
+        """
+        try Data(sidebarJSON.utf8).write(to: arcRoot.appendingPathComponent("StorableSidebar.json"))
+
+        let sqlStore = try ArkoSQLiteStore(
+            databaseURL: tempDir.appendingPathComponent("arko.sqlite3"),
+            useSystemKeychain: false
+        )
+        let candidate = DetectedBrowserCandidate(kind: .arc, rootPath: arcRoot.path)
+        _ = ArkoNativeImporter.importFromBrowser(
+            candidate,
+            into: sqlStore,
+            includeSafeStorageCookies: false,
+            replaceStarterSpaces: true
+        )
+
+        let spaces = sqlStore.loadSpaces()
+        XCTAssertEqual(spaces.map(\.name), ["Personal", "Work", "N0S"])
+
+        let workSpace = try XCTUnwrap(spaces.first(where: { $0.name == "Work" }))
+        let workFavs = sqlStore.loadTabs().filter { $0.spaceId == workSpace.id && $0.tier == .favorites }
+        XCTAssertEqual(workFavs.map(\.title), ["Gemini 1", "Gemini 2"])
+    }
 }

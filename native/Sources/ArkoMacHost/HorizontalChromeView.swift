@@ -724,7 +724,109 @@ struct ArkoSpaceEditorPopoverView: View {
     }
 }
 
-// MARK: - 3. Dia Horizontal Chrome Bar (1:1 Port of `main:HorizontalChrome.tsx` — Standard 2-Row & Compact 1-Row)
+// MARK: - 3. Chrome Classic Horizontal Bar (Connected Top Tabs + Capsule Omnibox Toolbar & Optional Compact 1-Row)
+
+/// Classic macOS Chrome active tab contour: rounded top corners (`topRadius`) + smooth outward concave bottom flares (`bottomFlare`)
+/// that merge seamlessly into the toolbar surface below with zero bottom seam.
+private struct ChromeConnectedTabShape: Shape {
+    var topRadius: CGFloat = 9.0
+    var bottomFlare: CGFloat = 6.5
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let f = min(bottomFlare, min(h * 0.45, w * 0.22))
+        let r = min(topRadius, min(h - f, (w - 2 * f) * 0.5))
+
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: h))
+        // Bottom-left concave flare curving up into left vertical wall
+        p.addArc(
+            center: CGPoint(x: 0, y: h - f),
+            radius: f,
+            startAngle: .degrees(90),
+            endAngle: .degrees(0),
+            clockwise: true
+        )
+        p.addLine(to: CGPoint(x: f, y: r))
+        // Top-left convex rounded corner
+        p.addArc(
+            center: CGPoint(x: f + r, y: r),
+            radius: r,
+            startAngle: .degrees(180),
+            endAngle: .degrees(270),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: w - f - r, y: 0))
+        // Top-right convex rounded corner
+        p.addArc(
+            center: CGPoint(x: w - f - r, y: r),
+            radius: r,
+            startAngle: .degrees(270),
+            endAngle: .degrees(0),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: w - f, y: h - f))
+        // Bottom-right concave flare curving out to toolbar baseline
+        p.addArc(
+            center: CGPoint(x: w, y: h - f),
+            radius: f,
+            startAngle: .degrees(180),
+            endAngle: .degrees(90),
+            clockwise: true
+        )
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Open-bottom stroke path for `ChromeConnectedTabShape` so active tabs have a subtle top/side edge highlight without any bottom seam.
+private struct ChromeConnectedTabOpenBorderShape: Shape {
+    var topRadius: CGFloat = 9.0
+    var bottomFlare: CGFloat = 6.5
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let f = min(bottomFlare, min(h * 0.45, w * 0.22))
+        let r = min(topRadius, min(h - f, (w - 2 * f) * 0.5))
+
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: h))
+        p.addArc(
+            center: CGPoint(x: 0, y: h - f),
+            radius: f,
+            startAngle: .degrees(90),
+            endAngle: .degrees(0),
+            clockwise: true
+        )
+        p.addLine(to: CGPoint(x: f, y: r))
+        p.addArc(
+            center: CGPoint(x: f + r, y: r),
+            radius: r,
+            startAngle: .degrees(180),
+            endAngle: .degrees(270),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: w - f - r, y: 0))
+        p.addArc(
+            center: CGPoint(x: w - f - r, y: r),
+            radius: r,
+            startAngle: .degrees(270),
+            endAngle: .degrees(0),
+            clockwise: false
+        )
+        p.addLine(to: CGPoint(x: w - f, y: h - f))
+        p.addArc(
+            center: CGPoint(x: w, y: h - f),
+            radius: f,
+            startAngle: .degrees(180),
+            endAngle: .degrees(90),
+            clockwise: true
+        )
+        return p
+    }
+}
 
 @MainActor
 @Observable
@@ -841,6 +943,7 @@ struct DiaHorizontalChromeBarView: View {
     @State private var dropTargetTabId: String?
     @State private var showSpacePopover: Bool = false
     @State private var spacePopoverInitialMode: String = "menu"
+    @State private var newTabButtonHovered: Bool = false
 
     private var theme: ArcSpaceThemeTokens {
         vm.currentSpaceTheme
@@ -848,6 +951,19 @@ struct DiaHorizontalChromeBarView: View {
 
     private var accent: Color {
         Color(arkoHex: vm.effectiveSpaceHex)
+    }
+
+    /// Matches `DiaAdaptiveTopBarView` Row 2 surface so the connected Chrome active tab merges seamlessly into Row 2.
+    private var activeToolbarMatchedSurface: Color {
+        if let tab = vm.activeTab,
+           !ArkoBrowserViewModel.isInternalURL(tab.url),
+           let hex = tab.themeHex,
+           hex.hasPrefix("#") {
+            return Color(arkoHex: hex)
+        }
+        return vm.isTopBarDark
+            ? Color(red: 0.067, green: 0.067, blue: 0.075)
+            : Color.white
     }
 
     private var pinnedStripTabs: [ArkoTabRecord] {
@@ -864,16 +980,16 @@ struct DiaHorizontalChromeBarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // ROW 1: Traffic Lights + Layout Toggle + Space Badge + (Compact Bar) + Pinned Icons + Scrollable Tabs + Actions
+            // ROW 1: Chrome Tab Strip (Traffic Lights + Sidebar Toggle + Space Pill + Pinned Icons + Connected Tabs + `+`)
             horizontalTabStripRow
 
-            // ROW 2: Dia Adaptive Calm Smart Bar (Hidden smoothly when `compactTopBar` is active)
+            // ROW 2: Classic Address & Toolbar Row (Hidden smoothly when `compactTopBar` single-row mode is active)
             if !vm.preferences.compactTopBar {
                 DiaAdaptiveTopBarView(vm: vm, isEmbeddedUnderHorizontalTabs: true)
             }
         }
         .ignoresSafeArea()
-        // Floats directly on unified window `.sidebar` vibrancy + Space atmosphere gradient (zero double-darkening!)
+        // Floats directly on unified window `.sidebar` vibrancy + Space atmosphere gradient
         .background(Color.clear)
     }
 
@@ -1156,53 +1272,75 @@ struct DiaHorizontalChromeBarView: View {
                     .padding(.horizontal, 2)
             }
 
-            // Scrollable Horizontal Tab Strip (with Colored Group Pills + Reorderable Tabs + `+` + `Group`)
+            // Scrollable Horizontal Tab Strip (with Colored Group Pills + Chrome Connected Active Tab + Separators + `+` + `Group`)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
+                let ungroupedList = tabsByFolder[nil] ?? []
+                let isTwoRowChrome = !vm.preferences.compactTopBar
+
+                HStack(alignment: isTwoRowChrome ? .bottom : .center, spacing: 2) {
                     // Render Colored Group Pills + Group Tabs
                     ForEach(vm.activeSpaceFolders) { folder in
                         let groupTabs = tabsByFolder[folder.id] ?? []
                         if !groupTabs.isEmpty || folder.keepEmpty {
                             horizontalFolderPill(folder, count: groupTabs.count)
-                            if !folder.isCollapsed {
-                                ForEach(groupTabs) { tab in
-                                    horizontalTabChip(tab, folderColorHex: folder.colorHex, activeTabId: curActiveId, split: curSplit)
-                                }
-                            } else {
-                                // Keep active or split tab visible even when group is collapsed (1:1 with main!)
-                                ForEach(groupTabs.filter { $0.id == curActiveId || (curSplit.enabled && ($0.id == curSplit.leftTabId || $0.id == curSplit.rightTabId)) }) { tab in
-                                    horizontalTabChip(tab, folderColorHex: folder.colorHex, activeTabId: curActiveId, split: curSplit)
-                                }
+                                .padding(.bottom, isTwoRowChrome ? 5 : 0)
+                            let visibleGroupTabs = folder.isCollapsed
+                                ? groupTabs.filter { $0.id == curActiveId || (curSplit.enabled && ($0.id == curSplit.leftTabId || $0.id == curSplit.rightTabId)) }
+                                : groupTabs
+                            ForEach(Array(visibleGroupTabs.enumerated()), id: \.element.id) { idx, tab in
+                                let nextTab = (idx + 1 < visibleGroupTabs.count) ? visibleGroupTabs[idx + 1] : nil
+                                let showTrailingDivider = isTwoRowChrome
+                                    && nextTab != nil
+                                    && curActiveId != tab.id
+                                    && curActiveId != nextTab?.id
+                                    && hoveredTabId != tab.id
+                                    && hoveredTabId != nextTab?.id
+                                horizontalTabChip(
+                                    tab,
+                                    folderColorHex: folder.colorHex,
+                                    activeTabId: curActiveId,
+                                    split: curSplit,
+                                    showTrailingDivider: showTrailingDivider
+                                )
                             }
                         }
                     }
 
                     // Ungrouped Tabs
-                    ForEach(tabsByFolder[nil] ?? []) { tab in
-                        horizontalTabChip(tab, folderColorHex: nil, activeTabId: curActiveId, split: curSplit)
+                    ForEach(Array(ungroupedList.enumerated()), id: \.element.id) { idx, tab in
+                        let nextTab = (idx + 1 < ungroupedList.count) ? ungroupedList[idx + 1] : nil
+                        let showTrailingDivider = isTwoRowChrome
+                            && nextTab != nil
+                            && curActiveId != tab.id
+                            && curActiveId != nextTab?.id
+                            && hoveredTabId != tab.id
+                            && hoveredTabId != nextTab?.id
+                        horizontalTabChip(
+                            tab,
+                            folderColorHex: nil,
+                            activeTabId: curActiveId,
+                            split: curSplit,
+                            showTrailingDivider: showTrailingDivider
+                        )
                     }
 
-                    // `+` New Tab Button
+                    // Chrome Circular `+` New Tab Button
                     Button {
                         _ = vm.createTab(url: "arko://newtab", tier: .today, activate: true)
                     } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .semibold))
-                            if curActiveURL == "arko://newtab" {
-                                Text(vm.isZh ? "新标签页" : "New Tab")
-                                    .font(.system(size: 11.5, weight: .medium))
-                            }
-                        }
-                        .foregroundStyle(.primary.opacity(0.75))
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(curActiveURL == "arko://newtab" ? Color.primary.opacity(0.09) : Color.clear)
-                        )
+                        Image(systemName: "plus")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.primary.opacity(newTabButtonHovered ? 0.92 : 0.72))
+                            .frame(width: 26, height: 26)
+                            .background(
+                                Circle()
+                                    .fill(newTabButtonHovered ? Color.primary.opacity(0.09) : Color.clear)
+                            )
                     }
                     .buttonStyle(.plain)
+                    .onHover { newTabButtonHovered = $0 }
+                    .padding(.leading, 2)
+                    .padding(.bottom, isTwoRowChrome ? 5 : 0)
                     .help(vm.isZh ? "新建标签页 (⌘T)" : "New Tab (⌘T)")
 
                     // AI Auto-Organize Group Pill (shown when >= 3 ungrouped web tabs, 1:1 with main!)
@@ -1222,11 +1360,15 @@ struct DiaHorizontalChromeBarView: View {
                             .background(Capsule().fill(accent.opacity(0.14)))
                         }
                         .buttonStyle(.plain)
+                        .padding(.bottom, isTwoRowChrome ? 5 : 0)
                         .help(vm.isZh ? "AI 自动按主题整理打开的标签页分组 (/organize)" : "Organize open tabs into topic groups (/organize)")
                     }
                 }
                 .animation(.spring(response: 0.23, dampingFraction: 0.85), value: curUnpinned.map(\.id))
-                .padding(.vertical, 4)
+                .padding(.horizontal, isTwoRowChrome ? 5 : 1)
+                .padding(.top, 4)
+                .padding(.bottom, isTwoRowChrome ? 0 : 4)
+                .frame(maxHeight: .infinity, alignment: isTwoRowChrome ? .bottom : .center)
             }
 
             // Right Compact Controls (when Row 2 Smart Bar is collapsed)
@@ -1368,103 +1510,138 @@ struct DiaHorizontalChromeBarView: View {
         _ tab: ArkoTabRecord,
         folderColorHex: String?,
         activeTabId: String?,
-        split: ArkoSplitViewRecord
+        split: ArkoSplitViewRecord,
+        showTrailingDivider: Bool = false
     ) -> some View {
         let isActive = activeTabId == tab.id
+        let isTwoRowConnected = isActive && !vm.preferences.compactTopBar
         let splitRole = horizontalTabSplitRole(for: tab.id, split: split)
         let isHovered = hoveredTabId == tab.id
         let isDropTarget = dropTargetTabId == tab.id
         let slot = vm.tabSlot(for: tab.id)
         let isPlayingAudio = slot.isAudioPlaying || tab.isAudioMuted
         let isSleeping = !isActive && vm.isTabSleeping(tab)
+        let activeFg: Color = isTwoRowConnected
+            ? (vm.isTopBarDark ? Color(red: 0.957, green: 0.957, blue: 0.965) : Color(red: 0.094, green: 0.094, blue: 0.106))
+            : Color.primary
         let chipFill: Color = isActive
             ? Color(arkoRGBA: theme.activeTabBg)
-            : (splitRole != nil ? accent.opacity(0.10) : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
+            : (splitRole != nil ? accent.opacity(0.10) : (isHovered ? Color.primary.opacity(0.065) : Color.clear))
         let chipStroke: Color = isDropTarget
             ? accent
             : (isActive ? Color(arkoRGBA: theme.activeTabBorder) : Color.clear)
         let chipLineWidth: CGFloat = isDropTarget ? 1.5 : 0.9
 
-        HStack(spacing: 5.5) {
-            if slot.isLoading {
-                ProgressView()
-                    .controlSize(.mini)
-                    .frame(width: 14, height: 14)
-            } else {
-                TabLeadingGlyph(tab: tab, size: 13)
-                    .opacity(isSleeping ? 0.52 : 1.0)
-            }
+        HStack(spacing: 0) {
+            HStack(spacing: 5.5) {
+                if slot.isLoading {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 14, height: 14)
+                } else {
+                    TabLeadingGlyph(tab: tab, size: 13)
+                        .opacity(isSleeping ? 0.52 : 1.0)
+                }
 
-            if isSleeping {
-                Image(systemName: "moon.zzz.fill")
-                    .font(.system(size: 8.5))
-                    .foregroundStyle(.secondary.opacity(0.65))
-            }
+                if isSleeping {
+                    Image(systemName: "moon.zzz.fill")
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(.secondary.opacity(0.65))
+                }
 
-            if let splitRole {
-                Text(splitRole)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 3.5).fill(accent.opacity(0.18)))
-            }
+                if let splitRole {
+                    Text(splitRole)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 3.5).fill(accent.opacity(0.18)))
+                }
 
-            SoftFadeTitleText(
-                text: tab.title.isEmpty ? ArkoBrowserViewModel.displayDomain(for: tab.url) : tab.title,
-                font: .system(size: 11.5, weight: isActive ? .semibold : .regular),
-                color: Color.primary.opacity(isActive ? 1.0 : 0.82),
-                fadeWidth: 14
-            )
-            .frame(minWidth: 52, maxWidth: 148, alignment: .leading)
+                SoftFadeTitleText(
+                    text: tab.title.isEmpty ? ArkoBrowserViewModel.displayDomain(for: tab.url) : tab.title,
+                    font: .system(size: 11.5, weight: isActive ? .semibold : .regular),
+                    color: isActive ? activeFg : Color.primary.opacity(0.82),
+                    fadeWidth: 14
+                )
+                .frame(minWidth: 52, maxWidth: 148, alignment: .leading)
 
-            if isPlayingAudio {
+                if isPlayingAudio {
+                    Button {
+                        vm.toggleMuteTab(tab.id)
+                    } label: {
+                        Image(systemName: tab.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(tab.isAudioMuted ? .secondary : accent)
+                            .frame(width: 16, height: 16)
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 Button {
-                    vm.toggleMuteTab(tab.id)
+                    vm.closeTab(tab.id)
                 } label: {
-                    Image(systemName: tab.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(tab.isAudioMuted ? .secondary : accent)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(isTwoRowConnected ? activeFg.opacity(0.62) : .secondary)
                         .frame(width: 16, height: 16)
+                        .background(Circle().fill((isTwoRowConnected ? activeFg : Color.primary).opacity(isHovered ? 0.11 : 0.0)))
                 }
                 .buttonStyle(.plain)
+                .opacity((isHovered || isActive) ? 1.0 : 0.0)
             }
+            .padding(.horizontal, isTwoRowConnected ? 13 : 8.5)
+            .padding(.bottom, isTwoRowConnected ? 2 : 0)
+            .frame(height: isTwoRowConnected ? 34 : 28)
+            .background {
+                if isTwoRowConnected {
+                    ChromeConnectedTabShape(topRadius: 8.5, bottomFlare: 6.0)
+                        .fill(activeToolbarMatchedSurface)
+                        .shadow(color: .black.opacity(vm.effectiveIsDark ? 0.22 : 0.06), radius: 3, y: -1)
+                        .padding(.horizontal, -4)
+                } else {
+                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                        .fill(chipFill)
+                }
+            }
+            .overlay {
+                if isTwoRowConnected {
+                    ChromeConnectedTabOpenBorderShape(topRadius: 8.5, bottomFlare: 6.0)
+                        .stroke(
+                            isDropTarget
+                                ? accent
+                                : (vm.isTopBarDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08)),
+                            lineWidth: isDropTarget ? 1.5 : 0.75
+                        )
+                        .padding(.horizontal, -4)
+                } else {
+                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                        .strokeBorder(chipStroke, lineWidth: chipLineWidth)
+                }
+            }
+            .overlay(alignment: isTwoRowConnected ? .top : .bottom) {
+                if let folderColorHex {
+                    Capsule()
+                        .fill(Color(arkoHex: folderColorHex).opacity(0.90))
+                        .frame(height: 2)
+                        .padding(.horizontal, isTwoRowConnected ? 10 : 7)
+                } else if isActive && vm.preferences.compactTopBar {
+                    Capsule()
+                        .fill(accent)
+                        .frame(height: 2)
+                        .padding(.horizontal, 8)
+                }
+            }
+            .padding(.bottom, (!vm.preferences.compactTopBar && !isActive) ? 5 : 0)
 
-            Button {
-                vm.closeTab(tab.id)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
-                    .background(Circle().fill(Color.primary.opacity(isHovered ? 0.10 : 0.0)))
-            }
-            .buttonStyle(.plain)
-            .opacity((isHovered || isActive) ? 1.0 : 0.0)
-        }
-        .padding(.horizontal, 8.5)
-        .frame(height: 29)
-        .background(
-            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                .fill(chipFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                .strokeBorder(chipStroke, lineWidth: chipLineWidth)
-        )
-        .overlay(alignment: .bottom) {
-            if let folderColorHex {
-                Capsule()
-                    .fill(Color(arkoHex: folderColorHex).opacity(0.85))
-                    .frame(height: 2)
-                    .padding(.horizontal, 7)
-            } else if isActive {
-                Capsule()
-                    .fill(accent)
-                    .frame(height: 2)
-                    .padding(.horizontal, 8)
+            if showTrailingDivider {
+                Rectangle()
+                    .fill(Color.primary.opacity(vm.effectiveIsDark ? 0.16 : 0.14))
+                    .frame(width: 1, height: 15)
+                    .padding(.bottom, !vm.preferences.compactTopBar ? 5 : 0)
             }
         }
+        .zIndex(isActive ? 2 : (isHovered ? 1 : 0))
         .opacity(vm.draggingTabId == tab.id ? 0.42 : 1.0)
         .scaleEffect(vm.draggingTabId == tab.id ? 0.96 : 1.0)
         .contentShape(Rectangle())

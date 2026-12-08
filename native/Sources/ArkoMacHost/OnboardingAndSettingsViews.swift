@@ -666,8 +666,8 @@ struct ArkoOnboardingWizardView: View {
                     .font(.system(size: 21, weight: .bold))
                     .tracking(-0.35)
                 Text(vm.isZh
-                    ? "融合空间侧边栏与极简水平顶栏，日常浏览随时可按 ⇧⌘L 一键切换。"
-                    : "Choose Spatial Sidebar or calm Horizontal Bar — flip anytime with ⇧⌘L.")
+                    ? "融合 Arc 垂直空间侧栏与 Chrome 经典水平双栏，日常浏览随时可按 ⇧⌘L 一键切换。"
+                    : "Choose Arc Spatial Sidebar or Chrome Classic Tabs — flip anytime with ⇧⌘L.")
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
             }
@@ -681,9 +681,9 @@ struct ArkoOnboardingWizardView: View {
                 )
                 layoutPreviewCard(
                     mode: .horizontal,
-                    title: vm.isZh ? "Dia 水平极简" : "Dia Horizontal Bar",
+                    title: vm.isZh ? "Chrome 经典水平" : "Chrome Classic Tabs",
                     badge: nil,
-                    subtitle: vm.isZh ? "经典水平标签栏 + 自适应智能顶栏" : "Clean top tabs + adaptive Smart Bar"
+                    subtitle: vm.isZh ? "经典顶部水平标签栏 + 标准地址工具栏" : "Classic top horizontal tabs + address toolbar"
                 )
             }
 
@@ -883,6 +883,9 @@ struct ArkoOnboardingWizardView: View {
 
         Button {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                if mode == .horizontal && vm.preferences.compactTopBar {
+                    vm.preferences.compactTopBar = false
+                }
                 vm.setLayoutMode(mode)
             }
         } label: {
@@ -1040,68 +1043,149 @@ struct ArkoOnboardingWizardView: View {
                 }
                 .padding(6)
             } else {
-                VStack(spacing: 5) {
-                    VStack(spacing: 3.5) {
-                        HStack(spacing: 5) {
-                            HStack(spacing: 3.5) {
-                                ForEach(0..<3, id: \.self) { _ in
-                                    Circle()
-                                        .fill(Color.primary.opacity(0.22))
-                                        .frame(width: 4.2, height: 4.2)
-                                }
+                let toolbarSurface = isDark ? Color(red: 0.175, green: 0.180, blue: 0.205) : Color.white
+                let stripSurface = isDark ? Color(red: 0.105, green: 0.108, blue: 0.125) : Color(red: 0.878, green: 0.890, blue: 0.914)
+                let omniboxFill = isDark ? Color(red: 0.115, green: 0.118, blue: 0.136) : Color(red: 0.941, green: 0.949, blue: 0.961)
+
+                VStack(spacing: 0) {
+                    // Row 1: Chrome Recessed Tab Strip + Bottom-Connected Active Tab
+                    HStack(alignment: .bottom, spacing: 4) {
+                        HStack(spacing: 3.2) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                Circle()
+                                    .fill(Color.primary.opacity(0.24))
+                                    .frame(width: 4.2, height: 4.2)
                             }
-                            .padding(.trailing, 2)
+                        }
+                        .padding(.leading, 8)
+                        .padding(.trailing, 3)
+                        .padding(.bottom, 5.5)
 
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(pageBg)
-                                .frame(width: 54, height: 10.5)
-                                .overlay(alignment: .leading) {
-                                    Circle()
-                                        .fill(tintColor)
-                                        .frame(width: 4.2, height: 4.2)
-                                        .padding(.leading, 4)
-                                }
+                        // Active Connected Chrome Tab (merges seamlessly into Row 2 toolbar)
+                        HStack(spacing: 3.5) {
+                            Circle()
+                                .fill(tintColor)
+                                .frame(width: 4.2, height: 4.2)
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                .fill(Color.primary.opacity(0.45))
+                                .frame(width: 28, height: 3)
+                            Spacer(minLength: 2)
+                            Circle()
+                                .fill(Color.primary.opacity(0.20))
+                                .frame(width: 3, height: 3)
+                        }
+                        .padding(.horizontal, 5.5)
+                        .frame(width: 60, height: 13.5)
+                        .background(
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: 5,
+                                bottomLeadingRadius: 0,
+                                bottomTrailingRadius: 0,
+                                topTrailingRadius: 5,
+                                style: .continuous
+                            )
+                            .fill(toolbarSurface)
+                        )
 
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Color.primary.opacity(0.06))
-                                .frame(width: 40, height: 9.5)
+                        // Inactive Tab
+                        HStack(spacing: 3) {
+                            Circle()
+                                .fill(Color.primary.opacity(0.22))
+                                .frame(width: 3.8, height: 3.8)
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                .fill(Color.primary.opacity(0.20))
+                                .frame(width: 22, height: 2.8)
+                        }
+                        .padding(.horizontal, 4)
+                        .frame(height: 12)
+                        .padding(.bottom, 1)
 
-                            Spacer()
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.15))
+                            .frame(width: 0.8, height: 7.5)
+                            .padding(.bottom, 3)
 
-                            Capsule()
-                                .fill(tintColor.opacity(selected ? 0.30 : 0.14))
-                                .frame(width: 17, height: 8.5)
+                        // Chrome Circular `+` Button
+                        Circle()
+                            .fill(Color.primary.opacity(0.10))
+                            .frame(width: 8.5, height: 8.5)
+                            .overlay {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 5, weight: .bold))
+                                    .foregroundStyle(Color.primary.opacity(0.48))
+                            }
+                            .padding(.bottom, 2.5)
+
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 4.5)
+                    .background(stripSurface.opacity(selected ? 0.82 : 0.95))
+
+                    // Row 2: Classic Chrome Toolbar (Nav Arrows + Capsule Omnibox + Extensions & Avatar)
+                    HStack(spacing: 4.5) {
+                        HStack(spacing: 2.5) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                Circle()
+                                    .fill(Color.primary.opacity(0.20))
+                                    .frame(width: 3.6, height: 3.6)
+                            }
                         }
 
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(pageBg.opacity(isDark ? 0.85 : 0.92))
-                            .frame(height: 10.5)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .strokeBorder(tintColor.opacity(selected ? 0.35 : 0.10), lineWidth: 0.7)
-                            )
-                    }
-                    .padding(.horizontal, 4)
-                    .padding(.top, 2)
+                        // Full-Width Stadium / Capsule Omnibox
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.primary.opacity(0.16))
+                                .frame(width: 5, height: 5)
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                .fill(Color.primary.opacity(0.22))
+                                .frame(width: 44, height: 2.8)
+                            Spacer(minLength: 2)
+                            Image(systemName: "star.fill")
+                                .font(.system(size: 4.8))
+                                .foregroundStyle(tintColor.opacity(selected ? 0.85 : 0.40))
+                        }
+                        .padding(.horizontal, 5)
+                        .frame(height: 10.5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(omniboxFill)
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(tintColor.opacity(selected ? 0.30 : 0.08), lineWidth: 0.6)
+                                )
+                        )
 
-                    VStack(spacing: 5.5) {
+                        Circle()
+                            .fill(Color.primary.opacity(0.15))
+                            .frame(width: 5, height: 5)
+                        Circle()
+                            .fill(tintColor.opacity(selected ? 0.38 : 0.18))
+                            .frame(width: 6.5, height: 6.5)
+                    }
+                    .padding(.horizontal, 7)
+                    .frame(height: 16)
+                    .background(toolbarSurface)
+                    .overlay(alignment: .bottom) {
+                        Rectangle()
+                            .fill(Color.primary.opacity(isDark ? 0.10 : 0.08))
+                            .frame(height: 0.7)
+                    }
+
+                    // Flush Full-Bleed Web Viewport Below Toolbar
+                    VStack(spacing: 5) {
                         Spacer(minLength: 2)
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
                             .fill(tintColor.opacity(selected ? 0.16 : 0.08))
-                            .frame(width: 20, height: 20)
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .frame(width: 18, height: 18)
+                        Capsule(style: .continuous)
                             .fill(Color.primary.opacity(0.065))
-                            .frame(width: 112, height: 9)
+                            .frame(width: 108, height: 8.5)
                         Spacer(minLength: 2)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(pageBg)
-                            .shadow(color: .black.opacity(isDark ? 0.25 : 0.05), radius: 3, y: 1)
-                    )
+                    .background(pageBg)
                 }
-                .padding(6)
+                .clipShape(RoundedRectangle(cornerRadius: 9.5, style: .continuous))
             }
         }
         .overlay(
@@ -2393,7 +2477,7 @@ struct ArkoOnboardingWizardView: View {
                     keys: ["⇧", "⌘", "L"],
                     icon: "sidebar.left",
                     title: vm.isZh ? "双形态无缝切换" : "Dual Chrome Switch",
-                    detail: vm.isZh ? "在 Arc 垂直空间侧栏与 Dia 极简顶栏间一键流转" : "Flip between Spatial Sidebar & Horizontal Bar"
+                    detail: vm.isZh ? "在 Arc 垂直空间侧栏与 Chrome 经典水平顶栏间一键流转" : "Flip between Spatial Sidebar & Chrome Classic Tabs"
                 )
             }
 
@@ -2483,6 +2567,8 @@ struct ArkoOnboardingWizardView: View {
     // MARK: - Bootstrap, Summaries & Metadata Helpers
 
     private func bootstrapWizardState() {
+        includeCookies = true
+        includePasswords = true
         let found = ArkoNativeImporter.detectInstalledBrowsers()
         detectedBrowsers = found
         if selectedBrowserId == nil {
@@ -2553,7 +2639,7 @@ struct ArkoOnboardingWizardView: View {
         case 0:
             let layoutLabel = vm.preferences.layoutMode == .vertical
                 ? (vm.isZh ? "Arc 垂直空间" : "Spatial Sidebar")
-                : (vm.isZh ? "Dia 水平顶栏" : "Horizontal Bar")
+                : (vm.isZh ? "Chrome 经典水平" : "Chrome Classic")
             return "\(layoutLabel) · \(currentAccentPresetName)"
         case 1:
             if !importedSummaries.isEmpty {
@@ -2590,7 +2676,7 @@ struct ArkoOnboardingWizardView: View {
     private var setupCompletionSummaryLine: String {
         let layoutLabel = vm.preferences.layoutMode == .vertical
             ? (vm.isZh ? "Arc 垂直空间" : "Arc Spatial")
-            : (vm.isZh ? "Dia 水平极简" : "Dia Horizontal")
+            : (vm.isZh ? "Chrome 经典水平" : "Chrome Classic")
         let aiLabel = shortProviderName(vm.preferences.aiProvider)
         let searchLabel = vm.preferences.searchEngine.capitalized
         return vm.isZh
@@ -3060,7 +3146,7 @@ struct ArkoTwoColumnSettingsModalView: View {
                 } label: {
                     HStack {
                         Image(systemName: "menubar.rectangle")
-                        Text(vm.isZh ? "Dia 水平标签顶栏" : "Dia Horizontal Tabs")
+                        Text(vm.isZh ? "Chrome 经典水平双栏" : "Chrome Classic Horizontal")
                             .font(.system(size: 12.5, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
@@ -3544,7 +3630,7 @@ struct ArkoTwoColumnSettingsModalView: View {
         let rows: [(chord: String, zh: String, en: String)] = [
             ("⌘T", "打开悬浮命令面板 / 新建标签页", "New Tab / Floating Command Bar"),
             ("⌘L", "聚焦智能地址栏 (支持 URL / 搜索 / AI)", "Focus Smart Bar (URL / Search / AI)"),
-            ("⇧⌘L", "一键切换 Arc 垂直侧边栏 ↔ Dia 水平顶栏", "Switch Vertical Sidebar ↔ Horizontal Tabs"),
+            ("⇧⌘L", "一键切换 Arc 垂直侧边栏 ↔ Chrome 经典水平顶栏", "Switch Vertical Sidebar ↔ Chrome Horizontal Tabs"),
             ("⇧⌘B", "展开 / 收起紧凑单层顶栏", "Toggle Compact Top Bar"),
             ("⌘S", "收起 / 展开左侧空间侧边栏", "Collapse / Expand Sidebar"),
             ("⌘E", "打开 / 收起右侧 Dia AI 伴读侧栏", "Toggle Dia AI Copilot Sidebar"),

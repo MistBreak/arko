@@ -637,99 +637,162 @@
   color: #f4f4f5;
 }
 
-/* ==================== Cinematic Browser Migration Progress Animations ==================== */
-@keyframes arkoOrbitSpin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
-}
-
-@keyframes arkoOrbitReverse {
-  0% { transform: rotate(360deg); }
-  100% { transform: rotate(0deg); }
-}
-
-@keyframes arkoAuroraFloat {
-  0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
-    opacity: 0.55;
-  }
-  50% {
-    transform: translate3d(14px, -10px, 0) scale(1.12);
-    opacity: 0.85;
-  }
-}
-
-@keyframes arkoStreamDash {
+/* ==================== Cinematic Browser Migration & Calm Onboarding Animations ==================== */
+@keyframes arkoStageRise {
   0% {
-    stroke-dashoffset: 180;
-    opacity: 0.25;
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
   }
-  45% {
+  100% {
     opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes arkoPanelSwitch {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes arkoCheckPop {
+  0% {
+    transform: scale(0.75);
+  }
+  65% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes arkoCheckStroke {
+  0% {
+    stroke-dashoffset: 28;
+    opacity: 0.2;
   }
   100% {
     stroke-dashoffset: 0;
-    opacity: 0.25;
+    opacity: 1;
   }
 }
 
-@keyframes arkoPulseRing {
+@keyframes arkoAmbientBreathe {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.5;
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) scale(1.06);
+    opacity: 0.82;
+  }
+}
+
+@keyframes arkoOpticalComet {
   0% {
-    transform: scale(0.92);
-    opacity: 0.75;
+    stroke-dashoffset: 216;
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
   }
   100% {
-    transform: scale(1.48);
+    stroke-dashoffset: -36;
     opacity: 0;
   }
 }
 
-@keyframes arkoShimmerSweep {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+@keyframes arkoHaloRipple {
+  0% {
+    transform: scale(0.94);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.38);
+    opacity: 0;
+  }
 }
 
 @keyframes arkoCelebratePop {
   0% {
-    transform: scale(0.84);
+    transform: scale(0.86) translate3d(0, 6px, 0);
     opacity: 0;
   }
-  60% {
-    transform: scale(1.06);
+  65% {
+    transform: scale(1.04) translate3d(0, 0, 0);
     opacity: 1;
   }
   100% {
-    transform: scale(1);
+    transform: scale(1) translate3d(0, 0, 0);
     opacity: 1;
   }
 }
 
-.arko-orbit-cw {
-  animation: arkoOrbitSpin 9s linear infinite;
+.arko-stage-1 {
+  will-change: transform, opacity;
+  animation: arkoStageRise 420ms var(--arc-spring) 20ms both;
 }
 
-.arko-orbit-ccw {
-  animation: arkoOrbitReverse 13s linear infinite;
+.arko-stage-2 {
+  will-change: transform, opacity;
+  animation: arkoStageRise 440ms var(--arc-spring) 75ms both;
 }
 
-.arko-aurora-blob {
-  animation: arkoAuroraFloat 5.2s ease-in-out infinite;
+.arko-stage-3 {
+  will-change: transform, opacity;
+  animation: arkoStageRise 460ms var(--arc-spring) 130ms both;
 }
 
-.arko-stream-beam {
-  stroke-dasharray: 28 152;
-  animation: arkoStreamDash 1.55s cubic-bezier(0.35, 0, 0.25, 1) infinite;
+.arko-stage-4 {
+  will-change: transform, opacity;
+  animation: arkoStageRise 460ms var(--arc-spring) 185ms both;
 }
 
-.arko-pulse-ring {
-  animation: arkoPulseRing 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+.arko-panel-switch {
+  will-change: transform, opacity;
+  animation: arkoPanelSwitch 240ms var(--arc-spring) both;
 }
 
-.arko-shimmer-bar {
-  background-size: 200% 100%;
-  animation: arkoShimmerSweep 2.1s linear infinite;
+.arko-check-pop {
+  animation: arkoCheckPop 220ms var(--arc-spring-bouncy) both;
+}
+
+.arko-check-stroke {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 28;
+  animation: arkoCheckStroke 380ms cubic-bezier(0.22, 1, 0.36, 1) 140ms forwards;
+}
+
+.arko-ambient-breathe {
+  will-change: transform, opacity;
+  animation: arkoAmbientBreathe 6.5s ease-in-out infinite;
+}
+
+.arko-optical-comet {
+  stroke-dasharray: 44 216;
+  animation: arkoOpticalComet 1.75s cubic-bezier(0.32, 0, 0.22, 1) infinite;
+}
+
+.arko-optical-comet-delayed {
+  stroke-dasharray: 26 234;
+  animation: arkoOpticalComet 1.75s cubic-bezier(0.32, 0, 0.22, 1) -0.87s infinite;
+}
+
+.arko-halo-ripple {
+  will-change: transform, opacity;
+  animation: arkoHaloRipple 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
 .arko-celebrate-pop {
-  animation: arkoCelebratePop 420ms var(--arc-spring-bouncy) both;
+  will-change: transform, opacity;
+  animation: arkoCelebratePop 440ms var(--arc-spring-bouncy) both;
 }

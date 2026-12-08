@@ -1075,6 +1075,13 @@ export class BrowserManager {
 
   private clusterTierTabsByGroup(tierTabs: TabState[]): TabState[] {
     const byId = new Map(this.tabGroups.map((g) => [g.id, g]))
+    const parentGroupIds = new Set<string>()
+    for (const g of this.tabGroups) {
+      if (g.parentId && byId.has(g.parentId)) {
+        parentGroupIds.add(g.parentId)
+      }
+    }
+
     const getRootGroupId = (gid: string): string => {
       let cur = gid
       const visited = new Set<string>()
@@ -1101,18 +1108,23 @@ export class BrowserManager {
       if (seenRoots.has(rootId)) continue
       seenRoots.add(rootId)
 
-      // Within this root folder tree, preserve relative subfolder order while clustering tabs of each leaf folder
+      // Within this root folder tree, preserve exact interleaved order between a parent folder's
+      // direct tabs and its child folders while clustering tabs belonging to each leaf subfolder.
       const treeTabs = tierTabs.filter((t) => {
         const tGid = t.groupId && byId.has(t.groupId) ? t.groupId : null
         return tGid !== null && getRootGroupId(tGid) === rootId
       })
       const seenLeafGroups = new Set<string>()
       for (const treeTab of treeTabs) {
-        const leafId = treeTab.groupId!
-        if (seenLeafGroups.has(leafId)) continue
-        seenLeafGroups.add(leafId)
+        const gId = treeTab.groupId!
+        if (parentGroupIds.has(gId)) {
+          result.push(treeTab)
+          continue
+        }
+        if (seenLeafGroups.has(gId)) continue
+        seenLeafGroups.add(gId)
         for (const member of treeTabs) {
-          if (member.groupId === leafId) {
+          if (member.groupId === gId) {
             result.push(member)
           }
         }
@@ -1471,12 +1483,12 @@ export class BrowserManager {
   }
 
   private sortSingleProfileTabs(list: TabState[]): TabState[] {
-    // Dia-style unified Pin model: ungrouped pinned tabs live in the top Pin icon grid,
-    // while grouped pinned tabs stay inside Pinned Folders right below the grid.
+    // Arc 3-tier sidebar model:
+    // - Zone 1 (`isFavorite === true`): Top Pin / Favorites icon grid (`groupId === null`)
+    // - Zone 2 (`isPinned && !isFavorite`): Space Pinned folders & ungrouped Pinned tab rows
+    // - Zone 3 (`!isPinned && !isFavorite`): Today ephemeral tabs & folders
     for (const t of list) {
-      if (t.isPinned && !t.groupId) {
-        t.isFavorite = true
-      } else if (t.groupId && t.isFavorite) {
+      if (t.groupId && t.isFavorite) {
         t.isFavorite = false
       }
     }
@@ -1560,7 +1572,7 @@ export class BrowserManager {
         tab.groupId = null
       }
       tab.isPinned = true
-      tab.isFavorite = !tab.groupId
+      tab.isFavorite = false
       if (!tab.pinnedUrl && tab.url && tab.url !== NEW_TAB_URL) {
         tab.pinnedUrl = tab.url
       }
@@ -5396,15 +5408,43 @@ export class BrowserManager {
       // 1. Merge Favorites & Pinned Tabs + Nested Folder TabGroups (lazy WebContentsView: 0 RAM until clicked)
       if (request.scopes.spacesAndPinned) {
         const existingProfileTabs = this.tabs.filter((t) => t.profileId === targetProfileId)
-        const existingFavUrls = new Set(
-          existingProfileTabs.filter((t) => t.isFavorite).map((t) => t.pinnedUrl || t.url)
-        )
-        let currentFavCount = existingFavUrls.size
+        // Repair any legacy imported ungrouped pinned tabs (`tab-imp-pin-*`) that were previously promoted to Favorites
+        for (const t of existingProfileTabs) {
+          if (t.id.startsWith('tab-imp-pin-') && t.isFavorite && !t.groupId) {
+            t.isFavorite = false
+          }
+        }
 
+        const existingFavCountsByUrl = new Map<string, number>()
+        let currentFavCount = 0
+        for (const t of existingProfileTabs) {
+          if (!t.isFavorite) continue
+          const keyUrl = t.pinnedUrl || t.url
+          existingFavCountsByUrl.set(keyUrl, (existingFavCountsByUrl.get(keyUrl) || 0) + 1)
+          currentFavCount++
+        }
+
+        // Extension pages (chrome-extension://<id>/...) have no Chromium favicon; reuse the extension's own icon
+        const extensionIconById = new Map<string, string>()
+        for (const res of parsed.profileResources) {
+          for (const ext of res.extensions) {
+            if (ext.iconDataUrl && !extensionIconById.has(ext.id)) {
+              extensionIconById.set(ext.id, ext.iconDataUrl)
+            }
+          }
+        }
+        const resolveImportedFavicon = (url: string, favicon?: string): string | undefined => {
+          if (favicon) return favicon
+          const m = /^chrome-extension:\/\/([a-p]{32})\//i.exec(url)
+          return m ? extensionIconById.get(m[1].toLowerCase()) : undefined
+        }
+
+        const seenIncomingFavCountsByUrl = new Map<string, number>()
         for (const fav of spacePayload.favorites) {
-          if (currentFavCount >= 12) break
-          if (existingFavUrls.has(fav.url)) continue
-          existingFavUrls.add(fav.url)
+          if (currentFavCount >= 24) break
+          const nextOccurrence = (seenIncomingFavCountsByUrl.get(fav.url) || 0) + 1
+          seenIncomingFavCountsByUrl.set(fav.url, nextOccurrence)
+          if ((existingFavCountsByUrl.get(fav.url) || 0) >= nextOccurrence) continue
           currentFavCount++
           favoritesImported++
           this.tabs.push({
@@ -5412,7 +5452,7 @@ export class BrowserManager {
             profileId: targetProfileId,
             url: fav.url,
             title: fav.title || fav.url,
-            favicon: fav.favicon,
+            favicon: resolveImportedFavicon(fav.url, fav.favicon),
             isLoading: false,
             canGoBack: false,
             canGoForward: false,
@@ -5537,12 +5577,12 @@ export class BrowserManager {
             profileId: targetProfileId,
             url: pt.url,
             title: pt.title || pt.url,
-            favicon: pt.favicon,
+            favicon: resolveImportedFavicon(pt.url, pt.favicon),
             isLoading: false,
             canGoBack: false,
             canGoForward: false,
             isPinned: true,
-            isFavorite: !groupId,
+            isFavorite: false,
             pinnedUrl: pt.url,
             isAudioPlaying: false,
             isMuted: false,

@@ -775,7 +775,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         }
         sidebarResizeSash.onDragWindowX = { [weak self] winX, ended in
             guard let self else { return }
-            let clamped = min(420.0, max(188.0, Double(winX)))
+            let clamped = min(420.0, max(176.0, Double(winX)))
             self.vm.preferences.sidebarWidth = clamped
             if ended {
                 let snap = self.vm.preferences
@@ -1544,7 +1544,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
     }
 
     private func applyHorizontalSwipeFrame() {
-        let sidebarW = max(188.0, vm.preferences.sidebarWidth)
+        let sidebarW = max(176.0, vm.preferences.sidebarWidth)
         let seq = currentSwipeSequenceAndActiveIndex()
         let visual = ArkoNativeRuntime.evaluateRubberBandOffset(
             rawDragPx: rawSpaceSwipeAccumPx,
@@ -1612,7 +1612,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
     }
 
     private func finishHorizontalSwipe(cancelled: Bool) {
-        let sidebarW = max(188.0, vm.preferences.sidebarWidth)
+        let sidebarW = max(176.0, vm.preferences.sidebarWidth)
         let stride = sidebarW + 8.0
         let gestureW = min(sidebarW, 260.0)
         let offset = Double(vm.sidebarCarousel.visualOffset)

@@ -139,8 +139,8 @@ public actor ArkoPersistenceActor {
 
     public func runBrowserImport(
         candidate: DetectedBrowserCandidate,
-        includeCookies: Bool,
-        includePasswords: Bool = false,
+        includeCookies: Bool = true,
+        includePasswords: Bool = true,
         includeSiteStorage: Bool? = nil,
         includeExtensions: Bool = true,
         replaceStarterSpaces: Bool = true,

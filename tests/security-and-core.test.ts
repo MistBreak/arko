@@ -5,7 +5,14 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { sanitizeMarkdownHtml, isSafeLinkHref, isSafeImageSrc } from '@shared/html-sanitizer'
-import { classifyInputIntent, resolveNavigationUrl } from '@shared/constants'
+import {
+  classifyInputIntent,
+  computeFavoriteGridColumnCount,
+  resolveNavigationUrl,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MIN_WIDTH
+} from '@shared/constants'
+import { parseArcStorableSidebar } from '../src/main/browser-importer'
 import { resolveSafeWorkspacePath } from '../src/main/coding-harness'
 import { buildCalmErrorHtml } from '../src/main/calm-error-page'
 import {
@@ -351,4 +358,197 @@ test('Default browser URL & argv parsers accept safe web/HTML targets and reject
   const status = getDefaultBrowserStatus()
   assert.equal(typeof status.isDefault, 'boolean')
   assert.equal(status.isPackaged, false)
+})
+
+test('computeFavoriteGridColumnCount switches to 3 columns when sidebar is narrowed', () => {
+  // At minimum / narrow sidebar widths (< 216px), 4+ items wrap cleanly at 3 per row
+  assert.equal(computeFavoriteGridColumnCount(9, SIDEBAR_MIN_WIDTH), 3)
+  assert.equal(computeFavoriteGridColumnCount(9, 188), 3)
+  assert.equal(computeFavoriteGridColumnCount(4, 210), 3)
+  assert.equal(computeFavoriteGridColumnCount(2, SIDEBAR_MIN_WIDTH), 2)
+  assert.equal(computeFavoriteGridColumnCount(1, SIDEBAR_MIN_WIDTH), 1)
+
+  // At default width (232px), 4+ items use 4 columns
+  assert.equal(computeFavoriteGridColumnCount(9, SIDEBAR_DEFAULT_WIDTH), 4)
+  assert.equal(computeFavoriteGridColumnCount(3, SIDEBAR_DEFAULT_WIDTH), 3)
+
+  // At wide width (>= 340px), 5+ items expand to 5 columns
+  assert.equal(computeFavoriteGridColumnCount(9, 360), 5)
+})
+
+test('parseArcStorableSidebar preserves exact local Space order and separates Top Favorites from ungrouped Pinned tabs', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arko-arc-import-test-'))
+  try {
+    const sidebarFile = path.join(tmpDir, 'StorableSidebar.json')
+    const mockArcSidebar = {
+      version: 1,
+      // Simulate CloudKit `spaceModels` hash-bucket dictionary having scrambled order [Personal, N0S, Work]
+      sidebarSyncState: {
+        spaceModels: [
+          'space-personal',
+          { value: { id: 'space-personal', title: 'Personal' } },
+          'space-n0s',
+          { value: { id: 'space-n0s', title: 'N0S' } },
+          'space-work',
+          { value: { id: 'space-work', title: 'Work' } }
+        ],
+        container: {
+          value: {
+            orderedSpaceIDs: ['space-personal', 'space-work', 'space-n0s']
+          }
+        }
+      },
+      firebaseSyncState: {
+        syncData: {
+          orderedSpaceIDs: {
+            value: ['space-personal', 'space-work', 'space-n0s']
+          }
+        }
+      },
+      sidebar: {
+        containers: [
+          { global: {} },
+          {
+            topAppsContainerIDs: [
+              { custom: { _0: { directoryBasename: 'Profile 1' } } },
+              'topapps-work'
+            ],
+            spaces: [
+              'space-personal',
+              {
+                id: 'space-personal',
+                title: 'Personal',
+                profile: { default: true },
+                containerIDs: ['pinned', 'pin-personal', 'unpinned', 'unpin-personal']
+              },
+              'space-work',
+              {
+                id: 'space-work',
+                title: 'Work',
+                profile: { custom: { _0: { directoryBasename: 'Profile 1' } } },
+                containerIDs: ['pinned', 'pin-work', 'unpinned', 'unpin-work']
+              },
+              'space-n0s',
+              {
+                id: 'space-n0s',
+                title: 'N0S',
+                profile: { custom: { _0: { directoryBasename: 'Profile 2' } } },
+                containerIDs: ['pinned', 'pin-n0s', 'unpinned', 'unpin-n0s']
+              }
+            ],
+            items: [
+              'topapps-work',
+              {
+                id: 'topapps-work',
+                childrenIds: ['fav-gemini-1', 'fav-gemini-2', 'fav-nordpass'],
+                data: { itemContainer: {} }
+              },
+              'fav-gemini-1',
+              {
+                id: 'fav-gemini-1',
+                parentID: 'topapps-work',
+                data: { tab: { savedTitle: 'Gemini 1', savedURL: 'https://gemini.google.com/u/1/app' } }
+              },
+              'fav-gemini-2',
+              {
+                id: 'fav-gemini-2',
+                parentID: 'topapps-work',
+                data: { tab: { savedTitle: 'Gemini 2', savedURL: 'https://gemini.google.com/u/2/app' } }
+              },
+              'fav-nordpass',
+              {
+                id: 'fav-nordpass',
+                parentID: 'topapps-work',
+                data: {
+                  tab: {
+                    savedTitle: 'Vault – NordPass',
+                    savedURL: 'chrome-extension://eiaeiblijfjekdanodkjadfinkhbfgcd/app.html#/vault'
+                  }
+                }
+              },
+              'pin-personal',
+              { id: 'pin-personal', childrenIds: ['pin-wexplore'], data: { itemContainer: {} } },
+              'pin-wexplore',
+              {
+                id: 'pin-wexplore',
+                parentID: 'pin-personal',
+                data: { tab: { savedTitle: 'WeXplore', savedURL: 'https://wexplore.world/explore' } }
+              },
+              'pin-work',
+              {
+                id: 'pin-work',
+                childrenIds: ['folder-dev', 'pin-notion', 'pin-linear'],
+                data: { itemContainer: {} }
+              },
+              'folder-dev',
+              {
+                id: 'folder-dev',
+                title: 'Dev',
+                parentID: 'pin-work',
+                childrenIds: ['tab-gh'],
+                data: { list: {} }
+              },
+              'tab-gh',
+              {
+                id: 'tab-gh',
+                parentID: 'folder-dev',
+                data: { tab: { savedTitle: 'GitHub', savedURL: 'https://github.com/' } }
+              },
+              'pin-notion',
+              {
+                id: 'pin-notion',
+                parentID: 'pin-work',
+                data: { tab: { savedTitle: 'Notion', savedURL: 'https://www.notion.so/' } }
+              },
+              'pin-linear',
+              {
+                id: 'pin-linear',
+                parentID: 'pin-work',
+                data: { tab: { savedTitle: 'Linear', savedURL: 'https://linear.app/' } }
+              },
+              'pin-n0s',
+              {
+                id: 'pin-n0s',
+                childrenIds: ['tab-dify'],
+                data: { itemContainer: {} }
+              },
+              'tab-dify',
+              {
+                id: 'tab-dify',
+                parentID: 'pin-n0s',
+                data: { tab: { savedTitle: 'Dify', savedURL: 'https://dify.ai/' } }
+              }
+            ]
+          }
+        ]
+      }
+    }
+
+    fs.writeFileSync(sidebarFile, JSON.stringify(mockArcSidebar), 'utf-8')
+    const parsed = parseArcStorableSidebar(sidebarFile)
+    assert.ok(parsed, 'must parse Arc sidebar')
+
+    // 1. Exact Space sequence [Personal, Work, N0S] — NOT scrambled by sidebarSyncState.spaceModels
+    assert.deepEqual(
+      parsed.spaces.map((s) => s.name),
+      ['Personal', 'Work', 'N0S']
+    )
+
+    // 2. Work Space keeps Top Favorites (`favorites`) distinct from ungrouped Space Pinned tabs (`pinnedTabs`)
+    const workSpace = parsed.spaces[1]
+    assert.deepEqual(
+      workSpace.favorites.map((f) => f.title),
+      ['Gemini 1', 'Gemini 2', 'Vault – NordPass']
+    )
+    assert.deepEqual(
+      workSpace.pinnedTabs.map((p) => ({ title: p.title, folderPath: p.folderPath })),
+      [
+        { title: 'GitHub', folderPath: ['Dev'] },
+        { title: 'Notion', folderPath: null },
+        { title: 'Linear', folderPath: null }
+      ]
+    )
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
 })

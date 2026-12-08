@@ -10,6 +10,7 @@ import {
   Globe,
   KeyRound,
   Layers,
+  Lock,
   PanelLeft,
   Puzzle,
   RefreshCw,
@@ -47,6 +48,38 @@ interface Props {
 }
 
 type WizardPhase = 'configure' | 'animating' | 'completed'
+
+const CalmSwitch: React.FC<{
+  checked: boolean
+  isDark: boolean
+  onChange: (next: boolean) => void
+}> = ({ checked, isDark, onChange }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={() => onChange(!checked)}
+    className={`relative inline-flex h-[19px] w-[33px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
+      checked
+        ? isDark
+          ? 'bg-zinc-100'
+          : 'bg-zinc-900'
+        : isDark
+          ? 'bg-white/[0.12]'
+          : 'bg-black/[0.12]'
+    }`}
+  >
+    <span
+      className={`inline-block h-[15px] w-[15px] rounded-full shadow-xs transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        checked
+          ? isDark
+            ? 'translate-x-[16px] bg-zinc-950'
+            : 'translate-x-[16px] bg-white'
+          : 'translate-x-[2px] bg-white'
+      }`}
+    />
+  </button>
+)
 
 export const OnboardingImportModal: React.FC<Props> = ({
   isDark,
@@ -109,6 +142,18 @@ export const OnboardingImportModal: React.FC<Props> = ({
     window.addEventListener('focus', refreshDefault)
     return () => window.removeEventListener('focus', refreshDefault)
   }, [phase])
+
+  useEffect(() => {
+    if (isOnboarding || phase === 'animating') return
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOnboarding, phase, onClose])
 
   const handleMakeDefaultBrowser = async (): Promise<void> => {
     setSettingDefaultBrowser(true)
@@ -208,15 +253,19 @@ export const OnboardingImportModal: React.FC<Props> = ({
     [sources]
   )
 
-  // Only show detected browsers (or top 3 defaults if none detected yet) unless expanded
-  const visibleBrowserIds = useMemo(() => {
-    if (showAllBrowsers) return IMPORT_BROWSER_IDS
-    const base = detectedIds.length > 0 ? detectedIds : (['arc', 'chrome', 'safari'] as ImportBrowserId[])
+  const primaryBrowserIds = useMemo(() => {
+    const base =
+      detectedIds.length > 0
+        ? detectedIds
+        : (['arc', 'chrome', 'safari'] as ImportBrowserId[])
     if (base.includes(selectedBrowserId)) return base
     return [...base, selectedBrowserId]
-  }, [showAllBrowsers, detectedIds, selectedBrowserId])
+  }, [detectedIds, selectedBrowserId])
 
-  const hiddenBrowserCount = IMPORT_BROWSER_IDS.length - visibleBrowserIds.length
+  const extraBrowserIds = useMemo(
+    () => IMPORT_BROWSER_IDS.filter((id) => !primaryBrowserIds.includes(id)),
+    [primaryBrowserIds]
+  )
 
   const selectedSource = useMemo(
     () => sources.find((s) => s.id === selectedBrowserId),
@@ -256,7 +305,7 @@ export const OnboardingImportModal: React.FC<Props> = ({
         tr(
           lang,
           'No valid browser profile or bookmarks file found in selected path.',
-          '所选路径未识别到浏览器配置或书签文件。'
+          '所选路径未识别到有效的浏览器配置或书签文件。'
         )
       )
       return
@@ -272,8 +321,15 @@ export const OnboardingImportModal: React.FC<Props> = ({
     if (isOnboarding) {
       await window.arko.completeOnboarding()
       onShowToast?.(
-        tr(lang, 'You can import data anytime in Settings.', '随时可在设置中导入浏览器数据')
+        tr(lang, 'You can import browser data anytime in Settings.', '随时可在「设置」中导入浏览器数据')
       )
+    }
+    onClose()
+  }
+
+  const handleFinishCompleted = (): void => {
+    if (isOnboarding) {
+      void window.arko.completeOnboarding().catch(() => {})
     }
     onClose()
   }
@@ -388,13 +444,6 @@ export const OnboardingImportModal: React.FC<Props> = ({
     [selectedProfilesOrdered]
   )
 
-  const previewAccentColors = useMemo(() => {
-    const cols = selectedProfilesOrdered
-      .map((p) => p.accentColor)
-      .filter((c): c is string => Boolean(c))
-    return cols.length > 0 ? cols : ['#6366F1', '#EC4899', '#0EA5E9']
-  }, [selectedProfilesOrdered])
-
   const browserDisplayLabel = importBrowserTitle(
     selectedBrowserId,
     lang,
@@ -406,44 +455,44 @@ export const OnboardingImportModal: React.FC<Props> = ({
       key: keyof ImportDataScopes
       label: string
       count?: number
-      icon: React.ReactNode
+      Icon: React.FC<{ size?: number; strokeWidth?: number; className?: string }>
       hidden?: boolean
     }> = [
       {
         key: 'spacesAndPinned',
         label: tr(lang, 'Spaces & Pinned', '空间与常驻'),
         count: selectedPinnedCount || undefined,
-        icon: <Layers size={14} className="text-indigo-500" />
+        Icon: Layers
       },
       {
         key: 'openTabs',
         label: tr(lang, 'Open Tabs', '打开的标签'),
         count: selectedOpenTabsCount || selectedSource?.openTabsEstimate || undefined,
-        icon: <PanelLeft size={14} className="text-sky-500" />
+        Icon: PanelLeft
       },
       {
         key: 'sessions',
         label: tr(lang, 'Logins & Cookies', '登录状态'),
-        icon: <KeyRound size={14} className="text-rose-500" />,
+        Icon: KeyRound,
         hidden: !supportsAccountData
       },
       {
         key: 'extensions',
         label: tr(lang, 'Extensions', '扩展插件'),
         count: selectedSource?.extensionsEstimate || undefined,
-        icon: <Puzzle size={14} className="text-violet-500" />,
+        Icon: Puzzle,
         hidden: !supportsAccountData
       },
       {
         key: 'bookmarks',
         label: tr(lang, 'Bookmarks', '书签收藏'),
         count: selectedSource?.bookmarksEstimate || undefined,
-        icon: <Bookmark size={14} className="text-amber-500" />
+        Icon: Bookmark
       },
       {
         key: 'history',
         label: tr(lang, 'History', '浏览历史'),
-        icon: <Clock size={14} className="text-emerald-500" />
+        Icon: Clock
       }
     ]
     return items.filter((i) => !i.hidden)
@@ -455,6 +504,11 @@ export const OnboardingImportModal: React.FC<Props> = ({
     supportsAccountData
   ])
 
+  const enabledScopesCount = useMemo(
+    () => scopeItems.filter((item) => Boolean(scopes[item.key])).length,
+    [scopeItems, scopes]
+  )
+
   const completedSummaryTags = useMemo(() => {
     if (!completedResult) return []
     const tags: string[] = []
@@ -463,13 +517,31 @@ export const OnboardingImportModal: React.FC<Props> = ({
     const pinCount = completedResult.favoritesImported + completedResult.pinnedTabsImported
     if (pinCount > 0) tags.push(tr(lang, `${pinCount} Pinned`, `${pinCount} 个常驻`))
     if ((completedResult.openTabsImported ?? 0) > 0) {
-      tags.push(tr(lang, `${completedResult.openTabsImported} Tabs`, `${completedResult.openTabsImported} 个标签`))
+      tags.push(
+        tr(
+          lang,
+          `${completedResult.openTabsImported} Tabs`,
+          `${completedResult.openTabsImported} 个标签`
+        )
+      )
     }
     if ((completedResult.extensionsImported ?? 0) > 0) {
-      tags.push(tr(lang, `${completedResult.extensionsImported} Extensions`, `${completedResult.extensionsImported} 个扩展`))
+      tags.push(
+        tr(
+          lang,
+          `${completedResult.extensionsImported} Extensions`,
+          `${completedResult.extensionsImported} 个扩展`
+        )
+      )
     }
     if (completedResult.bookmarksImported > 0) {
-      tags.push(tr(lang, `${completedResult.bookmarksImported} Bookmarks`, `${completedResult.bookmarksImported} 条书签`))
+      tags.push(
+        tr(
+          lang,
+          `${completedResult.bookmarksImported} Bookmarks`,
+          `${completedResult.bookmarksImported} 条书签`
+        )
+      )
     }
     if ((completedResult.cookiesImported ?? 0) > 0) {
       tags.push(tr(lang, 'Logins synced', '已同步登录态'))
@@ -477,199 +549,898 @@ export const OnboardingImportModal: React.FC<Props> = ({
     return tags
   }, [completedResult, lang])
 
+  const renderBrowserTile = (bid: ImportBrowserId): React.ReactNode => {
+    const src = sources.find((s) => s.id === bid)
+    const isSelected = selectedBrowserId === bid
+    const detected = Boolean(src?.detected)
+    const title = importBrowserTitle(bid, lang, src?.dataRootPath)
+
+    const subtitle = scanning
+      ? tr(lang, 'Scanning…', '检测中…')
+      : detected
+        ? bid === 'arc' && src?.spacesCount
+          ? tr(lang, `${src.spacesCount} Spaces`, `${src.spacesCount} 个空间`)
+          : src && src.profiles.length > 1
+            ? tr(lang, `${src.profiles.length} Profiles`, `${src.profiles.length} 个配置`)
+            : tr(lang, 'Detected', '已安装')
+        : tr(lang, 'Not found', '未安装')
+
+    return (
+      <button
+        key={bid}
+        type="button"
+        onClick={() => {
+          setSelectedBrowserId(bid)
+          setErrorMsg(null)
+        }}
+        className={`group arc-pressable relative px-3 py-2.5 rounded-2xl border flex items-center gap-2.5 text-left cursor-pointer ${
+          isSelected
+            ? isDark
+              ? 'bg-white/[0.08] border-white/22 text-zinc-100 shadow-[0_4px_16px_-4px_rgba(0,0,0,0.5)]'
+              : 'bg-white border-zinc-900/18 text-zinc-900 shadow-[0_3px_12px_-3px_rgba(0,0,0,0.08)]'
+            : isDark
+              ? 'bg-white/[0.025] border-white/[0.05] text-zinc-300 hover:bg-white/[0.05] hover:border-white/[0.10]'
+              : 'bg-black/[0.02] border-black/[0.04] text-zinc-700 hover:bg-black/[0.04] hover:border-black/[0.08]'
+        }`}
+      >
+        <span
+          className={`transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.05] ${
+            !detected && !isSelected ? 'opacity-55 grayscale-[25%]' : ''
+          }`}
+        >
+          <BrowserBrandLogo id={bid} size={27} />
+        </span>
+
+        <div className="min-w-0 flex-1">
+          <div className="font-medium text-[12.5px] leading-tight truncate">{title}</div>
+          <div
+            className={`text-[10.5px] leading-tight mt-0.5 truncate tabular-nums ${
+              isSelected
+                ? isDark
+                  ? 'text-zinc-400'
+                  : 'text-zinc-500'
+                : isDark
+                  ? 'text-zinc-500'
+                  : 'text-zinc-400'
+            }`}
+          >
+            {subtitle}
+          </div>
+        </div>
+      </button>
+    )
+  }
+
+  const languageSwitchButton = (
+    <button
+      type="button"
+      disabled={phase === 'animating'}
+      onClick={() => void onUpdateSettings({ language: lang === 'zh-CN' ? 'en' : 'zh-CN' })}
+      title={tr(lang, 'Switch Language', '切换语言')}
+      className={`app-no-drag h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 border transition cursor-pointer disabled:opacity-35 ${
+        isDark
+          ? 'bg-white/[0.04] border-white/[0.08] hover:bg-white/[0.09] text-zinc-300'
+          : 'bg-black/[0.025] border-black/[0.07] hover:bg-black/[0.06] text-zinc-600'
+      }`}
+    >
+      <Globe size={11} strokeWidth={1.8} className="opacity-65" />
+      <span>{lang === 'zh-CN' ? 'EN' : '中文'}</span>
+    </button>
+  )
+
   return (
     <div
       onClick={() => {
         if (!isOnboarding && phase !== 'animating') onClose()
       }}
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-md p-4 select-none ${
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-center p-4 sm:p-6 select-none overflow-hidden ${
         isClosing ? 'arc-backdrop-exit' : 'arc-backdrop-enter'
+      } ${
+        isOnboarding
+          ? isDark
+            ? 'bg-[#111113]/[0.96] backdrop-blur-2xl text-zinc-100'
+            : 'bg-[#F7F7F8]/[0.96] backdrop-blur-2xl text-zinc-900'
+          : isDark
+            ? 'bg-black/55 backdrop-blur-md text-zinc-100'
+            : 'bg-black/30 backdrop-blur-md text-zinc-900'
       }`}
     >
+      {/* Subtle Architectural Ambient Light Field in Onboarding Mode */}
+      {isOnboarding && (
+        <>
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background: isDark
+                ? 'radial-gradient(ellipse 68% 46% at 50% -4%, rgba(255,255,255,0.055), transparent 72%)'
+                : 'radial-gradient(ellipse 68% 46% at 50% -4%, rgba(255,255,255,0.95), transparent 72%)'
+            }}
+          />
+          <div className="app-drag fixed top-0 inset-x-0 h-12 pl-20 pr-5 flex items-center justify-end z-20">
+            {languageSwitchButton}
+          </div>
+        </>
+      )}
+
+      {/* Main Sculptural Surface */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-[520px] max-h-[88vh] rounded-[24px] border shadow-2xl flex flex-col overflow-hidden transition-all ${
+        style={{
+          boxShadow: isDark
+            ? '0 32px 84px -18px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.07)'
+            : '0 28px 72px -18px rgba(15, 15, 20, 0.12), 0 2px 6px rgba(15, 15, 20, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.9)'
+        }}
+        className={`relative z-10 w-full max-w-[536px] max-h-[88vh] rounded-[28px] border flex flex-col overflow-hidden ${
           isClosing ? 'arc-modal-exit' : 'arc-modal-enter'
         } ${
           isDark
-            ? 'bg-[#1A1A20] border-white/[0.10] text-zinc-100'
-            : 'bg-[#FCFCFD] border-black/[0.08] text-zinc-900'
+            ? 'bg-[#18181B]/95 border-white/[0.08] text-zinc-100'
+            : 'bg-[#FCFCFD]/95 border-black/[0.07] text-zinc-900'
         }`}
       >
-        {/* Minimal Top Bar */}
-        <div className="px-6 pt-5 pb-3 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <AppIcon size={34} className="shrink-0" />
-            <div className="min-w-0">
-              <h1 className="text-[15.5px] font-semibold tracking-tight truncate">
-                {phase === 'completed'
-                  ? tr(lang, 'Import Complete', '导入完成')
-                  : phase === 'animating'
-                    ? tr(lang, `Importing from ${browserDisplayLabel}…`, `正在从 ${browserDisplayLabel} 导入…`)
-                    : tr(lang, 'Import Browser Data', '导入浏览器数据')}
-              </h1>
-              {phase === 'configure' && (
-                <p className="text-[11.5px] opacity-50 truncate">
-                  {tr(lang, 'Read-only local copy · Original browser untouched', '本地只读迁移，不影响原浏览器')}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              disabled={phase === 'animating'}
-              onClick={() =>
-                void onUpdateSettings({ language: lang === 'zh-CN' ? 'en' : 'zh-CN' })
-              }
-              title={tr(lang, 'Switch Language', '切换语言')}
-              className={`h-7 px-2.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1 border transition ${
-                isDark
-                  ? 'bg-white/[0.04] border-white/10 hover:bg-white/10 text-zinc-300 disabled:opacity-40'
-                  : 'bg-white border-black/8 hover:bg-zinc-100 text-zinc-600 disabled:opacity-40'
-              }`}
-            >
-              <Globe size={11} className="opacity-65" />
-              <span>{lang === 'zh-CN' ? 'EN' : '中文'}</span>
-            </button>
-
-            {!isOnboarding && phase !== 'animating' && (
+        {/* Standalone Top-Right Controls */}
+        {!isOnboarding && (
+          <div className="absolute top-4 right-4 z-20 flex items-center gap-1.5">
+            {languageSwitchButton}
+            {phase !== 'animating' && (
               <button
                 type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-full opacity-50 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition"
+                aria-label={tr(lang, 'Close', '关闭')}
+                className={`w-7 h-7 rounded-full inline-flex items-center justify-center transition cursor-pointer ${
+                  isDark
+                    ? 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08]'
+                    : 'text-zinc-400 hover:text-zinc-800 hover:bg-black/[0.05]'
+                }`}
               >
-                <X size={15} />
+                <X size={14.5} />
               </button>
             )}
           </div>
-        </div>
+        )}
 
-        {/* ==================== PHASE 2: CLEAN STREAMING PROGRESS ==================== */}
-        {phase === 'animating' && (
-          <div className="relative px-8 py-12 flex flex-col items-center justify-center overflow-hidden">
-            <div className="pointer-events-none absolute inset-0 overflow-hidden">
-              <div
-                style={{ backgroundColor: previewAccentColors[0] || '#6366F1' }}
-                className="arko-aurora-blob absolute -top-20 left-10 w-56 h-56 rounded-full blur-[90px] opacity-20"
-              />
-              <div
-                style={{
-                  backgroundColor: previewAccentColors[1] || '#EC4899',
-                  animationDelay: '-2.4s'
-                }}
-                className="arko-aurora-blob absolute -bottom-20 right-10 w-60 h-60 rounded-full blur-[95px] opacity-20"
-              />
-            </div>
-
-            <div className="relative z-10 w-full max-w-[380px] flex items-center justify-between gap-3">
-              <div
-                className={`w-14 h-14 rounded-2xl border flex items-center justify-center shadow-sm shrink-0 ${
-                  isDark ? 'bg-white/[0.05] border-white/12' : 'bg-white border-black/8'
-                }`}
-              >
-                <BrowserBrandLogo id={selectedBrowserId} size={34} />
-              </div>
-
-              <div className="flex-1 h-14 relative flex items-center justify-center">
-                <svg viewBox="0 0 200 48" className="w-full h-full overflow-visible" fill="none" aria-hidden>
-                  <defs>
-                    <linearGradient id="arko-beam-grad" x1="0" y1="24" x2="200" y2="24" gradientUnits="userSpaceOnUse">
-                      <stop offset="0%" stopColor="#818CF8" stopOpacity="0.85" />
-                      <stop offset="100%" stopColor="#34D399" stopOpacity="0.95" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d="M 4 24 L 196 24"
-                    stroke={isDark ? 'rgba(255,255,255,0.09)' : 'rgba(0,0,0,0.08)'}
-                    strokeWidth="2"
-                    strokeDasharray="4 5"
+        {/* ==================== PHASE 1: CALM EDITORIAL CONFIGURE ==================== */}
+        {phase === 'configure' && (
+          <>
+            <div className="flex-1 overflow-y-auto px-7 pt-7 pb-4 space-y-5">
+              {/* Stage 1: Editorial Centered Hero */}
+              <div className="arko-stage-1 flex flex-col items-center text-center">
+                <div className="mb-3.5">
+                  <AppIcon
+                    size={46}
+                    isDark={isDark}
+                    monochrome
+                    className="drop-shadow-[0_4px_12px_rgba(0,0,0,0.08)]"
                   />
-                  <path
-                    d="M 4 24 L 196 24"
-                    stroke="url(#arko-beam-grad)"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    className="arko-stream-beam"
-                  />
-                </svg>
-
-                <div
-                  className={`absolute px-2.5 py-0.5 rounded-full border backdrop-blur-xl text-xs font-mono font-semibold tabular-nums ${
-                    celebrating
-                      ? 'bg-emerald-500 text-white border-emerald-400'
-                      : isDark
-                        ? 'bg-[#22222C]/90 border-white/12 text-zinc-100'
-                        : 'bg-white/95 border-black/10 text-zinc-800 shadow-2xs'
+                </div>
+                <h1 className="text-[20px] font-semibold tracking-[-0.022em] leading-snug">
+                  {isOnboarding
+                    ? tr(lang, 'Welcome to Arko', '欢迎使用 Arko')
+                    : tr(lang, 'Import Browser Data', '导入浏览器数据')}
+                </h1>
+                <p
+                  className={`mt-1.5 text-[13px] leading-[1.55] max-w-[390px] ${
+                    isDark ? 'text-zinc-400' : 'text-zinc-500'
                   }`}
                 >
-                  {Math.round(displayPercent)}%
-                </div>
+                  {isOnboarding
+                    ? tr(
+                        lang,
+                        'Bring your spaces, tabs, bookmarks, and logins over in seconds.',
+                        '几秒内将熟悉的空间、标签页、书签与登录态带入新工作区。'
+                      )
+                    : tr(
+                        lang,
+                        'Copy spaces, bookmarks, and logins locally without touching your original browser.',
+                        '本地只读复制空间、书签与登录状态，原浏览器不受任何影响。'
+                      )}
+                </p>
               </div>
 
-              <div className="relative w-14 h-14 flex items-center justify-center shrink-0">
+              {/* Stage 2: Browser Selector Dock */}
+              <div className="arko-stage-2 space-y-2">
+                <div className="flex items-center justify-between px-0.5">
+                  <span
+                    className={`text-[11.5px] font-medium tracking-[0.01em] ${
+                      isDark ? 'text-zinc-500' : 'text-zinc-400'
+                    }`}
+                  >
+                    {tr(lang, 'Source browser', '选择来源浏览器')}
+                  </span>
+
+                  <div className="flex items-center gap-3">
+                    {extraBrowserIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllBrowsers((v) => !v)}
+                        className={`text-[11.5px] inline-flex items-center gap-1 transition cursor-pointer ${
+                          isDark
+                            ? 'text-zinc-500 hover:text-zinc-200'
+                            : 'text-zinc-400 hover:text-zinc-800'
+                        }`}
+                      >
+                        <span>
+                          {showAllBrowsers
+                            ? tr(lang, 'Fewer', '收起更多')
+                            : tr(
+                                lang,
+                                `More (${extraBrowserIds.length})`,
+                                `更多 (${extraBrowserIds.length})`
+                              )}
+                        </span>
+                        <ChevronDown
+                          size={11.5}
+                          className={`transition-transform duration-200 ${
+                            showAllBrowsers ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={scanning}
+                      onClick={() => void runScan(true)}
+                      title={tr(lang, 'Re-scan local browsers', '重新检测本地浏览器')}
+                      className={`p-1 -m-1 rounded-md inline-flex items-center justify-center transition cursor-pointer disabled:opacity-40 ${
+                        isDark
+                          ? 'text-zinc-500 hover:text-zinc-200'
+                          : 'text-zinc-400 hover:text-zinc-800'
+                      }`}
+                    >
+                      <RefreshCw size={11.5} className={scanning ? 'animate-spin' : ''} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {primaryBrowserIds.map(renderBrowserTile)}
+                </div>
+
+                {extraBrowserIds.length > 0 && (
+                  <div className="arc-collapse-grid" data-open={showAllBrowsers}>
+                    <div className="arc-collapse-inner">
+                      <div className="grid grid-cols-3 gap-2 pt-2">
+                        {extraBrowserIds.map(renderBrowserTile)}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Stage 3: Unified Grouped Inspector Card */}
+              {selectedSource && (
+                <div className="arko-stage-3">
+                  <div
+                    key={selectedBrowserId}
+                    className={`arko-panel-switch rounded-2xl border overflow-hidden ${
+                      isDark
+                        ? 'bg-white/[0.02] border-white/[0.07]'
+                        : 'bg-white border-black/[0.06] shadow-[0_1px_3px_rgba(0,0,0,0.02)]'
+                    }`}
+                  >
+                    {selectedSource.detected ? (
+                      <>
+                        {/* Inspector Header Bar */}
+                        <div
+                          className={`px-3.5 py-2.5 border-b flex items-center justify-between gap-2 ${
+                            isDark ? 'border-white/[0.055]' : 'border-black/[0.05]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`text-[12px] font-medium ${
+                                isDark ? 'text-zinc-300' : 'text-zinc-700'
+                              }`}
+                            >
+                              {tr(lang, 'Items to transfer', '迁移内容')}
+                            </span>
+                            <span
+                              className={`text-[11px] tabular-nums ${
+                                isDark ? 'text-zinc-500' : 'text-zinc-400'
+                              }`}
+                            >
+                              {enabledScopesCount}/{scopeItems.length}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => void handlePickCustomPath()}
+                            className={`text-[11.5px] inline-flex items-center gap-1.5 transition cursor-pointer ${
+                              isDark
+                                ? 'text-zinc-500 hover:text-zinc-200'
+                                : 'text-zinc-400 hover:text-zinc-800'
+                            }`}
+                          >
+                            <FolderOpen size={11.5} strokeWidth={1.8} />
+                            <span>
+                              {selectedSource.isCustomPath
+                                ? tr(lang, 'Change folder…', '更换目录…')
+                                : tr(lang, 'Custom folder…', '手动指定目录…')}
+                            </span>
+                          </button>
+                        </div>
+
+                        {/* Spaces / Profiles Selector Row (when multiple exist) */}
+                        {selectedSource.profiles.length > 1 && (
+                          <div
+                            className={`px-3.5 py-2.5 border-b space-y-2 ${
+                              isDark ? 'border-white/[0.055]' : 'border-black/[0.05]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span
+                                className={`text-[11px] font-medium ${
+                                  isDark ? 'text-zinc-500' : 'text-zinc-400'
+                                }`}
+                              >
+                                {selectedBrowserId === 'arc'
+                                  ? tr(lang, 'Spaces', '包含空间')
+                                  : tr(lang, 'Profiles', '包含配置')}
+                              </span>
+                              <span
+                                className={`text-[11px] tabular-nums ${
+                                  isDark ? 'text-zinc-500' : 'text-zinc-400'
+                                }`}
+                              >
+                                {selectedProfilesOrdered.length}/{selectedSource.profiles.length}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                              {selectedSource.profiles.map((prof) => {
+                                const checked = activeProfileIds.includes(prof.id)
+                                return (
+                                  <button
+                                    key={prof.id}
+                                    type="button"
+                                    onClick={() => toggleProfileSelection(prof.id)}
+                                    className={`arc-pressable h-7 px-2.5 rounded-full border text-[12px] inline-flex items-center gap-1.5 cursor-pointer ${
+                                      checked
+                                        ? isDark
+                                          ? 'bg-white/[0.09] border-white/20 text-zinc-100 font-medium'
+                                          : 'bg-zinc-900/[0.055] border-zinc-900/20 text-zinc-900 font-medium'
+                                        : isDark
+                                          ? 'bg-transparent border-white/[0.07] text-zinc-500 hover:text-zinc-300'
+                                          : 'bg-transparent border-black/[0.07] text-zinc-400 hover:text-zinc-700'
+                                    }`}
+                                  >
+                                    {prof.accentColor ? (
+                                      <span
+                                        style={{ backgroundColor: prof.accentColor }}
+                                        className={`w-2 h-2 rounded-full shrink-0 transition-opacity ${
+                                          checked ? 'opacity-100' : 'opacity-45'
+                                        }`}
+                                      />
+                                    ) : (
+                                      <span className="text-[11px] leading-none">
+                                        {prof.emoji || '•'}
+                                      </span>
+                                    )}
+                                    <span className="truncate max-w-[124px]">{prof.name}</span>
+                                    {checked && (
+                                      <Check
+                                        size={11}
+                                        strokeWidth={2.5}
+                                        className={isDark ? 'text-zinc-200' : 'text-zinc-800'}
+                                      />
+                                    )}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Hairline 2-Column Data Scopes Matrix */}
+                        <div className="grid grid-cols-2">
+                          {scopeItems.map((item, idx) => {
+                            const checked = Boolean(scopes[item.key])
+                            const isRightCol = idx % 2 === 1
+                            const rowIdx = Math.floor(idx / 2)
+                            const totalRows = Math.ceil(scopeItems.length / 2)
+                            const hasBottomBorder = rowIdx < totalRows - 1
+                            const IconComp = item.Icon
+
+                            return (
+                              <button
+                                key={item.key}
+                                type="button"
+                                onClick={() =>
+                                  setScopes((s) => ({ ...s, [item.key]: !s[item.key] }))
+                                }
+                                className={`px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                                  !isRightCol
+                                    ? isDark
+                                      ? 'border-r border-white/[0.05]'
+                                      : 'border-r border-black/[0.045]'
+                                    : ''
+                                } ${
+                                  hasBottomBorder
+                                    ? isDark
+                                      ? 'border-b border-white/[0.05]'
+                                      : 'border-b border-black/[0.045]'
+                                    : ''
+                                } ${
+                                  isDark
+                                    ? 'hover:bg-white/[0.03]'
+                                    : 'hover:bg-black/[0.018]'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                                      checked
+                                        ? isDark
+                                          ? 'bg-white/[0.07] text-zinc-200'
+                                          : 'bg-black/[0.045] text-zinc-800'
+                                        : isDark
+                                          ? 'bg-white/[0.025] text-zinc-600'
+                                          : 'bg-black/[0.02] text-zinc-400'
+                                    }`}
+                                  >
+                                    <IconComp size={13.5} strokeWidth={1.8} />
+                                  </span>
+                                  <span
+                                    className={`text-[12.5px] font-medium truncate transition-colors ${
+                                      checked
+                                        ? isDark
+                                          ? 'text-zinc-100'
+                                          : 'text-zinc-900'
+                                        : isDark
+                                          ? 'text-zinc-500'
+                                          : 'text-zinc-400'
+                                    }`}
+                                  >
+                                    {item.label}
+                                  </span>
+                                  {typeof item.count === 'number' && item.count > 0 && (
+                                    <span
+                                      className={`text-[11px] tabular-nums shrink-0 ${
+                                        isDark ? 'text-zinc-500' : 'text-zinc-400'
+                                      }`}
+                                    >
+                                      {item.count}
+                                    </span>
+                                  )}
+                                </span>
+
+                                <span
+                                  key={checked ? 'on' : 'off'}
+                                  className={`w-[17px] h-[17px] rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                                    checked
+                                      ? isDark
+                                        ? 'arko-check-pop bg-zinc-100 text-zinc-950'
+                                        : 'arko-check-pop bg-zinc-900 text-white'
+                                      : isDark
+                                        ? 'border border-white/16'
+                                        : 'border border-black/15'
+                                  }`}
+                                >
+                                  {checked && <Check size={10.5} strokeWidth={2.8} />}
+                                </span>
+                              </button>
+                            )
+                          })}
+                        </div>
+
+                        {/* Smooth Spring Accordion for Workspace Layout Options */}
+                        <div
+                          className={`border-t ${
+                            isDark ? 'border-white/[0.055]' : 'border-black/[0.05]'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setShowAdvancedLayout((v) => !v)}
+                            className={`w-full px-3.5 py-2 flex items-center justify-between text-[11.5px] transition cursor-pointer ${
+                              isDark
+                                ? 'text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.02]'
+                                : 'text-zinc-400 hover:text-zinc-700 hover:bg-black/[0.015]'
+                            }`}
+                          >
+                            <span>{tr(lang, 'Workspace options', '空间组织选项')}</span>
+                            <ChevronDown
+                              size={12}
+                              className={`transition-transform duration-200 ${
+                                showAdvancedLayout ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+
+                          <div className="arc-collapse-grid" data-open={showAdvancedLayout}>
+                            <div className="arc-collapse-inner">
+                              <div
+                                className={`px-3.5 pb-3 pt-1 space-y-2.5 text-[12px] ${
+                                  isDark ? 'text-zinc-300' : 'text-zinc-700'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-3">
+                                  <span>
+                                    {tr(
+                                      lang,
+                                      'Create separate Spaces per profile',
+                                      '按源配置创建独立空间'
+                                    )}
+                                  </span>
+                                  <CalmSwitch
+                                    checked={createSpacesFromProfiles}
+                                    isDark={isDark}
+                                    onChange={setCreateSpacesFromProfiles}
+                                  />
+                                </div>
+
+                                <div
+                                  className="arc-collapse-grid"
+                                  data-open={createSpacesFromProfiles}
+                                >
+                                  <div className="arc-collapse-inner">
+                                    <div className="flex items-center justify-between gap-3 pt-0.5">
+                                      <span>
+                                        {tr(
+                                          lang,
+                                          'Replace empty starter Space',
+                                          '替换默认空白初始空间'
+                                        )}
+                                      </span>
+                                      <CalmSwitch
+                                        checked={replaceStarterSpaces}
+                                        isDark={isDark}
+                                        onChange={setReplaceStarterSpaces}
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      /* Calm Empty State when Browser Data Root Not Found */
+                      <div className="py-8 px-6 flex flex-col items-center text-center">
+                        <div
+                          className={`w-10 h-10 rounded-2xl border flex items-center justify-center mb-3 ${
+                            isDark
+                              ? 'bg-white/[0.03] border-white/[0.08] text-zinc-400'
+                              : 'bg-black/[0.025] border-black/[0.06] text-zinc-500'
+                          }`}
+                        >
+                          <FolderOpen size={18} strokeWidth={1.7} />
+                        </div>
+                        <div className="text-[13px] font-medium">
+                          {tr(
+                            lang,
+                            `No ${browserDisplayLabel} profile detected`,
+                            `未在默认路径找到 ${browserDisplayLabel} 数据`
+                          )}
+                        </div>
+                        <p
+                          className={`mt-1 text-[12px] max-w-[300px] ${
+                            isDark ? 'text-zinc-500' : 'text-zinc-400'
+                          }`}
+                        >
+                          {tr(
+                            lang,
+                            'Select a custom profile directory or an exported Bookmarks HTML file.',
+                            '你可以手动指定浏览器数据目录，或导入导出的书签 HTML 文件。'
+                          )}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void handlePickCustomPath()}
+                          className={`arc-pressable mt-4 h-8.5 px-4 rounded-full border text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer ${
+                            isDark
+                              ? 'bg-white/[0.07] border-white/[0.12] hover:bg-white/[0.12] text-zinc-100'
+                              : 'bg-zinc-900/[0.04] border-black/[0.09] hover:bg-zinc-900/[0.08] text-zinc-800'
+                          }`}
+                        >
+                          <FolderOpen size={13} strokeWidth={1.8} />
+                          <span>
+                            {tr(lang, 'Choose Folder or Bookmarks…', '选择目录或书签文件…')}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {errorMsg && (
+                <div
+                  className={`px-3.5 py-2.5 rounded-xl border text-[12px] flex items-center gap-2 ${
+                    isDark
+                      ? 'bg-rose-500/10 border-rose-500/20 text-rose-300'
+                      : 'bg-rose-50 border-rose-200/80 text-rose-700'
+                  }`}
+                >
+                  <AlertTriangle size={14} className="shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Stage 4: Poised Action Footer */}
+            <div
+              className={`arko-stage-4 px-7 pt-3 pb-6 border-t space-y-3 shrink-0 ${
+                isDark ? 'border-white/[0.06]' : 'border-black/[0.05]'
+              }`}
+            >
+              <div
+                className={`flex items-center justify-center gap-1.5 text-[11px] ${
+                  isDark ? 'text-zinc-500' : 'text-zinc-400'
+                }`}
+              >
+                <Lock size={10.5} strokeWidth={2} className="shrink-0 opacity-75" />
+                <span className="truncate">
+                  {effectiveScopes.sessions && selectedSource?.detected
+                    ? tr(
+                        lang,
+                        'Local read-only copy · macOS Keychain may prompt once to unlock logins',
+                        '本地只读迁移，不影响原浏览器 · 同步登录态可能需授权一次钥匙串'
+                      )
+                    : tr(
+                        lang,
+                        '100% local read-only copy · Your original browser stays untouched',
+                        '100% 本地只读迁移 · 原浏览器数据毫发无损'
+                      )}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handleSkipOrDismiss()}
+                  className={`arc-pressable h-9.5 px-4 rounded-full text-[12.5px] font-medium cursor-pointer ${
+                    isDark
+                      ? 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]'
+                      : 'text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.04]'
+                  }`}
+                >
+                  {isOnboarding
+                    ? tr(lang, 'Start Fresh', '直接开始使用')
+                    : tr(lang, 'Cancel', '取消')}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={
+                    !selectedSource?.detected ||
+                    !anyScopeEnabled ||
+                    (selectedSource.profiles.length > 0 && selectedProfilesOrdered.length === 0)
+                  }
+                  onClick={handleExecuteImport}
+                  className={`group arc-pressable h-9.5 px-5 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-30 disabled:pointer-events-none ${
+                    isDark
+                      ? 'bg-zinc-100 text-zinc-950 hover:bg-white shadow-[0_2px_12px_rgba(255,255,255,0.12)]'
+                      : 'bg-zinc-900 text-white hover:bg-zinc-800 shadow-[0_4px_14px_rgba(0,0,0,0.16)]'
+                  }`}
+                >
+                  <span>
+                    {selectedSource?.detected
+                      ? tr(
+                          lang,
+                          `Import from ${browserDisplayLabel}`,
+                          `从 ${browserDisplayLabel} 导入`
+                        )
+                      : tr(lang, 'Continue', '继续')}
+                  </span>
+                  <ArrowRight
+                    size={13.5}
+                    strokeWidth={2.2}
+                    className="transition-transform duration-200 group-hover:translate-x-0.5"
+                  />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* ==================== PHASE 2: SCULPTURAL OPTICAL TRANSFER ==================== */}
+        {phase === 'animating' && (
+          <div className="relative px-8 py-14 flex flex-col items-center justify-center overflow-hidden">
+            {/* Calm Monochrome Radial Aura */}
+            <div
+              aria-hidden
+              className="arko-ambient-breathe pointer-events-none absolute -top-12 w-80 h-56 rounded-full blur-3xl"
+              style={{
+                background: isDark
+                  ? 'radial-gradient(circle, rgba(255,255,255,0.08), transparent 70%)'
+                  : 'radial-gradient(circle, rgba(24,24,27,0.06), transparent 70%)'
+              }}
+            />
+
+            {/* Optical Bridge */}
+            <div className="arko-stage-1 relative z-10 w-full max-w-[360px] flex items-center justify-between gap-4">
+              {/* Source Browser Pedestal */}
+              <div
+                className={`w-16 h-16 rounded-[20px] border flex items-center justify-center shrink-0 ${
+                  isDark
+                    ? 'bg-white/[0.04] border-white/[0.10] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                    : 'bg-white border-black/[0.07] shadow-[0_6px_20px_-6px_rgba(0,0,0,0.08)]'
+                }`}
+              >
+                <BrowserBrandLogo id={selectedBrowserId} size={35} />
+              </div>
+
+              {/* Flowing Luminous Track */}
+              <div className="flex-1 h-12 relative flex items-center justify-center">
+                <svg
+                  viewBox="0 0 180 32"
+                  className="w-full h-8 overflow-visible"
+                  fill="none"
+                  aria-hidden
+                >
+                  <defs>
+                    <linearGradient
+                      id="arko-optical-grad"
+                      x1="0"
+                      y1="16"
+                      x2="180"
+                      y2="16"
+                      gradientUnits="userSpaceOnUse"
+                    >
+                      <stop
+                        offset="0%"
+                        stopColor={isDark ? '#FFFFFF' : '#18181B'}
+                        stopOpacity="0"
+                      />
+                      <stop
+                        offset="55%"
+                        stopColor={isDark ? '#FFFFFF' : '#18181B'}
+                        stopOpacity="0.85"
+                      />
+                      <stop
+                        offset="100%"
+                        stopColor={isDark ? '#FFFFFF' : '#18181B'}
+                        stopOpacity="0"
+                      />
+                    </linearGradient>
+                  </defs>
+                  <line
+                    x1="4"
+                    y1="16"
+                    x2="176"
+                    y2="16"
+                    stroke={isDark ? 'rgba(255,255,255,0.09)' : 'rgba(24,24,27,0.09)'}
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1="4"
+                    y1="16"
+                    x2="176"
+                    y2="16"
+                    stroke="url(#arko-optical-grad)"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    className="arko-optical-comet"
+                  />
+                  <line
+                    x1="4"
+                    y1="16"
+                    x2="176"
+                    y2="16"
+                    stroke="url(#arko-optical-grad)"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    className="arko-optical-comet-delayed"
+                  />
+                </svg>
+              </div>
+
+              {/* Arko Destination Pedestal with Concentric Halo */}
+              <div className="relative w-16 h-16 flex items-center justify-center shrink-0">
                 <span
-                  className={`arko-pulse-ring absolute inset-0 rounded-2xl border ${
-                    celebrating ? 'border-emerald-400' : 'border-indigo-500/40'
+                  className={`arko-halo-ripple absolute inset-0 rounded-[20px] border ${
+                    isDark ? 'border-white/20' : 'border-zinc-900/15'
                   }`}
                 />
-                <AppIcon size={42} className="relative z-10" />
+                <div
+                  className={`relative z-10 w-16 h-16 rounded-[20px] border flex items-center justify-center ${
+                    isDark
+                      ? 'bg-white/[0.05] border-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
+                      : 'bg-white border-black/[0.08] shadow-[0_6px_20px_-6px_rgba(0,0,0,0.08)]'
+                  }`}
+                >
+                  <AppIcon size={38} isDark={isDark} monochrome />
+                </div>
               </div>
             </div>
 
-            <div className="relative z-10 w-full max-w-[380px] mt-7 space-y-2">
+            {/* Editorial Tabular Percentage & Hairline Progress */}
+            <div className="arko-stage-2 relative z-10 w-full max-w-[360px] mt-8 flex flex-col items-center text-center">
+              <div className="text-[32px] font-light tracking-[-0.03em] tabular-nums leading-none">
+                {Math.round(displayPercent)}
+                <span className="text-[18px] opacity-45 ml-0.5">%</span>
+              </div>
+
               <div
-                className={`h-1.5 w-full rounded-full overflow-hidden ${
-                  isDark ? 'bg-white/[0.07]' : 'bg-black/[0.06]'
+                className={`mt-4 h-[3px] w-full rounded-full overflow-hidden ${
+                  isDark ? 'bg-white/[0.08]' : 'bg-black/[0.07]'
                 }`}
               >
                 <div
-                  style={{ width: `${Math.max(4, displayPercent)}%` }}
+                  style={{ width: `${Math.max(3, displayPercent)}%` }}
                   className={`h-full rounded-full transition-[width] duration-100 ease-out ${
-                    celebrating ? 'bg-emerald-500' : 'bg-indigo-500'
+                    isDark ? 'bg-zinc-100' : 'bg-zinc-900'
                   }`}
                 />
               </div>
 
-              <div className="text-center text-xs opacity-55 truncate">
+              <div
+                className={`mt-3 text-[12.5px] truncate max-w-full ${
+                  isDark ? 'text-zinc-400' : 'text-zinc-500'
+                }`}
+              >
                 {celebrating
-                  ? tr(lang, 'Done', '已完成')
+                  ? tr(lang, 'Finalizing workspace…', '正在完成最后整理…')
                   : liveProgressHint
                     ? lang === 'zh-CN'
                       ? liveProgressHint.zh
                       : liveProgressHint.en
-                    : tr(lang, 'Syncing browser workspace…', '正在同步空间与数据…')}
+                    : tr(
+                        lang,
+                        `Transferring from ${browserDisplayLabel}…`,
+                        `正在从 ${browserDisplayLabel} 迁移数据…`
+                      )}
               </div>
             </div>
           </div>
         )}
 
-        {/* ==================== PHASE 3: MINIMAL COMPLETION ==================== */}
+        {/* ==================== PHASE 3: SERENE COMPLETION ==================== */}
         {phase === 'completed' && completedResult && (
-          <div className="px-6 pt-4 pb-6 space-y-5 overflow-y-auto text-xs">
-            <div className="py-4 flex flex-col items-center text-center space-y-3">
-              <div className="arko-celebrate-pop w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center">
-                <Check size={24} strokeWidth={2.6} />
-              </div>
-              <div className="space-y-1">
-                <div className="text-base font-semibold">
-                  {tr(lang, `Imported from ${browserDisplayLabel}`, `已从 ${browserDisplayLabel} 导入完成`)}
-                </div>
-                <p className="text-xs opacity-55">
-                  {tr(lang, 'Your spaces, tabs, and logins are ready.', '空间、标签页与登录态已就绪。')}
-                </p>
+          <div className="px-7 pt-8 pb-6 space-y-6 overflow-y-auto">
+            <div className="flex flex-col items-center text-center">
+              {/* Stroke-Drawn Check Emblem */}
+              <div
+                className={`arko-celebrate-pop w-13 h-13 rounded-[18px] border flex items-center justify-center mb-3.5 ${
+                  isDark
+                    ? 'bg-white/[0.06] border-white/[0.12] text-zinc-100'
+                    : 'bg-zinc-900 text-white border-zinc-900 shadow-[0_8px_20px_-6px_rgba(0,0,0,0.22)]'
+                }`}
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
+                  <path
+                    d="M5 12.5L9.5 17L19 7.5"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="arko-check-stroke"
+                  />
+                </svg>
               </div>
 
+              <h2 className="arko-stage-1 text-[19px] font-semibold tracking-[-0.02em]">
+                {isOnboarding
+                  ? tr(lang, 'You’re all set', '一切准备就绪')
+                  : tr(lang, 'Import Complete', '导入完成')}
+              </h2>
+              <p
+                className={`arko-stage-1 mt-1 text-[13px] ${
+                  isDark ? 'text-zinc-400' : 'text-zinc-500'
+                }`}
+              >
+                {tr(
+                  lang,
+                  `Transferred from ${browserDisplayLabel} · Your workspace is ready.`,
+                  `已从 ${browserDisplayLabel} 迁移完成，工作区已就绪。`
+                )}
+              </p>
+
+              {/* Calm Monochrome Summary Metric Chips */}
               {completedSummaryTags.length > 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                <div className="arko-stage-2 flex flex-wrap items-center justify-center gap-1.5 mt-4">
                   {completedSummaryTags.map((tag, i) => (
                     <span
                       key={i}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium border ${
+                      className={`px-2.5 py-1 rounded-full text-[11.5px] font-medium tabular-nums border ${
                         isDark
-                          ? 'bg-white/[0.04] border-white/10 text-zinc-200'
-                          : 'bg-zinc-100/80 border-black/6 text-zinc-700'
+                          ? 'bg-white/[0.04] border-white/[0.08] text-zinc-200'
+                          : 'bg-black/[0.03] border-black/[0.06] text-zinc-700'
                       }`}
                     >
                       {tag}
@@ -678,22 +1449,23 @@ export const OnboardingImportModal: React.FC<Props> = ({
                 </div>
               )}
 
+              {/* Imported Spaces Strip */}
               {completedResult.importedSpaces && completedResult.importedSpaces.length > 0 && (
-                <div className="flex items-center justify-center gap-1.5 flex-wrap pt-1">
+                <div className="arko-stage-2 flex items-center justify-center gap-1.5 flex-wrap mt-2.5">
                   {completedResult.importedSpaces.map((sp) => (
                     <span
                       key={sp.id}
-                      className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border text-[11px] ${
+                      className={`inline-flex items-center gap-1.5 h-6.5 px-2.5 rounded-full border text-[11.5px] ${
                         isDark
-                          ? 'bg-black/25 border-white/10 text-zinc-200'
-                          : 'bg-white border-black/8 text-zinc-700'
+                          ? 'bg-white/[0.02] border-white/[0.08] text-zinc-300'
+                          : 'bg-white border-black/[0.07] text-zinc-700 shadow-2xs'
                       }`}
                     >
                       <span
                         style={{ backgroundColor: sp.accentColor }}
                         className="w-2 h-2 rounded-full shrink-0"
                       />
-                      <span className="max-w-[110px] truncate">{sp.name}</span>
+                      <span className="max-w-[120px] truncate">{sp.name}</span>
                     </span>
                   ))}
                 </div>
@@ -702,10 +1474,10 @@ export const OnboardingImportModal: React.FC<Props> = ({
 
             {completedResult.warnings && completedResult.warnings.length > 0 && (
               <div
-                className={`px-3.5 py-2.5 rounded-xl border flex items-start gap-2 text-[11.5px] ${
+                className={`px-3.5 py-2.5 rounded-xl border flex items-start gap-2 text-[12px] ${
                   isDark
-                    ? 'bg-amber-500/10 border-amber-500/25 text-amber-200'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                    ? 'bg-amber-500/10 border-amber-500/20 text-amber-200'
+                    : 'bg-amber-50/80 border-amber-200/80 text-amber-900'
                 }`}
               >
                 <AlertTriangle size={14} className="text-amber-500 shrink-0 mt-0.5" />
@@ -717,27 +1489,36 @@ export const OnboardingImportModal: React.FC<Props> = ({
               </div>
             )}
 
+            {/* Calm Default Browser Setting Card */}
             <div
-              className={`px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-3 ${
-                isDark ? 'bg-white/[0.03] border-white/8' : 'bg-zinc-50 border-black/6'
+              className={`arko-stage-3 px-4 py-3 rounded-2xl border flex items-center justify-between gap-3 ${
+                isDark
+                  ? 'bg-white/[0.025] border-white/[0.07]'
+                  : 'bg-black/[0.02] border-black/[0.06]'
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <Globe
                   size={15}
-                  className={
-                    defaultBrowserStatus?.isDefault ? 'text-emerald-500 shrink-0' : 'text-indigo-500 shrink-0'
-                  }
+                  strokeWidth={1.8}
+                  className={isDark ? 'text-zinc-400 shrink-0' : 'text-zinc-500 shrink-0'}
                 />
-                <span className="truncate font-medium">
+                <span className="text-[12.5px] font-medium truncate">
                   {defaultBrowserStatus?.isDefault
                     ? tr(lang, 'Arko is your default browser', 'Arko 已设为默认浏览器')
-                    : tr(lang, 'Set Arko as your default browser', '将 Arko 设为系统默认浏览器')}
+                    : tr(lang, 'Set Arko as your default browser', '将 Arko 设为默认浏览器')}
                 </span>
               </div>
+
               {defaultBrowserStatus?.isDefault ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/14 text-emerald-500 shrink-0">
-                  <Check size={11} strokeWidth={2.6} />
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${
+                    isDark
+                      ? 'bg-white/[0.08] text-zinc-200'
+                      : 'bg-zinc-900/[0.07] text-zinc-800'
+                  }`}
+                >
+                  <Check size={11} strokeWidth={2.5} />
                   <span>{tr(lang, 'Default', '已默认')}</span>
                 </span>
               ) : (
@@ -745,369 +1526,49 @@ export const OnboardingImportModal: React.FC<Props> = ({
                   type="button"
                   disabled={settingDefaultBrowser}
                   onClick={() => void handleMakeDefaultBrowser()}
-                  className={`h-7 px-3 rounded-lg border text-[11.5px] font-medium shrink-0 transition cursor-pointer disabled:opacity-50 ${
+                  className={`arc-pressable h-7.5 px-3 rounded-full border text-[11.5px] font-medium shrink-0 cursor-pointer disabled:opacity-45 ${
                     isDark
-                      ? 'bg-white/8 border-white/12 hover:bg-white/14 text-zinc-100'
-                      : 'bg-white border-black/10 hover:bg-zinc-100 text-zinc-800 shadow-2xs'
+                      ? 'bg-white/[0.07] border-white/[0.12] hover:bg-white/[0.13] text-zinc-100'
+                      : 'bg-white border-black/[0.09] hover:bg-zinc-50 text-zinc-800 shadow-2xs'
                   }`}
                 >
-                  {tr(lang, 'Set as Default', '设为默认')}
+                  {tr(lang, 'Make Default', '设为默认')}
                 </button>
               )}
             </div>
 
-            <div className="flex items-center justify-between pt-1">
+            {/* Completion Actions */}
+            <div className="arko-stage-4 flex items-center justify-between pt-1">
               <button
                 type="button"
                 onClick={() => {
                   setCompletedResult(null)
                   setPhase('configure')
                 }}
-                className="text-xs opacity-55 hover:opacity-100 transition cursor-pointer px-2 py-1"
+                className={`arc-pressable h-9 px-3.5 rounded-full text-[12px] font-medium cursor-pointer ${
+                  isDark
+                    ? 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]'
+                    : 'text-zinc-500 hover:text-zinc-900 hover:bg-black/[0.04]'
+                }`}
               >
                 {tr(lang, 'Import another…', '继续导入其他')}
               </button>
 
               <button
                 type="button"
-                onClick={onClose}
-                className="h-9 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs"
-              >
-                <span>{tr(lang, 'Start Browsing', '开始浏览')}</span>
-                <ArrowRight size={13.5} />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ==================== PHASE 1: COMPACT & CALM CONFIGURE ==================== */}
-        {phase === 'configure' && (
-          <div className="flex-1 overflow-y-auto px-6 py-3 space-y-4 text-xs">
-            {/* Source Browser Strip (Detected only by default) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11.5px] font-medium opacity-55">
-                  {tr(lang, 'From Browser', '来源浏览器')}
-                </span>
-                <div className="flex items-center gap-3">
-                  {hiddenBrowserCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllBrowsers(true)}
-                      className="text-[11px] opacity-55 hover:opacity-100 inline-flex items-center gap-0.5 transition cursor-pointer"
-                    >
-                      <span>{tr(lang, `More (${hiddenBrowserCount})`, `更多浏览器 (${hiddenBrowserCount})`)}</span>
-                      <ChevronDown size={11} />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={scanning}
-                    onClick={() => void runScan(true)}
-                    title={tr(lang, 'Re-scan', '重新扫描')}
-                    className="text-[11px] opacity-50 hover:opacity-100 inline-flex items-center gap-1 transition cursor-pointer"
-                  >
-                    <RefreshCw size={11} className={scanning ? 'animate-spin' : ''} />
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
-                {visibleBrowserIds.map((bid) => {
-                  const src = sources.find((s) => s.id === bid)
-                  const isSelected = selectedBrowserId === bid
-                  const detected = Boolean(src?.detected)
-                  const title = importBrowserTitle(bid, lang, src?.dataRootPath)
-
-                  return (
-                    <button
-                      key={bid}
-                      type="button"
-                      onClick={() => {
-                        setSelectedBrowserId(bid)
-                        setErrorMsg(null)
-                      }}
-                      className={`px-3 py-2.5 rounded-2xl border flex items-center gap-2.5 text-left transition cursor-pointer ${
-                        isSelected
-                          ? isDark
-                            ? 'bg-indigo-500/[0.14] border-indigo-500 text-white'
-                            : 'bg-indigo-50/60 border-indigo-500 text-zinc-900 shadow-2xs'
-                          : isDark
-                            ? 'bg-white/[0.025] border-white/8 hover:bg-white/[0.05]'
-                            : 'bg-white border-black/7 hover:border-black/15'
-                      }`}
-                    >
-                      <BrowserBrandLogo id={bid} size={26} />
-                      <div className="min-w-0 flex-1">
-                        <div className="font-medium text-[12.5px] truncate flex items-center gap-1.5">
-                          <span className="truncate">{title}</span>
-                          {detected && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                          )}
-                        </div>
-                        <div className="text-[10.5px] opacity-45 truncate">
-                          {scanning
-                            ? tr(lang, 'Scanning…', '扫描中…')
-                            : detected
-                              ? bid === 'arc' && src?.spacesCount
-                                ? tr(lang, `${src.spacesCount} Spaces`, `${src.spacesCount} 个空间`)
-                                : src && src.profiles.length > 1
-                                  ? tr(lang, `${src.profiles.length} Profiles`, `${src.profiles.length} 个配置`)
-                                  : tr(lang, 'Ready', '已就绪')
-                              : tr(lang, 'Not found', '未检测到')}
-                        </div>
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {selectedSource && (
-              selectedSource.detected ? (
-                <div className="space-y-4">
-                  {/* Spaces / Profiles Pills (only shown when > 1 or Arc) */}
-                  {selectedSource.profiles.length > 1 && (
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11.5px] font-medium opacity-55">
-                          {selectedBrowserId === 'arc'
-                            ? tr(lang, 'Spaces', '选择空间')
-                            : tr(lang, 'Profiles', '选择配置')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handlePickCustomPath()}
-                          className="text-[11px] opacity-50 hover:opacity-100 inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <FolderOpen size={11} />
-                          <span>{tr(lang, 'Custom path', '手动选目录')}</span>
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {selectedSource.profiles.map((prof) => {
-                          const checked = activeProfileIds.includes(prof.id)
-                          return (
-                            <button
-                              key={prof.id}
-                              type="button"
-                              onClick={() => toggleProfileSelection(prof.id)}
-                              className={`h-7 px-2.5 rounded-full border text-xs inline-flex items-center gap-1.5 transition cursor-pointer ${
-                                checked
-                                  ? isDark
-                                    ? 'bg-indigo-500/20 border-indigo-500/60 text-zinc-100 font-medium'
-                                    : 'bg-indigo-50 border-indigo-400 text-indigo-950 font-medium'
-                                  : isDark
-                                    ? 'bg-white/[0.02] border-white/10 opacity-45 hover:opacity-90'
-                                    : 'bg-zinc-50 border-black/8 opacity-55 hover:opacity-100'
-                              }`}
-                            >
-                              {prof.accentColor ? (
-                                <span
-                                  style={{ backgroundColor: prof.accentColor }}
-                                  className="w-2 h-2 rounded-full shrink-0"
-                                />
-                              ) : (
-                                <span className="text-[11px]">{prof.emoji || '🌐'}</span>
-                              )}
-                              <span className="truncate max-w-[120px]">{prof.name}</span>
-                              {checked && <Check size={11} strokeWidth={2.6} className="text-indigo-500" />}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Clean 2-Column Content Check Grid (No marketing paragraphs!) */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11.5px] font-medium opacity-55">
-                        {tr(lang, 'Content', '导入内容')}
-                      </span>
-                      {selectedSource.profiles.length <= 1 && (
-                        <button
-                          type="button"
-                          onClick={() => void handlePickCustomPath()}
-                          className="text-[11px] opacity-50 hover:opacity-100 inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <FolderOpen size={11} />
-                          <span>{tr(lang, 'Custom path', '手动选目录')}</span>
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      {scopeItems.map((item) => {
-                        const checked = Boolean(scopes[item.key])
-                        return (
-                          <button
-                            key={item.key}
-                            type="button"
-                            onClick={() =>
-                              setScopes((s) => ({ ...s, [item.key]: !s[item.key] }))
-                            }
-                            className={`h-10 px-3 rounded-xl border flex items-center justify-between gap-2 transition cursor-pointer ${
-                              checked
-                                ? isDark
-                                  ? 'bg-white/[0.04] border-indigo-500/45 text-zinc-100'
-                                  : 'bg-white border-indigo-400/75 text-zinc-900 shadow-2xs'
-                                : isDark
-                                  ? 'bg-transparent border-white/8 opacity-45 hover:opacity-75'
-                                  : 'bg-zinc-50/70 border-black/6 opacity-50 hover:opacity-80'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              {item.icon}
-                              <span className="font-medium truncate">{item.label}</span>
-                              {typeof item.count === 'number' && item.count > 0 && (
-                                <span className="text-[10.5px] opacity-45 font-mono">
-                                  {item.count}
-                                </span>
-                              )}
-                            </span>
-
-                            <span
-                              className={`w-4 h-4 rounded-md flex items-center justify-center shrink-0 transition ${
-                                checked
-                                  ? 'bg-indigo-600 text-white'
-                                  : isDark
-                                    ? 'border border-white/20'
-                                    : 'border border-black/20'
-                              }`}
-                            >
-                              {checked && <Check size={11} strokeWidth={3} />}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Subtle Collapsible Advanced Layout Option */}
-                  <div>
-                    <button
-                      type="button"
-                      onClick={() => setShowAdvancedLayout((v) => !v)}
-                      className="text-[11px] opacity-45 hover:opacity-85 inline-flex items-center gap-1 transition cursor-pointer"
-                    >
-                      <span>{tr(lang, 'Import options', '导入选项')}</span>
-                      <ChevronDown
-                        size={11}
-                        className={`transition-transform ${showAdvancedLayout ? 'rotate-180' : ''}`}
-                      />
-                    </button>
-
-                    {showAdvancedLayout && (
-                      <div
-                        className={`mt-2 p-3 rounded-xl border space-y-2 text-[11.5px] ${
-                          isDark ? 'bg-white/[0.02] border-white/8' : 'bg-zinc-50 border-black/6'
-                        }`}
-                      >
-                        <label className="flex items-center justify-between gap-2 cursor-pointer">
-                          <span className="opacity-80">
-                            {tr(lang, 'Create separate Spaces per source', '按源浏览器创建独立空间')}
-                          </span>
-                          <input
-                            type="checkbox"
-                            checked={createSpacesFromProfiles}
-                            onChange={(e) => setCreateSpacesFromProfiles(e.target.checked)}
-                            className="w-3.5 h-3.5 accent-indigo-600 cursor-pointer"
-                          />
-                        </label>
-                        {createSpacesFromProfiles && (
-                          <label className="flex items-center justify-between gap-2 cursor-pointer">
-                            <span className="opacity-80">
-                              {tr(lang, 'Replace empty starter Space', '移除空白初始空间')}
-                            </span>
-                            <input
-                              type="checkbox"
-                              checked={replaceStarterSpaces}
-                              onChange={(e) => setReplaceStarterSpaces(e.target.checked)}
-                              className="w-3.5 h-3.5 accent-indigo-600 cursor-pointer"
-                            />
-                          </label>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div
-                  className={`py-7 px-4 rounded-2xl border flex flex-col items-center text-center gap-2.5 ${
-                    isDark ? 'bg-white/[0.02] border-white/8' : 'bg-white border-black/7'
-                  }`}
-                >
-                  <div className="text-[13px] font-medium">
-                    {tr(
-                      lang,
-                      `${browserDisplayLabel} data not found in default folder`,
-                      `未检测到 ${browserDisplayLabel} 默认数据目录`
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handlePickCustomPath()}
-                    className={`mt-0.5 h-8 px-3.5 rounded-xl border font-medium inline-flex items-center gap-1.5 transition cursor-pointer ${
-                      isDark
-                        ? 'bg-white/8 border-white/12 hover:bg-white/14 text-zinc-100'
-                        : 'bg-zinc-100 border-black/8 hover:bg-zinc-200/75 text-zinc-800'
-                    }`}
-                  >
-                    <FolderOpen size={13} className="text-indigo-500" />
-                    <span>{tr(lang, 'Choose Folder or Bookmarks HTML…', '选择目录或书签文件…')}</span>
-                  </button>
-                </div>
-              )
-            )}
-
-            {errorMsg && (
-              <div className="px-3 py-2 rounded-xl bg-rose-500/12 border border-rose-500/25 text-rose-500 text-xs">
-                {errorMsg}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Clean Footer */}
-        {phase === 'configure' && (
-          <div
-            className={`px-6 py-3.5 border-t flex items-center justify-between gap-3 shrink-0 ${
-              isDark ? 'border-white/[0.07] bg-[#16161C]' : 'border-black/[0.06] bg-zinc-50/80'
-            }`}
-          >
-            <span className="text-[11px] opacity-45 truncate">
-              {effectiveScopes.sessions && selectedSource?.detected
-                ? tr(lang, 'Keychain may ask once to unlock logins', '迁移登录态时可能需允许一次钥匙串访问')
-                : ''}
-            </span>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleSkipOrDismiss()}
-                className={`h-8.5 px-3.5 rounded-xl text-xs font-medium transition cursor-pointer ${
+                onClick={handleFinishCompleted}
+                className={`group arc-pressable h-9.5 px-5.5 rounded-full text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
                   isDark
-                    ? 'text-zinc-400 hover:text-zinc-100 hover:bg-white/8'
-                    : 'text-zinc-500 hover:text-zinc-900 hover:bg-black/5'
+                    ? 'bg-zinc-100 text-zinc-950 hover:bg-white shadow-[0_2px_12px_rgba(255,255,255,0.12)]'
+                    : 'bg-zinc-900 text-white hover:bg-zinc-800 shadow-[0_4px_14px_rgba(0,0,0,0.16)]'
                 }`}
               >
-                {isOnboarding ? tr(lang, 'Skip', '跳过') : tr(lang, 'Cancel', '取消')}
-              </button>
-
-              <button
-                type="button"
-                disabled={
-                  !selectedSource?.detected ||
-                  !anyScopeEnabled ||
-                  (selectedSource.profiles.length > 0 && selectedProfilesOrdered.length === 0)
-                }
-                onClick={handleExecuteImport}
-                className="h-8.5 px-4.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:pointer-events-none text-white text-xs font-semibold shadow-xs inline-flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <span>{tr(lang, 'Import', '一键导入')}</span>
-                <ArrowRight size={13} />
+                <span>{tr(lang, 'Start Browsing', '开始浏览')}</span>
+                <ArrowRight
+                  size={13.5}
+                  strokeWidth={2.2}
+                  className="transition-transform duration-200 group-hover:translate-x-0.5"
+                />
               </button>
             </div>
           </div>

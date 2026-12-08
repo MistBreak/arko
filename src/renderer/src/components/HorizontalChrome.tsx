@@ -953,16 +953,16 @@ const HorizontalChromeInner: React.FC<Props> = ({
                   backgroundColor: isBarDark ? '#111113' : '#FFFFFF',
                   borderTopColor: isBarDark ? 'rgba(255, 255, 255, 0.07)' : 'rgba(0, 0, 0, 0.06)'
                 }}
-                className={`h-[38px] px-2.5 border-t flex items-center gap-1 transition-colors duration-200 ${
+                className={`app-drag h-[40px] px-3 border-t flex items-center gap-2.5 transition-colors duration-200 ${
                   isBarDark ? 'text-[#F4F4F5]' : 'text-[#18181B]'
                 }`}
               >
-            <div className="flex items-center gap-0.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 onClick={onBack}
                 disabled={!activeTab?.canGoBack}
                 title={tr(lang, 'Back (⌘[)', '后退 (⌘[)')}
-                className={`w-7 h-7 flex items-center justify-center rounded-[7px] transition disabled:opacity-25 disabled:pointer-events-none ${
+                className={`app-no-drag w-7 h-7 flex items-center justify-center rounded-[7px] transition disabled:opacity-25 disabled:pointer-events-none ${
                   isBarDark ? 'text-zinc-200 hover:bg-white/8' : 'text-zinc-700 hover:bg-black/5'
                 }`}
               >
@@ -972,7 +972,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
                 onClick={onForward}
                 disabled={!activeTab?.canGoForward}
                 title={tr(lang, 'Forward (⌘])', '前进 (⌘])')}
-                className={`w-7 h-7 flex items-center justify-center rounded-[7px] transition disabled:opacity-25 disabled:pointer-events-none ${
+                className={`app-no-drag w-7 h-7 flex items-center justify-center rounded-[7px] transition disabled:opacity-25 disabled:pointer-events-none ${
                   isBarDark ? 'text-zinc-200 hover:bg-white/8' : 'text-zinc-700 hover:bg-black/5'
                 }`}
               >
@@ -982,7 +982,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
                 onClick={onReload}
                 disabled={!activeTab || isInternalArkoUrl(activeTab.url)}
                 title={tr(lang, 'Reload (⌘R)', '重新加载 (⌘R)')}
-                className={`w-7 h-7 flex items-center justify-center rounded-[7px] transition disabled:opacity-25 disabled:pointer-events-none ${
+                className={`app-no-drag w-7 h-7 flex items-center justify-center rounded-[7px] transition disabled:opacity-25 disabled:pointer-events-none ${
                   isBarDark ? 'text-zinc-300 hover:bg-white/8' : 'text-zinc-700 hover:bg-black/5'
                 }`}
               >
@@ -994,7 +994,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
               data-arko-urlbar-anchor="true"
               data-arko-urlbar-align="left"
               onClick={onOpenOmnibox}
-              className={`group relative flex-1 min-w-0 h-[28px] px-2 rounded-[7px] flex items-center gap-1.5 text-[13px] tracking-[-0.008em] cursor-text transition-colors overflow-hidden ${
+              className={`app-no-drag group relative flex-[0_1_460px] min-w-[160px] h-[28px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[13px] tracking-[-0.008em] cursor-text transition-colors overflow-hidden ${
                 omniboxOpen ? 'opacity-0 pointer-events-none' : ''
               } ${isBarDark ? 'hover:bg-white/[0.065]' : 'hover:bg-black/[0.04]'}`}
             >
@@ -1151,7 +1151,9 @@ const HorizontalChromeInner: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex-[1_0_64px] h-full" aria-hidden="true" />
+
+            <div className="flex items-center gap-1.5 shrink-0">
               {hasUpdateBadge && onOpenUpdatePanel && (
                 <button
                   onClick={onOpenUpdatePanel}

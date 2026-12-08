@@ -1271,7 +1271,7 @@ extension ArkoBrowserViewModel {
         Task { await persistence.savePreferences(savedPrefs) }
         workspace.notifyAllWindowsLayoutChanged(animated: true, lockPrimaryWidth: true)
         showToast(mode == .horizontal
-            ? (isZh ? "已切换至 Dia 水平标签顶栏布局" : "Switched to Dia Horizontal Tabs")
+            ? (isZh ? "已切换至 Chrome 经典水平双栏布局" : "Switched to Chrome Classic Horizontal Tabs")
             : (isZh ? "已切换至 Arc 垂直空间侧边栏布局" : "Switched to Arc Vertical Sidebar")
         )
     }

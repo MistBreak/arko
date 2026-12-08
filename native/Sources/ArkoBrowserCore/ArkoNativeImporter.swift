@@ -498,16 +498,10 @@ public enum ArkoNativeImporter {
         }
         guard let arr = raw as? [Any], !arr.isEmpty else { return [] }
 
+        // Reject alternating `[stringId, dictObj, ...]` Swift Dictionary maps (e.g. `spaceModels`)
+        // whose hash-bucket iteration order is NOT visual sidebar Space order.
         if arr.count >= 2, arr[0] is String, arr[1] is [String: Any] {
-            var ids: [String] = []
-            var i = 0
-            while i + 1 < arr.count {
-                if let id = (arr[i] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
-                    ids.append(id)
-                }
-                i += 2
-            }
-            if !ids.isEmpty { return ids }
+            return []
         }
 
         var ids: [String] = []
@@ -535,18 +529,18 @@ public enum ArkoNativeImporter {
         let firebaseSyncData = (rootJson["firebaseSyncState"] as? [String: Any])?["syncData"] as? [String: Any]
         let sidebarSyncState = rootJson["sidebarSyncState"] as? [String: Any]
 
+        let sidebarSyncContainerVal = ((sidebarSyncState?["container"] as? [String: Any])?["value"] as? [String: Any])
+
+        // Never read `spaceModels` dictionaries, whose Swift hash-bucket order scrambles Arc's sidebar order.
         let candidates: [Any?] = [
             primaryContainer["orderedSpaceIDs"],
             primaryContainer["spacesOrder"],
             primaryContainer["spaceIDs"],
-            primaryContainer["spaceModels"],
             sidebar?["orderedSpaceIDs"],
             sidebar?["spacesOrder"],
-            sidebar?["spaceModels"],
+            sidebarSyncContainerVal?["orderedSpaceIDs"],
             firebaseSyncData?["orderedSpaceIDs"],
-            firebaseSyncData?["spaceModels"],
-            sidebarSyncState?["orderedSpaceIDs"],
-            sidebarSyncState?["spaceModels"]
+            sidebarSyncState?["orderedSpaceIDs"]
         ]
 
         for cand in candidates {
@@ -567,7 +561,7 @@ public enum ArkoNativeImporter {
                     return
                 }
                 guard let dict = node as? [String: Any] else { return }
-                for key in ["orderedSpaceIDs", "spacesOrder", "spaceIDs", "spaceModels"] {
+                for key in ["orderedSpaceIDs", "spacesOrder", "spaceIDs"] {
                     let seq = extractStringIdSequence(dict[key])
                     if !seq.isEmpty { foundLists.append(seq) }
                 }
@@ -957,10 +951,17 @@ public enum ArkoNativeImporter {
                         )
                         if !sub.tabs.isEmpty {
                             var existing = favoritesByProfile[pendingProfile] ?? []
-                            var seenURLs = Set(existing.map(\.url))
-                            for t in sub.tabs where !seenURLs.contains(t.url) {
-                                seenURLs.insert(t.url)
-                                existing.append((t.url, t.title))
+                            var existingCounts: [String: Int] = [:]
+                            for item in existing {
+                                existingCounts[item.url, default: 0] += 1
+                            }
+                            var incomingCounts: [String: Int] = [:]
+                            for t in sub.tabs {
+                                let nextOcc = (incomingCounts[t.url] ?? 0) + 1
+                                incomingCounts[t.url] = nextOcc
+                                if (existingCounts[t.url] ?? 0) < nextOcc {
+                                    existing.append((t.url, t.title))
+                                }
                             }
                             favoritesByProfile[pendingProfile] = existing
                         }

@@ -695,3 +695,22 @@ export function resolveNavigationUrl(raw: string, searchEngine: SearchEngineId):
   }
   return `${SEARCH_ENGINE_URLS[searchEngine]}${encodeURIComponent(text)}`
 }
+
+export const SIDEBAR_MIN_WIDTH = 176
+export const SIDEBAR_DEFAULT_WIDTH = 232
+export const SIDEBAR_MAX_WIDTH = 420
+export const SIDEBAR_THREE_COL_MAX_WIDTH = 215
+
+/**
+ * Computes responsive Top Favorites / Pin tile grid columns matching Arc's sidebar:
+ * - Narrow sidebar (`sidebarWidth < 216`, e.g. dragged down to minimum): up to 3 tiles per row
+ * - Default sidebar (`216 <= sidebarWidth < 340`): up to 4 tiles per row
+ * - Wide sidebar (`sidebarWidth >= 340`): up to 5 tiles per row
+ */
+export function computeFavoriteGridColumnCount(itemCount: number, sidebarWidth: number): number {
+  if (itemCount <= 1) return 1
+  if (itemCount === 2) return 2
+  if (sidebarWidth < 216) return Math.min(itemCount, 3)
+  if (sidebarWidth >= 340 && itemCount >= 5) return 5
+  return Math.min(itemCount, 4)
+}

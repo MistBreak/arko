@@ -1898,7 +1898,7 @@ struct ArcVerticalSidebarView: View {
 
             footerMenuButton(
                 icon: "menubar.rectangle",
-                title: vm.isZh ? "切换顶部水平标签栏" : "Top Tab Bar Layout",
+                title: vm.isZh ? "切换 Chrome 经典水平顶栏" : "Chrome Horizontal Tabs",
                 shortcut: "⇧⌘L"
             ) {
                 showFooterUtilityPopover = false
@@ -1982,7 +1982,7 @@ private struct SidebarFavoritesGridSectionView: View {
 
         if !favs.isEmpty || isDraggingInThisSpace {
             let sidebarW = vm.preferences.sidebarWidth
-            let maxCols = sidebarW >= 332 && favs.count >= 5 ? 5 : (sidebarW < 208 ? 3 : 4)
+            let maxCols = sidebarW >= 340 && favs.count >= 5 ? 5 : (sidebarW < 216 ? 3 : 4)
             let count = max(1, favs.count)
             let colCount = count <= 3 ? count : min(maxCols, count)
             let tileHeight: CGFloat = colCount <= 2 ? 42 : 40

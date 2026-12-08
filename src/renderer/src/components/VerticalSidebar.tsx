@@ -27,7 +27,14 @@ import {
   VolumeX,
   X
 } from 'lucide-react'
-import { isInternalArkoUrl, NEW_TAB_URL } from '@shared/constants'
+import {
+  computeFavoriteGridColumnCount,
+  isInternalArkoUrl,
+  NEW_TAB_URL,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH
+} from '@shared/constants'
 import { tr } from '@shared/i18n'
 import { getArcSpaceTheme, interpolateSpaceHex } from '@shared/space-theme'
 import type {
@@ -139,9 +146,9 @@ interface Props {
   onToggleAISidebar: () => void
 }
 
-const DEFAULT_SIDEBAR_WIDTH = 232
-const MIN_SIDEBAR_WIDTH = 188
-const MAX_SIDEBAR_WIDTH = 420
+const DEFAULT_SIDEBAR_WIDTH = SIDEBAR_DEFAULT_WIDTH
+const MIN_SIDEBAR_WIDTH = SIDEBAR_MIN_WIDTH
+const MAX_SIDEBAR_WIDTH = SIDEBAR_MAX_WIDTH
 
 // Dia / Arc tactile Space swipe & critically-damped rubber-band physics
 const SWIPE_LOCK_X_PX = 10
@@ -235,13 +242,7 @@ function median3(values: number[]): number {
   return a + b + c - Math.min(a, b, c) - Math.max(a, b, c)
 }
 
-function getFavColCount(itemCount: number, sidebarWidth: number): number {
-  if (itemCount <= 1) return 1
-  if (itemCount === 2) return 2
-  if (itemCount === 3) return 3
-  if (sidebarWidth >= 340 && itemCount >= 5) return 5
-  return 4
-}
+const getFavColCount = computeFavoriteGridColumnCount
 
 interface FaviconBrandSample {
   kind: 'opaque-brand' | 'glyph-brand' | 'neutral'
@@ -619,7 +620,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
   useEffect(() => {
     let cancelled = false
     for (const t of allTabs) {
-      if (!(t.isFavorite || t.isPinned) || t.groupId || !t.favicon) continue
+      if (!t.isFavorite || t.groupId || !t.favicon) continue
       const src = t.favicon
       if (faviconBrandCache.has(src) || faviconBrandPending.has(src)) continue
       faviconBrandPending.add(src)
@@ -1582,8 +1583,8 @@ const VerticalSidebarInner: React.FC<Props> = ({
     const pActiveTabId = activeTabByProfile[profile.id]
     const pSplit = splitByProfile[profile.id] || splitView
 
-    const favoriteTabs = pTabs.filter((t) => (t.isFavorite || t.isPinned) && !t.groupId)
-    const pinnedTabs = pTabs.filter((t) => t.isPinned && Boolean(t.groupId))
+    const favoriteTabs = pTabs.filter((t) => Boolean(t.isFavorite) && !t.groupId)
+    const pinnedTabs = pTabs.filter((t) => t.isPinned && !t.isFavorite)
     const todayTabs = pTabs.filter(
       (t) => !t.isFavorite && !t.isPinned && t.url !== NEW_TAB_URL
     )
@@ -2641,8 +2642,44 @@ const VerticalSidebarInner: React.FC<Props> = ({
 
         {/* ==================== Zone 2: Pinned Folders + Hairline Divider + Today Tabs ==================== */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-x-none px-2 pb-2 space-y-1 min-h-0">
-          {pinnedNodes.length > 0 && (
-            <div className="space-y-0.5 rounded-xl transition-all">{pinnedNodes}</div>
+          {(pinnedNodes.length > 0 || (hasAnyIncomingDrag && isVisualSlide)) && (
+            <div
+              onDragOver={(e) => {
+                const linkDrag =
+                  Boolean(externalDragLink) || hasExternalLinkDragPayload(e.dataTransfer)
+                if (!draggedTab && !linkDrag) return
+                e.preventDefault()
+                if (linkDrag && !isExternalLinkHovering) setIsExternalLinkHovering(true)
+                if (dropZoneHover !== 'pinned') setDropZoneHover('pinned')
+                if (pinnedPreviewIndex !== pinnedTabs.length) {
+                  setPinnedPreviewIndex(pinnedTabs.length)
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  if (dropZoneHover === 'pinned') setDropZoneHover(null)
+                  setPinnedPreviewIndex(null)
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault()
+                const srcId =
+                  e.dataTransfer.getData('application/x-dia-tab-id') || draggingTabId
+                const droppedUrl = !srcId
+                  ? extractDroppedExternalUrl(e.dataTransfer) || externalDragLink?.url
+                  : null
+                resetAllDragPreviews()
+                onTabDragStateChange?.(null)
+                if (srcId) {
+                  onMoveTabToZone(srcId, 'pinned')
+                } else if (droppedUrl) {
+                  onDropExternalUrl?.(droppedUrl, 'pinned', null)
+                }
+              }}
+              className="space-y-0.5 rounded-xl transition-all min-h-[8px]"
+            >
+              {pinnedNodes}
+            </div>
           )}
 
           {/* Subtle Space-Tinted Divider with Hover "Tidy" & "Clear" */}
@@ -2831,8 +2868,8 @@ const VerticalSidebarInner: React.FC<Props> = ({
 
       {/* Row 1: Dia Top-Left Profile Pill beside macOS Traffic Lights */}
       <div
-        className={`group/spacehdr relative z-10 ${isPeekOverlay ? '' : 'app-drag'} h-[46px] flex items-center justify-between gap-1.5 shrink-0 ${
-          platform === 'darwin' && !isPeekOverlay ? 'pl-[86px] pr-3' : 'pl-3 pr-3'
+        className={`group/spacehdr relative z-10 ${isPeekOverlay ? '' : 'app-drag'} h-[46px] flex items-center justify-between gap-2 shrink-0 ${
+          platform === 'darwin' && !isPeekOverlay ? 'pl-[88px] pr-3' : 'pl-3 pr-3'
         }`}
       >
         {renamingSpaceId === headerPreviewProfile.id ? (
@@ -2859,7 +2896,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
             />
           </div>
         ) : (
-          <div className="app-no-drag flex items-center min-w-0">
+          <div className="flex items-center min-w-0">
             <button
               type="button"
               onClick={(e) => triggerProfileMenu(e.currentTarget, 'bottom-left')}
@@ -2877,7 +2914,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
                 `${headerPreviewProfile.name} — Click to switch Profile · Right-click for Profile Settings`,
                 `${headerPreviewProfile.name} — 点击切换个人资料 · 右键打开资料设置`
               )}
-              className={`arc-pressable h-[25px] max-w-[128px] px-2 -ml-1.5 rounded-md flex items-center justify-center text-[13px] font-semibold tracking-[-0.01em] leading-none truncate ${
+              className={`app-no-drag arc-pressable h-[25px] max-w-[128px] px-2 -ml-1 rounded-md flex items-center justify-center text-[13px] font-semibold tracking-[-0.01em] leading-none truncate ${
                 isProfileMenuOpen
                   ? isDark
                     ? 'bg-white/[0.12] text-white'
@@ -2892,42 +2929,40 @@ const VerticalSidebarInner: React.FC<Props> = ({
           </div>
         )}
 
-        <div className="app-no-drag flex items-center gap-0.5 shrink-0">
-          {ungroupedActiveSpaceWebCount >= 3 && (
-            <button
-              type="button"
-              onClick={onOrganizeTabs}
-              disabled={organizingTabs}
-              title={tr(lang, 'Tidy tabs into folders (/organize)', 'AI 智能整理分组 (/organize)')}
-              className={`arc-pressable p-1 rounded-md opacity-0 group-hover/spacehdr:opacity-65 hover:!opacity-100 transition-opacity duration-150 ${
-                isDark ? 'hover:bg-white/10' : 'hover:bg-black/6'
-              }`}
-            >
-              {organizingTabs ? (
-                <Loader2 size={12} className="animate-spin" />
-              ) : (
-                <FolderKanban size={12} />
-              )}
-            </button>
-          )}
+        {(ungroupedActiveSpaceWebCount >= 3 || isPeekOverlay) && (
+          <div className="flex items-center gap-1 shrink-0">
+            {ungroupedActiveSpaceWebCount >= 3 && (
+              <button
+                type="button"
+                onClick={onOrganizeTabs}
+                disabled={organizingTabs}
+                title={tr(lang, 'Tidy tabs into folders (/organize)', 'AI 智能整理分组 (/organize)')}
+                className={`app-no-drag arc-pressable p-1 rounded-md opacity-0 group-hover/spacehdr:opacity-65 hover:!opacity-100 transition-opacity duration-150 ${
+                  isDark ? 'hover:bg-white/10' : 'hover:bg-black/6'
+                }`}
+              >
+                {organizingTabs ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : (
+                  <FolderKanban size={12} />
+                )}
+              </button>
+            )}
 
-          <button
-            type="button"
-            onClick={onCollapseSidebar}
-            title={
-              isPeekOverlay
-                ? tr(lang, 'Pin Sidebar Open (⇧⌘S)', '固定展开侧边栏 (⇧⌘S)')
-                : tr(lang, 'Hide Sidebar (⇧⌘S)', '收起侧边栏 (⇧⌘S)')
-            }
-            className={`arc-pressable rounded-md ${
-              isPeekOverlay
-                ? 'p-1.5 opacity-70 hover:opacity-100'
-                : 'p-1 opacity-0 group-hover/spacehdr:opacity-65 hover:!opacity-100 transition-opacity duration-150'
-            } ${isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.06]'}`}
-          >
-            <PanelLeft size={isPeekOverlay ? 14 : 13.5} strokeWidth={1.7} />
-          </button>
-        </div>
+            {isPeekOverlay && (
+              <button
+                type="button"
+                onClick={onCollapseSidebar}
+                title={tr(lang, 'Pin Sidebar Open (⇧⌘S)', '固定展开侧边栏 (⇧⌘S)')}
+                className={`app-no-drag arc-pressable rounded-md p-1.5 opacity-70 hover:opacity-100 ${
+                  isDark ? 'hover:bg-white/[0.08]' : 'hover:bg-black/[0.06]'
+                }`}
+              >
+                <PanelLeft size={14} strokeWidth={1.7} />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Row 2: Horizontal Space / Profile Carousel Viewport */}
