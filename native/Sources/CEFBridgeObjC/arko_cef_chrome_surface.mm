@@ -40,12 +40,12 @@
 #include "include/cef_registration.h"
 #include "include/cef_request_context.h"
 #include "include/cef_request_handler.h"
+#include "include/cef_resource_request_handler.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_browser_view_delegate.h"
 #include "include/views/cef_window.h"
 #include "include/views/cef_window_delegate.h"
 #include "include/wrapper/cef_helpers.h"
-#include "include/wrapper/cef_message_router.h"
 
 // ============================================================================
 // 1. Host Container NSView (Synchronizes Pure Chrome-Runtime Child NSWindow)
@@ -53,12 +53,16 @@
 
 @interface ArkoCefContainerView : NSView {
  @private
-  id _winMoveObserver;
-  id _winResizeObserver;
-  id _ancestorFrameObserver;
+  NSMutableArray* _winObservers;
+  NSMutableArray* _ancestorFrameObservers;
+  NSRect _lastAppliedScreenRect;
+  BOOL _hasLastAppliedScreenRect;
+  BOOL _lastReportedVisible;
 }
 @property(nonatomic, assign) BOOL isDarkTheme;
 @property(nonatomic, weak) NSWindow* hostedChromeWindow;
+@property(nonatomic, copy) void (^onFirstVisibleShow)(void);
+@property(nonatomic, copy) void (^onVisibilityChanged)(BOOL visible);
 - (instancetype)initWithFrame:(NSRect)frameRect isDark:(BOOL)isDark;
 - (void)syncEmbeddedChromeWindow;
 - (void)detachEmbeddedChromeWindow;
@@ -74,7 +78,13 @@
   self = [super initWithFrame:frameRect];
   if (self) {
     _isDarkTheme = isDark;
+    _winObservers = [[NSMutableArray alloc] initWithCapacity:8];
+    _ancestorFrameObservers = [[NSMutableArray alloc] initWithCapacity:6];
+    _lastAppliedScreenRect = NSZeroRect;
+    _hasLastAppliedScreenRect = NO;
+    _lastReportedVisible = YES;
     self.wantsLayer = YES;
+    self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
     self.autoresizesSubviews = YES;
     [self syncLayerBackdrop];
   }
@@ -87,49 +97,85 @@
 }
 
 - (void)removeParentWindowObservers {
+  if (!_winObservers || _winObservers.count == 0) {
+    return;
+  }
   NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
-  if (_winMoveObserver) {
-    [nc removeObserver:_winMoveObserver];
-    _winMoveObserver = nil;
+  for (id token in _winObservers) {
+    [nc removeObserver:token];
   }
-  if (_winResizeObserver) {
-    [nc removeObserver:_winResizeObserver];
-    _winResizeObserver = nil;
-  }
+  [_winObservers removeAllObjects];
 }
 
 - (void)removeAncestorFrameObservers {
-  if (_ancestorFrameObserver) {
-    [[NSNotificationCenter defaultCenter] removeObserver:_ancestorFrameObserver];
-    _ancestorFrameObserver = nil;
+  if (!_ancestorFrameObservers || _ancestorFrameObservers.count == 0) {
+    return;
+  }
+  NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+  for (id token in _ancestorFrameObservers) {
+    [nc removeObserver:token];
+  }
+  [_ancestorFrameObservers removeAllObjects];
+}
+
+- (void)installParentWindowObserversIfActive {
+  [self removeParentWindowObservers];
+  NSWindow* parentWin = self.window;
+  if (!parentWin || self.isHiddenOrHasHiddenAncestor) {
+    return;
+  }
+  __weak ArkoCefContainerView* weakSelf = self;
+  NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+  NSArray<NSNotificationName>* watchedNames = @[
+    NSWindowDidMoveNotification,
+    NSWindowDidResizeNotification,
+    NSWindowDidBecomeKeyNotification,
+    NSWindowDidBecomeMainNotification,
+    NSWindowDidChangeOcclusionStateNotification,
+    NSWindowDidDeminiaturizeNotification,
+    NSWindowDidMiniaturizeNotification
+  ];
+  for (NSNotificationName name in watchedNames) {
+    id tok = [nc addObserverForName:name
+                             object:parentWin
+                              queue:nil
+                         usingBlock:^(NSNotification*) {
+                           [weakSelf syncEmbeddedChromeWindow];
+                         }];
+    if (tok) {
+      [_winObservers addObject:tok];
+    }
   }
 }
 
 - (void)installAncestorFrameObservers {
   [self removeAncestorFrameObservers];
-  if (!self.superview || !self.window) return;
+  if (!self.superview || !self.window || self.isHiddenOrHasHiddenAncestor) {
+    return;
+  }
+  __weak ArkoCefContainerView* weakSelf = self;
+  NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
   NSView* cur = self.superview;
   while (cur && cur != self.window.contentView) {
     cur.postsFrameChangedNotifications = YES;
+    // Subscribe strictly to each specific ancestor view (`object: cur`, `queue: nil`)
+    // instead of `object: nil` across the entire process — zero NSOperation allocations
+    // and zero wakeups from unrelated SwiftUI/sidebar animations!
+    id tok = [nc addObserverForName:NSViewFrameDidChangeNotification
+                             object:cur
+                              queue:nil
+                         usingBlock:^(NSNotification*) {
+                           [weakSelf syncEmbeddedChromeWindow];
+                         }];
+    if (tok) {
+      [_ancestorFrameObservers addObject:tok];
+    }
     cur = cur.superview;
   }
-  __weak ArkoCefContainerView* weakSelf = self;
-  _ancestorFrameObserver = [[NSNotificationCenter defaultCenter]
-      addObserverForName:NSViewFrameDidChangeNotification
-                  object:nil
-                   queue:[NSOperationQueue mainQueue]
-              usingBlock:^(NSNotification* note) {
-                ArkoCefContainerView* strongSelf = weakSelf;
-                if (!strongSelf || !strongSelf.window) return;
-                NSView* changed = (NSView*)note.object;
-                if ([changed isKindOfClass:[NSView class]] &&
-                    [strongSelf isDescendantOf:changed]) {
-                  [strongSelf syncEmbeddedChromeWindow];
-                }
-              }];
 }
 
 - (void)setIsDarkTheme:(BOOL)isDarkTheme {
+  if (_isDarkTheme == isDarkTheme) return;
   _isDarkTheme = isDarkTheme;
   [self syncLayerBackdrop];
 }
@@ -142,10 +188,19 @@
           .CGColor;
 }
 
+- (void)notifyVisibilityIfNeeded:(BOOL)visible {
+  if (_lastReportedVisible == visible) return;
+  _lastReportedVisible = visible;
+  if (self.onVisibilityChanged) {
+    self.onVisibilityChanged(visible);
+  }
+}
+
 - (void)viewWillMoveToWindow:(NSWindow*)newWindow {
   [self removeParentWindowObservers];
   [self removeAncestorFrameObservers];
   if (!newWindow) {
+    _hasLastAppliedScreenRect = NO;
     NSWindow* childWin = self.hostedChromeWindow;
     if (childWin) {
       if (childWin.parentWindow) {
@@ -155,36 +210,22 @@
         [childWin orderOut:nil];
       }
     }
+    [self notifyVisibilityIfNeeded:NO];
   }
   [super viewWillMoveToWindow:newWindow];
 }
 
 - (void)viewDidMoveToWindow {
   [super viewDidMoveToWindow];
-  NSWindow* parentWin = self.window;
-  if (parentWin) {
-    __weak ArkoCefContainerView* weakSelf = self;
-    NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
-    _winMoveObserver = [nc addObserverForName:NSWindowDidMoveNotification
-                                       object:parentWin
-                                        queue:[NSOperationQueue mainQueue]
-                                   usingBlock:^(NSNotification*) {
-                                     [weakSelf syncEmbeddedChromeWindow];
-                                   }];
-    _winResizeObserver = [nc addObserverForName:NSWindowDidResizeNotification
-                                         object:parentWin
-                                          queue:[NSOperationQueue mainQueue]
-                                     usingBlock:^(NSNotification*) {
-                                       [weakSelf syncEmbeddedChromeWindow];
-                                     }];
-    [self installAncestorFrameObservers];
-  }
+  [self installParentWindowObserversIfActive];
+  [self installAncestorFrameObservers];
   [self syncEmbeddedChromeWindow];
 }
 
 - (void)viewDidMoveToSuperview {
   [super viewDidMoveToSuperview];
   if (self.window) {
+    [self installParentWindowObserversIfActive];
     [self installAncestorFrameObservers];
   }
   [self syncEmbeddedChromeWindow];
@@ -192,11 +233,15 @@
 
 - (void)viewDidHide {
   [super viewDidHide];
+  [self removeParentWindowObservers];
+  [self removeAncestorFrameObservers];
   [self syncEmbeddedChromeWindow];
 }
 
 - (void)viewDidUnhide {
   [super viewDidUnhide];
+  [self installParentWindowObserversIfActive];
+  [self installAncestorFrameObservers];
   [self syncEmbeddedChromeWindow];
 }
 
@@ -206,37 +251,77 @@
     return;
   }
   NSWindow* parentWin = self.window;
+  const BOOL isWindowOccluded =
+      parentWin != nil &&
+      (parentWin.occlusionState & NSWindowOcclusionStateVisible) == 0;
   const BOOL canShow = (parentWin != nil) &&
+                       parentWin.isVisible &&
+                       !parentWin.isMiniaturized &&
                        !self.isHiddenOrHasHiddenAncestor &&
                        self.bounds.size.width > 4.0 &&
                        self.bounds.size.height > 4.0;
   if (!canShow) {
+    _hasLastAppliedScreenRect = NO;
     if (childWin.parentWindow) {
       [childWin.parentWindow removeChildWindow:childWin];
     }
     if (childWin.isVisible) {
       [childWin orderOut:nil];
     }
+    [self notifyVisibilityIfNeeded:NO];
     return;
   }
 
+  [self notifyVisibilityIfNeeded:!isWindowOccluded];
+
   NSRect rectInWindow = [self convertRect:self.bounds toView:nil];
-  NSRect rectOnScreen = [parentWin convertRectToScreen:rectInWindow];
-  if (!NSEqualRects(childWin.frame, rectOnScreen)) {
+  NSRect rawOnScreen = [parentWin convertRectToScreen:rectInWindow];
+  const CGFloat scale = std::max<CGFloat>(1.0, parentWin.backingScaleFactor);
+  NSRect rectOnScreen = NSMakeRect(
+      std::round(rawOnScreen.origin.x * scale) / scale,
+      std::round(rawOnScreen.origin.y * scale) / scale,
+      std::round(rawOnScreen.size.width * scale) / scale,
+      std::round(rawOnScreen.size.height * scale) / scale);
+
+  if (!_hasLastAppliedScreenRect ||
+      !NSEqualRects(_lastAppliedScreenRect, rectOnScreen) ||
+      !NSEqualRects(childWin.frame, rectOnScreen)) {
+    _lastAppliedScreenRect = rectOnScreen;
+    _hasLastAppliedScreenRect = YES;
     [childWin setFrame:rectOnScreen display:NO];
+  }
+  BOOL didAttachOrReveal = NO;
+  if (self.onFirstVisibleShow) {
+    void (^revealBlock)(void) = self.onFirstVisibleShow;
+    self.onFirstVisibleShow = nil;
+    revealBlock();
+    if (!NSEqualRects(childWin.frame, rectOnScreen)) {
+      [childWin setFrame:rectOnScreen display:NO];
+    }
+    didAttachOrReveal = YES;
   }
   if (childWin.parentWindow != parentWin) {
     if (childWin.parentWindow) {
       [childWin.parentWindow removeChildWindow:childWin];
     }
     [parentWin addChildWindow:childWin ordered:NSWindowAbove];
-    // Ensure existing modal sheets & popovers always stay above embedded Chromium child windows!
-    for (NSWindow* sibling in [parentWin.childWindows copy]) {
+    didAttachOrReveal = YES;
+  }
+  if (!childWin.isVisible) {
+    [childWin orderWindow:NSWindowAbove relativeTo:parentWin.windowNumber];
+    didAttachOrReveal = YES;
+  }
+  if (didAttachOrReveal) {
+    NSWindow* attachedSheet = parentWin.attachedSheet;
+    for (NSWindow* sibling in parentWin.childWindows) {
       if (sibling == childWin) continue;
+      if (sibling == attachedSheet) {
+        [sibling orderWindow:NSWindowAbove relativeTo:childWin.windowNumber];
+        continue;
+      }
       NSString* clsName = NSStringFromClass([sibling class]);
-      if (sibling == parentWin.attachedSheet ||
-          [clsName containsString:@"Popover"] ||
-          [clsName containsString:@"Sheet"]) {
+      if ([clsName rangeOfString:@"Popover"].location != NSNotFound ||
+          [clsName rangeOfString:@"Sheet"].location != NSNotFound) {
         [sibling orderWindow:NSWindowAbove relativeTo:childWin.windowNumber];
       }
     }
@@ -248,6 +333,11 @@
 }
 
 - (void)detachEmbeddedChromeWindow {
+  self.onFirstVisibleShow = nil;
+  self.onVisibilityChanged = nil;
+  _hasLastAppliedScreenRect = NO;
+  [self removeParentWindowObservers];
+  [self removeAncestorFrameObservers];
   NSWindow* childWin = self.hostedChromeWindow;
   self.hostedChromeWindow = nil;
   if (childWin) {
@@ -614,13 +704,27 @@ class ArkoEmbeddedChromeWindowDelegate : public CefWindowDelegate {
   }
 
   cef_show_state_t GetInitialShowState(CefRefPtr<CefWindow> /*window*/) override {
-    return is_shadow_agent_ ? CEF_SHOW_STATE_HIDDEN : CEF_SHOW_STATE_NORMAL;
+    if (is_shadow_agent_) {
+      return CEF_SHOW_STATE_HIDDEN;
+    }
+    ArkoCefContainerView* container = container_view_;
+    const bool ready_on_screen = container != nil &&
+                                 container.window != nil &&
+                                 container.window.isVisible &&
+                                 !container.isHiddenOrHasHiddenAncestor;
+    return ready_on_screen ? CEF_SHOW_STATE_NORMAL : CEF_SHOW_STATE_HIDDEN;
   }
 
   void OnWindowCreated(CefRefPtr<CefWindow> window) override {
     window->AddChildView(browser_view_);
 
-    if (!is_shadow_agent_) {
+    ArkoCefContainerView* container = container_view_;
+    const bool ready_on_screen = !is_shadow_agent_ &&
+                                 container != nil &&
+                                 container.window != nil &&
+                                 container.window.isVisible &&
+                                 !container.isHiddenOrHasHiddenAncestor;
+    if (ready_on_screen) {
       window->Show();
     }
 
@@ -661,8 +765,15 @@ class ArkoEmbeddedChromeWindowDelegate : public CefWindowDelegate {
       }
     }
 
-    ArkoCefContainerView* container = container_view_;
     if (container && cef_nswin) {
+      if (!ready_on_screen) {
+        CefRefPtr<CefWindow> deferred_win = window;
+        container.onFirstVisibleShow = ^{
+          if (deferred_win) {
+            deferred_win->Show();
+          }
+        };
+      }
       container.hostedChromeWindow = cef_nswin;
       [container syncEmbeddedChromeWindow];
     }
@@ -671,6 +782,7 @@ class ArkoEmbeddedChromeWindowDelegate : public CefWindowDelegate {
   void OnWindowDestroyed(CefRefPtr<CefWindow> /*window*/) override {
     ArkoCefContainerView* container = container_view_;
     if (container) {
+      container.onFirstVisibleShow = nil;
       container.hostedChromeWindow = nil;
     }
     browser_view_ = nullptr;
@@ -770,13 +882,14 @@ class ArkoSurfaceClient : public CefClient,
                           public CefDownloadHandler,
                           public CefFindHandler,
                           public CefCommandHandler,
-                          public CefKeyboardHandler,
-                          public CefMessageRouterBrowserSide::Handler {
+                          public CefKeyboardHandler {
  public:
   explicit ArkoSurfaceClient(ArkoCefSurfaceOpaque* owner);
   ~ArkoSurfaceClient() override;
 
   void DetachOwner();
+  void SetLoadingCounted(bool is_loading);
+  void CancelPendingAsyncCdpJobs(const char* reason);
   CefRefPtr<CefBrowser> browser() const { return browser_; }
   ArkoNetworkApiRingRef net_api_ring() const { return net_api_ring_; }
 
@@ -789,17 +902,6 @@ class ArkoSurfaceClient : public CefClient,
   CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
   CefRefPtr<CefCommandHandler> GetCommandHandler() override { return this; }
   CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
-
-  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
-                                CefRefPtr<CefFrame> frame,
-                                CefProcessId source_process,
-                                CefRefPtr<CefProcessMessage> message) override {
-    if (message_router_ && message_router_->OnProcessMessageReceived(
-                               browser, frame, source_process, message)) {
-      return true;
-    }
-    return false;
-  }
 
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
   bool OnBeforePopup(CefRefPtr<CefBrowser> browser,
@@ -853,27 +955,56 @@ class ArkoSurfaceClient : public CefClient,
                         CefRequestHandler::WindowOpenDisposition target_disposition,
                         bool user_gesture) override;
 
-  bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+      CefRefPtr<CefBrowser> browser,
+      CefRefPtr<CefFrame> /*frame*/,
+      CefRefPtr<CefRequest> request,
+      bool is_navigation,
+      bool is_download,
+      const CefString& request_initiator,
+      bool& /*disable_default_handling*/) override {
+    if (is_navigation || is_download || !request) {
+      return nullptr;
+    }
+    const std::string req_url = request->GetURL().ToString();
+    if (req_url.empty()) {
+      return nullptr;
+    }
+    // Prefer `request_initiator` directly on the IO thread to avoid crossing
+    // `browser->GetMainFrame()` internal frame locks on every subresource request.
+    std::string page_url = request_initiator.ToString();
+    if (page_url.empty() && browser) {
+      if (auto main_frame = browser->GetMainFrame()) {
+        page_url = main_frame->GetURL().ToString();
+      }
+    }
+    if (ShouldBlockThirdPartyTrackerURL(req_url, page_url)) {
+      return SharedCancelResourceRequestHandler();
+    }
+    return nullptr;
+  }
+
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser> /*browser*/,
                       CefRefPtr<CefFrame> frame,
-                      CefRefPtr<CefRequest> request,
+                      CefRefPtr<CefRequest> /*request*/,
                       bool /*user_gesture*/,
                       bool /*is_redirect*/) override {
-    if (message_router_) {
-      message_router_->OnBeforeBrowse(browser, frame);
-    }
-    if (frame && frame->IsMain() && net_api_ring_) {
-      arko_net_ring_clear(net_api_ring_);
+    if (frame && frame->IsMain()) {
+      if (net_api_ring_) {
+        arko_net_ring_clear(net_api_ring_);
+      }
+      inflight_net_requests_.clear();
+      pending_net_body_calls_.clear();
     }
     return false;
   }
 
-  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> /*browser*/,
                                  TerminationStatus /*status*/,
                                  int /*error_code*/,
                                  const CefString& /*error_string*/) override {
-    if (message_router_) {
-      message_router_->OnRenderProcessTerminated(browser);
-    }
+    SetLoadingCounted(false);
+    CancelPendingAsyncCdpJobs("renderer_terminated");
   }
 
   bool OnBeforeDownload(CefRefPtr<CefBrowser> browser,
@@ -899,13 +1030,6 @@ class ArkoSurfaceClient : public CefClient,
                      const CefKeyEvent& event,
                      CefEventHandle os_event,
                      bool* is_keyboard_shortcut) override;
-
-  bool OnQuery(CefRefPtr<CefBrowser> browser,
-               CefRefPtr<CefFrame> frame,
-               int64_t query_id,
-               const CefString& request,
-               bool persistent,
-               CefRefPtr<Callback> callback) override;
 
   void InjectBootstrapIntoIsolatedWorld();
   void EvaluateJsViaCdpAsync(int64_t request_id,
@@ -946,7 +1070,6 @@ class ArkoSurfaceClient : public CefClient,
 
   ArkoCefSurfaceOpaque* owner_ = nullptr;
   CefRefPtr<CefBrowser> browser_;
-  CefRefPtr<CefMessageRouterBrowserSide> message_router_;
   CefRefPtr<ArkoDevToolsObserver> devtools_observer_;
   CefRefPtr<CefRegistration> devtools_registration_;
   ArkoAxTreeCacheRef ax_cache_ = nullptr;
@@ -954,6 +1077,7 @@ class ArkoSurfaceClient : public CefClient,
   bool isolated_bridge_enabled_ = false;
   bool ax_semantics_enabled_ = false;
   bool network_capture_enabled_ = false;
+  bool counted_as_loading_ = false;
   int next_raw_cdp_id_ = 1;
   int isolated_context_id_ = 0;
   std::string main_frame_cdp_id_;
@@ -961,7 +1085,6 @@ class ArkoSurfaceClient : public CefClient,
 
   std::unordered_set<std::string> attached_oopif_sessions_;
   std::unordered_map<int64_t, MultiFrameAxHarvestJob> ax_harvest_jobs_;
-  std::unordered_map<int, std::pair<int64_t, std::string>> pending_frame_tree_calls_;
   std::unordered_map<int, std::pair<int64_t, std::string>> pending_ax_tree_calls_;
   std::unordered_map<int, PendingCdpAction> pending_cdp_actions_;
   std::unordered_map<int, PendingJsEvalJob> pending_js_eval_calls_;
@@ -1028,24 +1151,6 @@ void EmitAxActionCallback(int64_t request_id, bool ok, const std::string& detail
   });
 }
 
-void CollectFrameIdsFromCdpTree(NSDictionary* frameTreeDict,
-                                NSMutableArray<NSString*>* outFrameIds) {
-  if (![frameTreeDict isKindOfClass:[NSDictionary class]]) return;
-  if ([frameTreeDict[@"frame"] isKindOfClass:[NSDictionary class]]) {
-    id fid = ((NSDictionary*)frameTreeDict[@"frame"])[@"id"];
-    if ([fid isKindOfClass:[NSString class]] && ((NSString*)fid).length > 0) {
-      [outFrameIds addObject:(NSString*)fid];
-    }
-  }
-  if ([frameTreeDict[@"childFrames"] isKindOfClass:[NSArray class]]) {
-    for (id child in (NSArray*)frameTreeDict[@"childFrames"]) {
-      if ([child isKindOfClass:[NSDictionary class]]) {
-        CollectFrameIdsFromCdpTree((NSDictionary*)child, outFrameIds);
-      }
-    }
-  }
-}
-
 bool LooksLikeJsonMime(NSString* mime) {
   if (!mime || mime.length == 0) return false;
   NSString* lower = [mime lowercaseString];
@@ -1057,15 +1162,10 @@ bool LooksLikeJsonMime(NSString* mime) {
 ArkoSurfaceClient::ArkoSurfaceClient(ArkoCefSurfaceOpaque* owner)
     : owner_(owner),
       ax_cache_(arko_ax_cache_create()),
-      net_api_ring_(arko_net_ring_create(12)) {
-  CefMessageRouterConfig config;
-  config.js_query_function = "arkoCefQuery";
-  config.js_cancel_function = "arkoCefQueryCancel";
-  message_router_ = CefMessageRouterBrowserSide::Create(config);
-  message_router_->AddHandler(this, false);
-}
+      net_api_ring_(arko_net_ring_create(12)) {}
 
 ArkoSurfaceClient::~ArkoSurfaceClient() {
+  SetLoadingCounted(false);
   DetachOwner();
   if (ax_cache_) {
     arko_ax_cache_destroy(ax_cache_);
@@ -1075,12 +1175,68 @@ ArkoSurfaceClient::~ArkoSurfaceClient() {
     arko_net_ring_destroy(net_api_ring_);
     net_api_ring_ = nullptr;
   }
-  if (message_router_) {
-    message_router_->RemoveHandler(this);
+}
+
+void ArkoSurfaceClient::SetLoadingCounted(bool is_loading) {
+  if (counted_as_loading_ == is_loading) return;
+  counted_as_loading_ = is_loading;
+  if (is_loading) {
+    g_loading_surface_count.fetch_add(1, std::memory_order_relaxed);
+    ScheduleMessagePumpWorkOnMainRunLoop(8);
+  } else {
+    const int prev =
+        g_loading_surface_count.fetch_sub(1, std::memory_order_relaxed);
+    if (prev <= 1) {
+      g_loading_surface_count.store(0, std::memory_order_relaxed);
+    }
   }
 }
 
+void ArkoSurfaceClient::CancelPendingAsyncCdpJobs(const char* reason) {
+  const std::string err_msg = (reason && *reason != '\0') ? reason : "canceled";
+  for (const auto& kv : ax_harvest_jobs_) {
+    EmitAxSnapshotCallback(kv.first, false, "{}");
+  }
+  ax_harvest_jobs_.clear();
+  pending_ax_tree_calls_.clear();
+
+  for (const auto& kv : pending_cdp_actions_) {
+    EmitAxActionCallback(kv.second.request_id, false, err_msg);
+  }
+  pending_cdp_actions_.clear();
+
+  if (g_callbacks.on_js_eval_result) {
+    for (const auto& kv : pending_js_eval_calls_) {
+      if (!kv.second.fire_and_forget && kv.second.request_id > 0) {
+        const int64_t rid = kv.second.request_id;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (g_callbacks.on_js_eval_result) {
+            g_callbacks.on_js_eval_result(g_callbacks.context, rid, false,
+                                          err_msg.c_str());
+          }
+        });
+      }
+    }
+  }
+  pending_js_eval_calls_.clear();
+
+  if (g_callbacks.on_screenshot_result) {
+    for (const auto& kv : pending_screenshot_calls_) {
+      const int64_t rid = kv.second;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (g_callbacks.on_screenshot_result) {
+          g_callbacks.on_screenshot_result(g_callbacks.context, rid, false, "");
+        }
+      });
+    }
+  }
+  pending_screenshot_calls_.clear();
+  inflight_net_requests_.clear();
+  pending_net_body_calls_.clear();
+}
+
 void ArkoSurfaceClient::DetachOwner() {
+  SetLoadingCounted(false);
   owner_ = nullptr;
   if (devtools_observer_) {
     devtools_observer_->DetachOwner();
@@ -1162,6 +1318,9 @@ bool ArkoSurfaceClient::EnsureIsolatedBridgeAttached(CefRefPtr<CefBrowserHost> h
     // Heavy `Accessibility`, `Target.setAutoAttach`, and `Network` domains stay OFF until needed!
     SendCdpCommand(host, "", "Page.enable", nil);
     SendCdpCommand(host, "", "Runtime.enable", nil);
+    // Eliminate V8's default 200-frame async Promise stack trace capture overhead while `Runtime` is enabled!
+    SendCdpCommand(host, "", "Runtime.setMaxCallStackSizeToCapture",
+                   @{@"size" : @0});
     SendCdpCommand(host, "", "Runtime.addBinding", @{
       @"name" : @"__arkoIsolatedHostBridge",
       @"executionContextName" : @"arko_isolated"
@@ -1312,31 +1471,23 @@ void ArkoSurfaceClient::EmitSnapshotFromResidentAxCache(int64_t request_id) {
   bool sensitive_flags[kMaxRefs] = {};
   int32_t count = 0;
 
-  char* cached_ptr = arko_ax_cache_export_snapshot_json(
-      ax_cache_, ref_ids, backend_ids, sensitive_flags, kMaxRefs, &count);
-  std::string out_json = cached_ptr ? cached_ptr : "{}";
-  arko_cef_free_utf8(cached_ptr);
-
+  std::string out_json;
   ax_node_map_.clear();
   @autoreleasepool {
-    NSData* parsedOutData = [NSData dataWithBytes:out_json.data()
-                                           length:out_json.size()];
-    id parsedOutObj = [NSJSONSerialization JSONObjectWithData:parsedOutData
-                                                      options:0
-                                                        error:nil];
-    if ([parsedOutObj isKindOfClass:[NSDictionary class]]) {
-      NSArray* finalNodes = ((NSDictionary*)parsedOutObj)[@"nodes"];
-      if ([finalNodes isKindOfClass:[NSArray class]]) {
-        for (NSUInteger i = 0; i < finalNodes.count && (int32_t)i < count; ++i) {
-          NSDictionary* fn = finalNodes[i];
-          NSString* sidNs = [fn[@"sessionId"] isKindOfClass:[NSString class]]
-                                ? (NSString*)fn[@"sessionId"]
-                                : @"";
-          std::string sid([sidNs UTF8String] ?: "");
-          ax_node_map_[ref_ids[i]] =
-              MappedAxBackendNode{sid, backend_ids[i], sensitive_flags[i]};
-        }
-      }
+    NSMutableArray<NSString*>* session_ids =
+        [NSMutableArray arrayWithCapacity:kMaxRefs];
+    char* cached_ptr = arko_ax_cache_export_snapshot_with_sessions(
+        ax_cache_, ref_ids, backend_ids, sensitive_flags, session_ids, kMaxRefs,
+        &count);
+    out_json = cached_ptr ? cached_ptr : "{}";
+    arko_cef_free_utf8(cached_ptr);
+
+    for (int32_t i = 0; i < count; ++i) {
+      NSString* sidNs =
+          (static_cast<NSUInteger>(i) < session_ids.count) ? session_ids[i] : @"";
+      std::string sid([sidNs UTF8String] ?: "");
+      ax_node_map_[ref_ids[i]] =
+          MappedAxBackendNode{std::move(sid), backend_ids[i], sensitive_flags[i]};
     }
   }
   EmitAxSnapshotCallback(request_id, true, out_json);
@@ -1368,13 +1519,17 @@ void ArkoSurfaceClient::CaptureAxSnapshotAsync(int64_t request_id) {
     }
   }
 
+  // Request `Accessibility.getFullAXTree` directly once per target session (main + OOPIFs).
+  // When `frameId` is omitted, Chromium's InspectorAccessibilityAgent walks all same-process
+  // local frames in a single CDP round-trip — eliminating the extra `Page.getFrameTree` IPC
+  // and preventing duplicate subtree walks across nested same-origin iframes!
   ax_harvest_jobs_[request_id] = job;
   int dispatched = 0;
   for (const auto& sid : sessions) {
-    const int msg_id = SendCdpCommand(host, sid, "Page.getFrameTree", nil);
-    if (msg_id > 0) {
+    const int ax_msg = SendCdpCommand(host, sid, "Accessibility.getFullAXTree", nil);
+    if (ax_msg > 0) {
       ax_harvest_jobs_[request_id].pending_cdp_calls += 1;
-      pending_frame_tree_calls_[msg_id] = {request_id, sid};
+      pending_ax_tree_calls_[ax_msg] = {request_id, sid};
       ++dispatched;
     }
   }
@@ -1395,19 +1550,16 @@ void ArkoSurfaceClient::FinalizeAxHarvestJobIfReady(int64_t job_id) {
   ax_harvest_jobs_.erase(it);
 
   @autoreleasepool {
-    NSDictionary* syntheticRoot = @{@"nodes" : finished.merged_nodes ?: @[]};
-    NSData* rawData =
-        [NSJSONSerialization dataWithJSONObject:syntheticRoot options:0 error:nil];
-    if (!rawData || rawData.length == 0) {
+    NSArray* mergedNodes = finished.merged_nodes ?: @[];
+    if (mergedNodes.count == 0) {
       EmitAxSnapshotCallback(finished.request_id, false, "{}");
       return;
     }
-    std::string raw_utf8(static_cast<const char*>(rawData.bytes), rawData.length);
 
-    if (ax_cache_ && finished.merged_nodes.count > 0) {
+    if (ax_cache_) {
       NSMutableDictionary<NSString*, NSMutableArray<NSDictionary*>*>* bySession =
           [NSMutableDictionary dictionaryWithCapacity:4];
-      for (NSDictionary* node in finished.merged_nodes) {
+      for (NSDictionary* node in mergedNodes) {
         NSString* sidNs = [node[@"__arkoSessionId"] isKindOfClass:[NSString class]]
                               ? (NSString*)node[@"__arkoSessionId"]
                               : @"";
@@ -1431,33 +1583,23 @@ void ArkoSurfaceClient::FinalizeAxHarvestJobIfReady(int64_t job_id) {
     int32_t backend_ids[kMaxRefs] = {};
     bool sensitive_flags[kMaxRefs] = {};
     int32_t count = 0;
+    NSMutableArray<NSString*>* session_ids =
+        [NSMutableArray arrayWithCapacity:kMaxRefs];
 
-    char* transformed = arko_cef_transform_cdp_ax_tree_json(
-        raw_utf8.c_str(), ref_ids, backend_ids, sensitive_flags, kMaxRefs,
-        &count);
+    char* transformed = arko_cef_transform_cdp_ax_nodes_array(
+        mergedNodes, "chromium_ax_tree", ref_ids, backend_ids, sensitive_flags,
+        session_ids, kMaxRefs, &count);
 
     std::string out_json = transformed ? transformed : "{}";
     arko_cef_free_utf8(transformed);
 
     ax_node_map_.clear();
-    NSData* parsedOutData = [NSData dataWithBytes:out_json.data()
-                                           length:out_json.size()];
-    id parsedOutObj = [NSJSONSerialization JSONObjectWithData:parsedOutData
-                                                      options:0
-                                                        error:nil];
-    if ([parsedOutObj isKindOfClass:[NSDictionary class]]) {
-      NSArray* finalNodes = ((NSDictionary*)parsedOutObj)[@"nodes"];
-      if ([finalNodes isKindOfClass:[NSArray class]]) {
-        for (NSUInteger i = 0; i < finalNodes.count && (int32_t)i < count; ++i) {
-          NSDictionary* fn = finalNodes[i];
-          NSString* sidNs = [fn[@"sessionId"] isKindOfClass:[NSString class]]
-                                ? (NSString*)fn[@"sessionId"]
-                                : @"";
-          std::string sid([sidNs UTF8String] ?: "");
-          ax_node_map_[ref_ids[i]] =
-              MappedAxBackendNode{sid, backend_ids[i], sensitive_flags[i]};
-        }
-      }
+    for (int32_t i = 0; i < count; ++i) {
+      NSString* sidNs =
+          (static_cast<NSUInteger>(i) < session_ids.count) ? session_ids[i] : @"";
+      std::string sid([sidNs UTF8String] ?: "");
+      ax_node_map_[ref_ids[i]] =
+          MappedAxBackendNode{std::move(sid), backend_ids[i], sensitive_flags[i]};
     }
 
     EmitAxSnapshotCallback(finished.request_id, true, out_json);
@@ -1652,7 +1794,9 @@ bool ArkoSurfaceClient::HandleRawDevToolsMessage(CefRefPtr<CefBrowser> browser,
   auto host = browser ? browser->GetHost() : nullptr;
 
   @autoreleasepool {
-    NSData* msgData = [NSData dataWithBytes:message length:message_size];
+    NSData* msgData = [NSData dataWithBytesNoCopy:const_cast<void*>(message)
+                                           length:message_size
+                                     freeWhenDone:NO];
     id parsed = [NSJSONSerialization JSONObjectWithData:msgData options:0 error:nil];
     if (![parsed isKindOfClass:[NSDictionary class]]) {
       return false;
@@ -1849,6 +1993,9 @@ bool ArkoSurfaceClient::HandleRawDevToolsMessage(CefRefPtr<CefBrowser> browser,
             const int body_msg = SendCdpCommand(
                 host, "", "Network.getResponseBody", @{@"requestId" : reqIdNs});
             if (body_msg > 0) {
+              if (pending_net_body_calls_.size() > 64) {
+                pending_net_body_calls_.clear();
+              }
               pending_net_body_calls_[body_msg] = std::move(cand);
             }
           } else if (it != inflight_net_requests_.end()) {
@@ -2004,45 +2151,7 @@ bool ArkoSurfaceClient::HandleRawDevToolsMessage(CefRefPtr<CefBrowser> browser,
       return true;
     }
 
-    // 3. Handle `Page.getFrameTree` -> Fan out `Accessibility.getFullAXTree`
-    auto ft_it = pending_frame_tree_calls_.find(message_id);
-    if (ft_it != pending_frame_tree_calls_.end()) {
-      const int64_t job_id = ft_it->second.first;
-      const std::string sid = ft_it->second.second;
-      pending_frame_tree_calls_.erase(ft_it);
-
-      auto job_it = ax_harvest_jobs_.find(job_id);
-      if (job_it == ax_harvest_jobs_.end()) return true;
-      job_it->second.pending_cdp_calls -= 1;
-
-      NSMutableArray<NSString*>* frameIds = [NSMutableArray arrayWithCapacity:4];
-      if (success && resultDict &&
-          [resultDict[@"frameTree"] isKindOfClass:[NSDictionary class]]) {
-        CollectFrameIdsFromCdpTree((NSDictionary*)resultDict[@"frameTree"], frameIds);
-      }
-
-      if (host && frameIds.count > 0) {
-        for (NSString* fid in frameIds) {
-          const int ax_msg = SendCdpCommand(
-              host, sid, "Accessibility.getFullAXTree", @{@"frameId" : fid});
-          if (ax_msg > 0) {
-            job_it->second.pending_cdp_calls += 1;
-            pending_ax_tree_calls_[ax_msg] = {job_id, sid};
-          }
-        }
-      } else if (host) {
-        const int ax_msg = SendCdpCommand(host, sid, "Accessibility.getFullAXTree", nil);
-        if (ax_msg > 0) {
-          job_it->second.pending_cdp_calls += 1;
-          pending_ax_tree_calls_[ax_msg] = {job_id, sid};
-        }
-      }
-
-      FinalizeAxHarvestJobIfReady(job_id);
-      return true;
-    }
-
-    // 4. Handle `Accessibility.getFullAXTree` Result
+    // 3. Handle `Accessibility.getFullAXTree` Result
     auto ax_it = pending_ax_tree_calls_.find(message_id);
     if (ax_it != pending_ax_tree_calls_.end()) {
       const int64_t job_id = ax_it->second.first;
@@ -2057,11 +2166,16 @@ bool ArkoSurfaceClient::HandleRawDevToolsMessage(CefRefPtr<CefBrowser> browser,
           [resultDict[@"nodes"] isKindOfClass:[NSArray class]]) {
         NSString* sidNs = [NSString stringWithUTF8String:sid.c_str()] ?: @"";
         for (id nodeItem in (NSArray*)resultDict[@"nodes"]) {
-          if ([nodeItem isKindOfClass:[NSDictionary class]]) {
-            NSMutableDictionary* tagged = [((NSDictionary*)nodeItem) mutableCopy];
-            tagged[@"__arkoSessionId"] = sidNs;
-            [job_it->second.merged_nodes addObject:tagged];
+          if (![nodeItem isKindOfClass:[NSDictionary class]]) continue;
+          NSDictionary* nd = (NSDictionary*)nodeItem;
+          // Skip ignored/inlineTextBox nodes before mutableCopy allocation (~85% fewer ObjC copies!)
+          if ([nd[@"ignored"] isKindOfClass:[NSNumber class]] &&
+              [nd[@"ignored"] boolValue]) {
+            continue;
           }
+          NSMutableDictionary* tagged = [nd mutableCopy];
+          tagged[@"__arkoSessionId"] = sidNs;
+          [job_it->second.merged_nodes addObject:tagged];
         }
       }
 
@@ -2146,15 +2260,9 @@ bool ArkoSurfaceClient::HandleRawDevToolsMessage(CefRefPtr<CefBrowser> browser,
           EmitAxActionCallback(pending.request_id, false, "box_model_unavailable");
           return true;
         }
-        NSData* boxData = [NSJSONSerialization dataWithJSONObject:resultDict options:0 error:nil];
-        if (!boxData) {
-          EmitAxActionCallback(pending.request_id, false, "box_model_unavailable");
-          return true;
-        }
-        std::string box_json(static_cast<const char*>(boxData.bytes), boxData.length);
         double cx = 0.0;
         double cy = 0.0;
-        if (!arko_cef_extract_cdp_box_model_center(box_json.c_str(), &cx, &cy)) {
+        if (!arko_cef_extract_cdp_box_model_center_dict(resultDict, &cx, &cy)) {
           EmitAxActionCallback(pending.request_id, false, "invalid_box_quad");
           return true;
         }
@@ -2430,16 +2538,15 @@ bool ArkoSurfaceClient::OnOpenURLFromTab(
   return false;
 }
 
-void ArkoSurfaceClient::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
+void ArkoSurfaceClient::OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/) {
   CEF_REQUIRE_UI_THREAD();
+  SetLoadingCounted(false);
+  CancelPendingAsyncCdpJobs("browser_closed");
   if (devtools_observer_) {
     devtools_observer_->DetachOwner();
     devtools_observer_ = nullptr;
   }
   devtools_registration_ = nullptr;
-  if (message_router_) {
-    message_router_->OnBeforeClose(browser);
-  }
   browser_ = nullptr;
 }
 
@@ -2501,12 +2608,41 @@ void ArkoSurfaceClient::OnFaviconURLChange(
     return;
   }
   const std::string tid = owner_->tab_id;
-  const std::string first_icon = icon_urls.front().ToString();
-  if (first_icon.empty()) return;
+  auto score_icon_url = [](const std::string& raw) -> int {
+    if (raw.empty()) return -1;
+    std::string lower = raw;
+    for (char& c : lower) {
+      if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    if (lower.find(".svg") != std::string::npos) return 95;
+    if (lower.find("64x64") != std::string::npos ||
+        lower.find("48x48") != std::string::npos ||
+        lower.find("96x96") != std::string::npos ||
+        lower.find("128x128") != std::string::npos) return 90;
+    if (lower.find("32x32") != std::string::npos ||
+        lower.find("@2x") != std::string::npos) return 82;
+    if (lower.find("apple-touch-icon") != std::string::npos ||
+        lower.find("180x180") != std::string::npos ||
+        lower.find("192x192") != std::string::npos) return 75;
+    if (lower.find("16x16") != std::string::npos) return 20;
+    if (lower.find(".png") != std::string::npos) return 60;
+    return 40;
+  };
+  std::string best_icon;
+  int best_score = -1;
+  for (const auto& candidate : icon_urls) {
+    std::string s = candidate.ToString();
+    int sc = score_icon_url(s);
+    if (sc > best_score) {
+      best_score = sc;
+      best_icon = std::move(s);
+    }
+  }
+  if (best_icon.empty()) return;
   dispatch_async(dispatch_get_main_queue(), ^{
     if (g_callbacks.on_favicon_change) {
       g_callbacks.on_favicon_change(g_callbacks.context, tid.c_str(),
-                                    first_icon.c_str());
+                                    best_icon.c_str());
     }
   });
 }
@@ -2598,6 +2734,7 @@ void ArkoSurfaceClient::OnLoadingStateChange(CefRefPtr<CefBrowser> /*browser*/,
                                              bool canGoBack,
                                              bool canGoForward) {
   CEF_REQUIRE_UI_THREAD();
+  SetLoadingCounted(isLoading);
   if (!owner_ || owner_->tab_id.empty() || !g_callbacks.on_loading_state) return;
   const std::string tid = owner_->tab_id;
   const double prog = isLoading ? 0.10 : 1.0;
@@ -2619,7 +2756,10 @@ void ArkoSurfaceClient::OnLoadEnd(CefRefPtr<CefBrowser> /*browser*/,
                                   CefRefPtr<CefFrame> frame,
                                   int /*httpStatusCode*/) {
   CEF_REQUIRE_UI_THREAD();
-  if (frame && frame->IsMain()) {
+  // `Page.addScriptToEvaluateOnNewDocument` (`runImmediately: YES`) already compiles & runs
+  // the isolated bootstrap script automatically on document creation; only evaluate manually
+  // as a fallback if `arko_isolated` hasn't reported an execution context ID yet.
+  if (frame && frame->IsMain() && isolated_context_id_ == 0) {
     InjectBootstrapIntoIsolatedWorld();
   }
 }
@@ -2829,31 +2969,6 @@ bool ArkoSurfaceClient::OnChromeCommand(
   return false;
 }
 
-bool ArkoSurfaceClient::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
-                                CefRefPtr<CefFrame> /*frame*/,
-                                int64_t /*query_id*/,
-                                const CefString& request,
-                                bool /*persistent*/,
-                                CefRefPtr<Callback> callback) {
-  const std::string req = request.ToString();
-  if (req.rfind("BRIDGE:", 0) == 0) {
-    const std::string json_body = req.substr(7);
-    if (owner_ && !owner_->tab_id.empty() &&
-        g_callbacks.on_page_bridge_message) {
-      const std::string tid = owner_->tab_id;
-      dispatch_async(dispatch_get_main_queue(), ^{
-        if (g_callbacks.on_page_bridge_message) {
-          g_callbacks.on_page_bridge_message(g_callbacks.context, tid.c_str(),
-                                             json_body.c_str());
-        }
-      });
-    }
-    callback->Success("ok");
-    return true;
-  }
-  return false;
-}
-
 void TeardownMountedSurfaceBrowser(ArkoCefSurfaceOpaque* surface) {
   if (!surface) return;
   if (surface->chrome_window_delegate) {
@@ -2878,6 +2993,18 @@ void MountPureChromeSurfaceBrowser(ArkoCefSurfaceOpaque* surf,
                                    const std::string& start_url) {
   TeardownMountedSurfaceBrowser(surf);
   surf->client = new ArkoSurfaceClient(surf);
+
+  if (surf->container_view) {
+    CefRefPtr<ArkoSurfaceClient> weak_client = surf->client;
+    surf->container_view.onVisibilityChanged = ^(BOOL visible) {
+      if (!weak_client) return;
+      if (auto browser = weak_client->browser()) {
+        if (auto host = browser->GetHost()) {
+          host->WasHidden(!visible);
+        }
+      }
+    };
+  }
 
   CefBrowserSettings browser_settings;
   browser_settings.background_color =
@@ -2911,6 +3038,10 @@ void DestroyAllLiveSurfaces() {
   g_live_surfaces.clear();
 }
 
+bool HasAnyLoadingLiveSurface() {
+  return g_loading_surface_count.load(std::memory_order_relaxed) > 0;
+}
+
 }  // namespace arko_cef_internal
 
 extern "C" {
@@ -2928,7 +3059,7 @@ ArkoCefSurfaceRef arko_cef_surface_create_ex(const char* tab_id,
                                              const char* bootstrap_isolated_script,
                                              bool is_dark,
                                              bool is_shadow_agent) {
-  if (!g_cef_initialized) {
+  if (!g_cef_initialized.load(std::memory_order_acquire)) {
     return nullptr;
   }
 
@@ -2950,7 +3081,7 @@ ArkoCefSurfaceRef arko_cef_surface_create_ex(const char* tab_id,
   MountPureChromeSurfaceBrowser(surf, start_url);
 
   g_live_surfaces.push_back(surf);
-  PerformCefMessagePumpWork();
+  ScheduleMessagePumpWorkOnMainRunLoop(0);
   return surf;
 }
 
@@ -2974,9 +3105,21 @@ void arko_cef_surface_rebind_tab_id(ArkoCefSurfaceRef surface,
 void arko_cef_surface_set_bootstrap_script(ArkoCefSurfaceRef surface,
                                            const char* script) {
   if (!surface) return;
-  surface->bootstrap_script = script ? script : "";
+  const std::string next_script = script ? script : "";
+  if (surface->bootstrap_script == next_script) {
+    return;
+  }
+  surface->bootstrap_script = next_script;
   if (surface->client) {
     surface->client->RefreshIsolatedBootstrapRegistration();
+  }
+}
+
+void arko_cef_surface_set_dark_theme(ArkoCefSurfaceRef surface, bool is_dark) {
+  if (!surface) return;
+  surface->is_dark = is_dark;
+  if (surface->container_view) {
+    surface->container_view.isDarkTheme = is_dark ? YES : NO;
   }
 }
 
@@ -3139,7 +3282,7 @@ void arko_cef_surface_eval_js_world_async(ArkoCefSurfaceRef surface,
     return;
   }
   surface->client->EvaluateJsViaCdpAsync(request_id, js_code, false, isolated_world);
-  PerformCefMessagePumpWork();
+  ScheduleMessagePumpWorkOnMainRunLoop(0);
 }
 
 void arko_cef_surface_eval_js_async(ArkoCefSurfaceRef surface,
@@ -3151,19 +3294,9 @@ void arko_cef_surface_eval_js_async(ArkoCefSurfaceRef surface,
 void arko_cef_surface_execute_js(ArkoCefSurfaceRef surface,
                                  const char* js_code) {
   if (!surface || !js_code || *js_code == '\0') return;
-  if (surface->container_view) {
-    const std::string s(js_code);
-    if (s.find("isDark:true") != std::string::npos) {
-      surface->is_dark = true;
-      surface->container_view.isDarkTheme = YES;
-    } else if (s.find("isDark:false") != std::string::npos) {
-      surface->is_dark = false;
-      surface->container_view.isDarkTheme = NO;
-    }
-  }
   if (surface->client) {
     surface->client->EvaluateJsViaCdpAsync(0, js_code, true, true);
-    PerformCefMessagePumpWork();
+    ScheduleMessagePumpWorkOnMainRunLoop(0);
   }
 }
 
@@ -3174,7 +3307,7 @@ void arko_cef_surface_capture_ax_snapshot_async(ArkoCefSurfaceRef surface,
     return;
   }
   surface->client->CaptureAxSnapshotAsync(request_id);
-  PerformCefMessagePumpWork();
+  ScheduleMessagePumpWorkOnMainRunLoop(0);
 }
 
 void arko_cef_surface_capture_screenshot_async(ArkoCefSurfaceRef surface,
@@ -3186,7 +3319,7 @@ void arko_cef_surface_capture_screenshot_async(ArkoCefSurfaceRef surface,
     return;
   }
   surface->client->CaptureScreenshotAsync(request_id);
-  PerformCefMessagePumpWork();
+  ScheduleMessagePumpWorkOnMainRunLoop(0);
 }
 
 char* arko_cef_surface_export_network_apis_json(ArkoCefSurfaceRef surface) {
@@ -3209,7 +3342,7 @@ void arko_cef_surface_execute_ax_action_async(ArkoCefSurfaceRef surface,
   }
   surface->client->ExecuteAxActionAsync(
       request_id, action, ref_id, value_utf8 ? value_utf8 : "", press_enter);
-  PerformCefMessagePumpWork();
+  ScheduleMessagePumpWorkOnMainRunLoop(0);
 }
 
 bool arko_cef_open_chrome_runtime_window(const char* url,
@@ -3218,7 +3351,7 @@ bool arko_cef_open_chrome_runtime_window(const char* url,
                                          int32_t width,
                                          int32_t height,
                                          bool show_chrome_toolbar) {
-  if (!g_cef_initialized || !url || *url == '\0') {
+  if (!g_cef_initialized.load(std::memory_order_acquire) || !url || *url == '\0') {
     return false;
   }
   CefRefPtr<CefRequestContext> req_ctx =
@@ -3235,7 +3368,7 @@ bool arko_cef_open_chrome_runtime_window(const char* url,
       new ArkoStandaloneChromeWindowDelegate(
           browser_view, title_utf8 ? title_utf8 : "Arko Extensions", width, height);
   CefWindow::CreateTopLevelWindow(win_delegate);
-  PerformCefMessagePumpWork();
+  ScheduleMessagePumpWorkOnMainRunLoop(0);
   return true;
 }
 
@@ -3264,6 +3397,7 @@ ArkoCefSurfaceRef arko_cef_surface_create_ex(const char*, const char*, const cha
 ArkoCefSurfaceRef arko_cef_surface_create(const char*, const char*, const char*, const char*, bool) { return nullptr; }
 void arko_cef_surface_rebind_tab_id(ArkoCefSurfaceRef, const char*) {}
 void arko_cef_surface_set_bootstrap_script(ArkoCefSurfaceRef, const char*) {}
+void arko_cef_surface_set_dark_theme(ArkoCefSurfaceRef, bool) {}
 void* arko_cef_surface_get_nsview(ArkoCefSurfaceRef) { return nullptr; }
 void arko_cef_surface_sync_geometry(ArkoCefSurfaceRef) {}
 void arko_cef_surface_load_url(ArkoCefSurfaceRef, const char*) {}

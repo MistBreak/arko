@@ -79,21 +79,133 @@ bool ExtractAxValueBool(id boxObj) {
 }
 
 NSString* CollapseWhitespace(NSString* raw, NSUInteger maxLen) {
-  if (!raw || raw.length == 0) return @"";
-  NSArray<NSString*>* parts = [raw
-      componentsSeparatedByCharactersInSet:[NSCharacterSet
-                                               whitespaceAndNewlineCharacterSet]];
-  NSMutableArray<NSString*>* nonEmpty = [NSMutableArray arrayWithCapacity:parts.count];
-  for (NSString* p in parts) {
-    if (p.length > 0) {
-      [nonEmpty addObject:p];
+  if (!raw) return @"";
+  const NSUInteger len = raw.length;
+  if (len == 0) return @"";
+
+  // Fast single-pass UTF-16 scan: avoids NSArray/NSMutableArray allocations for thousands of AX nodes.
+  const NSUInteger scanLimit = std::min<NSUInteger>(len, maxLen * 3 + 32);
+  unichar stackBuf[512];
+  std::vector<unichar> heapBuf;
+  unichar* outBuf = (maxLen + 2 <= 512) ? stackBuf : nullptr;
+  if (!outBuf) {
+    heapBuf.resize(maxLen + 2);
+    outBuf = heapBuf.data();
+  }
+
+  NSUInteger outCount = 0;
+  bool inSpace = true;  // trims leading whitespace
+  for (NSUInteger i = 0; i < scanLimit && outCount < maxLen; ++i) {
+    const unichar ch = [raw characterAtIndex:i];
+    const bool isWs = (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' ||
+                       ch == 0x00A0 || ch == 0x200B);
+    if (isWs) {
+      if (!inSpace && outCount < maxLen) {
+        outBuf[outCount++] = ' ';
+        inSpace = true;
+      }
+    } else {
+      outBuf[outCount++] = ch;
+      inSpace = false;
     }
   }
-  NSString* joined = [nonEmpty componentsJoinedByString:@" "];
-  if (joined.length > maxLen) {
-    return [joined substringToIndex:maxLen];
+  if (outCount > 0 && outBuf[outCount - 1] == ' ') {
+    --outCount;
   }
-  return joined;
+  if (outCount == 0) return @"";
+  return [NSString stringWithCharacters:outBuf length:outCount];
+}
+
+bool IsIgnorableRawAxNode(NSDictionary* axNode) {
+  if ([axNode[@"ignored"] isKindOfClass:[NSNumber class]] &&
+      [axNode[@"ignored"] boolValue]) {
+    return true;
+  }
+  NSString* roleRaw = ExtractAxValueString(axNode[@"role"]);
+  if (roleRaw.length == 0) return true;
+  return [roleRaw caseInsensitiveCompare:@"none"] == NSOrderedSame ||
+         [roleRaw caseInsensitiveCompare:@"generic"] == NSOrderedSame ||
+         [roleRaw caseInsensitiveCompare:@"inlinetextbox"] == NSOrderedSame;
+}
+
+std::string ScrubSensitiveUrlQueryParams(const char* raw_url) {
+  if (!raw_url || *raw_url == '\0') return {};
+  std::string url(raw_url);
+  const size_t q_pos = url.find('?');
+  if (q_pos == std::string::npos) return url;
+
+  const size_t frag_pos = url.find('#', q_pos + 1);
+  const std::string_view query_view(
+      url.data() + q_pos + 1,
+      (frag_pos == std::string::npos ? url.size() : frag_pos) - (q_pos + 1));
+
+  std::string out;
+  out.reserve(url.size());
+  out.append(url, 0, q_pos + 1);
+
+  size_t cursor = 0;
+  bool first = true;
+  while (cursor <= query_view.size()) {
+    const size_t amp = query_view.find('&', cursor);
+    const std::string_view pair =
+        (amp == std::string_view::npos)
+            ? query_view.substr(cursor)
+            : query_view.substr(cursor, amp - cursor);
+    if (!first) out.push_back('&');
+    first = false;
+
+    const size_t eq = pair.find('=');
+    if (eq == std::string_view::npos) {
+      out.append(pair);
+    } else {
+      const std::string_view key = pair.substr(0, eq);
+      std::string lower_key;
+      lower_key.reserve(key.size());
+      for (unsigned char c : key) {
+        lower_key.push_back(
+            static_cast<char>((c >= 'A' && c <= 'Z') ? (c | 0x20) : c));
+      }
+      const bool sensitive =
+          lower_key.find("token") != std::string::npos ||
+          lower_key.find("key") != std::string::npos ||
+          lower_key.find("secret") != std::string::npos ||
+          lower_key.find("password") != std::string::npos ||
+          lower_key.find("passwd") != std::string::npos ||
+          lower_key.find("auth") != std::string::npos ||
+          lower_key == "sig" || lower_key == "signature" ||
+          lower_key == "session" || lower_key == "sessionid" ||
+          lower_key == "code";
+      out.append(key);
+      out.push_back('=');
+      if (sensitive) {
+        out.append("[REDACTED]");
+      } else {
+        out.append(pair.substr(eq + 1));
+      }
+    }
+    if (amp == std::string_view::npos) break;
+    cursor = amp + 1;
+  }
+
+  if (frag_pos != std::string::npos) {
+    out.append(url, frag_pos, std::string::npos);
+  }
+  return out;
+}
+
+std::string TruncateValidUtf8(const char* utf8, size_t max_bytes) {
+  if (!utf8 || *utf8 == '\0') return {};
+  const size_t len = std::strlen(utf8);
+  if (len <= max_bytes) {
+    return std::string(utf8, len);
+  }
+  size_t cut = max_bytes;
+  // If `utf8[cut]` is a UTF-8 continuation byte (`10xxxxxx`), back up to the lead byte
+  // so we never split a multi-byte character (which causes NSString UTF-8 init to return nil!).
+  while (cut > 0 && (static_cast<unsigned char>(utf8[cut]) & 0xC0) == 0x80) {
+    --cut;
+  }
+  return std::string(utf8, cut);
 }
 
 bool IsStructuredJsonMime(const std::string& mime) {
@@ -110,50 +222,31 @@ bool IsStructuredJsonMime(const std::string& mime) {
 
 }  // namespace
 
-extern "C" {
-
-void arko_cef_free_utf8(char* str) {
-  if (str) {
-    std::free(str);
-  }
-}
-
-char* arko_cef_transform_cdp_ax_tree_json(const char* raw_cdp_result_utf8,
-                                          int32_t* out_ref_ids,
-                                          int32_t* out_backend_node_ids,
-                                          bool* out_sensitive_flags,
-                                          int32_t max_mappings,
-                                          int32_t* out_mapping_count) {
+char* arko_cef_transform_cdp_ax_nodes_array(
+    NSArray* rawNodes,
+    const char* source_tag,
+    int32_t* out_ref_ids,
+    int32_t* out_backend_node_ids,
+    bool* out_sensitive_flags,
+    NSMutableArray<NSString*>* out_session_ids,
+    int32_t max_mappings,
+    int32_t* out_mapping_count) {
   if (out_mapping_count) {
     *out_mapping_count = 0;
   }
-  if (!raw_cdp_result_utf8 || *raw_cdp_result_utf8 == '\0') {
-    return DuplicateCString(
-        "{\"ok\":false,\"source\":\"chromium_ax_tree\",\"excerpt\":\"\",\"nodes\":[]}");
+  if (out_session_ids) {
+    [out_session_ids removeAllObjects];
+  }
+  const char* resolved_source =
+      (source_tag && *source_tag != '\0') ? source_tag : "chromium_ax_tree";
+  if (!rawNodes || rawNodes.count == 0) {
+    std::string empty_json = std::string("{\"ok\":false,\"source\":\"") +
+                             resolved_source +
+                             "\",\"excerpt\":\"\",\"nodes\":[]}";
+    return DuplicateCString(empty_json);
   }
 
   @autoreleasepool {
-    NSData* data = [NSData dataWithBytes:raw_cdp_result_utf8
-                                  length:std::strlen(raw_cdp_result_utf8)];
-    if (!data) {
-      return DuplicateCString(
-          "{\"ok\":false,\"source\":\"chromium_ax_tree\",\"excerpt\":\"\",\"nodes\":[]}");
-    }
-    id rootObj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-    if (![rootObj isKindOfClass:[NSDictionary class]]) {
-      return DuplicateCString(
-          "{\"ok\":false,\"source\":\"chromium_ax_tree\",\"excerpt\":\"\",\"nodes\":[]}");
-    }
-
-    NSDictionary* rootDict = (NSDictionary*)rootObj;
-    NSArray* rawNodes = [rootDict[@"nodes"] isKindOfClass:[NSArray class]]
-                            ? (NSArray*)rootDict[@"nodes"]
-                            : nil;
-    if (!rawNodes || rawNodes.count == 0) {
-      return DuplicateCString(
-          "{\"ok\":false,\"source\":\"chromium_ax_tree\",\"excerpt\":\"\",\"nodes\":[]}");
-    }
-
     static NSSet<NSString*>* s_interactive_roles = nil;
     static NSSet<NSString*>* s_editable_roles = nil;
     static NSSet<NSString*>* s_text_roles = nil;
@@ -279,12 +372,13 @@ char* arko_cef_transform_cdp_ax_tree_json(const char* raw_cdp_result_utf8,
         continue;
       }
 
-      NSString* combinedMeta =
-          [NSString stringWithFormat:@"%@ %@ %@ %@", roleRaw, inputTypeStr,
-                                     nameStr ?: @"", descStr ?: @""];
-      const bool isSensitive = isProtectedPassword ||
-                               [inputTypeStr isEqualToString:@"password"] ||
-                               ContainsCaseInsensitiveToken(combinedMeta);
+      const bool isSensitive =
+          isProtectedPassword ||
+          [inputTypeStr isEqualToString:@"password"] ||
+          ContainsCaseInsensitiveToken(roleRaw) ||
+          ContainsCaseInsensitiveToken(inputTypeStr) ||
+          ContainsCaseInsensitiveToken(nameStr) ||
+          ContainsCaseInsensitiveToken(descStr);
 
       NSString* displayLabel = nameStr.length > 0
                                    ? nameStr
@@ -306,6 +400,9 @@ char* arko_cef_transform_cdp_ax_tree_json(const char* raw_cdp_result_utf8,
         out_ref_ids[mappedCount] = assignedRef;
         out_backend_node_ids[mappedCount] = backendId;
         out_sensitive_flags[mappedCount] = isSensitive;
+        if (out_session_ids) {
+          [out_session_ids addObject:sessionTag];
+        }
         ++mappedCount;
       }
 
@@ -335,9 +432,10 @@ char* arko_cef_transform_cdp_ax_tree_json(const char* raw_cdp_result_utf8,
       fullExcerpt = [fullExcerpt substringToIndex:8000];
     }
 
+    NSString* sourceNs = [NSString stringWithUTF8String:resolved_source] ?: @"chromium_ax_tree";
     NSDictionary* payload = @{
       @"ok" : @YES,
-      @"source" : @"chromium_ax_tree",
+      @"source" : sourceNs,
       @"excerpt" : fullExcerpt ?: @"",
       @"nodes" : outNodes
     };
@@ -345,11 +443,92 @@ char* arko_cef_transform_cdp_ax_tree_json(const char* raw_cdp_result_utf8,
                                                       options:0
                                                         error:nil];
     if (!outData) {
-      return DuplicateCString(
-          "{\"ok\":false,\"source\":\"chromium_ax_tree\",\"excerpt\":\"\",\"nodes\":[]}");
+      std::string empty_json = std::string("{\"ok\":false,\"source\":\"") +
+                               resolved_source +
+                               "\",\"excerpt\":\"\",\"nodes\":[]}";
+      return DuplicateCString(empty_json);
     }
     std::string utf8(static_cast<const char*>(outData.bytes), outData.length);
     return DuplicateCString(utf8);
+  }
+}
+
+bool arko_cef_extract_cdp_box_model_center_dict(NSDictionary* root,
+                                                double* out_x,
+                                                double* out_y) {
+  if (!root || !out_x || !out_y) return false;
+  NSDictionary* model = [root[@"model"] isKindOfClass:[NSDictionary class]]
+                            ? (NSDictionary*)root[@"model"]
+                            : root;
+  NSArray* quad = nil;
+  if ([model[@"border"] isKindOfClass:[NSArray class]] &&
+      ((NSArray*)model[@"border"]).count >= 8) {
+    quad = (NSArray*)model[@"border"];
+  } else if ([model[@"content"] isKindOfClass:[NSArray class]] &&
+             ((NSArray*)model[@"content"]).count >= 8) {
+    quad = (NSArray*)model[@"content"];
+  }
+  if (!quad) return false;
+
+  double sumX = 0.0;
+  double sumY = 0.0;
+  for (int i = 0; i < 4; ++i) {
+    id vx = quad[i * 2];
+    id vy = quad[i * 2 + 1];
+    if (![vx isKindOfClass:[NSNumber class]] ||
+        ![vy isKindOfClass:[NSNumber class]]) {
+      return false;
+    }
+    sumX += [((NSNumber*)vx) doubleValue];
+    sumY += [((NSNumber*)vy) doubleValue];
+  }
+  *out_x = sumX * 0.25;
+  *out_y = sumY * 0.25;
+  return std::isfinite(*out_x) && std::isfinite(*out_y);
+}
+
+extern "C" {
+
+void arko_cef_free_utf8(char* str) {
+  if (str) {
+    std::free(str);
+  }
+}
+
+char* arko_cef_transform_cdp_ax_tree_json(const char* raw_cdp_result_utf8,
+                                          int32_t* out_ref_ids,
+                                          int32_t* out_backend_node_ids,
+                                          bool* out_sensitive_flags,
+                                          int32_t max_mappings,
+                                          int32_t* out_mapping_count) {
+  if (out_mapping_count) {
+    *out_mapping_count = 0;
+  }
+  if (!raw_cdp_result_utf8 || *raw_cdp_result_utf8 == '\0') {
+    return DuplicateCString(
+        "{\"ok\":false,\"source\":\"chromium_ax_tree\",\"excerpt\":\"\",\"nodes\":[]}");
+  }
+
+  @autoreleasepool {
+    NSData* data = [NSData dataWithBytesNoCopy:const_cast<char*>(raw_cdp_result_utf8)
+                                        length:std::strlen(raw_cdp_result_utf8)
+                                  freeWhenDone:NO];
+    if (!data) {
+      return DuplicateCString(
+          "{\"ok\":false,\"source\":\"chromium_ax_tree\",\"excerpt\":\"\",\"nodes\":[]}");
+    }
+    id rootObj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![rootObj isKindOfClass:[NSDictionary class]]) {
+      return DuplicateCString(
+          "{\"ok\":false,\"source\":\"chromium_ax_tree\",\"excerpt\":\"\",\"nodes\":[]}");
+    }
+    NSDictionary* rootDict = (NSDictionary*)rootObj;
+    NSArray* rawNodes = [rootDict[@"nodes"] isKindOfClass:[NSArray class]]
+                            ? (NSArray*)rootDict[@"nodes"]
+                            : nil;
+    return arko_cef_transform_cdp_ax_nodes_array(
+        rawNodes, "chromium_ax_tree", out_ref_ids, out_backend_node_ids,
+        out_sensitive_flags, nil, max_mappings, out_mapping_count);
   }
 }
 
@@ -358,40 +537,14 @@ bool arko_cef_extract_cdp_box_model_center(const char* raw_box_model_json_utf8,
                                            double* out_y) {
   if (!raw_box_model_json_utf8 || !out_x || !out_y) return false;
   @autoreleasepool {
-    NSData* data = [NSData dataWithBytes:raw_box_model_json_utf8
-                                  length:std::strlen(raw_box_model_json_utf8)];
+    NSData* data =
+        [NSData dataWithBytesNoCopy:const_cast<char*>(raw_box_model_json_utf8)
+                             length:std::strlen(raw_box_model_json_utf8)
+                       freeWhenDone:NO];
     if (!data) return false;
     id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     if (![obj isKindOfClass:[NSDictionary class]]) return false;
-    NSDictionary* root = (NSDictionary*)obj;
-    NSDictionary* model = [root[@"model"] isKindOfClass:[NSDictionary class]]
-                              ? (NSDictionary*)root[@"model"]
-                              : root;
-    NSArray* quad = nil;
-    if ([model[@"border"] isKindOfClass:[NSArray class]] &&
-        ((NSArray*)model[@"border"]).count >= 8) {
-      quad = (NSArray*)model[@"border"];
-    } else if ([model[@"content"] isKindOfClass:[NSArray class]] &&
-               ((NSArray*)model[@"content"]).count >= 8) {
-      quad = (NSArray*)model[@"content"];
-    }
-    if (!quad) return false;
-
-    double sumX = 0.0;
-    double sumY = 0.0;
-    for (int i = 0; i < 4; ++i) {
-      id vx = quad[i * 2];
-      id vy = quad[i * 2 + 1];
-      if (![vx isKindOfClass:[NSNumber class]] ||
-          ![vy isKindOfClass:[NSNumber class]]) {
-        return false;
-      }
-      sumX += [((NSNumber*)vx) doubleValue];
-      sumY += [((NSNumber*)vy) doubleValue];
-    }
-    *out_x = sumX * 0.25;
-    *out_y = sumY * 0.25;
-    return std::isfinite(*out_x) && std::isfinite(*out_y);
+    return arko_cef_extract_cdp_box_model_center_dict((NSDictionary*)obj, out_x, out_y);
   }
 }
 
@@ -435,6 +588,7 @@ struct ArkoAxTreeCacheOpaque {
   std::vector<int32_t> memoized_ref_ids;
   std::vector<int32_t> memoized_backend_ids;
   std::vector<bool> memoized_sensitive_flags;
+  std::vector<std::string> memoized_session_ids;
   std::vector<std::string> session_order;
   std::unordered_map<std::string, ArkoAxSessionPartition> sessions;
 };
@@ -443,7 +597,9 @@ namespace {
 
 NSArray* ExtractCdpNodesArrayFromPayload(const char* raw_utf8) {
   if (!raw_utf8 || *raw_utf8 == '\0') return nil;
-  NSData* data = [NSData dataWithBytes:raw_utf8 length:std::strlen(raw_utf8)];
+  NSData* data = [NSData dataWithBytesNoCopy:const_cast<char*>(raw_utf8)
+                                      length:std::strlen(raw_utf8)
+                                freeWhenDone:NO];
   if (!data) return nil;
   id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
   if ([parsed isKindOfClass:[NSArray class]]) {
@@ -477,14 +633,25 @@ void UpsertNodesIntoPartition(ArkoAxSessionPartition& part,
     if (!nodeIdNs || nodeIdNs.length == 0) continue;
     std::string nodeKey([nodeIdNs UTF8String]);
 
+    // Drop ~85% of ignored/generic/inlineTextBox AX nodes BEFORE mutableCopy allocation!
+    // If an existing stored node transitions to ignored on a delta update, tombstoning it
+    // (`it->second = nil`) removes it from future exports in O(1).
+    if (IsIgnorableRawAxNode(nodeDict)) {
+      auto it = part.nodes_by_id.find(nodeKey);
+      if (it != part.nodes_by_id.end()) {
+        it->second = nil;
+      }
+      continue;
+    }
+
     NSMutableDictionary* tagged = [nodeDict mutableCopy];
     tagged[@"__arkoSessionId"] = sidNs;
     auto it = part.nodes_by_id.find(nodeKey);
     if (it == part.nodes_by_id.end()) {
       part.ordered_ids.push_back(nodeKey);
-      part.nodes_by_id.emplace(nodeKey, [tagged copy]);
+      part.nodes_by_id.emplace(nodeKey, tagged);
     } else {
-      it->second = [tagged copy];
+      it->second = tagged;
     }
   }
 }
@@ -503,11 +670,11 @@ bool arko_ax_cache_seed_session_nodes(ArkoAxTreeCacheRef cache,
     ArkoAxSessionPartition& part = cache->sessions[sid];
     part.ordered_ids.clear();
     part.nodes_by_id.clear();
-    part.ordered_ids.reserve(raw_nodes.count);
+    part.ordered_ids.reserve(std::min<NSUInteger>(raw_nodes.count, 256));
     UpsertNodesIntoPartition(part, sid, raw_nodes);
-    part.seeded = !part.nodes_by_id.empty();
+    part.seeded = true;
     cache->generation += 1;
-    return part.seeded;
+    return true;
   }
 }
 
@@ -574,7 +741,7 @@ void arko_ax_cache_invalidate_session(ArkoAxTreeCacheRef cache,
 bool arko_ax_cache_is_seeded(ArkoAxTreeCacheRef cache) {
   if (!cache || cache->sessions.empty()) return false;
   for (const auto& kv : cache->sessions) {
-    if (kv.second.seeded && !kv.second.nodes_by_id.empty()) {
+    if (kv.second.seeded) {
       return true;
     }
   }
@@ -585,14 +752,21 @@ uint64_t arko_ax_cache_generation(ArkoAxTreeCacheRef cache) {
   return cache ? cache->generation : 0;
 }
 
-char* arko_ax_cache_export_snapshot_json(ArkoAxTreeCacheRef cache,
-                                         int32_t* out_ref_ids,
-                                         int32_t* out_backend_node_ids,
-                                         bool* out_sensitive_flags,
-                                         int32_t max_mappings,
-                                         int32_t* out_mapping_count) {
+}  // extern "C"
+
+char* arko_ax_cache_export_snapshot_with_sessions(
+    ArkoAxTreeCacheRef cache,
+    int32_t* out_ref_ids,
+    int32_t* out_backend_node_ids,
+    bool* out_sensitive_flags,
+    NSMutableArray<NSString*>* out_session_ids,
+    int32_t max_mappings,
+    int32_t* out_mapping_count) {
   if (out_mapping_count) {
     *out_mapping_count = 0;
+  }
+  if (out_session_ids) {
+    [out_session_ids removeAllObjects];
   }
   if (!arko_ax_cache_is_seeded(cache)) {
     return DuplicateCString(
@@ -608,6 +782,12 @@ char* arko_ax_cache_export_snapshot_json(ArkoAxTreeCacheRef cache,
       if (out_ref_ids) out_ref_ids[i] = cache->memoized_ref_ids[i];
       if (out_backend_node_ids) out_backend_node_ids[i] = cache->memoized_backend_ids[i];
       if (out_sensitive_flags) out_sensitive_flags[i] = cache->memoized_sensitive_flags[i];
+      if (out_session_ids &&
+          static_cast<size_t>(i) < cache->memoized_session_ids.size()) {
+        NSString* sidNs =
+            [NSString stringWithUTF8String:cache->memoized_session_ids[i].c_str()] ?: @"";
+        [out_session_ids addObject:sidNs];
+      }
     }
     if (out_mapping_count) {
       *out_mapping_count = n;
@@ -629,38 +809,32 @@ char* arko_ax_cache_export_snapshot_json(ArkoAxTreeCacheRef cache,
       }
     }
 
-    NSDictionary* syntheticRoot = @{@"nodes" : merged};
-    NSData* rawData =
-        [NSJSONSerialization dataWithJSONObject:syntheticRoot options:0 error:nil];
-    if (!rawData || rawData.length == 0) {
-      return DuplicateCString(
-          "{\"ok\":false,\"source\":\"chromium_ax_incremental_cache\",\"excerpt\":\"\",\"nodes\":[]}");
-    }
-    std::string raw_utf8(static_cast<const char*>(rawData.bytes), rawData.length);
-
     constexpr int32_t kMaxRefs = 96;
     int32_t refs[kMaxRefs] = {};
     int32_t backends[kMaxRefs] = {};
     bool sens[kMaxRefs] = {};
     int32_t count = 0;
+    NSMutableArray<NSString*>* sids = [NSMutableArray arrayWithCapacity:kMaxRefs];
 
-    char* transformed = arko_cef_transform_cdp_ax_tree_json(
-        raw_utf8.c_str(), refs, backends, sens, kMaxRefs, &count);
+    // Direct in-memory NSArray transform: eliminates full-AXTree JSON serialize + re-parse!
+    char* transformed = arko_cef_transform_cdp_ax_nodes_array(
+        merged, "chromium_ax_incremental_cache", refs, backends, sens, sids,
+        kMaxRefs, &count);
     std::string json_str = transformed ? transformed : "";
     arko_cef_free_utf8(transformed);
-
-    const std::string from_tag = "\"source\":\"chromium_ax_tree\"";
-    const std::string to_tag = "\"source\":\"chromium_ax_incremental_cache\"";
-    const size_t tag_pos = json_str.find(from_tag);
-    if (tag_pos != std::string::npos) {
-      json_str.replace(tag_pos, from_tag.size(), to_tag);
-    }
 
     cache->memoized_generation = cache->generation;
     cache->memoized_json = json_str;
     cache->memoized_ref_ids.assign(refs, refs + count);
     cache->memoized_backend_ids.assign(backends, backends + count);
     cache->memoized_sensitive_flags.assign(sens, sens + count);
+    cache->memoized_session_ids.clear();
+    cache->memoized_session_ids.reserve(count);
+    for (int32_t i = 0; i < count; ++i) {
+      NSString* sidItem =
+          (static_cast<NSUInteger>(i) < sids.count) ? sids[i] : @"";
+      cache->memoized_session_ids.emplace_back([sidItem UTF8String] ?: "");
+    }
 
     const int32_t cap = std::max<int32_t>(0, max_mappings);
     const int32_t n = std::min<int32_t>(cap, count);
@@ -668,12 +842,30 @@ char* arko_ax_cache_export_snapshot_json(ArkoAxTreeCacheRef cache,
       if (out_ref_ids) out_ref_ids[i] = refs[i];
       if (out_backend_node_ids) out_backend_node_ids[i] = backends[i];
       if (out_sensitive_flags) out_sensitive_flags[i] = sens[i];
+      if (out_session_ids) {
+        NSString* sidItem =
+            (static_cast<NSUInteger>(i) < sids.count) ? sids[i] : @"";
+        [out_session_ids addObject:sidItem];
+      }
     }
     if (out_mapping_count) {
       *out_mapping_count = n;
     }
     return DuplicateCString(json_str);
   }
+}
+
+extern "C" {
+
+char* arko_ax_cache_export_snapshot_json(ArkoAxTreeCacheRef cache,
+                                         int32_t* out_ref_ids,
+                                         int32_t* out_backend_node_ids,
+                                         bool* out_sensitive_flags,
+                                         int32_t max_mappings,
+                                         int32_t* out_mapping_count) {
+  return arko_ax_cache_export_snapshot_with_sessions(
+      cache, out_ref_ids, out_backend_node_ids, out_sensitive_flags, nil,
+      max_mappings, out_mapping_count);
 }
 
 // ============================================================================
@@ -720,12 +912,9 @@ bool arko_net_ring_record(ArkoNetworkApiRingRef ring,
     return false;
   }
 
-  // Scrub auth/cookie query parameters and cap preview to 2048 bytes
-  std::string clean_url(url);
-  std::string preview(body_utf8);
-  if (preview.size() > 2048) {
-    preview.resize(2048);
-  }
+  // Scrub auth/cookie query parameters and cap preview to 2048 bytes on valid UTF-8 boundary
+  std::string clean_url = ScrubSensitiveUrlQueryParams(url);
+  std::string preview = TruncateValidUtf8(body_utf8, 2048);
 
   // Deduplicate consecutive identical URL updates in place
   for (auto it = ring->entries.begin(); it != ring->entries.end(); ++it) {

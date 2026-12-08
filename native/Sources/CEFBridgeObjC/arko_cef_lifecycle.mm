@@ -6,7 +6,9 @@
 #import <AppKit/AppKit.h>
 #import <Cocoa/Cocoa.h>
 #import <Foundation/Foundation.h>
+#include <os/lock.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +18,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -60,7 +63,8 @@
 namespace arko_cef_internal {
 
 ArkoCefCallbacks g_callbacks = {};
-bool g_cef_initialized = false;
+std::atomic<bool> g_cef_initialized{false};
+std::atomic<int> g_loading_surface_count{0};
 
 namespace {
 
@@ -74,15 +78,136 @@ std::string g_runtime_chromium_version =
     std::to_string(CHROME_VERSION_BUILD) + "." +
     std::to_string(CHROME_VERSION_PATCH);
 
+os_unfair_lock g_pump_lock = OS_UNFAIR_LOCK_INIT;
 CFRunLoopRef g_main_runloop = nullptr;
 CFRunLoopSourceRef g_pump_source = nullptr;
 CFRunLoopTimerRef g_pump_timer = nullptr;
 bool g_is_pumping_work = false;
-bool g_reentrancy_detected = false;
+std::atomic<bool> g_reentrancy_detected{false};
 bool g_timer_pending = false;
+CFAbsoluteTime g_scheduled_fire_time = 0.0;
 
+os_unfair_lock g_context_lock = OS_UNFAIR_LOCK_INIT;
 std::unordered_map<std::string, CefRefPtr<CefRequestContext>> g_partition_contexts;
 std::unordered_map<std::string, CefRefPtr<CefDownloadItemCallback>> g_active_downloads;
+std::unordered_map<std::string, CFAbsoluteTime> g_recent_preconnect_ts;
+
+std::atomic<bool> g_adblock_enabled{true};
+os_unfair_lock g_adblock_lock = OS_UNFAIR_LOCK_INIT;
+std::unordered_set<std::string>* g_adblock_disabled_domains = nullptr;
+CefRefPtr<CefResourceRequestHandler> g_shared_cancel_handler;
+
+class ArkoSharedCancelResourceRequestHandler : public CefResourceRequestHandler {
+ public:
+  ArkoSharedCancelResourceRequestHandler() = default;
+  ReturnValue OnBeforeResourceLoad(
+      CefRefPtr<CefBrowser> /*browser*/,
+      CefRefPtr<CefFrame> /*frame*/,
+      CefRefPtr<CefRequest> /*request*/,
+      CefRefPtr<CefCallback> /*callback*/) override {
+    return RV_CANCEL;
+  }
+
+ private:
+  IMPLEMENT_REFCOUNTING(ArkoSharedCancelResourceRequestHandler);
+};
+
+constexpr std::string_view kBlockedThirdPartyTrackerDomains[] = {
+    "doubleclick.net",         "googlesyndication.com",
+    "googleadservices.com",    "google-analytics.com",
+    "googletagmanager.com",    "googletagservices.com",
+    "connect.facebook.net",    "adnxs.com",
+    "criteo.com",              "criteo.net",
+    "taboola.com",             "outbrain.com",
+    "rubiconproject.com",      "pubmatic.com",
+    "openx.net",               "adsrvr.org",
+    "moatads.com",             "scorecardresearch.com",
+    "quantserve.com",          "hotjar.com",
+    "clarity.ms",              "amazon-adsystem.com"};
+
+const std::unordered_set<std::string_view>& BlockedTrackerDomainSet() {
+  static std::unordered_set<std::string_view>* s_set = nullptr;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    s_set = new std::unordered_set<std::string_view>(
+        std::begin(kBlockedThirdPartyTrackerDomains),
+        std::end(kBlockedThirdPartyTrackerDomains));
+  });
+  return *s_set;
+}
+
+// Zero-allocation ASCII lowercased host extraction into caller-owned stack buffer.
+std::string_view ExtractLowerHostStack(std::string_view url,
+                                       char (&out_buf)[256]) {
+  const size_t scheme_pos = url.find("://");
+  if (scheme_pos == std::string_view::npos) return {};
+  const std::string_view scheme = url.substr(0, scheme_pos);
+  if (scheme != "http" && scheme != "https" && scheme != "HTTP" &&
+      scheme != "HTTPS") {
+    return {};
+  }
+  std::string_view rest = url.substr(scheme_pos + 3);
+  const size_t path_pos = rest.find_first_of("/:?#");
+  if (path_pos != std::string_view::npos) {
+    rest = rest.substr(0, path_pos);
+  }
+  const size_t at_pos = rest.rfind('@');
+  if (at_pos != std::string_view::npos) {
+    rest = rest.substr(at_pos + 1);
+  }
+  while (!rest.empty() && rest.back() == '.') {
+    rest.remove_suffix(1);
+  }
+  if (rest.empty() || rest.size() >= sizeof(out_buf)) return {};
+  for (size_t i = 0; i < rest.size(); ++i) {
+    const unsigned char c = static_cast<unsigned char>(rest[i]);
+    out_buf[i] = static_cast<char>((c >= 'A' && c <= 'Z') ? (c | 0x20) : c);
+  }
+  std::string_view host(out_buf, rest.size());
+  if (host.size() > 4 && host.compare(0, 4, "www.") == 0) {
+    host.remove_prefix(4);
+  }
+  return host;
+}
+
+bool HostMatchesDomainSuffix(std::string_view host, std::string_view domain) {
+  if (host.empty() || domain.empty()) return false;
+  if (host == domain) return true;
+  if (host.size() > domain.size() &&
+      host.compare(host.size() - domain.size(), domain.size(), domain) == 0 &&
+      host[host.size() - domain.size() - 1] == '.') {
+    return true;
+  }
+  return false;
+}
+
+// O(depth) label-boundary suffix hash lookup (~2-3 probes max regardless of rule count).
+std::string_view MatchDomainSuffixInSet(
+    std::string_view host,
+    const std::unordered_set<std::string_view>& domain_set) {
+  std::string_view cur = host;
+  while (!cur.empty()) {
+    auto it = domain_set.find(cur);
+    if (it != domain_set.end()) {
+      return *it;
+    }
+    const size_t dot = cur.find('.');
+    if (dot == std::string_view::npos) break;
+    cur.remove_prefix(dot + 1);
+  }
+  return {};
+}
+
+class ArkoNoopResolveCallback : public CefResolveCallback {
+ public:
+  ArkoNoopResolveCallback() = default;
+  void OnResolveCompleted(
+      cef_errorcode_t /*result*/,
+      const std::vector<CefString>& /*resolved_ips*/) override {}
+
+ private:
+  IMPLEMENT_REFCOUNTING(ArkoNoopResolveCallback);
+};
 
 std::string CollectValidExtensionLoadPaths() {
   std::vector<std::string> candidates;
@@ -200,6 +325,13 @@ class ArkoBrowserProcessApp : public CefApp, public CefBrowserProcessHandler {
       CefRefPtr<CefCommandLine> command_line) override {
     if (process_type.empty()) {
       command_line->AppendSwitch("use-mock-keychain");
+      command_line->AppendSwitch("no-first-run");
+      command_line->AppendSwitch("no-default-browser-check");
+      command_line->AppendSwitch("disable-background-networking");
+      command_line->AppendSwitch("disable-component-update");
+      command_line->AppendSwitch("disable-sync");
+      command_line->AppendSwitch("disable-domain-reliability");
+      command_line->AppendSwitch("disable-client-side-phishing-detection");
       command_line->AppendSwitch("enable-smooth-scrolling");
       command_line->AppendSwitch("disable-popup-blocking");
       command_line->AppendSwitchWithValue("autoplay-policy",
@@ -343,75 +475,95 @@ class ArkoCookieFlushCallback : public CefCompletionCallback {
 }  // namespace
 
 void PerformCefMessagePumpWork() {
-  if (!g_cef_initialized) {
+  if (!g_cef_initialized.load(std::memory_order_acquire)) {
     return;
   }
   if (![NSThread isMainThread]) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      PerformCefMessagePumpWork();
-    });
+    ScheduleMessagePumpWorkOnMainRunLoop(0);
     return;
   }
   if (g_is_pumping_work) {
     // Re-entrant call detected (e.g. during window resize tracking or nested RunLoop);
     // defer until the active `CefDoMessageLoopWork()` completes so no IPC frame is dropped.
-    g_reentrancy_detected = true;
+    g_reentrancy_detected.store(true, std::memory_order_relaxed);
     return;
   }
 
-  if (g_pump_timer && g_timer_pending) {
+  const CFAbsoluteTime pre_now = CFAbsoluteTimeGetCurrent();
+  os_unfair_lock_lock(&g_pump_lock);
+  if (g_timer_pending && pre_now >= g_scheduled_fire_time - 0.0002) {
+    // Only clear CEF's pending timer when its scheduled deadline has actually arrived;
+    // never wipe an imminent timer during early immediate `delay_ms <= 0` wakeups.
     g_timer_pending = false;
-    CFRunLoopTimerSetNextFireDate(g_pump_timer, CFAbsoluteTimeGetCurrent() + 1e9);
+    g_scheduled_fire_time = 0.0;
+    if (g_pump_timer) {
+      CFRunLoopTimerSetNextFireDate(g_pump_timer, pre_now + 1e9);
+    }
   }
+  os_unfair_lock_unlock(&g_pump_lock);
 
   g_is_pumping_work = true;
-  g_reentrancy_detected = false;
+  g_reentrancy_detected.store(false, std::memory_order_relaxed);
   CefDoMessageLoopWork();
   g_is_pumping_work = false;
 
-  if (g_reentrancy_detected) {
-    g_reentrancy_detected = false;
+  if (g_reentrancy_detected.exchange(false, std::memory_order_relaxed)) {
     ScheduleMessagePumpWorkOnMainRunLoop(0);
-  } else if (!g_timer_pending) {
-    // CEF `MainMessageLoopExternalPumpMac` safety net: if Chromium did not schedule a new timer
-    // during `CefDoMessageLoopWork()`, arm a ~33ms fallback placeholder so frames never stall.
-    ScheduleMessagePumpWorkOnMainRunLoop(33);
+    return;
+  }
+
+  // Only arm a 120Hz (~8ms) safety pump while at least one tab is actively loading.
+  // When all tabs are idle, respect Chromium's exact `OnScheduleMessagePumpWork(delay_ms)`
+  // schedule so idle CPU wakeups drop to ~0% and macOS App Nap / C-states engage cleanly.
+  if (g_loading_surface_count.load(std::memory_order_relaxed) > 0) {
+    ScheduleMessagePumpWorkOnMainRunLoop(8);
   }
 }
 
 void ScheduleMessagePumpWorkOnMainRunLoop(int64_t delay_ms) {
-  if (!g_cef_initialized) {
+  if (!g_cef_initialized.load(std::memory_order_acquire)) {
     return;
   }
-  if (![NSThread isMainThread]) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      ScheduleMessagePumpWorkOnMainRunLoop(delay_ms);
-    });
-    return;
+  const bool on_main = [NSThread isMainThread];
+  if (on_main) {
+    EnsurePersistentMessagePumpInstalledOnMainRunLoop();
   }
-  EnsurePersistentMessagePumpInstalledOnMainRunLoop();
   if (delay_ms <= 0) {
-    if (g_is_pumping_work) {
-      g_reentrancy_detected = true;
+    if (on_main && g_is_pumping_work) {
+      g_reentrancy_detected.store(true, std::memory_order_relaxed);
       return;
     }
-    if (g_pump_timer && g_timer_pending) {
-      g_timer_pending = false;
-      CFRunLoopTimerSetNextFireDate(g_pump_timer, CFAbsoluteTimeGetCurrent() + 1e9);
-    }
-    if (g_pump_source && g_main_runloop) {
-      CFRunLoopSourceSignal(g_pump_source);
-      CFRunLoopWakeUp(g_main_runloop);
+    os_unfair_lock_lock(&g_pump_lock);
+    CFRunLoopSourceRef src = g_pump_source;
+    CFRunLoopRef rl = g_main_runloop;
+    os_unfair_lock_unlock(&g_pump_lock);
+    if (src && rl) {
+      // Signal CFRunLoopSource directly from ANY thread (without GCD main_queue hop)
+      // so CEF keeps pumping at 120Hz even inside AppKit's `NSEventTrackingRunLoopMode`
+      // (live window resize, scrollbar drag, and NSMenu tracking)!
+      CFRunLoopSourceSignal(src);
+      CFRunLoopWakeUp(rl);
     }
     return;
   }
-  if (g_pump_timer) {
-    const double clamped_sec =
-        std::min(30.0, std::max(0.001, static_cast<double>(delay_ms) / 1000.0));
+
+  const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+  const double clamped_sec =
+      std::min(30.0, std::max(0.001, static_cast<double>(delay_ms) / 1000.0));
+  const CFAbsoluteTime target_fire = now + clamped_sec;
+
+  os_unfair_lock_lock(&g_pump_lock);
+  if (g_pump_timer &&
+      (!g_timer_pending || target_fire < g_scheduled_fire_time - 0.0001)) {
     g_timer_pending = true;
-    CFRunLoopTimerSetNextFireDate(g_pump_timer,
-                                  CFAbsoluteTimeGetCurrent() + clamped_sec);
+    g_scheduled_fire_time = target_fire;
+    CFRunLoopTimerSetTolerance(g_pump_timer, clamped_sec <= 0.020 ? 0.0004 : 0.004);
+    CFRunLoopTimerSetNextFireDate(g_pump_timer, target_fire);
+    if (!on_main && g_main_runloop) {
+      CFRunLoopWakeUp(g_main_runloop);
+    }
   }
+  os_unfair_lock_unlock(&g_pump_lock);
 }
 
 CefRefPtr<CefRequestContext> AcquirePartitionContext(
@@ -432,10 +584,14 @@ CefRefPtr<CefRequestContext> AcquirePartitionContext(
       is_ephemeral ? ("otrmem:" + SanitizePartitionFolder(raw_key))
                    : SanitizePartitionFolder(raw_key);
 
+  os_unfair_lock_lock(&g_context_lock);
   auto it = g_partition_contexts.find(canonical_key);
   if (it != g_partition_contexts.end()) {
-    return it->second;
+    CefRefPtr<CefRequestContext> existing = it->second;
+    os_unfair_lock_unlock(&g_context_lock);
+    return existing;
   }
+  os_unfair_lock_unlock(&g_context_lock);
 
   CefRequestContextSettings ctx_settings;
   if (!is_ephemeral && !g_root_cache_path.empty()) {
@@ -452,7 +608,9 @@ CefRefPtr<CefRequestContext> AcquirePartitionContext(
 
   CefRefPtr<CefRequestContext> ctx =
       CefRequestContext::CreateContext(ctx_settings, nullptr);
+  os_unfair_lock_lock(&g_context_lock);
   g_partition_contexts[canonical_key] = ctx;
+  os_unfair_lock_unlock(&g_context_lock);
   return ctx;
 }
 
@@ -501,6 +659,59 @@ void UnregisterActiveDownload(const std::string& dl_id) {
   g_active_downloads.erase(dl_id);
 }
 
+CefRefPtr<CefResourceRequestHandler> SharedCancelResourceRequestHandler() {
+  os_unfair_lock_lock(&g_adblock_lock);
+  if (!g_shared_cancel_handler) {
+    g_shared_cancel_handler = new ArkoSharedCancelResourceRequestHandler();
+  }
+  CefRefPtr<CefResourceRequestHandler> ref = g_shared_cancel_handler;
+  os_unfair_lock_unlock(&g_adblock_lock);
+  return ref;
+}
+
+bool ShouldBlockThirdPartyTrackerURL(std::string_view request_url,
+                                     std::string_view page_or_initiator_url) {
+  if (!g_adblock_enabled.load(std::memory_order_relaxed)) {
+    return false;
+  }
+  char req_buf[256];
+  const std::string_view req_host = ExtractLowerHostStack(request_url, req_buf);
+  if (req_host.empty()) {
+    return false;
+  }
+
+  const std::string_view matched_tracker =
+      MatchDomainSuffixInSet(req_host, BlockedTrackerDomainSet());
+  if (matched_tracker.empty()) {
+    return false;
+  }
+
+  char page_buf[256];
+  const std::string_view page_host =
+      ExtractLowerHostStack(page_or_initiator_url, page_buf);
+  if (page_host.empty() || HostMatchesDomainSuffix(page_host, matched_tracker)) {
+    return false;
+  }
+
+  os_unfair_lock_lock(&g_adblock_lock);
+  bool allowlisted = false;
+  if (g_adblock_disabled_domains && !g_adblock_disabled_domains->empty()) {
+    std::string_view cur = page_host;
+    while (!cur.empty()) {
+      if (g_adblock_disabled_domains->find(std::string(cur)) !=
+          g_adblock_disabled_domains->end()) {
+        allowlisted = true;
+        break;
+      }
+      const size_t dot = cur.find('.');
+      if (dot == std::string_view::npos) break;
+      cur.remove_prefix(dot + 1);
+    }
+  }
+  os_unfair_lock_unlock(&g_adblock_lock);
+  return !allowlisted;
+}
+
 }  // namespace arko_cef_internal
 
 extern "C" {
@@ -535,7 +746,7 @@ bool arko_cef_initialize(const char* root_cache_path,
                          const char* user_agent_override,
                          const char* accept_language,
                          ArkoCefCallbacks callbacks) {
-  if (g_cef_initialized) {
+  if (g_cef_initialized.load(std::memory_order_acquire)) {
     g_callbacks = callbacks;
     return true;
   }
@@ -616,7 +827,8 @@ bool arko_cef_initialize(const char* root_cache_path,
     return false;
   }
 
-  g_cef_initialized = true;
+  EnsurePersistentMessagePumpInstalledOnMainRunLoop();
+  g_cef_initialized.store(true, std::memory_order_release);
 
   const int maj = cef_version_info(4);
   const int min = cef_version_info(5);
@@ -629,13 +841,12 @@ bool arko_cef_initialize(const char* root_cache_path,
                                  std::to_string(pat);
   }
 
-  EnsurePersistentMessagePumpInstalledOnMainRunLoop();
   ScheduleMessagePumpWorkOnMainRunLoop(8);
   return true;
 }
 
 bool arko_cef_is_initialized(void) {
-  return g_cef_initialized;
+  return g_cef_initialized.load(std::memory_order_acquire);
 }
 
 const char* arko_cef_runtime_chromium_version(void) {
@@ -658,9 +869,10 @@ bool arko_cef_cancel_download(const char* download_id) {
 }
 
 void arko_cef_shutdown(void) {
-  if (!g_cef_initialized) {
+  if (!g_cef_initialized.load(std::memory_order_acquire)) {
     return;
   }
+  os_unfair_lock_lock(&g_pump_lock);
   if (g_pump_timer) {
     CFRunLoopTimerInvalidate(g_pump_timer);
     CFRelease(g_pump_timer);
@@ -672,24 +884,37 @@ void arko_cef_shutdown(void) {
     g_pump_source = nullptr;
   }
   g_main_runloop = nullptr;
-  g_reentrancy_detected = false;
   g_timer_pending = false;
+  g_scheduled_fire_time = 0.0;
+  os_unfair_lock_unlock(&g_pump_lock);
+
+  g_reentrancy_detected.store(false, std::memory_order_relaxed);
+  g_loading_surface_count.store(0, std::memory_order_relaxed);
 
   DestroyAllLiveSurfaces();
+
+  os_unfair_lock_lock(&g_context_lock);
+  g_recent_preconnect_ts.clear();
   g_partition_contexts.clear();
+  os_unfair_lock_unlock(&g_context_lock);
+
+  os_unfair_lock_lock(&g_adblock_lock);
+  g_shared_cancel_handler = nullptr;
+  os_unfair_lock_unlock(&g_adblock_lock);
+
   g_active_downloads.clear();
 
   for (int i = 0; i < 12; ++i) {
     CefDoMessageLoopWork();
   }
 
-  g_cef_initialized = false;
+  g_cef_initialized.store(false, std::memory_order_release);
   CefShutdown();
   g_cef_loader.reset();
 }
 
 bool arko_cef_is_partition_context_loaded(const char* partition_id) {
-  if (!g_cef_initialized) {
+  if (!g_cef_initialized.load(std::memory_order_acquire)) {
     return false;
   }
   const std::string raw_key =
@@ -703,7 +928,11 @@ bool arko_cef_is_partition_context_loaded(const char* partition_id) {
   const std::string canonical_key =
       is_ephemeral ? ("otrmem:" + SanitizePartitionFolder(raw_key))
                    : SanitizePartitionFolder(raw_key);
-  return g_partition_contexts.find(canonical_key) != g_partition_contexts.end();
+  os_unfair_lock_lock(&g_context_lock);
+  const bool found =
+      g_partition_contexts.find(canonical_key) != g_partition_contexts.end();
+  os_unfair_lock_unlock(&g_context_lock);
+  return found;
 }
 
 bool arko_cef_set_partition_cookie_ex(const char* partition_id,
@@ -716,7 +945,7 @@ bool arko_cef_set_partition_cookie_ex(const char* partition_id,
                                       bool http_only,
                                       int32_t same_site,
                                       int64_t expires_epoch_ms) {
-  if (!g_cef_initialized || !url || !name || !value) {
+  if (!g_cef_initialized.load(std::memory_order_acquire) || !url || !name || !value) {
     return false;
   }
   CefRefPtr<CefRequestContext> ctx =
@@ -786,7 +1015,7 @@ bool arko_cef_set_partition_cookie(const char* partition_id,
 
 void arko_cef_export_partition_cookies_async(const char* partition_id,
                                              int64_t request_id) {
-  if (!g_cef_initialized) {
+  if (!g_cef_initialized.load(std::memory_order_acquire)) {
     if (g_callbacks.on_cookies_export_result) {
       g_callbacks.on_cookies_export_result(g_callbacks.context, request_id, "[]");
     }
@@ -807,23 +1036,23 @@ void arko_cef_export_partition_cookies_async(const char* partition_id,
       g_callbacks.on_cookies_export_result(g_callbacks.context, request_id, "[]");
     }
   }
-  PerformCefMessagePumpWork();
+  ScheduleMessagePumpWorkOnMainRunLoop(0);
 }
 
 void arko_cef_flush_partition_cookies(const char* partition_id) {
-  if (!g_cef_initialized) return;
+  if (!g_cef_initialized.load(std::memory_order_acquire)) return;
   CefRefPtr<CefRequestContext> ctx =
       AcquirePartitionContext(partition_id ? partition_id : "persist:default");
   if (!ctx) return;
   if (CefRefPtr<CefCookieManager> mgr = ctx->GetCookieManager(nullptr)) {
     mgr->FlushStore(nullptr);
   }
-  PerformCefMessagePumpWork();
+  ScheduleMessagePumpWorkOnMainRunLoop(0);
 }
 
 void arko_cef_flush_partition_cookies_async(const char* partition_id,
                                             int64_t request_id) {
-  if (!g_cef_initialized) {
+  if (!g_cef_initialized.load(std::memory_order_acquire)) {
     if (g_callbacks.on_cookies_flush_result) {
       g_callbacks.on_cookies_flush_result(g_callbacks.context, request_id, false);
     }
@@ -844,7 +1073,91 @@ void arko_cef_flush_partition_cookies_async(const char* partition_id,
       g_callbacks.on_cookies_flush_result(g_callbacks.context, request_id, false);
     }
   }
-  PerformCefMessagePumpWork();
+  ScheduleMessagePumpWorkOnMainRunLoop(0);
+}
+
+void arko_cef_preconnect_origin(const char* partition_id,
+                                const char* origin_url) {
+  if (!g_cef_initialized.load(std::memory_order_acquire) || !origin_url ||
+      *origin_url == '\0') {
+    return;
+  }
+  char host_buf[256];
+  const std::string_view host = ExtractLowerHostStack(origin_url, host_buf);
+  if (host.empty() || host == "localhost" || host == "127.0.0.1" ||
+      host == "0.0.0.0") {
+    return;
+  }
+  const std::string part =
+      (partition_id && *partition_id != '\0') ? partition_id : "persist:default";
+  std::string dedup_key;
+  dedup_key.reserve(part.size() + 1 + host.size());
+  dedup_key.append(part);
+  dedup_key.push_back('|');
+  dedup_key.append(host);
+
+  const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+  os_unfair_lock_lock(&g_context_lock);
+  auto it = g_recent_preconnect_ts.find(dedup_key);
+  if (it != g_recent_preconnect_ts.end() && (now - it->second) < 20.0) {
+    os_unfair_lock_unlock(&g_context_lock);
+    return;
+  }
+  if (g_recent_preconnect_ts.size() > 64) {
+    for (auto p_it = g_recent_preconnect_ts.begin();
+         p_it != g_recent_preconnect_ts.end();) {
+      if ((now - p_it->second) >= 20.0) {
+        p_it = g_recent_preconnect_ts.erase(p_it);
+      } else {
+        ++p_it;
+      }
+    }
+    if (g_recent_preconnect_ts.size() > 128) {
+      g_recent_preconnect_ts.clear();
+    }
+  }
+  g_recent_preconnect_ts[dedup_key] = now;
+  os_unfair_lock_unlock(&g_context_lock);
+
+  CefRefPtr<CefRequestContext> ctx = AcquirePartitionContext(part);
+  if (!ctx) return;
+  ctx->ResolveHost(origin_url, new ArkoNoopResolveCallback());
+  ScheduleMessagePumpWorkOnMainRunLoop(0);
+}
+
+void arko_cef_set_adblock_rules(bool enabled,
+                                const char* disabled_domains_csv) {
+  g_adblock_enabled.store(enabled, std::memory_order_relaxed);
+  std::unordered_set<std::string> parsed;
+  if (disabled_domains_csv && *disabled_domains_csv != '\0') {
+    std::stringstream ss(disabled_domains_csv);
+    std::string item;
+    while (std::getline(ss, item, ',')) {
+      std::string clean;
+      clean.reserve(item.size());
+      for (unsigned char c : item) {
+        if (!std::isspace(c)) {
+          clean.push_back(
+              static_cast<char>((c >= 'A' && c <= 'Z') ? (c | 0x20) : c));
+        }
+      }
+      while (!clean.empty() && clean.back() == '.') {
+        clean.pop_back();
+      }
+      if (clean.size() > 4 && clean.compare(0, 4, "www.") == 0) {
+        clean.erase(0, 4);
+      }
+      if (!clean.empty()) {
+        parsed.insert(std::move(clean));
+      }
+    }
+  }
+  os_unfair_lock_lock(&g_adblock_lock);
+  if (!g_adblock_disabled_domains) {
+    g_adblock_disabled_domains = new std::unordered_set<std::string>();
+  }
+  *g_adblock_disabled_domains = std::move(parsed);
+  os_unfair_lock_unlock(&g_adblock_lock);
 }
 
 }  // extern "C"
@@ -868,6 +1181,8 @@ bool arko_cef_set_partition_cookie_ex(const char*, const char*, const char*, con
 void arko_cef_export_partition_cookies_async(const char*, int64_t) {}
 void arko_cef_flush_partition_cookies(const char*) {}
 void arko_cef_flush_partition_cookies_async(const char*, int64_t) {}
+void arko_cef_preconnect_origin(const char*, const char*) {}
+void arko_cef_set_adblock_rules(bool, const char*) {}
 
 }  // extern "C"
 

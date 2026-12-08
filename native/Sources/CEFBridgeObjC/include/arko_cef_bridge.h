@@ -123,6 +123,7 @@ ArkoCefSurfaceRef arko_cef_surface_create_ex(const char* tab_id,
 
 void arko_cef_surface_rebind_tab_id(ArkoCefSurfaceRef surface, const char* new_tab_id);
 void arko_cef_surface_set_bootstrap_script(ArkoCefSurfaceRef surface, const char* script);
+void arko_cef_surface_set_dark_theme(ArkoCefSurfaceRef surface, bool is_dark);
 void* arko_cef_surface_get_nsview(ArkoCefSurfaceRef surface);
 void arko_cef_surface_sync_geometry(ArkoCefSurfaceRef surface);
 
@@ -260,6 +261,12 @@ void arko_cef_export_partition_cookies_async(const char* partition_id,
 void arko_cef_flush_partition_cookies(const char* partition_id);
 void arko_cef_flush_partition_cookies_async(const char* partition_id,
                                             int64_t request_id);
+
+/// Pre-resolves DNS & HTTPS/HTTP3 ALPN records in Chromium's partition HostResolver while typing in Omnibox.
+void arko_cef_preconnect_origin(const char* partition_id, const char* origin_url);
+
+/// Updates IO-thread third-party ad & tracker blocking rules across all embedded Chromium surfaces.
+void arko_cef_set_adblock_rules(bool enabled, const char* disabled_domains_csv);
 
 #ifdef __cplusplus
 }

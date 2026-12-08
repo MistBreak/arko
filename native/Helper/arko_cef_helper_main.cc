@@ -8,7 +8,6 @@
 #include "include/cef_app.h"
 #include "include/cef_sandbox_mac.h"
 #include "include/wrapper/cef_library_loader.h"
-#include "include/wrapper/cef_message_router.h"
 
 namespace {
 
@@ -30,48 +29,14 @@ bool ShouldEnableHelperSandbox() {
 #endif
 }
 
-class ArkoRendererApp : public CefApp, public CefRenderProcessHandler {
+// Lightweight CefApp for helper subprocesses. All host<->page communication runs
+// exclusively inside CDP's `arko_isolated` world (`Runtime.addBinding`), keeping
+// Main-World V8 context creation 100% hook-free and zero-footprint.
+class ArkoRendererApp : public CefApp {
  public:
-  ArkoRendererApp() {
-    CefMessageRouterConfig config;
-    config.js_query_function = "arkoCefQuery";
-    config.js_cancel_function = "arkoCefQueryCancel";
-    router_ = CefMessageRouterRendererSide::Create(config);
-  }
-
-  CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override {
-    return this;
-  }
-
-  void OnContextCreated(CefRefPtr<CefBrowser> browser,
-                        CefRefPtr<CefFrame> frame,
-                        CefRefPtr<CefV8Context> context) override {
-    if (router_) {
-      router_->OnContextCreated(browser, frame, context);
-    }
-  }
-
-  void OnContextReleased(CefRefPtr<CefBrowser> browser,
-                          CefRefPtr<CefFrame> frame,
-                          CefRefPtr<CefV8Context> context) override {
-    if (router_) {
-      router_->OnContextReleased(browser, frame, context);
-    }
-  }
-
-  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
-                                CefRefPtr<CefFrame> frame,
-                                CefProcessId source_process,
-                                CefRefPtr<CefProcessMessage> message) override {
-    if (router_ &&
-        router_->OnProcessMessageReceived(browser, frame, source_process, message)) {
-      return true;
-    }
-    return false;
-  }
+  ArkoRendererApp() = default;
 
  private:
-  CefRefPtr<CefMessageRouterRendererSide> router_;
   IMPLEMENT_REFCOUNTING(ArkoRendererApp);
 };
 
