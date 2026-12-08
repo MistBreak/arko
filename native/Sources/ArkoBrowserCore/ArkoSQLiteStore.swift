@@ -599,6 +599,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
     public var aiSidebarWidth: Double
     public var sidebarCollapsed: Bool
     public var aiSidebarOpen: Bool
+    public var aiSidebarPinned: Bool
     public var selectionToolbarEnabled: Bool
     public var externalControlEnabled: Bool
     public var includeActiveTabByDefault: Bool
@@ -634,6 +635,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         aiSidebarWidth: Double = 388.0,
         sidebarCollapsed: Bool = false,
         aiSidebarOpen: Bool = false,
+        aiSidebarPinned: Bool = false,
         selectionToolbarEnabled: Bool = true,
         externalControlEnabled: Bool = true,
         includeActiveTabByDefault: Bool = true,
@@ -643,7 +645,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         aiModel: String = "claude-default",
         localCLIPaths: [String: String] = [:],
         openExternalLinksInLittleArc: Bool = true,
-        enablePeekOnPinnedExternalLinks: Bool = true,
+        enablePeekOnPinnedExternalLinks: Bool = false,
         autoArchiveHours: Int = 12,
         tabSleepMinutes: Int = 30,
         blockAdsAndTrackersByDefault: Bool = true,
@@ -668,6 +670,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         self.aiSidebarWidth = min(560.0, max(300.0, aiSidebarWidth))
         self.sidebarCollapsed = sidebarCollapsed
         self.aiSidebarOpen = aiSidebarOpen
+        self.aiSidebarPinned = aiSidebarPinned
         self.selectionToolbarEnabled = selectionToolbarEnabled
         self.externalControlEnabled = externalControlEnabled
         self.includeActiveTabByDefault = includeActiveTabByDefault
@@ -692,7 +695,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         case activeSpaceId, activeTabBySpace, layoutMode, compactTopBar
         case onboardingCompleted, autoConnectTools, disconnectedToolIds, customSlashSkills
         case theme, language, searchEngine
-        case sidebarWidth, aiSidebarWidth, sidebarCollapsed, aiSidebarOpen
+        case sidebarWidth, aiSidebarWidth, sidebarCollapsed, aiSidebarOpen, aiSidebarPinned
         case selectionToolbarEnabled, externalControlEnabled
         case includeActiveTabByDefault, defaultIntentMode
         case aiProvider, aiBaseURL, aiModel, localCLIPaths
@@ -722,6 +725,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         aiSidebarWidth = min(560.0, max(300.0, aw))
         sidebarCollapsed = try c.decodeIfPresent(Bool.self, forKey: .sidebarCollapsed) ?? false
         aiSidebarOpen = try c.decodeIfPresent(Bool.self, forKey: .aiSidebarOpen) ?? false
+        aiSidebarPinned = try c.decodeIfPresent(Bool.self, forKey: .aiSidebarPinned) ?? false
         selectionToolbarEnabled = try c.decodeIfPresent(Bool.self, forKey: .selectionToolbarEnabled) ?? true
         externalControlEnabled = try c.decodeIfPresent(Bool.self, forKey: .externalControlEnabled) ?? true
         includeActiveTabByDefault = try c.decodeIfPresent(Bool.self, forKey: .includeActiveTabByDefault) ?? true
@@ -732,7 +736,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         aiModel = try c.decodeIfPresent(String.self, forKey: .aiModel) ?? decodedProvider.defaultModelId
         localCLIPaths = try c.decodeIfPresent([String: String].self, forKey: .localCLIPaths) ?? [:]
         openExternalLinksInLittleArc = try c.decodeIfPresent(Bool.self, forKey: .openExternalLinksInLittleArc) ?? true
-        enablePeekOnPinnedExternalLinks = try c.decodeIfPresent(Bool.self, forKey: .enablePeekOnPinnedExternalLinks) ?? true
+        enablePeekOnPinnedExternalLinks = try c.decodeIfPresent(Bool.self, forKey: .enablePeekOnPinnedExternalLinks) ?? false
         autoArchiveHours = max(0, try c.decodeIfPresent(Int.self, forKey: .autoArchiveHours) ?? 12)
         tabSleepMinutes = max(0, try c.decodeIfPresent(Int.self, forKey: .tabSleepMinutes) ?? 30)
         blockAdsAndTrackersByDefault = try c.decodeIfPresent(Bool.self, forKey: .blockAdsAndTrackersByDefault) ?? true

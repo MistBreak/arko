@@ -50,7 +50,8 @@ struct NativeTopOverlaysContainerView: View {
                             cardWidth: placement.width,
                             isAnchoredTopBar: placement.isAnchoredBar
                         )
-                        .offset(x: placement.x, y: placement.y)
+                        .padding(.leading, placement.x)
+                        .padding(.top, placement.y)
                         .transition(
                             .scale(
                                 scale: placement.isAnchoredBar ? 0.992 : 0.97,
@@ -82,6 +83,25 @@ struct NativeTopOverlaysContainerView: View {
 
                     ArkoSiteBoostEditorCard(vm: vm)
                         .padding(.top, 56)
+                        .padding(.trailing, 18)
+                }
+            }
+
+            // Compact-Mode Chrome MV3 Extensions Quick Popover Card (when top toolbar popover anchor is collapsed via `⇧⌘B`)
+            if vm.extensionsPopoverOpen && vm.preferences.compactTopBar {
+                ZStack(alignment: .topTrailing) {
+                    Color.black.opacity(0.08)
+                        .ignoresSafeArea()
+                        .onTapGesture { vm.extensionsPopoverOpen = false }
+
+                    ExtensionsQuickPopover(vm: vm)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                        )
+                        .shadow(color: .black.opacity(0.28), radius: 22, y: 6)
+                        .padding(.top, vm.preferences.layoutMode == .horizontal ? 48 : 16)
                         .padding(.trailing, 18)
                 }
             }
@@ -120,7 +140,8 @@ struct NativeTopOverlaysContainerView: View {
 
                         let pos = computeInlineWriteOrigin(hud: hud, windowSize: geo.size)
                         InlineWriteCardView(vm: vm)
-                            .offset(x: pos.x, y: pos.y)
+                            .padding(.leading, pos.x)
+                            .padding(.top, pos.y)
                             .transition(.scale(scale: 0.96, anchor: .topLeading).combined(with: .opacity))
                     }
                 }
@@ -136,7 +157,8 @@ struct NativeTopOverlaysContainerView: View {
 
                         let pos = computeSelectionInsightOrigin(hud: selHud, windowSize: geo.size)
                         QuickSelectionInsightCardView(vm: vm)
-                            .offset(x: pos.x, y: pos.y)
+                            .padding(.leading, pos.x)
+                            .padding(.top, pos.y)
                             .transition(.scale(scale: 0.96, anchor: .topLeading).combined(with: .opacity))
                     }
                 }
@@ -196,7 +218,7 @@ struct NativeTopOverlaysContainerView: View {
     private func computeOmniboxPlacement(in windowSize: CGSize) -> (x: CGFloat, y: CGFloat, width: CGFloat, isAnchoredBar: Bool) {
         let isVerticalDocked = vm.preferences.layoutMode == .vertical && !vm.preferences.sidebarCollapsed
         let leftSidebarOffset: CGFloat = isVerticalDocked ? CGFloat(vm.preferences.sidebarWidth) : 0
-        let rightAIOffset: CGFloat = vm.preferences.aiSidebarOpen ? CGFloat(vm.preferences.aiSidebarWidth) : 0
+        let rightAIOffset: CGFloat = vm.isAISidebarDocked ? CGFloat(vm.preferences.aiSidebarWidth) : 0
         let canvasWidth = max(480, windowSize.width - leftSidebarOffset - rightAIOffset)
 
         if vm.commandBarCreatesNewTab {
@@ -219,7 +241,7 @@ struct NativeTopOverlaysContainerView: View {
             let desiredY = max(2, anchor.minY - 3)
 
             if !vm.preferences.compactTopBar {
-                let maxRight = vm.preferences.aiSidebarOpen
+                let maxRight = vm.isAISidebarDocked
                     ? max(420, windowSize.width - rightAIOffset - 12)
                     : (windowSize.width - 8)
                 let maxAvailW = max(360, maxRight - desiredX)
@@ -255,7 +277,7 @@ struct NativeTopOverlaysContainerView: View {
         let splitHeader: CGFloat = vm.activeSplitView.enabled ? 32 : 0
         var x = leftInset
         if vm.activeSplitView.enabled, vm.rightSplitTab?.id == tabId {
-            let aiInset: CGFloat = vm.preferences.aiSidebarOpen ? CGFloat(vm.preferences.aiSidebarWidth) + 12 : 6
+            let aiInset: CGFloat = vm.isAISidebarDocked ? CGFloat(vm.preferences.aiSidebarWidth) + 12 : 6
             let availW = max(200, windowSize.width - leftInset - aiInset)
             x += availW * CGFloat(vm.activeSplitView.ratio) + 5
         }
@@ -293,7 +315,7 @@ struct NativeTopOverlaysContainerView: View {
 
     private func computeSiteControlsMenuOrigin(windowSize: CGSize) -> CGPoint {
         let cardW: CGFloat = 288
-        let rightAIOffset: CGFloat = vm.preferences.aiSidebarOpen ? CGFloat(vm.preferences.aiSidebarWidth) + 8 : 0
+        let rightAIOffset: CGFloat = vm.isAISidebarDocked ? CGFloat(vm.preferences.aiSidebarWidth) + 8 : 0
         let maxRightX = max(cardW + 12, windowSize.width - rightAIOffset - 8)
 
         if let anchor = vm.siteControlsAnchorRect, anchor.width > 10 {
@@ -794,134 +816,649 @@ struct DownloadsListPopover: View {
 
 struct ExtensionsQuickPopover: View {
     @Bindable var vm: ArkoBrowserViewModel
+    @State private var showAddPanel: Bool = false
+    @State private var showAllExtensions: Bool = false
+    @State private var searchQuery: String = ""
     @State private var quickStoreURL: String = ""
     @State private var isInstalling: Bool = false
+    @State private var isSyncingLocal: Bool = false
+    @State private var hoveredRowId: String? = nil
+
+    private let defaultPreviewLimit = 5
+
+    private var accent: Color {
+        Color(arkoHex: vm.effectiveSpaceHex)
+    }
+
+    private var isDark: Bool {
+        vm.effectiveIsDark
+    }
+
+    private var sortedExtensions: [ArkoExtensionRecord] {
+        let trimmedSearch = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return vm.installedExtensions
+            .filter { ext in
+                guard !trimmedSearch.isEmpty else { return true }
+                return ext.name.lowercased().contains(trimmedSearch) ||
+                    ext.summary.lowercased().contains(trimmedSearch) ||
+                    ext.id.lowercased().contains(trimmedSearch)
+            }
+            .sorted { lhs, rhs in
+                let lScore = (lhs.enabled && lhs.pinnedInToolbar) ? 2 : (lhs.enabled ? 1 : 0)
+                let rScore = (rhs.enabled && rhs.pinnedInToolbar) ? 2 : (rhs.enabled ? 1 : 0)
+                if lScore != rScore { return lScore > rScore }
+                return false
+            }
+    }
+
+    private var displayedExtensions: [ArkoExtensionRecord] {
+        let all = sortedExtensions
+        if showAllExtensions || !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return all
+        }
+        return Array(all.prefix(defaultPreviewLimit))
+    }
+
+    private var hiddenExtensionsCount: Int {
+        max(0, sortedExtensions.count - defaultPreviewLimit)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label(vm.isZh ? "Chrome MV3 扩展" : "Chrome MV3 Extensions", systemImage: "puzzlepiece.extension.fill")
-                    .font(.system(size: 12.5, weight: .semibold))
-                Spacer()
-                Button(vm.isZh ? "加载已解压…" : "Load Unpacked…") {
-                    vm.extensionsPopoverOpen = false
-                    vm.installUnpackedExtensionViaPanel()
-                }
-                .controlSize(.small)
-            }
-
-            // Inline Chrome Web Store CRX3 Quick Install Input (1:1 with `main:ExtensionsPopover.tsx`)
+            // 1. Header: Title + Count Pill + `+ 添加` Button + `去 Chrome 添加 ↗` Button
             HStack(spacing: 6) {
-                TextField(
-                    vm.isZh ? "粘贴 Chrome 商店链接或 32 位 ID…" : "Paste Web Store URL or ID…",
-                    text: $quickStoreURL
-                )
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 11.5))
+                HStack(spacing: 6) {
+                    Image(systemName: "puzzlepiece.extension.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                    Text(vm.isZh ? "浏览器插件" : "Extensions")
+                        .font(.system(size: 13, weight: .semibold))
 
-                Button(isInstalling ? "…" : (vm.isZh ? "安装" : "Add")) {
-                    let target = quickStoreURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !target.isEmpty else { return }
-                    isInstalling = true
-                    vm.installExtensionFromWebStoreAsync(input: target) { res in
-                        isInstalling = false
-                        if case .success = res { quickStoreURL = "" }
+                    if !vm.installedExtensions.isEmpty {
+                        let enabledCount = vm.installedExtensions.filter(\.enabled).count
+                        Text("\(enabledCount)/\(vm.installedExtensions.count)")
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.primary.opacity(isDark ? 0.08 : 0.055))
+                            )
                     }
                 }
-                .controlSize(.small)
-                .disabled(isInstalling || quickStoreURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                Spacer(minLength: 4)
+
+                // `+ 添加` Inline Add Toggle Button
+                Button {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        showAddPanel.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: showAddPanel ? "xmark" : "plus")
+                            .font(.system(size: 10, weight: .bold))
+                        Text(vm.isZh ? "添加" : "Add")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .foregroundStyle(showAddPanel ? accent : .primary.opacity(0.88))
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                showAddPanel
+                                    ? accent.opacity(isDark ? 0.20 : 0.12)
+                                    : Color.primary.opacity(isDark ? 0.08 : 0.055)
+                            )
+                    )
+                }
+                .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.96))
+                .help(vm.isZh ? "通过链接、本地文件夹或安装包添加扩展" : "Add extension via URL, unpacked folder, or CRX")
+
+                // Prominent `去 Chrome 商店添加 ↗` Button
+                Button {
+                    vm.extensionsPopoverOpen = false
+                    vm.openChromeWebStoreWindow()
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Text(vm.isZh ? "去 Chrome 添加" : "Chrome Store")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9.5)
+                    .frame(height: 24)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color(arkoHex: isDark ? "#0A84FF" : "#007AFF"))
+                    )
+                }
+                .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.96))
+                .help(vm.isZh ? "跳转到 Chrome 应用商店浏览并添加插件" : "Open Chrome Web Store to browse and add extensions")
             }
 
-            if vm.installedExtensions.isEmpty {
-                Text(vm.isZh
-                    ? "支持直接从 Chrome 应用商店一键解包安装 CRX3，或加载本地 unpacked MV3 扩展。"
-                    : "Install directly from Chrome Web Store or load local unpacked MV3 folders.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 4)
-            } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 6) {
-                        ForEach(vm.installedExtensions) { ext in
-                            HStack(spacing: 8) {
-                                if let nsImg = ArkoExtensionIconCache.shared.icon(for: ext) {
-                                    Image(nsImage: nsImg)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: 20, height: 20)
-                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                } else {
-                                    Image(systemName: "puzzlepiece.extension.fill")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 20, height: 20)
-                                }
+            // 2. Smart Current-Page Chrome Web Store Banner
+            if let activeStoreId = vm.activeTabChromeWebStoreExtensionId {
+                let isAdded = vm.isActiveTabWebStoreExtensionInstalled
+                HStack(spacing: 8) {
+                    Image(systemName: isAdded ? "checkmark.seal.fill" : "sparkles")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(isAdded ? .green : Color(arkoHex: "#0A84FF"))
 
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(ext.name)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .lineLimit(1)
-                                    Text("MV\(ext.manifestVersion) · v\(ext.version)")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(.secondary)
-                                }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(
+                            isAdded
+                                ? (vm.isZh ? "当前页面的 Chrome 商店插件已安装" : "Current Web Store extension is installed")
+                                : (vm.isZh ? "检测到当前 Chrome 商店插件页" : "Chrome Web Store extension detected")
+                        )
+                        .font(.system(size: 11.5, weight: .semibold))
+                        Text(activeStoreId)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
 
-                                Spacer()
+                    Spacer()
 
-                                if ext.popupRelativePath != nil && ext.enabled {
-                                    Button(vm.isZh ? "打开" : "Popup") {
-                                        vm.openExtensionActionPopup(ext)
-                                        vm.onLayoutChangeRequested?(false, false)
-                                    }
-                                    .controlSize(.mini)
-                                }
-
-                                Button {
-                                    vm.toggleExtensionPinned(ext.id)
-                                } label: {
-                                    Image(systemName: ext.pinnedInToolbar ? "pin.fill" : "pin")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(ext.pinnedInToolbar ? Color.accentColor : .secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .help(vm.isZh ? "固定到顶栏" : "Pin to Toolbar")
+                    if !isAdded {
+                        Button(isInstalling ? (vm.isZh ? "安装中…" : "Adding…") : (vm.isZh ? "一键添加" : "Install")) {
+                            isInstalling = true
+                            vm.installExtensionFromWebStoreAsync(input: activeStoreId) { _ in
+                                isInstalling = false
                             }
-                            .padding(.vertical, 3)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(isInstalling)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill((isAdded ? Color.green : Color(arkoHex: "#0A84FF")).opacity(isDark ? 0.13 : 0.08))
+                )
+            }
+
+            // 3. Expandable Inline `+ 添加` Tray
+            if showAddPanel {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        TextField(
+                            vm.isZh ? "粘贴 Chrome 商店链接或 32 位扩展 ID…" : "Paste Chrome Web Store URL or 32-char ID…",
+                            text: $quickStoreURL
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11.5))
+                        .onSubmit {
+                            submitQuickInstall()
+                        }
+
+                        Button(isInstalling ? "…" : (vm.isZh ? "安装" : "Install")) {
+                            submitQuickInstall()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(isInstalling || quickStoreURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+
+                    HStack(spacing: 6) {
+                        addMethodChip(
+                            icon: "folder.badge.plus",
+                            title: vm.isZh ? "加载本地目录…" : "Load Folder…"
+                        ) {
+                            vm.extensionsPopoverOpen = false
+                            vm.installUnpackedExtensionViaPanel()
+                        }
+
+                        addMethodChip(
+                            icon: "shippingbox",
+                            title: vm.isZh ? "导入 .crx / .zip…" : "Import CRX/ZIP…"
+                        ) {
+                            vm.extensionsPopoverOpen = false
+                            vm.installCRXFileViaPanel()
+                        }
+
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(isDark ? 0.055 : 0.035))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(isDark ? 0.09 : 0.06), lineWidth: 0.8)
+                )
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            // 4. Installed Extensions List (Default shows 5 + click to show others) OR Rich Empty State
+            if vm.installedExtensions.isEmpty {
+                VStack(spacing: 10) {
+                    ZStack {
+                        Circle()
+                            .fill(accent.opacity(isDark ? 0.16 : 0.10))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: "puzzlepiece.extension.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(accent)
+                    }
+
+                    VStack(spacing: 3) {
+                        Text(vm.isZh ? "暂未添加浏览器插件" : "No Browser Extensions Yet")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text(
+                            vm.isZh
+                                ? "可一键从本机 Chrome / Arc 同步已有插件，或直接前往 Chrome 应用商店添加。"
+                                : "Sync existing extensions from Chrome or Arc in one click, or browse Chrome Web Store."
+                        )
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            triggerLocalBrowserExtensionSync()
+                        } label: {
+                            HStack(spacing: 5) {
+                                if isSyncingLocal {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .scaleEffect(0.75)
+                                } else {
+                                    Image(systemName: "arrow.down.circle.fill")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                }
+                                Text(vm.isZh ? "一键迁入本机插件" : "Sync Local Extensions")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 11)
+                            .frame(height: 28)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.primary.opacity(isDark ? 0.09 : 0.06))
+                            )
+                        }
+                        .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.96))
+                        .disabled(isSyncingLocal)
+
+                        Button {
+                            vm.extensionsPopoverOpen = false
+                            vm.openChromeWebStoreWindow()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(vm.isZh ? "前往 Chrome 商店" : "Chrome Web Store")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .frame(height: 28)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color(arkoHex: isDark ? "#0A84FF" : "#007AFF"))
+                            )
+                        }
+                        .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.96))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .padding(.horizontal, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color.primary.opacity(isDark ? 0.04 : 0.025))
+                )
+            } else {
+                if showAllExtensions && vm.installedExtensions.count >= 7 {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                        TextField(vm.isZh ? "搜索已安装插件…" : "Filter extensions…", text: $searchQuery)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11.5))
+                        if !searchQuery.isEmpty {
+                            Button {
+                                searchQuery = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.primary.opacity(isDark ? 0.06 : 0.04))
+                    )
+                }
+
+                ScrollView(.vertical, showsIndicators: showAllExtensions) {
+                    VStack(spacing: 3) {
+                        ForEach(displayedExtensions) { ext in
+                            extensionRow(ext)
                         }
                     }
                 }
-                .frame(maxHeight: 210)
+                .frame(maxHeight: showAllExtensions ? 308 : 228)
+
+                // Expand / Collapse Button when total extensions exceed default preview count
+                if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                    sortedExtensions.count > defaultPreviewLimit {
+                    Button {
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
+                            showAllExtensions.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(
+                                showAllExtensions
+                                    ? (vm.isZh ? "收起其他插件（仅展示常用 \(defaultPreviewLimit) 个）" : "Show Fewer Extensions")
+                                    : (vm.isZh ? "显示其余 \(hiddenExtensionsCount) 个插件" : "Show \(hiddenExtensionsCount) More Extensions")
+                            )
+                            .font(.system(size: 11.5, weight: .medium))
+                            Image(systemName: showAllExtensions ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                        }
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 27)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.primary.opacity(isDark ? 0.055 : 0.035))
+                        )
+                    }
+                    .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.98))
+                }
             }
 
             Divider()
+                .opacity(0.65)
 
+            // 5. Footer: 1-Click Browser Plugin Sync · Full Migration Wizard · Manage All
             HStack(spacing: 8) {
-                Button(vm.isZh ? "应用商店" : "Web Store") {
-                    vm.extensionsPopoverOpen = false
-                    vm.openChromeWebStoreWindow()
+                Button {
+                    triggerLocalBrowserExtensionSync()
+                } label: {
+                    HStack(spacing: 4) {
+                        if isSyncingLocal {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.7)
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        Text(vm.isZh ? "同步本机插件" : "Sync Local")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(.secondary)
                 }
-                .controlSize(.small)
+                .buttonStyle(.plain)
+                .disabled(isSyncingLocal)
+                .help(vm.isZh ? "从 Chrome / Arc / Edge / Brave 一键同步已安装插件" : "One-click sync extensions from Chrome / Arc / Edge / Brave")
 
-                Button(vm.isZh ? "浏览器迁移…" : "Import…") {
+                Text("·")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+
+                Button {
                     vm.extensionsPopoverOpen = false
                     vm.onboardingMode = "standalone"
                     vm.onLayoutChangeRequested?(false, false)
+                } label: {
+                    Text(vm.isZh ? "浏览器迁移…" : "Import Wizard…")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
-                .controlSize(.small)
+                .buttonStyle(.plain)
 
                 Spacer()
 
-                Button(vm.isZh ? "管理全部…" : "Manage…") {
+                Button {
                     vm.extensionsPopoverOpen = false
                     vm.settingsSelectedTab = "extensions"
                     vm.settingsOpen = true
                     vm.onLayoutChangeRequested?(false, false)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(vm.isZh ? "管理全部" : "Manage All")
+                            .font(.system(size: 11, weight: .medium))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(.secondary)
                 }
-                .controlSize(.small)
+                .buttonStyle(.plain)
             }
         }
-        .padding(12)
-        .frame(width: 356)
+        .padding(13)
+        .frame(width: 372)
+    }
+
+    @ViewBuilder
+    private func extensionRow(_ ext: ArkoExtensionRecord) -> some View {
+        let isHovered = (hoveredRowId == ext.id)
+        let isInlineOnToolbar = vm.visibleToolbarExtensions.contains(where: { $0.id == ext.id })
+        let canOpenUI = ext.enabled && (ext.popupRelativePath != nil || ext.optionsRelativePath != nil)
+
+        HStack(spacing: 9) {
+            // Icon + Title clickable area
+            Button {
+                if ext.enabled {
+                    vm.openExtensionActionPopup(ext)
+                    vm.onLayoutChangeRequested?(false, false)
+                } else {
+                    vm.toggleExtensionEnabled(ext.id)
+                }
+            } label: {
+                HStack(spacing: 9) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.primary.opacity(isDark ? 0.07 : 0.045))
+                            .frame(width: 28, height: 28)
+
+                        if let nsImg = ArkoExtensionIconCache.shared.icon(for: ext) {
+                            Image(nsImage: nsImg)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .frame(width: 18, height: 18)
+                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .opacity(ext.enabled ? 1.0 : 0.45)
+                        } else {
+                            Image(systemName: "puzzlepiece.extension.fill")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(ext.enabled ? accent : .secondary.opacity(0.55))
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(ext.name)
+                            .font(.system(size: 12.2, weight: .medium))
+                            .foregroundStyle(ext.enabled ? .primary : .secondary)
+                            .lineLimit(1)
+
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(ext.enabled ? (isInlineOnToolbar ? accent : Color.green) : Color.secondary.opacity(0.45))
+                                .frame(width: 5, height: 5)
+                            Text(
+                                !ext.enabled
+                                    ? (vm.isZh ? "已停用 · v\(ext.version)" : "Disabled · v\(ext.version)")
+                                    : (isInlineOnToolbar
+                                        ? (vm.isZh ? "顶栏展示中 · v\(ext.version)" : "In Toolbar · v\(ext.version)")
+                                        : (ext.pinnedInToolbar
+                                            ? (vm.isZh ? "已固定 · v\(ext.version)" : "Pinned · v\(ext.version)")
+                                            : (vm.isZh ? "已启用 · v\(ext.version)" : "Active · v\(ext.version)")))
+                            )
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            // Action Buttons Cluster
+            HStack(spacing: 4) {
+                if canOpenUI && (isHovered || ext.popupRelativePath != nil) {
+                    Button {
+                        vm.openExtensionActionPopup(ext)
+                        vm.onLayoutChangeRequested?(false, false)
+                    } label: {
+                        Text(vm.isZh ? "打开" : "Open")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.primary.opacity(0.85))
+                            .padding(.horizontal, 7.5)
+                            .frame(height: 21)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.primary.opacity(isDark ? 0.09 : 0.06))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Pin / Unpin in Toolbar
+                Button {
+                    vm.toggleExtensionPinned(ext.id)
+                } label: {
+                    Image(systemName: ext.pinnedInToolbar ? "pin.fill" : "pin")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(ext.pinnedInToolbar ? accent : .secondary.opacity(isHovered ? 0.9 : 0.55))
+                        .frame(width: 24, height: 24)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(ext.pinnedInToolbar ? accent.opacity(isDark ? 0.16 : 0.10) : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(
+                    ext.pinnedInToolbar
+                        ? (vm.isZh ? "从顶栏取消固定" : "Unpin from Toolbar")
+                        : (vm.isZh ? "固定到顶栏展示" : "Pin to Toolbar")
+                )
+
+                // Quick More Menu (Enable/Disable, Options, Remove)
+                Menu {
+                    Button {
+                        vm.toggleExtensionEnabled(ext.id)
+                    } label: {
+                        Label(
+                            ext.enabled
+                                ? (vm.isZh ? "停用此插件" : "Disable Extension")
+                                : (vm.isZh ? "启用此插件" : "Enable Extension"),
+                            systemImage: ext.enabled ? "pause.circle" : "play.circle"
+                        )
+                    }
+
+                    Button {
+                        vm.toggleExtensionPinned(ext.id)
+                    } label: {
+                        Label(
+                            ext.pinnedInToolbar
+                                ? (vm.isZh ? "从顶栏取消固定" : "Unpin from Toolbar")
+                                : (vm.isZh ? "固定到顶栏" : "Pin to Toolbar"),
+                            systemImage: ext.pinnedInToolbar ? "pin.slash" : "pin"
+                        )
+                    }
+
+                    if ext.optionsRelativePath != nil {
+                        Button {
+                            vm.openExtensionOptionsPage(ext)
+                        } label: {
+                            Label(vm.isZh ? "插件选项设置…" : "Extension Options…", systemImage: "slider.horizontal.3")
+                        }
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        vm.removeExtension(ext.id)
+                    } label: {
+                        Label(vm.isZh ? "移除插件" : "Remove Extension", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary.opacity(isHovered ? 0.92 : 0.55))
+                        .frame(width: 22, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: 22)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5.5)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isHovered ? Color.primary.opacity(isDark ? 0.075 : 0.045) : Color.clear)
+        )
+        .onHover { inside in
+            hoveredRowId = inside ? ext.id : (hoveredRowId == ext.id ? nil : hoveredRowId)
+        }
+    }
+
+    @ViewBuilder
+    private func addMethodChip(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4.5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(.primary.opacity(0.84))
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.primary.opacity(isDark ? 0.08 : 0.055))
+            )
+        }
+        .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.96))
+    }
+
+    private func submitQuickInstall() {
+        let target = quickStoreURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !target.isEmpty, !isInstalling else { return }
+        isInstalling = true
+        vm.installExtensionFromWebStoreAsync(input: target) { res in
+            isInstalling = false
+            if case .success = res {
+                quickStoreURL = ""
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                    showAddPanel = false
+                }
+            }
+        }
+    }
+
+    private func triggerLocalBrowserExtensionSync() {
+        guard !isSyncingLocal else { return }
+        isSyncingLocal = true
+        vm.syncExtensionsFromLocalBrowserAsync { _, _ in
+            isSyncingLocal = false
+        }
     }
 }
 

@@ -81,6 +81,37 @@ public struct DecryptedChromiumCookie: Sendable, Equatable {
     }
 }
 
+public enum SafeStorageKeychainStatus: String, Codable, Sendable, Equatable {
+    case notRequested
+    case authorized
+    case deniedOrUnavailable
+}
+
+public struct CefProfileCredentialStats: Sendable, Equatable {
+    public let partitionId: String
+    public let livePasswords: Int
+    public let stagedPasswords: Int
+    public let liveCookies: Int
+    public let stagedCookies: Int
+
+    public var totalPasswords: Int { livePasswords + stagedPasswords }
+    public var hasPendingStagedData: Bool { stagedPasswords > 0 || stagedCookies > 0 }
+
+    public init(
+        partitionId: String,
+        livePasswords: Int = 0,
+        stagedPasswords: Int = 0,
+        liveCookies: Int = 0,
+        stagedCookies: Int = 0
+    ) {
+        self.partitionId = partitionId
+        self.livePasswords = livePasswords
+        self.stagedPasswords = stagedPasswords
+        self.liveCookies = liveCookies
+        self.stagedCookies = stagedCookies
+    }
+}
+
 public struct NativeBrowserImportSummary: Sendable, Equatable {
     public var importedProfiles: Int
     public var importedSpaces: Int
@@ -88,11 +119,15 @@ public struct NativeBrowserImportSummary: Sendable, Equatable {
     public var importedPinnedTabs: Int
     public var importedBookmarks: Int
     public var importedHistoryItems: Int
+    public var importedExtensions: Int
     public var importedCookies: Int
     public var importedPasswords: Int
     public var importedStorageProfiles: Int
     public var hasPendingStartupMigrations: Bool
     public var removedStarterSpaces: Int
+    public var keychainStatus: SafeStorageKeychainStatus
+    public var sourceEncryptedCookieCount: Int
+    public var sourceSavedPasswordCount: Int
     public var decryptedCookies: [DecryptedChromiumCookie]
 
     public init(
@@ -102,11 +137,15 @@ public struct NativeBrowserImportSummary: Sendable, Equatable {
         importedPinnedTabs: Int = 0,
         importedBookmarks: Int = 0,
         importedHistoryItems: Int = 0,
+        importedExtensions: Int = 0,
         importedCookies: Int = 0,
         importedPasswords: Int = 0,
         importedStorageProfiles: Int = 0,
         hasPendingStartupMigrations: Bool = false,
         removedStarterSpaces: Int = 0,
+        keychainStatus: SafeStorageKeychainStatus = .notRequested,
+        sourceEncryptedCookieCount: Int = 0,
+        sourceSavedPasswordCount: Int = 0,
         decryptedCookies: [DecryptedChromiumCookie] = []
     ) {
         self.importedProfiles = importedProfiles
@@ -115,11 +154,15 @@ public struct NativeBrowserImportSummary: Sendable, Equatable {
         self.importedPinnedTabs = importedPinnedTabs
         self.importedBookmarks = importedBookmarks
         self.importedHistoryItems = importedHistoryItems
+        self.importedExtensions = importedExtensions
         self.importedCookies = importedCookies
         self.importedPasswords = importedPasswords
         self.importedStorageProfiles = importedStorageProfiles
         self.hasPendingStartupMigrations = hasPendingStartupMigrations
         self.removedStarterSpaces = removedStarterSpaces
+        self.keychainStatus = keychainStatus
+        self.sourceEncryptedCookieCount = sourceEncryptedCookieCount
+        self.sourceSavedPasswordCount = sourceSavedPasswordCount
         self.decryptedCookies = decryptedCookies
     }
 }
@@ -226,8 +269,9 @@ public enum ArkoNativeImporter {
 
     public static let cefMockKeychainPassword = "mock_password"
     private static let pendingMigrationDirName = ".arko_pending_migration"
-    private static let maxSingleStorageFileBytes = 48 * 1024 * 1024
-    private static let maxProfileStorageTotalBytes = 160 * 1024 * 1024
+    private static let maxSingleStorageFileBytes = 96 * 1024 * 1024
+    private static let maxSingleIndexedDBOriginBytes = 80 * 1024 * 1024
+    private static let maxProfileStorageTotalBytes = 320 * 1024 * 1024
 
     public static func defaultCefUserDataRoot() -> URL {
         let fm = FileManager.default
@@ -285,12 +329,19 @@ public enum ArkoNativeImporter {
         includeSafeStorageCookies: Bool = false,
         includeSavedPasswords: Bool = false,
         includeSiteStorage: Bool? = nil,
+        includeExtensions: Bool = true,
         replaceStarterSpaces: Bool = true,
+        onlySessionsAndPasswords: Bool = false,
         explicitSafeStoragePassword: String? = nil,
         cefUserDataRoot: URL? = nil,
+        extensionManager: ArkoExtensionManager? = nil,
         isCefPartitionLoaded: (@Sendable (String) -> Bool)? = nil
     ) -> NativeBrowserImportSummary {
         let shouldMigrateStorage = includeSiteStorage ?? includeSafeStorageCookies
+        let effectiveCefRoot = resolveEffectiveCefUserDataRoot(explicit: cefUserDataRoot, store: store)
+        let resolvedExtMgr: ArkoExtensionManager? = (includeExtensions && !onlySessionsAndPasswords)
+            ? resolveExtensionManager(explicit: extensionManager, cefUserDataRoot: cefUserDataRoot, store: store)
+            : nil
         switch candidate.kind {
         case .arc:
             return importArcSidebarAndChromiumProfile(
@@ -300,8 +351,10 @@ public enum ArkoNativeImporter {
                 includePasswords: includeSavedPasswords,
                 includeSiteStorage: shouldMigrateStorage,
                 replaceStarterSpaces: replaceStarterSpaces,
+                onlySessionsAndPasswords: onlySessionsAndPasswords,
                 explicitSafeStoragePassword: explicitSafeStoragePassword,
-                cefUserDataRoot: cefUserDataRoot,
+                cefUserDataRoot: effectiveCefRoot,
+                extensionManager: resolvedExtMgr,
                 isCefPartitionLoaded: isCefPartitionLoaded
             )
         case .chrome, .brave, .edge:
@@ -312,13 +365,59 @@ public enum ArkoNativeImporter {
                 includeCookies: includeSafeStorageCookies,
                 includePasswords: includeSavedPasswords,
                 includeSiteStorage: shouldMigrateStorage,
+                onlySessionsAndPasswords: onlySessionsAndPasswords,
                 explicitSafeStoragePassword: explicitSafeStoragePassword,
-                cefUserDataRoot: cefUserDataRoot,
+                cefUserDataRoot: effectiveCefRoot,
+                extensionManager: resolvedExtMgr,
                 isCefPartitionLoaded: isCefPartitionLoaded
             )
         case .safari:
-            return importSafariBookmarks(rootPath: candidate.rootPath, into: store)
+            return onlySessionsAndPasswords
+                ? NativeBrowserImportSummary()
+                : importSafariBookmarks(rootPath: candidate.rootPath, into: store)
         }
+    }
+
+    private static func resolveEffectiveCefUserDataRoot(
+        explicit: URL?,
+        store: ArkoSQLiteStore
+    ) -> URL {
+        if let explicit {
+            return explicit
+        }
+        let tempBase = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let storePath = store.databaseURL.resolvingSymlinksInPath().standardizedFileURL.path
+        if storePath.hasPrefix(tempBase) {
+            return store.databaseURL
+                .deletingLastPathComponent()
+                .appendingPathComponent("CEFUserData", isDirectory: true)
+        }
+        return defaultCefUserDataRoot()
+    }
+
+    private static func resolveExtensionManager(
+        explicit: ArkoExtensionManager?,
+        cefUserDataRoot: URL?,
+        store: ArkoSQLiteStore
+    ) -> ArkoExtensionManager {
+        if let explicit {
+            return explicit
+        }
+        if let cefUserDataRoot {
+            return ArkoExtensionManager(
+                extensionsDirectoryURL: cefUserDataRoot.appendingPathComponent("ArkoExtensions", isDirectory: true)
+            )
+        }
+        let tempBase = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        let storePath = store.databaseURL.resolvingSymlinksInPath().standardizedFileURL.path
+        if storePath.hasPrefix(tempBase) {
+            return ArkoExtensionManager(
+                extensionsDirectoryURL: store.databaseURL
+                    .deletingLastPathComponent()
+                    .appendingPathComponent("ArkoExtensions", isDirectory: true)
+            )
+        }
+        return ArkoExtensionManager()
     }
 
     // MARK: - String, URL & Metadata Sanitizers
@@ -641,8 +740,10 @@ public enum ArkoNativeImporter {
         includePasswords: Bool = false,
         includeSiteStorage: Bool = false,
         replaceStarterSpaces: Bool = true,
+        onlySessionsAndPasswords: Bool = false,
         explicitSafeStoragePassword: String? = nil,
         cefUserDataRoot: URL? = nil,
+        extensionManager: ArkoExtensionManager? = nil,
         isCefPartitionLoaded: (@Sendable (String) -> Bool)? = nil
     ) -> NativeBrowserImportSummary {
         var summary = NativeBrowserImportSummary()
@@ -1016,7 +1117,7 @@ public enum ArkoNativeImporter {
                 )
             }
 
-            if !pendingSpaces.isEmpty {
+            if !pendingSpaces.isEmpty && !onlySessionsAndPasswords {
                 // 1. Upsert 1:1 Arc Profiles in exact visual order
                 for (pIdx, profDir) in usedProfileDirsOrdered.enumerated() {
                     guard let meta = profilePrimaryMeta[profDir] else { continue }
@@ -1102,12 +1203,23 @@ public enum ArkoNativeImporter {
                         summary.importedPinnedTabs += 1
                     }
 
+                    let landingId = "tab-\(spItem.cleanSpaceId)-newtab"
+                    batchTabs.append(
+                        ArkoTabRecord(
+                            id: landingId,
+                            spaceId: spItem.cleanSpaceId,
+                            tier: .today,
+                            url: "arko://newtab",
+                            title: "New Tab",
+                            sortOrder: sortCounter
+                        )
+                    )
+                    sortCounter += 1
+
                     var seenOpenURLs = Set<String>()
-                    var firstTodayTabId: String?
                     for (openIdx, openTab) in spItem.unpinnedSubtree.tabs.prefix(50).enumerated() {
                         guard seenOpenURLs.insert(openTab.url).inserted else { continue }
                         let tid = "tab-\(spItem.cleanSpaceId)-open-\(openIdx)"
-                        if firstTodayTabId == nil { firstTodayTabId = tid }
                         batchTabs.append(
                             ArkoTabRecord(
                                 id: tid,
@@ -1123,25 +1235,8 @@ public enum ArkoNativeImporter {
                         sortCounter += 1
                     }
 
-                    if firstTodayTabId == nil {
-                        let landingId = "tab-\(spItem.cleanSpaceId)-newtab"
-                        firstTodayTabId = landingId
-                        batchTabs.append(
-                            ArkoTabRecord(
-                                id: landingId,
-                                spaceId: spItem.cleanSpaceId,
-                                tier: .today,
-                                url: "arko://newtab",
-                                title: "New Tab",
-                                sortOrder: sortCounter
-                            )
-                        )
-                    }
-
                     store.upsertTabsTransaction(batchTabs)
-                    if let firstTodayTabId {
-                        prefs.activeTabBySpace[spItem.cleanSpaceId] = firstTodayTabId
-                    }
+                    prefs.activeTabBySpace[spItem.cleanSpaceId] = landingId
                 }
 
                 if replaceStarterSpaces, let firstImported = importedSpaceIds.first {
@@ -1160,23 +1255,41 @@ public enum ArkoNativeImporter {
         }
 
         // 4. Import Bookmarks, History, Safe Storage Cookies, Saved Passwords & Origin Storage across all active Arc profiles
-        let profileDirsToScan = usedProfileDirsOrdered.isEmpty ? ["Default"] : usedProfileDirsOrdered
+        var profileDirsToScan = usedProfileDirsOrdered
+        if profileDirsToScan.isEmpty {
+            let discovered = discoverChromiumProfileDirectories(userDataDir: userDataRoot)
+            profileDirsToScan = discovered.isEmpty ? ["Default"] : discovered
+        }
+
         let needsSafeStorageKey = includeCookies || includePasswords
-        let cachedAesKey: Data? = needsSafeStorageKey
-            ? (explicitSafeStoragePassword ?? readSafeStoragePasswordFromKeychain(for: .arc))
-                .flatMap { deriveChromiumSafeStorageKey(password: $0) }
-            : nil
+        let resolvedPassword: String?
+        if needsSafeStorageKey {
+            resolvedPassword = explicitSafeStoragePassword ?? readSafeStoragePasswordFromKeychain(for: .arc)
+            summary.keychainStatus = (resolvedPassword?.isEmpty == false) ? .authorized : .deniedOrUnavailable
+        } else {
+            resolvedPassword = nil
+            summary.keychainStatus = .notRequested
+        }
+        let cachedAesKey: Data? = resolvedPassword.flatMap { deriveChromiumSafeStorageKey(password: $0) }
         let targetCefRoot = cefUserDataRoot ?? defaultCefUserDataRoot()
         let partitionLoadedCheck = isCefPartitionLoaded ?? { _ in false }
+        var totalSqliteMigratedCookies = 0
 
         for profDir in profileDirsToScan {
             let fullProfileDir = (userDataRoot as NSString).appendingPathComponent(profDir)
-            let subSummary = importChromiumSingleProfile(profileDir: fullProfileDir, into: store)
-            summary.importedBookmarks += subSummary.importedBookmarks
-            summary.importedHistoryItems += subSummary.importedHistoryItems
+            if !onlySessionsAndPasswords {
+                let subSummary = importChromiumSingleProfile(profileDir: fullProfileDir, into: store)
+                summary.importedBookmarks += subSummary.importedBookmarks
+                summary.importedHistoryItems += subSummary.importedHistoryItems
+            }
+
+            let sourceCounts = countEncryptedCredentialsInProfile(profileDir: fullProfileDir)
+            summary.sourceEncryptedCookieCount += sourceCounts.encryptedCookies
+            summary.sourceSavedPasswordCount += sourceCounts.savedPasswords
 
             let partition = partitionByProfileDir[profDir]
                 ?? (profDir.caseInsensitiveCompare("Default") == .orderedSame ? "persist:default" : "persist:\(slugify(profDir))")
+            let isLoadedInCef = partitionLoadedCheck(partition)
 
             if includeCookies {
                 let cookies = extractChromiumCookiesWithKey(
@@ -1185,6 +1298,20 @@ public enum ArkoNativeImporter {
                     targetPartitionId: partition
                 )
                 summary.decryptedCookies.append(contentsOf: cookies)
+
+                if let cachedAesKey {
+                    let ckDbOutcome = migrateChromiumCookiesDatabaseForProfile(
+                        sourceAesKey: cachedAesKey,
+                        sourceProfileDir: fullProfileDir,
+                        targetPartitionId: partition,
+                        cefUserDataRoot: targetCefRoot,
+                        isPartitionLoadedInCef: isLoadedInCef
+                    )
+                    totalSqliteMigratedCookies += ckDbOutcome.migratedCount
+                    if ckDbOutcome.stagedForStartup {
+                        summary.hasPendingStartupMigrations = true
+                    }
+                }
             }
 
             if includePasswords, let cachedAesKey {
@@ -1193,7 +1320,7 @@ public enum ArkoNativeImporter {
                     sourceProfileDir: fullProfileDir,
                     targetPartitionId: partition,
                     cefUserDataRoot: targetCefRoot,
-                    isPartitionLoadedInCef: partitionLoadedCheck(partition)
+                    isPartitionLoadedInCef: isLoadedInCef
                 )
                 summary.importedPasswords += pwOutcome.migratedCount
                 if pwOutcome.stagedForStartup {
@@ -1206,7 +1333,7 @@ public enum ArkoNativeImporter {
                     sourceProfileDir: fullProfileDir,
                     targetPartitionId: partition,
                     cefUserDataRoot: targetCefRoot,
-                    isPartitionLoadedInCef: partitionLoadedCheck(partition)
+                    isPartitionLoadedInCef: isLoadedInCef
                 )
                 if storageOutcome.filesCopied > 0 {
                     summary.importedStorageProfiles += 1
@@ -1216,7 +1343,28 @@ public enum ArkoNativeImporter {
                 }
             }
         }
-        summary.importedCookies = summary.decryptedCookies.count
+
+        if let extensionManager, !onlySessionsAndPasswords {
+            var orderedProfileFullPaths: [String] = []
+            for profDir in profileDirsToScan {
+                let full = (userDataRoot as NSString).appendingPathComponent(profDir)
+                if !orderedProfileFullPaths.contains(full) {
+                    orderedProfileFullPaths.append(full)
+                }
+            }
+            for profDir in discoverChromiumProfileDirectories(userDataDir: userDataRoot) {
+                let full = (userDataRoot as NSString).appendingPathComponent(profDir)
+                if !orderedProfileFullPaths.contains(full) {
+                    orderedProfileFullPaths.append(full)
+                }
+            }
+            summary.importedExtensions = migrateChromiumExtensions(
+                fromProfileDirectories: orderedProfileFullPaths,
+                into: extensionManager
+            )
+        }
+
+        summary.importedCookies = max(summary.decryptedCookies.count, totalSqliteMigratedCookies)
         return summary
     }
 
@@ -1255,50 +1403,83 @@ public enum ArkoNativeImporter {
         includeCookies: Bool,
         includePasswords: Bool = false,
         includeSiteStorage: Bool = false,
+        onlySessionsAndPasswords: Bool = false,
         explicitSafeStoragePassword: String? = nil,
         cefUserDataRoot: URL? = nil,
+        extensionManager: ArkoExtensionManager? = nil,
         isCefPartitionLoaded: (@Sendable (String) -> Bool)? = nil
     ) -> NativeBrowserImportSummary {
         var summary = NativeBrowserImportSummary()
         let profileDirs = discoverChromiumProfileDirectories(userDataDir: userDataDir)
-        let activeSpacePartition = store.loadSpaces().first(where: { $0.id == store.loadPreferences().activeSpaceId })?.profileDirectory
-            ?? store.loadSpaces().first?.profileDirectory
+        let allSpaces = store.loadSpaces()
+        let activeSpacePartition = allSpaces.first(where: { $0.id == store.loadPreferences().activeSpaceId })?.profileDirectory
+            ?? allSpaces.first?.profileDirectory
             ?? "persist:default"
+        let knownPartitions = Set(allSpaces.map(\.profileDirectory))
 
         let needsSafeStorageKey = includeCookies || includePasswords
-        let cachedAesKey: Data? = needsSafeStorageKey
-            ? (explicitSafeStoragePassword ?? readSafeStoragePasswordFromKeychain(for: browserKind))
-                .flatMap { deriveChromiumSafeStorageKey(password: $0) }
-            : nil
+        let resolvedPassword: String?
+        if needsSafeStorageKey {
+            resolvedPassword = explicitSafeStoragePassword ?? readSafeStoragePasswordFromKeychain(for: browserKind)
+            summary.keychainStatus = (resolvedPassword?.isEmpty == false) ? .authorized : .deniedOrUnavailable
+        } else {
+            resolvedPassword = nil
+            summary.keychainStatus = .notRequested
+        }
+        let cachedAesKey: Data? = resolvedPassword.flatMap { deriveChromiumSafeStorageKey(password: $0) }
         let targetCefRoot = cefUserDataRoot ?? defaultCefUserDataRoot()
         let partitionLoadedCheck = isCefPartitionLoaded ?? { _ in false }
+        var totalSqliteMigratedCookies = 0
 
         for profDir in profileDirs {
             let fullPath = (userDataDir as NSString).appendingPathComponent(profDir)
-            let sub = importChromiumSingleProfile(profileDir: fullPath, into: store)
-            summary.importedBookmarks += sub.importedBookmarks
-            summary.importedHistoryItems += sub.importedHistoryItems
+            if !onlySessionsAndPasswords {
+                let sub = importChromiumSingleProfile(profileDir: fullPath, into: store)
+                summary.importedBookmarks += sub.importedBookmarks
+                summary.importedHistoryItems += sub.importedHistoryItems
+            }
 
             let targetPartition = profDir == profileDirs.first
                 ? activeSpacePartition
                 : (profDir.caseInsensitiveCompare("Default") == .orderedSame ? "persist:default" : "persist:\(slugify(profDir))")
+            let shouldMigrateCredentialsForProfile = (profDir == profileDirs.first) || knownPartitions.contains(targetPartition)
+            guard shouldMigrateCredentialsForProfile else { continue }
 
-            if includeCookies, profDir == profileDirs.first {
+            let sourceCounts = countEncryptedCredentialsInProfile(profileDir: fullPath)
+            summary.sourceEncryptedCookieCount += sourceCounts.encryptedCookies
+            summary.sourceSavedPasswordCount += sourceCounts.savedPasswords
+            let isLoadedInCef = partitionLoadedCheck(targetPartition)
+
+            if includeCookies {
                 let cookies = extractChromiumCookiesWithKey(
                     aesKey: cachedAesKey,
                     profileDir: fullPath,
                     targetPartitionId: targetPartition
                 )
                 summary.decryptedCookies.append(contentsOf: cookies)
+
+                if let cachedAesKey {
+                    let ckDbOutcome = migrateChromiumCookiesDatabaseForProfile(
+                        sourceAesKey: cachedAesKey,
+                        sourceProfileDir: fullPath,
+                        targetPartitionId: targetPartition,
+                        cefUserDataRoot: targetCefRoot,
+                        isPartitionLoadedInCef: isLoadedInCef
+                    )
+                    totalSqliteMigratedCookies += ckDbOutcome.migratedCount
+                    if ckDbOutcome.stagedForStartup {
+                        summary.hasPendingStartupMigrations = true
+                    }
+                }
             }
 
-            if includePasswords, let cachedAesKey, profDir == profileDirs.first {
+            if includePasswords, let cachedAesKey {
                 let pwOutcome = migrateChromiumPasswordsForProfile(
                     sourceAesKey: cachedAesKey,
                     sourceProfileDir: fullPath,
                     targetPartitionId: targetPartition,
                     cefUserDataRoot: targetCefRoot,
-                    isPartitionLoadedInCef: partitionLoadedCheck(targetPartition)
+                    isPartitionLoadedInCef: isLoadedInCef
                 )
                 summary.importedPasswords += pwOutcome.migratedCount
                 if pwOutcome.stagedForStartup {
@@ -1306,12 +1487,12 @@ public enum ArkoNativeImporter {
                 }
             }
 
-            if includeSiteStorage, profDir == profileDirs.first {
+            if includeSiteStorage {
                 let storageOutcome = migrateChromiumSiteStorageForProfile(
                     sourceProfileDir: fullPath,
                     targetPartitionId: targetPartition,
                     cefUserDataRoot: targetCefRoot,
-                    isPartitionLoadedInCef: partitionLoadedCheck(targetPartition)
+                    isPartitionLoadedInCef: isLoadedInCef
                 )
                 if storageOutcome.filesCopied > 0 {
                     summary.importedStorageProfiles += 1
@@ -1321,7 +1502,16 @@ public enum ArkoNativeImporter {
                 }
             }
         }
-        summary.importedCookies = summary.decryptedCookies.count
+
+        if let extensionManager, !onlySessionsAndPasswords {
+            let fullProfilePaths = profileDirs.map { (userDataDir as NSString).appendingPathComponent($0) }
+            summary.importedExtensions = migrateChromiumExtensions(
+                fromProfileDirectories: fullProfilePaths,
+                into: extensionManager
+            )
+        }
+
+        summary.importedCookies = max(summary.decryptedCookies.count, totalSqliteMigratedCookies)
         return summary
     }
 
@@ -1588,38 +1778,241 @@ public enum ArkoNativeImporter {
 
     private static func readSafeStoragePasswordFromKeychain(for kind: ImportSourceBrowserKind) -> String? {
         guard let spec = keychainServiceName(for: kind) else { return nil }
-        let serviceCandidates = kind == .chrome
-            ? ["Chrome Safe Storage", "Google Chrome Safe Storage", "Chromium Safe Storage"]
-            : [spec.service]
+        let serviceCandidates: [String]
+        switch kind {
+        case .chrome:
+            serviceCandidates = ["Chrome Safe Storage", "Google Chrome Safe Storage", "Chromium Safe Storage"]
+        case .brave:
+            serviceCandidates = ["Brave Safe Storage", "Chromium Safe Storage"]
+        case .edge:
+            serviceCandidates = ["Microsoft Edge Safe Storage", "Chromium Safe Storage"]
+        case .arc:
+            serviceCandidates = [spec.service]
+        case .safari:
+            return nil
+        }
 
+        // Tier 1: Zero-prompt silent check (`kSecUseAuthenticationUISkip`) in case this binary is already in the item's ACL.
         for service in serviceCandidates {
-            let queries: [[String: Any]] = [
-                [
-                    kSecClass as String: kSecClassGenericPassword,
-                    kSecAttrService as String: service,
-                    kSecAttrAccount as String: spec.account,
-                    kSecReturnData as String: true,
-                    kSecMatchLimit as String: kSecMatchLimitOne
-                ],
-                [
-                    kSecClass as String: kSecClassGenericPassword,
-                    kSecAttrService as String: service,
-                    kSecReturnData as String: true,
-                    kSecMatchLimit as String: kSecMatchLimitOne
-                ]
+            let silentQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecReturnData as String: true,
+                kSecMatchLimit as String: kSecMatchLimitOne,
+                kSecUseAuthenticationUI as String: kSecUseAuthenticationUISkip
             ]
-            for query in queries {
-                var item: CFTypeRef?
-                let status = SecItemCopyMatching(query as CFDictionary, &item)
-                if status == errSecSuccess,
-                   let data = item as? Data,
-                   let pw = String(data: data, encoding: .utf8),
-                   !pw.isEmpty {
-                    return pw
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(silentQuery as CFDictionary, &item)
+            if status == errSecSuccess,
+               let data = item as? Data,
+               let pw = String(data: data, encoding: .utf8),
+               !pw.isEmpty {
+                return pw
+            }
+        }
+
+        // Tier 2: Apple-signed `/usr/bin/security` CLI — immune to ad-hoc `.app` CDHash churn across builds
+        // and reliably surfaces a single standard macOS Keychain authorization prompt even from background actor threads.
+        let securityBinary = "/usr/bin/security"
+        if FileManager.default.isExecutableFile(atPath: securityBinary) {
+            for service in serviceCandidates {
+                let attempts: [[String]] = [
+                    ["find-generic-password", "-w", "-s", service, "-a", spec.account],
+                    ["find-generic-password", "-w", "-s", service]
+                ]
+                var serviceNotFound = false
+                for (attemptIdx, args) in attempts.enumerated() {
+                    if attemptIdx > 0 && !serviceNotFound {
+                        break
+                    }
+                    let result = runSecurityFindGenericPassword(binaryPath: securityBinary, arguments: args)
+                    if let secret = result.secret, !secret.isEmpty {
+                        return secret
+                    }
+                    if result.userCanceledOrDenied {
+                        return nil
+                    }
+                    // Exit code 44 = `errSecItemNotFound` (account mismatch -> retry without `-a`, or try next service)
+                    serviceNotFound = (result.exitCode == 44)
                 }
             }
         }
+
+        // Tier 3: Interactive `SecItemCopyMatching` fallback (single attempt per existing service, stopping immediately on user cancel).
+        for service in serviceCandidates {
+            let interactiveQuery: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecReturnData as String: true,
+                kSecMatchLimit as String: kSecMatchLimitOne
+            ]
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(interactiveQuery as CFDictionary, &item)
+            if status == errSecSuccess,
+               let data = item as? Data,
+               let pw = String(data: data, encoding: .utf8),
+               !pw.isEmpty {
+                return pw
+            }
+            if status == errSecUserCanceled || status == errSecAuthFailed {
+                return nil
+            }
+        }
         return nil
+    }
+
+    private static func runSecurityFindGenericPassword(
+        binaryPath: String,
+        arguments: [String]
+    ) -> (secret: String?, exitCode: Int32, userCanceledOrDenied: Bool) {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: binaryPath)
+        proc.arguments = arguments
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+
+        do {
+            try proc.run()
+        } catch {
+            return (nil, -1, false)
+        }
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+
+        let code = proc.terminationStatus
+        if code == 0 {
+            let secret = String(data: outData, encoding: .utf8)?
+                .trimmingCharacters(in: CharacterSet.newlines)
+            return (secret, 0, false)
+        }
+        let errLower = (String(data: errData, encoding: .utf8) ?? "").lowercased()
+        let denied = code == 128
+            || code == 36
+            || errLower.contains("user canceled")
+            || errLower.contains("errsecusercanceled")
+            || errLower.contains("authfailed")
+            || errLower.contains("not allowed")
+        return (nil, code, denied)
+    }
+
+    private static func countEncryptedCredentialsInProfile(
+        profileDir: String
+    ) -> (encryptedCookies: Int, savedPasswords: Int) {
+        let fm = FileManager.default
+        let winToUnixMicros: Int64 = 11_644_473_600_000_000
+        let nowChromiumMicros = (Int64(Date().timeIntervalSince1970 * 1000.0) * 1000) + winToUnixMicros
+
+        var cookieCount = 0
+        if let cookiesPath = resolveChromiumCookiesDatabasePath(in: profileDir),
+           let tmpCopy = copySQLiteWithWALSidecars(at: cookiesPath) {
+            defer { try? fm.removeItem(at: tmpCopy.deletingLastPathComponent()) }
+            var db: OpaquePointer?
+            if sqlite3_open_v2(tmpCopy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+                let cols = sqliteTableColumns(db: db, table: "cookies")
+                let hasExpExpr = cols.contains("has_expires") ? "has_expires" : "(CASE WHEN expires_utc > 0 THEN 1 ELSE 0 END)"
+                let sql = "SELECT COUNT(*) FROM cookies WHERE length(encrypted_value) > 3 AND (\(hasExpExpr) = 0 OR expires_utc = 0 OR expires_utc > \(nowChromiumMicros));"
+                var stmt: OpaquePointer?
+                if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW {
+                    cookieCount = Int(sqlite3_column_int(stmt, 0))
+                }
+                sqlite3_finalize(stmt)
+            }
+            if let db { sqlite3_close(db) }
+        }
+
+        var passwordCount = 0
+        for fileName in ["Login Data", "Login Data For Account"] {
+            let loginPath = (profileDir as NSString).appendingPathComponent(fileName)
+            guard fm.fileExists(atPath: loginPath),
+                  let tmpCopy = copySQLiteWithWALSidecars(at: loginPath)
+            else { continue }
+            defer { try? fm.removeItem(at: tmpCopy.deletingLastPathComponent()) }
+            var db: OpaquePointer?
+            if sqlite3_open_v2(tmpCopy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+                let cols = sqliteTableColumns(db: db, table: "logins")
+                if cols.contains("password_value") {
+                    let blExpr = cols.contains("blacklisted_by_user") ? "COALESCE(blacklisted_by_user, 0) = 0" : "1 = 1"
+                    let sql = "SELECT COUNT(*) FROM logins WHERE length(password_value) > 0 AND \(blExpr);"
+                    var stmt: OpaquePointer?
+                    if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW {
+                        passwordCount += Int(sqlite3_column_int(stmt, 0))
+                    }
+                    sqlite3_finalize(stmt)
+                }
+            }
+            if let db { sqlite3_close(db) }
+        }
+        return (cookieCount, passwordCount)
+    }
+
+    /// Fast read-only inspection of live & staged Saved Passwords and Cookies per Arko Profile partition.
+    public static func inspectCefProfileCredentialStats(
+        for partitions: [String],
+        cefUserDataRoot: URL? = nil
+    ) -> [String: CefProfileCredentialStats] {
+        let fm = FileManager.default
+        let rootURL = cefUserDataRoot ?? defaultCefUserDataRoot()
+        let pendingRoot = rootURL.appendingPathComponent(pendingMigrationDirName, isDirectory: true)
+
+        func countRows(at dbPath: String, table: String, whereClause: String) -> Int {
+            guard fm.fileExists(atPath: dbPath),
+                  let tmp = copySQLiteWithWALSidecars(at: dbPath)
+            else { return 0 }
+            defer { try? fm.removeItem(at: tmp.deletingLastPathComponent()) }
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(tmp.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+                if let db { sqlite3_close(db) }
+                return 0
+            }
+            defer { if let db { sqlite3_close(db) } }
+            var count = 0
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM \(table) WHERE \(whereClause);", -1, &stmt, nil) == SQLITE_OK,
+               sqlite3_step(stmt) == SQLITE_ROW {
+                count = Int(sqlite3_column_int(stmt, 0))
+            }
+            sqlite3_finalize(stmt)
+            return count
+        }
+
+        var result: [String: CefProfileCredentialStats] = [:]
+        for part in Set(partitions) {
+            let dirName = resolveCefProfileDirectoryName(for: part)
+            let liveDir = rootURL.appendingPathComponent(dirName, isDirectory: true)
+            let stagedDir = pendingRoot.appendingPathComponent(dirName, isDirectory: true)
+
+            let livePw = countRows(
+                at: liveDir.appendingPathComponent("Login Data").path,
+                table: "logins",
+                whereClause: "COALESCE(blacklisted_by_user, 0) = 0 AND length(password_value) > 0"
+            )
+            let stagedPw = countRows(
+                at: stagedDir.appendingPathComponent("Login Data.staged").path,
+                table: "logins",
+                whereClause: "COALESCE(blacklisted_by_user, 0) = 0 AND length(password_value) > 0"
+            )
+            let liveCookiesPath = resolveChromiumCookiesDatabasePath(in: liveDir.path)
+                ?? liveDir.appendingPathComponent("Cookies").path
+            let liveCk = countRows(at: liveCookiesPath, table: "cookies", whereClause: "1 = 1")
+            let stagedCk = countRows(
+                at: stagedDir.appendingPathComponent("Cookies.staged").path,
+                table: "cookies",
+                whereClause: "1 = 1"
+            )
+
+            result[part] = CefProfileCredentialStats(
+                partitionId: part,
+                livePasswords: livePw,
+                stagedPasswords: stagedPw,
+                liveCookies: liveCk,
+                stagedCookies: stagedCk
+            )
+        }
+        return result
     }
 
     private static func resolveChromiumCookiesDatabasePath(in profileDir: String) -> String? {
@@ -1698,10 +2091,11 @@ public enum ArkoNativeImporter {
         let hasExpiresExpr = availableCols.contains("has_expires") ? "has_expires" : "(CASE WHEN expires_utc > 0 THEN 1 ELSE 0 END)"
         let isPersistentExpr = availableCols.contains("is_persistent") ? "is_persistent" : hasExpiresExpr
         let sameSiteExpr = availableCols.contains("samesite") ? "samesite" : "-1"
+        let sourceSchemeExpr = availableCols.contains("source_scheme") ? "source_scheme" : "0"
 
         let sql = """
         SELECT host_key, name, value, encrypted_value, path, is_secure, is_httponly, expires_utc,
-               \(hasExpiresExpr), \(isPersistentExpr), \(sameSiteExpr)
+               \(hasExpiresExpr), \(isPersistentExpr), \(sameSiteExpr), \(sourceSchemeExpr)
         FROM cookies
         WHERE (\(hasExpiresExpr) = 0 OR expires_utc = 0 OR expires_utc > \(nowChromiumMicros))
         ORDER BY last_access_utc DESC
@@ -1728,6 +2122,7 @@ public enum ArkoNativeImporter {
             let hasExpires = sqlite3_column_int(stmt, 8) != 0
             let isPersistent = sqlite3_column_int(stmt, 9) != 0
             let rawSameSite = sqlite3_column_int(stmt, 10)
+            let rawSourceScheme = sqlite3_column_int(stmt, 11)
 
             guard !hostKey.isEmpty, !name.isEmpty else { continue }
             let cleanHost = hostKey.trimmingCharacters(in: CharacterSet(charactersIn: "."))
@@ -1778,7 +2173,8 @@ public enum ArkoNativeImporter {
             // RFC 6265bis & CEF `CefCookieManager::SetCookie`:
             // Host-only cookies (no leading dot) and `__Host-*` cookies MUST pass an empty `domain` attribute!
             let domainAttribute = (!isHostPrefixed && hostKey.hasPrefix(".")) ? hostKey : ""
-            let scheme = effectiveSecure ? "https" : "http"
+            // Preserve `source_scheme == 2` (`https`) even on non-Secure cookies so Chromium M156 HSTS / StrictSecureCookies accepts them.
+            let scheme = (effectiveSecure || rawSourceScheme == 2) ? "https" : "http"
             let url = "\(scheme)://\(cleanHost)\(normalizedPath)"
 
             out.append(
@@ -2206,6 +2602,7 @@ public enum ArkoNativeImporter {
 
         if !isPartitionLoadedInCef {
             try? fm.createDirectory(at: targetProfileDir, withIntermediateDirectories: true)
+            ensureCefPasswordManagerPreferencesEnabled(in: targetProfileDir)
             if !fm.fileExists(atPath: targetLoginDb.path) {
                 if buildStandaloneReencryptedLoginDatabase(fromTemplate: templateDb, rows: finalRows, to: targetLoginDb) {
                     return (finalRows.count, false)
@@ -2226,21 +2623,418 @@ public enum ArkoNativeImporter {
         return (0, false)
     }
 
-    // MARK: - Chromium `Local Storage` (`leveldb`) & `IndexedDB` Origin Storage Migrator
+    private static func ensureCefPasswordManagerPreferencesEnabled(in profileDir: URL) {
+        let prefURL = profileDir.appendingPathComponent("Preferences")
+        guard FileManager.default.fileExists(atPath: prefURL.path),
+              let data = try? Data(contentsOf: prefURL),
+              var json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return }
 
-    private static func copyOriginStorageDirectoryExcludingLocks(
+        var changed = false
+        if (json["credentials_enable_service"] as? Bool) == false {
+            json["credentials_enable_service"] = true
+            changed = true
+        }
+        if var profDict = json["profile"] as? [String: Any],
+           (profDict["password_manager_enabled"] as? Bool) == false {
+            profDict["password_manager_enabled"] = true
+            json["profile"] = profDict
+            changed = true
+        }
+        if changed, let updated = try? JSONSerialization.data(withJSONObject: json, options: []) {
+            try? updated.write(to: prefURL, options: .atomic)
+        }
+    }
+
+    // MARK: - Lossless Chromium `Cookies` SQLite Re-Encryption (Preserves CHIPS `top_frame_site_key` & Session Cookies)
+
+    private static func readCookiesMetaVersion(db: OpaquePointer?) -> Int {
+        var metaVersion = 0
+        var stmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT value FROM meta WHERE key = 'version' LIMIT 1;", -1, &stmt, nil) == SQLITE_OK,
+           sqlite3_step(stmt) == SQLITE_ROW,
+           let cTxt = sqlite3_column_text(stmt, 0) {
+            metaVersion = Int(String(cString: cTxt)) ?? 0
+        }
+        sqlite3_finalize(stmt)
+        return metaVersion
+    }
+
+    private static func migrateChromiumCookiesDatabaseForProfile(
+        sourceAesKey: Data,
+        sourceProfileDir: String,
+        targetPartitionId: String,
+        cefUserDataRoot: URL,
+        isPartitionLoadedInCef: Bool
+    ) -> (migratedCount: Int, stagedForStartup: Bool) {
+        let fm = FileManager.default
+        guard let cefMockKey = deriveChromiumSafeStorageKey(password: cefMockKeychainPassword),
+              let sourceCookiesPath = resolveChromiumCookiesDatabasePath(in: sourceProfileDir),
+              let tmpCopy = copySQLiteWithWALSidecars(at: sourceCookiesPath)
+        else {
+            return (0, false)
+        }
+        let tmpParent = tmpCopy.deletingLastPathComponent()
+        defer { try? fm.removeItem(at: tmpParent) }
+
+        guard let validCount = reencryptCookiesSQLiteInPlace(
+            at: tmpCopy,
+            sourceAesKey: sourceAesKey,
+            targetAesKey: cefMockKey
+        ), validCount > 0 else {
+            return (0, false)
+        }
+
+        for suffix in ["-wal", "-shm", "-journal"] {
+            try? fm.removeItem(atPath: tmpCopy.path + suffix)
+        }
+
+        let cefProfileDirName = resolveCefProfileDirectoryName(for: targetPartitionId)
+        let targetProfileDir = cefUserDataRoot.appendingPathComponent(cefProfileDirName, isDirectory: true)
+        let liveCookiesURL: URL = {
+            if let existing = resolveChromiumCookiesDatabasePath(in: targetProfileDir.path) {
+                return URL(fileURLWithPath: existing)
+            }
+            return targetProfileDir.appendingPathComponent("Cookies")
+        }()
+
+        if !isPartitionLoadedInCef {
+            try? fm.createDirectory(at: liveCookiesURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if !fm.fileExists(atPath: liveCookiesURL.path) {
+                for suffix in ["-wal", "-shm", "-journal"] {
+                    try? fm.removeItem(atPath: liveCookiesURL.path + suffix)
+                }
+                if (try? fm.moveItem(at: tmpCopy, to: liveCookiesURL)) != nil {
+                    return (validCount, false)
+                }
+            } else if mergeCookiesSQLiteDatabase(from: tmpCopy, into: liveCookiesURL, cefMockKey: cefMockKey) {
+                return (validCount, false)
+            }
+        }
+
+        let stagedCookiesURL = cefUserDataRoot
+            .appendingPathComponent(pendingMigrationDirName, isDirectory: true)
+            .appendingPathComponent(cefProfileDirName, isDirectory: true)
+            .appendingPathComponent("Cookies.staged")
+        try? fm.createDirectory(at: stagedCookiesURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? fm.removeItem(at: stagedCookiesURL)
+        if (try? fm.moveItem(at: tmpCopy, to: stagedCookiesURL)) != nil {
+            return (validCount, true)
+        }
+        return (0, false)
+    }
+
+    private static func reencryptCookiesSQLiteInPlace(
+        at dbURL: URL,
+        sourceAesKey: Data,
+        targetAesKey: Data,
+        overrideTargetHostDigestPrefix: Bool? = nil
+    ) -> Int? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
+            if let db { sqlite3_close(db) }
+            return nil
+        }
+        defer { if let db { sqlite3_close(db) } }
+
+        sqlite3_busy_timeout(db, 150)
+        _ = sqlite3_exec(db, "PRAGMA locking_mode = NORMAL; PRAGMA journal_mode = DELETE;", nil, nil, nil)
+
+        let metaVersion = readCookiesMetaVersion(db: db)
+        let sourceHasHostDigest = metaVersion >= 24
+        let targetHasHostDigest = overrideTargetHostDigestPrefix ?? sourceHasHostDigest
+
+        let cols = sqliteTableColumns(db: db, table: "cookies")
+        guard cols.contains("host_key"), cols.contains("name"), cols.contains("encrypted_value") else {
+            return nil
+        }
+
+        let winToUnixMicros: Int64 = 11_644_473_600_000_000
+        let nowChromiumMicros = (Int64(Date().timeIntervalSince1970 * 1000.0) * 1000) + winToUnixMicros
+
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil) == SQLITE_OK else {
+            return nil
+        }
+
+        if cols.contains("has_expires") && cols.contains("expires_utc") {
+            let persistCond = cols.contains("is_persistent") ? "AND is_persistent != 0" : ""
+            _ = sqlite3_exec(
+                db,
+                "DELETE FROM cookies WHERE has_expires != 0 \(persistCond) AND expires_utc > 0 AND expires_utc <= \(nowChromiumMicros);",
+                nil,
+                nil,
+                nil
+            )
+        }
+
+        var selectStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT rowid, host_key, value, encrypted_value FROM cookies;", -1, &selectStmt, nil) == SQLITE_OK else {
+            _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+            return nil
+        }
+        defer { sqlite3_finalize(selectStmt) }
+
+        var updates: [(rowid: Int64, blob: Data)] = []
+        var deleteRowIds: [Int64] = []
+
+        while sqlite3_step(selectStmt) == SQLITE_ROW {
+            let rowid = sqlite3_column_int64(selectStmt, 0)
+            let hostKey = (sqlite3_column_text(selectStmt, 1).map { String(cString: $0) } ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let plainVal = sqlite3_column_text(selectStmt, 2).map { String(cString: $0) } ?? ""
+            let blobLen = Int(sqlite3_column_bytes(selectStmt, 3))
+
+            guard !hostKey.isEmpty else {
+                deleteRowIds.append(rowid)
+                continue
+            }
+
+            var resolvedPlain: String? = plainVal.isEmpty ? nil : plainVal
+            if resolvedPlain == nil {
+                if blobLen > 3, let ptr = sqlite3_column_blob(selectStmt, 3) {
+                    let rawData = Data(bytes: ptr, count: blobLen)
+                    resolvedPlain = decryptChromiumV10Value(
+                        rawData,
+                        aesKey16: sourceAesKey,
+                        stripHostDigestPrefix: sourceHasHostDigest,
+                        expectedHostKey: hostKey
+                    )
+                } else if blobLen == 0 {
+                    resolvedPlain = ""
+                }
+            }
+
+            guard let plain = resolvedPlain,
+                  let reenc = encryptChromiumV10Value(
+                      plain,
+                      aesKey16: targetAesKey,
+                      hostKeyForDigestPrefix: targetHasHostDigest ? hostKey : nil
+                  )
+            else {
+                deleteRowIds.append(rowid)
+                continue
+            }
+            updates.append((rowid, reenc))
+        }
+
+        if !deleteRowIds.isEmpty {
+            var delStmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, "DELETE FROM cookies WHERE rowid = ?1;", -1, &delStmt, nil) == SQLITE_OK {
+                for rid in deleteRowIds {
+                    sqlite3_reset(delStmt)
+                    sqlite3_bind_int64(delStmt, 1, rid)
+                    _ = sqlite3_step(delStmt)
+                }
+            }
+            sqlite3_finalize(delStmt)
+        }
+
+        var updStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "UPDATE cookies SET value = '', encrypted_value = ?1 WHERE rowid = ?2;", -1, &updStmt, nil) == SQLITE_OK else {
+            _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+            return nil
+        }
+        defer { sqlite3_finalize(updStmt) }
+
+        for item in updates {
+            sqlite3_reset(updStmt)
+            sqlite3_clear_bindings(updStmt)
+            item.blob.withUnsafeBytes { raw in
+                _ = sqlite3_bind_blob(updStmt, 1, raw.baseAddress, Int32(item.blob.count), SQLITE_IMPORTER_TRANSIENT)
+            }
+            sqlite3_bind_int64(updStmt, 2, item.rowid)
+            if sqlite3_step(updStmt) != SQLITE_DONE {
+                _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+                return nil
+            }
+        }
+
+        guard sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
+            return nil
+        }
+        return updates.count
+    }
+
+    private static func mergeCookiesSQLiteDatabase(
+        from stagedDbURL: URL,
+        into targetDbURL: URL,
+        cefMockKey: Data
+    ) -> Bool {
+        var targetMetaVersion = 24
+        do {
+            var probe: OpaquePointer?
+            if sqlite3_open_v2(targetDbURL.path, &probe, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+                targetMetaVersion = readCookiesMetaVersion(db: probe)
+            }
+            if let probe { sqlite3_close(probe) }
+        }
+        var stagedMetaVersion = 24
+        do {
+            var probe: OpaquePointer?
+            if sqlite3_open_v2(stagedDbURL.path, &probe, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+                stagedMetaVersion = readCookiesMetaVersion(db: probe)
+            }
+            if let probe { sqlite3_close(probe) }
+        }
+
+        if (stagedMetaVersion >= 24) != (targetMetaVersion >= 24) {
+            _ = reencryptCookiesSQLiteInPlace(
+                at: stagedDbURL,
+                sourceAesKey: cefMockKey,
+                targetAesKey: cefMockKey,
+                overrideTargetHostDigestPrefix: targetMetaVersion >= 24
+            )
+        }
+
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(targetDbURL.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
+            if let db { sqlite3_close(db) }
+            return false
+        }
+        defer { if let db { sqlite3_close(db) } }
+
+        sqlite3_busy_timeout(db, 200)
+
+        var attachStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "ATTACH DATABASE ?1 AS staged;", -1, &attachStmt, nil) == SQLITE_OK else {
+            return false
+        }
+        sqlite3_bind_text(attachStmt, 1, stagedDbURL.path, -1, SQLITE_IMPORTER_TRANSIENT)
+        let attachRc = sqlite3_step(attachStmt)
+        sqlite3_finalize(attachStmt)
+        guard attachRc == SQLITE_DONE else { return false }
+        defer { _ = sqlite3_exec(db, "DETACH DATABASE staged;", nil, nil, nil) }
+
+        var stagedCols = Set<String>()
+        var sColStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA staged.table_info(cookies);", -1, &sColStmt, nil) == SQLITE_OK {
+            while sqlite3_step(sColStmt) == SQLITE_ROW {
+                if let cTxt = sqlite3_column_text(sColStmt, 1) {
+                    stagedCols.insert(String(cString: cTxt).lowercased())
+                }
+            }
+        }
+        sqlite3_finalize(sColStmt)
+        guard !stagedCols.isEmpty else { return false }
+
+        var insertCols: [String] = []
+        var selectExprs: [String] = []
+        var targetColSet = Set<String>()
+        var tColStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, "PRAGMA main.table_info(cookies);", -1, &tColStmt, nil) == SQLITE_OK {
+            while sqlite3_step(tColStmt) == SQLITE_ROW {
+                guard let namePtr = sqlite3_column_text(tColStmt, 1) else { continue }
+                let rawName = String(cString: namePtr)
+                let lowerName = rawName.lowercased()
+                let colType = (sqlite3_column_text(tColStmt, 2).map { String(cString: $0) } ?? "").uppercased()
+                let hasDefault = sqlite3_column_type(tColStmt, 4) != SQLITE_NULL
+                targetColSet.insert(lowerName)
+
+                if stagedCols.contains(lowerName) {
+                    insertCols.append(rawName)
+                    selectExprs.append("s.\(rawName)")
+                } else if !hasDefault {
+                    insertCols.append(rawName)
+                    if colType.contains("CHAR") || colType.contains("TEXT") {
+                        selectExprs.append("''")
+                    } else if colType.contains("BLOB") {
+                        selectExprs.append("X''")
+                    } else {
+                        selectExprs.append("0")
+                    }
+                }
+            }
+        }
+        sqlite3_finalize(tColStmt)
+        guard !insertCols.isEmpty else { return false }
+
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil) == SQLITE_OK else {
+            return false
+        }
+
+        var matchPredicates = [
+            "s.host_key = main.cookies.host_key",
+            "s.name = main.cookies.name",
+            "s.path = main.cookies.path"
+        ]
+        if targetColSet.contains("top_frame_site_key") && stagedCols.contains("top_frame_site_key") {
+            matchPredicates.append("s.top_frame_site_key = main.cookies.top_frame_site_key")
+        }
+        let delSQL = "DELETE FROM main.cookies WHERE EXISTS (SELECT 1 FROM staged.cookies s WHERE \(matchPredicates.joined(separator: " AND ")));"
+        _ = sqlite3_exec(db, delSQL, nil, nil, nil)
+
+        let insSQL = "INSERT OR REPLACE INTO main.cookies (\(insertCols.joined(separator: ", "))) SELECT \(selectExprs.joined(separator: ", ")) FROM staged.cookies s;"
+        guard sqlite3_exec(db, insSQL, nil, nil, nil) == SQLITE_OK else {
+            _ = sqlite3_exec(db, "ROLLBACK;", nil, nil, nil)
+            return false
+        }
+
+        return sqlite3_exec(db, "COMMIT;", nil, nil, nil) == SQLITE_OK
+    }
+
+    // MARK: - Chromium `Local Storage` (`leveldb`), `Session Storage`, Extension Settings & Per-Origin Atomic `IndexedDB` Migrator
+
+    private static func isExcludedLiveStorageFileName(_ name: String) -> Bool {
+        name == "LOCK" || name.hasSuffix(".tmp") || name.hasPrefix(".org.chromium")
+    }
+
+    /// Computes total byte size of a storage directory; returns `nil` if any single regular file exceeds `maxFileBytes`
+    /// so we NEVER copy a truncated/partial LevelDB directory missing `.ldb` tables or `CURRENT`!
+    private static func measureDirectoryAtomically(
+        at dirURL: URL,
+        maxFileBytes: Int
+    ) -> (totalBytes: Int, latestMtime: Date)? {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(
+            at: dirURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
+            options: []
+        ) else {
+            return nil
+        }
+
+        var total = 0
+        var latest = (try? dirURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+
+        for entry in entries {
+            let name = entry.lastPathComponent
+            if isExcludedLiveStorageFileName(name) { continue }
+            guard let vals = try? entry.resourceValues(
+                forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+            ) else { continue }
+
+            if let mod = vals.contentModificationDate, mod > latest {
+                latest = mod
+            }
+            if vals.isDirectory == true {
+                guard let sub = measureDirectoryAtomically(at: entry, maxFileBytes: maxFileBytes) else {
+                    return nil
+                }
+                total += sub.totalBytes
+                if sub.latestMtime > latest {
+                    latest = sub.latestMtime
+                }
+            } else if vals.isRegularFile == true {
+                let sz = vals.fileSize ?? 0
+                if sz > maxFileBytes {
+                    return nil
+                }
+                total += sz
+            }
+        }
+        return (total, latest)
+    }
+
+    private static func copyCompleteDirectoryExcludingLocks(
         from srcDir: URL,
-        to dstDir: URL,
-        remainingByteBudget: inout Int
+        to dstDir: URL
     ) -> Int {
         let fm = FileManager.default
-        guard remainingByteBudget > 0,
-              let entries = try? fm.contentsOfDirectory(
-                  at: srcDir,
-                  includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey],
-                  options: []
-              )
-        else { return 0 }
+        guard let entries = try? fm.contentsOfDirectory(
+            at: srcDir,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
+            options: []
+        ) else { return 0 }
 
         try? fm.createDirectory(at: dstDir, withIntermediateDirectories: true)
         var copiedFiles = 0
@@ -2254,27 +3048,15 @@ public enum ArkoNativeImporter {
         }
 
         for entry in orderedEntries {
-            guard remainingByteBudget > 0 else { break }
             let name = entry.lastPathComponent
-            if name == "LOCK" || name.hasSuffix(".tmp") || name.hasPrefix(".org.chromium") {
-                continue
-            }
-            let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey])
+            if isExcludedLiveStorageFileName(name) { continue }
+            let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
             let destChild = dstDir.appendingPathComponent(name)
             if values?.isDirectory == true {
-                copiedFiles += copyOriginStorageDirectoryExcludingLocks(
-                    from: entry,
-                    to: destChild,
-                    remainingByteBudget: &remainingByteBudget
-                )
+                copiedFiles += copyCompleteDirectoryExcludingLocks(from: entry, to: destChild)
             } else if values?.isRegularFile == true {
-                let fileSize = values?.fileSize ?? 0
-                if fileSize > maxSingleStorageFileBytes || fileSize > remainingByteBudget {
-                    continue
-                }
                 try? fm.removeItem(at: destChild)
                 if (try? fm.copyItem(at: entry, to: destChild)) != nil {
-                    remainingByteBudget -= fileSize
                     copiedFiles += 1
                 }
             }
@@ -2289,12 +3071,6 @@ public enum ArkoNativeImporter {
         isPartitionLoadedInCef: Bool
     ) -> (filesCopied: Int, stagedForStartup: Bool) {
         let fm = FileManager.default
-        let relTargets = ["Local Storage/leveldb", "IndexedDB"]
-        let existingRelTargets = relTargets.filter { rel in
-            fm.fileExists(atPath: (sourceProfileDir as NSString).appendingPathComponent(rel))
-        }
-        guard !existingRelTargets.isEmpty else { return (0, false) }
-
         let cefProfileDirName = resolveCefProfileDirectoryName(for: targetPartitionId)
         let destBaseDir: URL
         if isPartitionLoadedInCef {
@@ -2308,22 +3084,24 @@ public enum ArkoNativeImporter {
         var budget = maxProfileStorageTotalBytes
         var totalCopied = 0
 
-        for rel in existingRelTargets {
-            let srcURL = URL(fileURLWithPath: (sourceProfileDir as NSString).appendingPathComponent(rel), isDirectory: true)
-            let dstURL = destBaseDir.appendingPathComponent(rel, isDirectory: true)
+        // 1. Atomic Single-LevelDB Roots: Local Storage & Session Storage FIRST (never starved by giant IndexedDB caches!)
+        for rel in ["Local Storage/leveldb", "Session Storage"] {
+            let srcPath = (sourceProfileDir as NSString).appendingPathComponent(rel)
+            guard fm.fileExists(atPath: srcPath) else { continue }
+            let srcURL = URL(fileURLWithPath: srcPath, isDirectory: true)
+            guard let measured = measureDirectoryAtomically(at: srcURL, maxFileBytes: maxSingleStorageFileBytes),
+                  measured.totalBytes <= budget
+            else { continue }
 
-            // Build into a sibling `.staging` directory first so LevelDB files are never half-mixed with previous state
+            let dstURL = destBaseDir.appendingPathComponent(rel, isDirectory: true)
             let tempDstURL = dstURL.deletingLastPathComponent().appendingPathComponent(dstURL.lastPathComponent + ".arko_staging", isDirectory: true)
             try? fm.removeItem(at: tempDstURL)
-            let count = copyOriginStorageDirectoryExcludingLocks(
-                from: srcURL,
-                to: tempDstURL,
-                remainingByteBudget: &budget
-            )
+            let count = copyCompleteDirectoryExcludingLocks(from: srcURL, to: tempDstURL)
             if count > 0 {
                 try? fm.removeItem(at: dstURL)
                 try? fm.createDirectory(at: dstURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if (try? fm.moveItem(at: tempDstURL, to: dstURL)) != nil {
+                    budget -= measured.totalBytes
                     totalCopied += count
                 } else {
                     try? fm.removeItem(at: tempDstURL)
@@ -2333,10 +3111,145 @@ public enum ArkoNativeImporter {
             }
         }
 
+        // 2. Per-Extension Atomic LevelDB Directories (`Local Extension Settings/<extId>`, `Sync Extension Settings/<extId>`)
+        for rel in ["Local Extension Settings", "Sync Extension Settings"] {
+            let srcPath = (sourceProfileDir as NSString).appendingPathComponent(rel)
+            guard fm.fileExists(atPath: srcPath),
+                  let childDirs = try? fm.contentsOfDirectory(
+                      at: URL(fileURLWithPath: srcPath, isDirectory: true),
+                      includingPropertiesForKeys: [.isDirectoryKey],
+                      options: [.skipsHiddenFiles]
+                  )
+            else { continue }
+
+            let dstParent = destBaseDir.appendingPathComponent(rel, isDirectory: true)
+            let tempParent = dstParent.deletingLastPathComponent().appendingPathComponent(dstParent.lastPathComponent + ".arko_staging", isDirectory: true)
+            try? fm.removeItem(at: tempParent)
+            var relCopied = 0
+
+            for child in childDirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                guard (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+                      let measured = measureDirectoryAtomically(at: child, maxFileBytes: maxSingleStorageFileBytes),
+                      measured.totalBytes <= budget
+                else { continue }
+
+                let count = copyCompleteDirectoryExcludingLocks(
+                    from: child,
+                    to: tempParent.appendingPathComponent(child.lastPathComponent, isDirectory: true)
+                )
+                if count > 0 {
+                    budget -= measured.totalBytes
+                    relCopied += count
+                }
+            }
+
+            if relCopied > 0 {
+                try? fm.removeItem(at: dstParent)
+                try? fm.createDirectory(at: dstParent.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if (try? fm.moveItem(at: tempParent, to: dstParent)) != nil {
+                    totalCopied += relCopied
+                } else {
+                    try? fm.removeItem(at: tempParent)
+                }
+            } else {
+                try? fm.removeItem(at: tempParent)
+            }
+        }
+
+        // 3. Per-Origin Atomic `IndexedDB` Groups (`<origin>.indexeddb.leveldb` + `<origin>.indexeddb.blob`),
+        //    sorted by most recently active origin first, cleanly skipping oversized (>80MB) offline cache origins!
+        let idbPath = (sourceProfileDir as NSString).appendingPathComponent("IndexedDB")
+        if budget > 0,
+           fm.fileExists(atPath: idbPath),
+           let idbEntries = try? fm.contentsOfDirectory(
+               at: URL(fileURLWithPath: idbPath, isDirectory: true),
+               includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
+               options: [.skipsHiddenFiles]
+           ) {
+            struct IndexedDBOriginGroup {
+                let key: String
+                var dirs: [URL]
+                var totalBytes: Int
+                var latestMtime: Date
+            }
+
+            var rawGroups: [String: [URL]] = [:]
+            for entry in idbEntries {
+                guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
+                let name = entry.lastPathComponent
+                let stem: String
+                if let range = name.range(of: ".indexeddb.") {
+                    stem = String(name[..<range.lowerBound])
+                } else {
+                    stem = name
+                }
+                rawGroups[stem, default: []].append(entry)
+            }
+
+            var validGroups: [IndexedDBOriginGroup] = []
+            for (stem, dirs) in rawGroups {
+                var groupBytes = 0
+                var groupLatest = Date.distantPast
+                var allFit = true
+                for d in dirs {
+                    guard let m = measureDirectoryAtomically(at: d, maxFileBytes: maxSingleIndexedDBOriginBytes) else {
+                        allFit = false
+                        break
+                    }
+                    groupBytes += m.totalBytes
+                    if m.latestMtime > groupLatest {
+                        groupLatest = m.latestMtime
+                    }
+                }
+                if allFit && groupBytes <= maxSingleIndexedDBOriginBytes {
+                    validGroups.append(IndexedDBOriginGroup(key: stem, dirs: dirs, totalBytes: groupBytes, latestMtime: groupLatest))
+                }
+            }
+
+            validGroups.sort { lhs, rhs in
+                if lhs.latestMtime != rhs.latestMtime { return lhs.latestMtime > rhs.latestMtime }
+                return lhs.key < rhs.key
+            }
+
+            if !validGroups.isEmpty {
+                let dstIdb = destBaseDir.appendingPathComponent("IndexedDB", isDirectory: true)
+                let tempIdb = dstIdb.deletingLastPathComponent().appendingPathComponent("IndexedDB.arko_staging", isDirectory: true)
+                try? fm.removeItem(at: tempIdb)
+                var idbCopied = 0
+
+                for grp in validGroups {
+                    guard grp.totalBytes <= budget else { continue }
+                    var grpCount = 0
+                    for d in grp.dirs {
+                        grpCount += copyCompleteDirectoryExcludingLocks(
+                            from: d,
+                            to: tempIdb.appendingPathComponent(d.lastPathComponent, isDirectory: true)
+                        )
+                    }
+                    if grpCount > 0 {
+                        budget -= grp.totalBytes
+                        idbCopied += grpCount
+                    }
+                }
+
+                if idbCopied > 0 {
+                    try? fm.removeItem(at: dstIdb)
+                    try? fm.createDirectory(at: dstIdb.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    if (try? fm.moveItem(at: tempIdb, to: dstIdb)) != nil {
+                        totalCopied += idbCopied
+                    } else {
+                        try? fm.removeItem(at: tempIdb)
+                    }
+                } else {
+                    try? fm.removeItem(at: tempIdb)
+                }
+            }
+        }
+
         return (totalCopied, isPartitionLoadedInCef && totalCopied > 0)
     }
 
-    /// Applies any staged `Login Data.staged`, `Local Storage/leveldb`, and `IndexedDB` migrations
+    /// Applies any staged `Cookies.staged`, `Login Data.staged`, `Local Storage/leveldb`, `Session Storage`, and `IndexedDB` migrations
     /// right BEFORE `arko_cef_initialize` opens Chromium profile locks!
     @discardableResult
     public static func applyPendingCefProfileMigrations(cefUserDataRoot: URL? = nil) -> Int {
@@ -2365,9 +3278,31 @@ public enum ArkoNativeImporter {
             try? fm.createDirectory(at: liveProfileDir, withIntermediateDirectories: true)
             var didApplyForProfile = false
 
-            // 1. Merge or move `Login Data.staged`
+            // 1. Merge or move `Cookies.staged` (preserving CHIPS `top_frame_site_key` & all 20 Chromium cookie columns)
+            let stagedCookiesDb = stagedProfileDir.appendingPathComponent("Cookies.staged")
+            if fm.fileExists(atPath: stagedCookiesDb.path) {
+                let liveCookiesURL: URL = {
+                    if let existing = resolveChromiumCookiesDatabasePath(in: liveProfileDir.path) {
+                        return URL(fileURLWithPath: existing)
+                    }
+                    return liveProfileDir.appendingPathComponent("Cookies")
+                }()
+                try? fm.createDirectory(at: liveCookiesURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if !fm.fileExists(atPath: liveCookiesURL.path) {
+                    if (try? fm.moveItem(at: stagedCookiesDb, to: liveCookiesURL)) != nil {
+                        didApplyForProfile = true
+                    }
+                } else if let cefMockKey,
+                          mergeCookiesSQLiteDatabase(from: stagedCookiesDb, into: liveCookiesURL, cefMockKey: cefMockKey) {
+                    try? fm.removeItem(at: stagedCookiesDb)
+                    didApplyForProfile = true
+                }
+            }
+
+            // 2. Merge or move `Login Data.staged` & ensure Password Manager autofill preferences are enabled
             let stagedLoginDb = stagedProfileDir.appendingPathComponent("Login Data.staged")
             if fm.fileExists(atPath: stagedLoginDb.path) {
+                ensureCefPasswordManagerPreferencesEnabled(in: liveProfileDir)
                 let liveLoginDb = liveProfileDir.appendingPathComponent("Login Data")
                 if !fm.fileExists(atPath: liveLoginDb.path) {
                     if (try? fm.moveItem(at: stagedLoginDb, to: liveLoginDb)) != nil {
@@ -2390,8 +3325,8 @@ public enum ArkoNativeImporter {
                 }
             }
 
-            // 2. Replace `Local Storage/leveldb` and `IndexedDB` cleanly while CEF holds zero file locks
-            for rel in ["Local Storage/leveldb", "IndexedDB"] {
+            // 3. Replace `Local Storage/leveldb`, `Session Storage`, `IndexedDB`, and extension storage cleanly while CEF holds zero file locks
+            for rel in ["Local Storage/leveldb", "Session Storage", "IndexedDB", "Local Extension Settings", "Sync Extension Settings"] {
                 let stagedStorage = stagedProfileDir.appendingPathComponent(rel, isDirectory: true)
                 guard fm.fileExists(atPath: stagedStorage.path) else { continue }
                 let liveStorage = liveProfileDir.appendingPathComponent(rel, isDirectory: true)
@@ -2412,6 +3347,518 @@ public enum ArkoNativeImporter {
             try? fm.removeItem(at: pendingRoot)
         }
         return appliedProfiles
+    }
+
+    // MARK: - Offline Chromium / Arc `Favicons` SQLite Bitmap Extractor
+
+    public static func registrableHostKey(for rawURL: String) -> String? {
+        guard let u = URL(string: rawURL),
+              let scheme = u.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let rawHost = u.host?.lowercased(),
+              !rawHost.isEmpty
+        else { return nil }
+        let clean = rawHost.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
+        if clean == "localhost" || !clean.contains(".") || clean.hasSuffix(".local") || clean.hasSuffix(".internal") {
+            return nil
+        }
+        let octets = clean.split(separator: ".")
+        if octets.count == 4 && octets.allSatisfy({ Int($0) != nil }) {
+            return nil
+        }
+        return clean
+    }
+
+    public static func faviconCacheKey(explicitFaviconURL: String? = nil, pageURL: String) -> String {
+        if let explicitFaviconURL, !explicitFaviconURL.isEmpty {
+            return "fav:\(explicitFaviconURL)"
+        }
+        if let host = registrableHostKey(for: pageURL) {
+            return "host:\(host)"
+        }
+        return "url:\(pageURL)"
+    }
+
+    /// Reads high-DPI site favicon bitmaps directly from Arc / Chrome / Brave / Edge local `Favicons` SQLite databases
+    /// using indexed `icon_mapping(page_url)` range queries so imported tabs & intranet tools render icons offline in milliseconds.
+    public static func extractOfflineFaviconPNGs(
+        from candidate: DetectedBrowserCandidate,
+        forTargetURLs targetURLs: [String]
+    ) -> [String: Data] {
+        guard candidate.kind != .safari, !targetURLs.isEmpty else { return [:] }
+        let fm = FileManager.default
+        let userDataRoot: String = candidate.kind == .arc
+            ? (candidate.rootPath as NSString).appendingPathComponent("User Data")
+            : candidate.rootPath
+        guard fm.fileExists(atPath: userDataRoot) else { return [:] }
+
+        struct TargetLookupSpec {
+            let cacheKey: String
+            let sampleURL: String
+            let primaryPrefixLo: String
+            let primaryPrefixHi: String
+            let altPrefixLo: String
+            let altPrefixHi: String
+        }
+
+        var specsByKey: [String: TargetLookupSpec] = [:]
+        for raw in targetURLs {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isImportableWebURL(trimmed),
+                  let parsed = URL(string: trimmed),
+                  let rawHost = parsed.host?.lowercased(),
+                  !rawHost.isEmpty
+            else { continue }
+            let key = faviconCacheKey(pageURL: trimmed)
+            guard specsByKey[key] == nil else { continue }
+
+            let scheme = (parsed.scheme?.lowercased() == "http") ? "http" : "https"
+            let portSuffix = parsed.port.map { ":\($0)" } ?? ""
+            let cleanHost = rawHost.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
+            let primaryOrigin = "\(scheme)://\(rawHost)\(portSuffix)"
+            let altHost = rawHost.hasPrefix("www.") ? cleanHost : "www.\(cleanHost)"
+            let altOrigin = "\(scheme)://\(altHost)\(portSuffix)"
+
+            // `/` is ASCII 0x2F and `0` is ASCII 0x30 -> `[origin + "/", origin + "0")` performs a pure B-tree index range scan!
+            specsByKey[key] = TargetLookupSpec(
+                cacheKey: key,
+                sampleURL: trimmed,
+                primaryPrefixLo: primaryOrigin + "/",
+                primaryPrefixHi: primaryOrigin + "0",
+                altPrefixLo: altOrigin + "/",
+                altPrefixHi: altOrigin + "0"
+            )
+        }
+        guard !specsByKey.isEmpty else { return [:] }
+
+        var profileDirs = discoverChromiumProfileDirectories(userDataDir: userDataRoot)
+        if let dirEntries = try? fm.contentsOfDirectory(atPath: userDataRoot) {
+            for entry in dirEntries.sorted() where entry == "Default" || entry.hasPrefix("Profile ") {
+                if !profileDirs.contains(entry) {
+                    profileDirs.append(entry)
+                }
+            }
+        }
+        guard !profileDirs.isEmpty else { return [:] }
+
+        let sql = """
+        SELECT fb.image_data, COALESCE(fb.width, 0)
+        FROM icon_mapping im
+        JOIN favicon_bitmaps fb ON fb.icon_id = im.icon_id
+        WHERE (im.page_url = ?1
+            OR (im.page_url >= ?2 AND im.page_url < ?3)
+            OR (im.page_url >= ?4 AND im.page_url < ?5))
+          AND fb.image_data IS NOT NULL
+          AND length(fb.image_data) > 32
+          AND length(fb.image_data) <= 524288
+        ORDER BY fb.width DESC, fb.last_updated DESC
+        LIMIT 1;
+        """
+
+        var bestByKey: [String: (data: Data, width: Int)] = [:]
+        let allSpecs = Array(specsByKey.values)
+
+        for profDir in profileDirs {
+            let faviconsDbPath = ((userDataRoot as NSString).appendingPathComponent(profDir) as NSString)
+                .appendingPathComponent("Favicons")
+            guard let tmpCopy = copySQLiteWithWALSidecars(at: faviconsDbPath) else { continue }
+            defer { try? fm.removeItem(at: tmpCopy.deletingLastPathComponent()) }
+
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(tmpCopy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+                if let db { sqlite3_close(db) }
+                continue
+            }
+            defer { if let db { sqlite3_close(db) } }
+
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { continue }
+            defer { sqlite3_finalize(stmt) }
+
+            for spec in allSpecs {
+                if let existing = bestByKey[spec.cacheKey], existing.width >= 64 {
+                    continue
+                }
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                sqlite3_bind_text(stmt, 1, spec.sampleURL, -1, SQLITE_IMPORTER_TRANSIENT)
+                sqlite3_bind_text(stmt, 2, spec.primaryPrefixLo, -1, SQLITE_IMPORTER_TRANSIENT)
+                sqlite3_bind_text(stmt, 3, spec.primaryPrefixHi, -1, SQLITE_IMPORTER_TRANSIENT)
+                sqlite3_bind_text(stmt, 4, spec.altPrefixLo, -1, SQLITE_IMPORTER_TRANSIENT)
+                sqlite3_bind_text(stmt, 5, spec.altPrefixHi, -1, SQLITE_IMPORTER_TRANSIENT)
+
+                if sqlite3_step(stmt) == SQLITE_ROW {
+                    let byteLen = Int(sqlite3_column_bytes(stmt, 0))
+                    let width = Int(sqlite3_column_int(stmt, 1))
+                    if byteLen > 32, let ptr = sqlite3_column_blob(stmt, 0) {
+                        let blob = Data(bytes: ptr, count: byteLen)
+                        if let prev = bestByKey[spec.cacheKey] {
+                            if width > prev.width || (width == prev.width && blob.count > prev.data.count) {
+                                bestByKey[spec.cacheKey] = (blob, width)
+                            }
+                        } else {
+                            bestByKey[spec.cacheKey] = (blob, width)
+                        }
+                    }
+                }
+            }
+        }
+
+        return bestByKey.mapValues(\.data)
+    }
+
+    // MARK: - Chromium & Arc Multi-Profile Browser Extensions (`Extensions/` + Unpacked) Migrator
+
+    private static let builtinIgnoredChromiumExtensionIds: Set<String> = [
+        "nmmhkkegccagdldgiimedpiccmgmieda", // Chrome Web Store Payments
+        "pkedcjkdefgpdelpbcmbmeomcjbeemfm", // Chrome Media Router
+        "mhjfbmdgcfjbbpaeojofohoefgiehjai", // Chromium PDF Viewer
+        "neajdppkdcdipfabeoofebfddakdcjhd", // Google Network Speech
+        "aapocclcgogkmnckokdopfmhonfmgoek", // Default Slides Hosted App
+        "aohghmighlieiainnegkcijnfilokake", // Default Docs Hosted App
+        "felcaaldnbdncclmgdcncolpebgiejap", // Default Sheets Hosted App
+        "apdfllckaahabafndbhieahigkjlhalf", // Default Drive Hosted App
+        "blpcfgokakmgnkcojhhkbfbldkacnbeo", // Default YouTube Hosted App
+        "pjkljhegncpnkpknbcohdijeoejaedia", // Default Gmail Hosted App
+        "ennkphjdgehloodpbhlhldgbnhmacadg", // Edge internal component
+        "mnojpmjdmbbfmejpflffifhffcmidifd", // Brave Shields component
+        "lgjmpdmojkpocjcopdikifhejkkjglho"  // Brave Rewards component
+    ]
+
+    @discardableResult
+    public static func importExtensionsFromBrowser(
+        _ candidate: DetectedBrowserCandidate,
+        into extensionManager: ArkoExtensionManager
+    ) -> Int {
+        guard candidate.kind != .safari else { return 0 }
+        let fm = FileManager.default
+        let userDataRoot: String = candidate.kind == .arc
+            ? (candidate.rootPath as NSString).appendingPathComponent("User Data")
+            : candidate.rootPath
+        guard fm.fileExists(atPath: userDataRoot) else { return 0 }
+
+        var relProfiles = discoverChromiumProfileDirectories(userDataDir: userDataRoot)
+        if let entries = try? fm.contentsOfDirectory(atPath: userDataRoot) {
+            for entry in entries.sorted() where entry == "Default" || entry.hasPrefix("Profile ") {
+                if !relProfiles.contains(entry) {
+                    relProfiles.append(entry)
+                }
+            }
+        }
+        let fullProfiles = relProfiles.map { (userDataRoot as NSString).appendingPathComponent($0) }
+        return migrateChromiumExtensions(fromProfileDirectories: fullProfiles, into: extensionManager)
+    }
+
+    @discardableResult
+    public static func backfillExtensionsFromDetectedBrowsers(
+        into extensionManager: ArkoExtensionManager,
+        preferArc: Bool = true,
+        homeDirectory: String = NSHomeDirectory()
+    ) -> (count: Int, sourceBrowser: ImportSourceBrowserKind?) {
+        let detected = detectInstalledBrowsers(homeDirectory: homeDirectory)
+            .filter { $0.kind != .safari }
+        guard !detected.isEmpty else { return (0, nil) }
+
+        let ordered: [DetectedBrowserCandidate]
+        if preferArc {
+            ordered = detected
+        } else {
+            let chromeFirst = detected.filter { $0.kind == .chrome }
+            let rest = detected.filter { $0.kind != .chrome }
+            ordered = chromeFirst + rest
+        }
+
+        for cand in ordered {
+            let count = importExtensionsFromBrowser(cand, into: extensionManager)
+            if count > 0 {
+                return (count, cand.kind)
+            }
+        }
+        return (0, nil)
+    }
+
+    private struct DiscoveredChromiumExtensionCandidate {
+        let extId: String
+        let sourceDirectoryURL: URL
+        let isDeveloperUnpacked: Bool
+        var isEnabled: Bool
+        var hasActionUI: Bool
+    }
+
+    private static func migrateChromiumExtensions(
+        fromProfileDirectories profileDirectories: [String],
+        into extensionManager: ArkoExtensionManager
+    ) -> Int {
+        let fm = FileManager.default
+        guard !profileDirectories.isEmpty else { return 0 }
+
+        var explicitPinnedOrder: [String] = []
+        var explicitPinnedSet = Set<String>()
+        var candidatesById: [String: DiscoveredChromiumExtensionCandidate] = [:]
+        var discoveryOrder: [String] = []
+
+        for profileDir in profileDirectories where fm.fileExists(atPath: profileDir) {
+            var mergedSettings: [String: [String: Any]] = [:]
+
+            for prefFileName in ["Preferences", "Secure Preferences"] {
+                let prefPath = (profileDir as NSString).appendingPathComponent(prefFileName)
+                guard let data = try? Data(contentsOf: URL(fileURLWithPath: prefPath)),
+                      let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      let extRoot = json["extensions"] as? [String: Any]
+                else { continue }
+
+                for pinnedKey in ["pinned_extensions", "toolbar"] {
+                    if let arr = extRoot[pinnedKey] as? [Any] {
+                        for rawId in arr {
+                            if let str = (rawId as? String)?.lowercased(),
+                               ArkoExtensionManager.parseWebStoreExtensionId(from: str) == str,
+                               explicitPinnedSet.insert(str).inserted {
+                                explicitPinnedOrder.append(str)
+                            }
+                        }
+                    }
+                }
+
+                if let settings = extRoot["settings"] as? [String: Any] {
+                    for (rawKey, rawVal) in settings {
+                        let extId = rawKey.lowercased()
+                        guard let dict = rawVal as? [String: Any] else { continue }
+                        if var existing = mergedSettings[extId] {
+                            for (k, v) in dict {
+                                existing[k] = v
+                            }
+                            mergedSettings[extId] = existing
+                        } else {
+                            mergedSettings[extId] = dict
+                        }
+                    }
+                }
+            }
+
+            func inspectManifestEligibility(at dirURL: URL) -> (eligible: Bool, hasActionUI: Bool) {
+                let manifestURL = dirURL.appendingPathComponent("manifest.json")
+                guard let data = try? Data(contentsOf: manifestURL),
+                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                else { return (false, false) }
+
+                let mv = (obj["manifest_version"] as? Int) ?? 3
+                guard mv == 2 || mv == 3 else { return (false, false) }
+                // Skip pure browser themes and legacy hosted apps
+                if obj["theme"] != nil || obj["app"] != nil {
+                    return (false, false)
+                }
+                let hasAction = obj["action"] != nil || obj["browser_action"] != nil || obj["page_action"] != nil
+                return (true, hasAction)
+            }
+
+            func evaluatePreferenceEntry(_ info: [String: Any]?, extId: String) -> (skip: Bool, enabled: Bool) {
+                guard let info else { return (false, true) }
+                if let location = info["location"] as? Int, (location == 5 || location == 10) {
+                    return (true, false) // Internal Chromium component extension
+                }
+                if let state = info["state"] as? Int, state == 2 {
+                    return (true, false) // Uninstalled external extension
+                }
+                let byDefault = (info["was_installed_by_default"] as? Bool) == true
+                let byOEM = (info["was_installed_by_oem"] as? Bool) == true
+                if (byDefault || byOEM) && !explicitPinnedSet.contains(extId) {
+                    return (true, false) // Pre-installed default bloat not pinned by user
+                }
+
+                var enabled = true
+                if let state = info["state"] as? Int, state == 0 {
+                    enabled = false
+                } else if let reasonsInt = info["disable_reasons"] as? Int, reasonsInt != 0 {
+                    enabled = false
+                } else if let reasonsArr = info["disable_reasons"] as? [Any], !reasonsArr.isEmpty {
+                    enabled = false
+                }
+                return (false, enabled)
+            }
+
+            // 1. Scan `<profileDir>/Extensions/<32-char-id>/<latest-version>/manifest.json`
+            let extensionsRootURL = URL(fileURLWithPath: (profileDir as NSString).appendingPathComponent("Extensions"), isDirectory: true)
+            if let extDirs = try? fm.contentsOfDirectory(
+                at: extensionsRootURL,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                for extDirURL in extDirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                    let extId = extDirURL.lastPathComponent.lowercased()
+                    guard ArkoExtensionManager.parseWebStoreExtensionId(from: extId) == extId,
+                          !builtinIgnoredChromiumExtensionIds.contains(extId)
+                    else { continue }
+
+                    let prefEval = evaluatePreferenceEntry(mergedSettings[extId], extId: extId)
+                    guard !prefEval.skip else { continue }
+
+                    guard let versionDirs = try? fm.contentsOfDirectory(
+                        at: extDirURL,
+                        includingPropertiesForKeys: [.isDirectoryKey],
+                        options: [.skipsHiddenFiles]
+                    ) else { continue }
+
+                    let validVersionDirs = versionDirs.filter { vURL in
+                        fm.fileExists(atPath: vURL.appendingPathComponent("manifest.json").path)
+                    }
+                    guard let bestVersionURL = validVersionDirs.max(by: { lhs, rhs in
+                        compareChromiumVersionFolderNames(lhs.lastPathComponent, isLessThan: rhs.lastPathComponent)
+                    }) else { continue }
+
+                    let manifestCheck = inspectManifestEligibility(at: bestVersionURL)
+                    guard manifestCheck.eligible else { continue }
+
+                    if var existing = candidatesById[extId] {
+                        existing.isEnabled = existing.isEnabled || prefEval.enabled
+                        candidatesById[extId] = existing
+                    } else {
+                        candidatesById[extId] = DiscoveredChromiumExtensionCandidate(
+                            extId: extId,
+                            sourceDirectoryURL: bestVersionURL,
+                            isDeveloperUnpacked: false,
+                            isEnabled: prefEval.enabled,
+                            hasActionUI: manifestCheck.hasActionUI
+                        )
+                        discoveryOrder.append(extId)
+                    }
+                }
+            }
+
+            // 2. Scan Developer Mode unpacked extensions (`location == 4`) from `extensions.settings`
+            for (extId, info) in mergedSettings.sorted(by: { $0.key < $1.key }) {
+                guard ArkoExtensionManager.parseWebStoreExtensionId(from: extId) == extId,
+                      !builtinIgnoredChromiumExtensionIds.contains(extId),
+                      (info["location"] as? Int) == 4,
+                      let rawPath = (info["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !rawPath.isEmpty
+                else { continue }
+
+                let prefEval = evaluatePreferenceEntry(info, extId: extId)
+                guard !prefEval.skip else { continue }
+
+                let resolvedPath = rawPath.hasPrefix("/")
+                    ? rawPath
+                    : (profileDir as NSString).appendingPathComponent(rawPath)
+                let devDirURL = URL(fileURLWithPath: resolvedPath, isDirectory: true)
+                let manifestCheck = inspectManifestEligibility(at: devDirURL)
+                guard manifestCheck.eligible else { continue }
+
+                if var existing = candidatesById[extId] {
+                    existing.isEnabled = existing.isEnabled || prefEval.enabled
+                    candidatesById[extId] = existing
+                } else {
+                    candidatesById[extId] = DiscoveredChromiumExtensionCandidate(
+                        extId: extId,
+                        sourceDirectoryURL: devDirURL,
+                        isDeveloperUnpacked: true,
+                        isEnabled: prefEval.enabled,
+                        hasActionUI: manifestCheck.hasActionUI
+                    )
+                    discoveryOrder.append(extId)
+                }
+            }
+        }
+
+        guard !candidatesById.isEmpty else { return 0 }
+
+        // Order: explicitly pinned first (in user's toolbar order), then enabled with action UI, then remaining
+        var orderedIds: [String] = []
+        for pid in explicitPinnedOrder where candidatesById[pid] != nil && !orderedIds.contains(pid) {
+            orderedIds.append(pid)
+        }
+        let remainingIds = discoveryOrder.filter { !orderedIds.contains($0) }.sorted { lhs, rhs in
+            let a = candidatesById[lhs]!
+            let b = candidatesById[rhs]!
+            if a.isEnabled != b.isEnabled { return a.isEnabled && !b.isEnabled }
+            if a.hasActionUI != b.hasActionUI { return a.hasActionUI && !b.hasActionUI }
+            return false
+        }
+        orderedIds.append(contentsOf: remainingIds)
+
+        let hasExplicitPinConfig = !explicitPinnedSet.isEmpty
+        var autoPinRemainingBudget = 4
+        var importedCount = 0
+
+        let unpackedRoot = extensionManager.extensionsDirectoryURL
+            .appendingPathComponent("unpacked", isDirectory: true)
+        try? fm.createDirectory(at: unpackedRoot, withIntermediateDirectories: true)
+
+        for extId in orderedIds {
+            guard let cand = candidatesById[extId] else { continue }
+            let shouldPin: Bool
+            if hasExplicitPinConfig {
+                shouldPin = cand.isEnabled && explicitPinnedSet.contains(extId)
+            } else if cand.isEnabled && autoPinRemainingBudget > 0 {
+                shouldPin = true
+                autoPinRemainingBudget -= 1
+            } else {
+                shouldPin = false
+            }
+
+            if cand.isDeveloperUnpacked {
+                if (try? extensionManager.installUnpackedExtension(
+                    from: cand.sourceDirectoryURL,
+                    sourceKind: "unpacked",
+                    webStoreId: nil,
+                    preferredExtensionId: extId,
+                    enabled: cand.isEnabled,
+                    pinnedInToolbar: shouldPin,
+                    appendToEnd: true
+                )) != nil {
+                    importedCount += 1
+                }
+            } else {
+                let targetDir = unpackedRoot.appendingPathComponent(extId, isDirectory: true)
+                let stagingDir = unpackedRoot.appendingPathComponent(".staging-\(extId)-\(UUID().uuidString.lowercased())", isDirectory: true)
+                defer { try? fm.removeItem(at: stagingDir) }
+
+                guard (try? fm.copyItem(at: cand.sourceDirectoryURL, to: stagingDir)) != nil else {
+                    continue
+                }
+                // Strip Chromium internal `_metadata` signature folder so `--load-extension` emits zero reserved-prefix warnings
+                let metadataDir = stagingDir.appendingPathComponent("_metadata", isDirectory: true)
+                if fm.fileExists(atPath: metadataDir.path) {
+                    try? fm.removeItem(at: metadataDir)
+                }
+
+                try? fm.removeItem(at: targetDir)
+                guard (try? fm.moveItem(at: stagingDir, to: targetDir)) != nil else {
+                    continue
+                }
+
+                if (try? extensionManager.installUnpackedExtension(
+                    from: targetDir,
+                    sourceKind: "webstore",
+                    webStoreId: extId,
+                    preferredExtensionId: extId,
+                    enabled: cand.isEnabled,
+                    pinnedInToolbar: shouldPin,
+                    appendToEnd: true
+                )) != nil {
+                    importedCount += 1
+                }
+            }
+        }
+
+        return importedCount
+    }
+
+    private static func compareChromiumVersionFolderNames(_ lhs: String, isLessThan rhs: String) -> Bool {
+        let parseParts: (String) -> [Int] = { raw in
+            raw.split(whereSeparator: { $0 == "." || $0 == "_" || $0 == "-" })
+                .map { Int($0) ?? 0 }
+        }
+        let a = parseParts(lhs)
+        let b = parseParts(rhs)
+        let maxLen = max(a.count, b.count)
+        for idx in 0..<maxLen {
+            let av = idx < a.count ? a[idx] : 0
+            let bv = idx < b.count ? b[idx] : 0
+            if av != bv {
+                return av < bv
+            }
+        }
+        return lhs.localizedStandardCompare(rhs) == .orderedAscending
     }
 }
 

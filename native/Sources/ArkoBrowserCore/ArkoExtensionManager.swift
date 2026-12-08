@@ -95,6 +95,21 @@ public struct ArkoExtensionRecord: Identifiable, Codable, Sendable, Equatable {
         return FileManager.default.fileExists(atPath: fileURL.path) ? fileURL : nil
     }
 
+    public var chromeExtensionOptionsURL: String? {
+        guard let opts = optionsRelativePath?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
+              !opts.isEmpty
+        else { return nil }
+        return "chrome-extension://\(id)/\(opts)"
+    }
+
+    public var localOptionsFileURL: URL? {
+        guard let opts = optionsRelativePath?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
+              !opts.isEmpty
+        else { return nil }
+        let fileURL = URL(fileURLWithPath: directoryPath).appendingPathComponent(opts)
+        return FileManager.default.fileExists(atPath: fileURL.path) ? fileURL : nil
+    }
+
     public var iconFileURL: URL? {
         guard let rel = iconRelativePath?.trimmingCharacters(in: CharacterSet(charactersIn: "/ ")),
               !rel.isEmpty
@@ -250,6 +265,20 @@ public final class ArkoExtensionManager: @unchecked Sendable {
         return URL(string: urlStr)
     }
 
+    /// Extracts the 32-char `a`–`p` extension ID only when `rawURL` is an actual Chrome Web Store extension detail page.
+    public static func parseChromeWebStoreDetailExtensionId(from rawURL: String) -> String? {
+        let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = URL(string: trimmed),
+              let host = parsed.host?.lowercased()
+        else { return nil }
+        let pathLower = parsed.path.lowercased()
+        let isStoreDetail =
+            (host == "chromewebstore.google.com" && pathLower.contains("/detail/")) ||
+            (host == "chrome.google.com" && pathLower.contains("/webstore/detail/"))
+        guard isStoreDetail else { return nil }
+        return parseWebStoreExtensionId(from: parsed.path)
+    }
+
     // MARK: - CRX3 / CRX2 Container Binary Parser (Extracts Embedded ZIP + Signer Public Key)
 
     public static func extractZipPayloadAndPublicKeyFromCRX(
@@ -382,6 +411,15 @@ public final class ArkoExtensionManager: @unchecked Sendable {
         return loadRegistryUnlocked()
     }
 
+    @discardableResult
+    public func reloadInstalledExtensions() -> [ArkoExtensionRecord] {
+        lock.lock()
+        defer { lock.unlock() }
+        cachedRegistry = nil
+        cachedCompiledContentScripts = nil
+        return loadRegistryUnlocked()
+    }
+
     public func autoloadExtensionPathsCSV() -> String {
         let enabledDirs = loadInstalledExtensions()
             .filter { $0.enabled && FileManager.default.fileExists(atPath: URL(fileURLWithPath: $0.directoryPath).appendingPathComponent("manifest.json").path) }
@@ -393,23 +431,41 @@ public final class ArkoExtensionManager: @unchecked Sendable {
     public func installUnpackedExtension(
         from directoryURL: URL,
         sourceKind: String = "unpacked",
-        webStoreId: String? = nil
+        webStoreId: String? = nil,
+        preferredExtensionId: String? = nil,
+        enabled: Bool? = nil,
+        pinnedInToolbar: Bool? = nil,
+        appendToEnd: Bool = false
     ) throws -> ArkoExtensionRecord {
         let canonicalURL = directoryURL.resolvingSymlinksInPath().standardizedFileURL
-        let parsed = try Self.parseExtensionDirectory(
+        var parsed = try Self.parseExtensionDirectory(
             canonicalURL,
             sourceKind: sourceKind,
-            webStoreId: webStoreId
+            webStoreId: webStoreId,
+            preferredExtensionId: preferredExtensionId
         )
+        if let enabled {
+            parsed.enabled = enabled
+        }
+        if let pinnedInToolbar {
+            parsed.pinnedInToolbar = pinnedInToolbar
+        }
 
         lock.lock()
         defer { lock.unlock() }
         var list = loadRegistryUnlocked()
-        if let existingIdx = list.firstIndex(where: { $0.id == parsed.id || $0.directoryPath == parsed.directoryPath }) {
+        if let existingIdx = list.firstIndex(where: {
+            $0.id == parsed.id ||
+            $0.directoryPath == parsed.directoryPath ||
+            (parsed.webStoreId != nil && $0.webStoreId == parsed.webStoreId)
+        }) {
             var merged = parsed
-            merged.enabled = list[existingIdx].enabled
-            merged.pinnedInToolbar = list[existingIdx].pinnedInToolbar
+            merged.enabled = enabled ?? list[existingIdx].enabled
+            merged.pinnedInToolbar = pinnedInToolbar ?? list[existingIdx].pinnedInToolbar
             list[existingIdx] = merged
+            parsed = merged
+        } else if appendToEnd {
+            list.append(parsed)
         } else {
             list.insert(parsed, at: 0)
         }
@@ -685,7 +741,8 @@ public final class ArkoExtensionManager: @unchecked Sendable {
     public static func parseExtensionDirectory(
         _ dirURL: URL,
         sourceKind: String = "unpacked",
-        webStoreId: String? = nil
+        webStoreId: String? = nil,
+        preferredExtensionId: String? = nil
     ) throws -> ArkoExtensionRecord {
         let manifestURL = dirURL.appendingPathComponent("manifest.json")
         guard FileManager.default.fileExists(atPath: manifestURL.path) else {
@@ -713,10 +770,20 @@ public final class ArkoExtensionManager: @unchecked Sendable {
 
         let keyB64 = obj["key"] as? String
         let canonicalPath = dirURL.resolvingSymlinksInPath().standardizedFileURL.path
-        let extId = computeChromiumExtensionId(
-            manifestKeyBase64: keyB64,
-            canonicalDirectoryPath: canonicalPath
-        )
+        let extId: String
+        if let keyB64, !keyB64.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            extId = computeChromiumExtensionId(
+                manifestKeyBase64: keyB64,
+                canonicalDirectoryPath: canonicalPath
+            )
+        } else if let pref = preferredExtensionId, let validPref = parseWebStoreExtensionId(from: pref) {
+            extId = validPref
+        } else {
+            extId = computeChromiumExtensionId(
+                manifestKeyBase64: nil,
+                canonicalDirectoryPath: canonicalPath
+            )
+        }
 
         // Icon resolution (`128` -> `48` -> `32` -> `16` -> `action.default_icon`)
         var iconRel: String?

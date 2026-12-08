@@ -559,11 +559,7 @@ struct ArkoRichReaderModalView: View {
 
                 Button {
                     onClose()
-                    if !vm.preferences.aiSidebarOpen {
-                        vm.preferences.aiSidebarOpen = true
-                        vm.store.savePreferences(vm.preferences)
-                        vm.onLayoutChangeRequested?(true, true)
-                    }
+                    vm.setAISidebarOpen(true)
                     let prompt = vm.expandCustomOrBuiltinSkillPrompt("/summarize")
                     vm.sendChatPrompt(prompt, includeActiveTab: true)
                 } label: {

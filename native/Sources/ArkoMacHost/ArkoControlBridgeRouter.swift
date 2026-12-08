@@ -5,6 +5,26 @@ import UniformTypeIdentifiers
 import WebKit
 import ArkoBrowserCore
 
+struct BrowserImportPreloadProgress: Equatable {
+    enum Phase: Int, Comparable {
+        case structureAndSessions = 0
+        case preloadingFavicons = 1
+        case warmingWorkspace = 2
+        case ready = 3
+
+        static func < (lhs: Phase, rhs: Phase) -> Bool {
+            lhs.rawValue < rhs.rawValue
+        }
+    }
+
+    let phase: Phase
+    let fraction: Double
+    let detailZh: String
+    let detailEn: String
+    var iconsCompleted: Int = 0
+    var iconsTotal: Int = 0
+}
+
 // MARK: - Local `127.0.0.1` CLI/MCP Control Router, Chrome MV3 Extensions, Importer & Updater
 
 @MainActor
@@ -41,11 +61,7 @@ extension ArkoBrowserViewModel {
     }
 
     func askAIWithConnectedTool(_ spec: ArkoConnectedToolSpec) {
-        if !preferences.aiSidebarOpen {
-            preferences.aiSidebarOpen = true
-            store.savePreferences(preferences)
-            onLayoutChangeRequested?(true, true)
-        }
+        setAISidebarOpen(true)
         let chip = DiaMentionChip(kind: .connectedTool, toolId: spec.id, title: spec.name, url: spec.homeURL)
         sendChatPrompt(
             isZh ? "请结合我的 \(spec.name) 最新上下文帮我梳理待处理事项。" : "Summarize my recent items and priorities from \(spec.name).",
@@ -212,18 +228,86 @@ extension ArkoBrowserViewModel {
         }
     }
 
-    func openChromeWebStoreWindow() {
-        let storeURL = "https://chromewebstore.google.com"
+    func openChromePasswordManager(forPartition explicitPartition: String? = nil, profileLabel: String? = nil) {
+        let partition = explicitPartition ?? activeSpace.profileDirectory
+        let titleSuffix = (profileLabel?.isEmpty == false) ? " (\(profileLabel!))" : ""
         let opened = surfaceBackend.openChromeRuntimeWindow(
-            url: storeURL,
-            partition: activeSpace.profileDirectory,
-            title: "Chrome Web Store — Arko",
-            width: 1120,
-            height: 760,
+            url: "chrome://password-manager/passwords",
+            partition: partition,
+            title: (isZh ? "Arko — 密码管理器" : "Arko — Password Manager") + titleSuffix,
+            width: 980,
+            height: 700,
             showToolbar: true
         )
         if !opened {
+            showToast(
+                isZh
+                    ? "当前运行在纯 WebKit 轻量模式，请使用打包后的 Arko.app 以打开 Chromium 密码管理器"
+                    : "Chromium Password Manager requires the bundled CEF runtime inside Arko.app"
+            )
+        }
+    }
+
+    func openChromeWebStoreWindow() {
+        let storeURL = "https://chromewebstore.google.com/category/extensions"
+        if let cur = activeTab, cur.url == "arko://newtab" {
+            navigateActiveOrTargetTab(input: storeURL, targetTabId: cur.id)
+        } else {
             _ = createTab(url: storeURL, tier: .today, activate: true)
+        }
+    }
+
+    func openExtensionOptionsPage(_ ext: ArkoExtensionRecord) {
+        let optionsURL: String?
+        if surfaceBackend.isCefAvailable, let chromeOpts = ext.chromeExtensionOptionsURL {
+            optionsURL = chromeOpts
+        } else if let localOpts = ext.localOptionsFileURL {
+            optionsURL = localOpts.absoluteString
+        } else {
+            optionsURL = ext.chromeExtensionOptionsURL
+        }
+        guard let targetURL = optionsURL else { return }
+        extensionsPopoverOpen = false
+        _ = createTab(url: targetURL, tier: .today, activate: true)
+    }
+
+    func syncExtensionsFromLocalBrowserAsync(
+        preferredCandidate: DetectedBrowserCandidate? = nil,
+        onComplete: (@MainActor (Int, ImportSourceBrowserKind?) -> Void)? = nil
+    ) {
+        let extMgr = self.extensionManager
+        let hasArcSpaces = self.spaces.contains(where: { $0.id.hasPrefix("arc-") })
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await Task.detached(priority: .userInitiated) { () -> (Int, ImportSourceBrowserKind?) in
+                if let cand = preferredCandidate {
+                    let c = ArkoNativeImporter.importExtensionsFromBrowser(cand, into: extMgr)
+                    return (c, cand.kind)
+                }
+                let res = ArkoNativeImporter.backfillExtensionsFromDetectedBrowsers(
+                    into: extMgr,
+                    preferArc: hasArcSpaces
+                )
+                return (res.count, res.sourceBrowser)
+            }.value
+
+            self.installedExtensions = self.extensionManager.reloadInstalledExtensions()
+            self.injectInstalledExtensionsIntoLiveTabs()
+            if result.0 > 0 {
+                let bName = result.1?.displayName ?? (self.isZh ? "本地浏览器" : "Browser")
+                self.showToast(
+                    self.isZh
+                        ? "🧩 已从 \(bName) 同步 \(result.0) 个扩展插件"
+                        : "🧩 Imported \(result.0) extensions from \(bName)"
+                )
+            } else {
+                self.showToast(
+                    self.isZh
+                        ? "未在本机浏览器中发现新的可迁入扩展"
+                        : "No new extensions found in local browsers"
+                )
+            }
+            onComplete?(result.0, result.1)
         }
     }
 
@@ -239,7 +323,15 @@ extension ArkoBrowserViewModel {
         }
 
         guard let targetURL = popupURL else {
-            showToast(isZh ? "「\(ext.name)」未声明点击弹出面板 (default_popup)" : "\(ext.name) has no action popup")
+            if ext.optionsRelativePath != nil {
+                openExtensionOptionsPage(ext)
+                return
+            }
+            showToast(
+                isZh
+                    ? "🧩「\(ext.name)」已在后台自动生效"
+                    : "🧩 \(ext.name) is active on matching pages"
+            )
             return
         }
 
@@ -340,30 +432,92 @@ extension ArkoBrowserViewModel {
         includeCookies: Bool,
         includePasswords: Bool = true,
         replaceStarterSpaces: Bool = true,
+        onlySessionsAndPasswords: Bool = false,
+        onProgress: (@MainActor (BrowserImportPreloadProgress) -> Void)? = nil,
         onComplete: @escaping @MainActor (NativeBrowserImportSummary) -> Void
     ) {
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let cefAvailable = self.surfaceBackend.kind == .embeddedCEF
+
+            onProgress?(
+                BrowserImportPreloadProgress(
+                    phase: .structureAndSessions,
+                    fraction: 0.10,
+                    detailZh: onlySessionsAndPasswords
+                        ? "正在请求钥匙串授权并解密登录态与密码库…"
+                        : "正在解析空间、多级目录、书签与登录凭证…",
+                    detailEn: onlySessionsAndPasswords
+                        ? "Requesting Keychain access & decrypting sessions and passwords…"
+                        : "Parsing Spaces, nested folders, bookmarks & credentials…"
+                )
+            )
+            try? await Task.sleep(nanoseconds: 60_000_000)
+
+            let cefAvailable = self.surfaceBackend.isCefAvailable || self.surfaceBackend.kind == .embeddedCEF
             let isChromiumSource = candidate.kind != .safari
+            let previousExtIds = Set(self.installedExtensions.map(\.id))
             let summary = await self.persistence.runBrowserImport(
                 candidate: candidate,
                 includeCookies: includeCookies && isChromiumSource,
                 includePasswords: includePasswords && cefAvailable && isChromiumSource,
                 includeSiteStorage: includeCookies && cefAvailable && isChromiumSource,
+                includeExtensions: isChromiumSource && !onlySessionsAndPasswords,
                 replaceStarterSpaces: replaceStarterSpaces,
+                onlySessionsAndPasswords: onlySessionsAndPasswords,
+                extensionManager: self.extensionManager,
                 isCefPartitionLoaded: { part in
                     part.withCString { cPart in
                         arko_cef_is_partition_context_loaded(cPart)
                     }
                 }
             )
+            if !onlySessionsAndPasswords {
+                self.installedExtensions = self.extensionManager.reloadInstalledExtensions()
+                if summary.importedExtensions > 0 {
+                    self.injectInstalledExtensionsIntoLiveTabs()
+                }
+            }
+            let addedNewBackgroundExt = !onlySessionsAndPasswords && cefAvailable && self.installedExtensions.contains {
+                !previousExtIds.contains($0.id) && ($0.serviceWorkerPath != nil || $0.popupRelativePath != nil)
+            }
+
+            if !summary.decryptedCookies.isEmpty {
+                onProgress?(
+                    BrowserImportPreloadProgress(
+                        phase: .structureAndSessions,
+                        fraction: 0.28,
+                        detailZh: "正在同步 \(summary.decryptedCookies.count) 项多档案登录态（Cookies）…",
+                        detailEn: "Syncing \(summary.decryptedCookies.count) multi-Profile login cookies…"
+                    )
+                )
+            }
 
             var injectedCookies = 0
             var touchedPartitions = Set<String>()
+            var loadedCefPartitions = Set<String>()
 
             if cefAvailable {
+                // Only hot-inject via Mojo `SetCookie` into partitions ALREADY loaded in CEF memory!
+                // Unloaded partitions already received a 100% lossless re-encrypted `Cookies` SQLite file on disk
+                // (preserving CHIPS `top_frame_site_key` & session cookies without spinning up inactive BrowserContexts).
+                var loadedByPart: [String: Bool] = [:]
+                var opsSinceYield = 0
+
                 for ck in summary.decryptedCookies {
+                    touchedPartitions.insert(ck.partitionId)
+                    let isLoaded: Bool
+                    if let cached = loadedByPart[ck.partitionId] {
+                        isLoaded = cached
+                    } else {
+                        let flag = ck.partitionId.withCString { arko_cef_is_partition_context_loaded($0) }
+                        loadedByPart[ck.partitionId] = flag
+                        isLoaded = flag
+                    }
+                    guard isLoaded else {
+                        injectedCookies += 1
+                        continue
+                    }
+
                     let ok = ck.partitionId.withCString { cPart in
                         ck.url.withCString { cUrl in
                             ck.name.withCString { cName in
@@ -390,12 +544,25 @@ extension ArkoBrowserViewModel {
                     }
                     if ok {
                         injectedCookies += 1
-                        touchedPartitions.insert(ck.partitionId)
+                        loadedCefPartitions.insert(ck.partitionId)
+                    }
+                    opsSinceYield += 1
+                    if opsSinceYield >= 200 {
+                        opsSinceYield = 0
+                        await Task.yield()
                     }
                 }
-                for part in touchedPartitions {
-                    part.withCString { cPart in
-                        arko_cef_flush_partition_cookies(cPart)
+
+                // Wait for CEF `FlushStore` completion callbacks so zero cookies remain queued in Mojo pipes if the app relaunches!
+                if let activeCef = CEFWebSurfaceBackend.sharedActiveInstance {
+                    for part in loadedCefPartitions {
+                        _ = await activeCef.flushPartitionCookiesAsync(partition: part)
+                    }
+                } else {
+                    for part in loadedCefPartitions {
+                        part.withCString { cPart in
+                            arko_cef_flush_partition_cookies(cPart)
+                        }
                     }
                 }
             }
@@ -417,6 +584,9 @@ extension ArkoBrowserViewModel {
                 }
                 if ck.isSecure {
                     props[.secure] = "TRUE"
+                }
+                if ck.isHttpOnly {
+                    props[HTTPCookiePropertyKey("HttpOnly")] = "TRUE"
                 }
                 if ck.expiresEpochMs > 0 {
                     props[.expires] = Date(timeIntervalSince1970: TimeInterval(ck.expiresEpochMs) / 1000.0)
@@ -447,7 +617,32 @@ extension ArkoBrowserViewModel {
             }
 
             var finalSummary = summary
-            finalSummary.importedCookies = cefAvailable ? max(injectedCookies, wkInjectedCount) : wkInjectedCount
+            finalSummary.importedCookies = max(summary.importedCookies, cefAvailable ? max(injectedCookies, wkInjectedCount) : wkInjectedCount)
+            if addedNewBackgroundExt {
+                finalSummary.hasPendingStartupMigrations = true
+            }
+
+            if onlySessionsAndPasswords {
+                if !touchedPartitions.isEmpty {
+                    for surf in self.workspace.surfacesByTabId.values where touchedPartitions.contains(surf.partition) {
+                        let lower = surf.currentURL.lowercased()
+                        if (lower.hasPrefix("https://") || lower.hasPrefix("http://")) && !surf.isLoading {
+                            surf.reload()
+                        }
+                    }
+                }
+                onProgress?(
+                    BrowserImportPreloadProgress(
+                        phase: .ready,
+                        fraction: 1.0,
+                        detailZh: "登录态与密码同步完成！",
+                        detailEn: "Login sessions & passwords synced!"
+                    )
+                )
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                onComplete(finalSummary)
+                return
+            }
 
             let reloadedProfiles = self.store.loadProfiles()
             let reloadedSpaces = self.store.loadSpaces()
@@ -455,6 +650,51 @@ extension ArkoBrowserViewModel {
             let reloadedFolders = self.store.loadTabFolders()
             let reloadedBookmarks = self.store.loadBookmarks()
             let reloadedPrefs = self.store.loadPreferences()
+
+            // Stage 2: Extract offline favicons from source browser's SQLite `Favicons` DB & batch-preload all Space icons + brand tints
+            onProgress?(
+                BrowserImportPreloadProgress(
+                    phase: .preloadingFavicons,
+                    fraction: 0.38,
+                    detailZh: "正在从本机图标库提取并预加载全空间站点图标…",
+                    detailEn: "Extracting offline icons & preloading site brand tints…"
+                )
+            )
+
+            let targetIconURLs = reloadedTabs.map(\.url) + reloadedBookmarks.prefix(96).map(\.url)
+            let offlinePNGs = await self.persistence.extractOfflineFavicons(
+                candidate: candidate,
+                targetURLs: targetIconURLs
+            )
+
+            await ArkoFaviconCache.shared.preloadWorkspaceAssets(
+                tabs: reloadedTabs,
+                bookmarks: reloadedBookmarks,
+                offlinePNGsByKey: offlinePNGs
+            ) { completed, total in
+                let ratio = total > 0 ? Double(completed) / Double(total) : 1.0
+                let mappedFraction = 0.42 + (0.46 * min(1.0, max(0.0, ratio)))
+                onProgress?(
+                    BrowserImportPreloadProgress(
+                        phase: .preloadingFavicons,
+                        fraction: mappedFraction,
+                        detailZh: "正在预加载站点图标与品牌主题色（\(completed) / \(total)）…",
+                        detailEn: "Preloading site icons & brand colors (\(completed) / \(total))…",
+                        iconsCompleted: completed,
+                        iconsTotal: total
+                    )
+                )
+            }
+
+            // Stage 3: Swap workspace state, pre-mount adjacent Space slides & warm active engine partition BEFORE entering browser
+            onProgress?(
+                BrowserImportPreloadProgress(
+                    phase: .warmingWorkspace,
+                    fraction: 0.92,
+                    detailZh: "正在预热空间侧边栏画布与渲染引擎缓存…",
+                    detailEn: "Pre-mounting Spatial Sidebar slides & browser engine…"
+                )
+            )
 
             // Tear down web surfaces & runtime handles belonging to pruned starter spaces or replaced tabs
             let validTabIds = Set(reloadedTabs.map(\.id))
@@ -484,13 +724,12 @@ extension ArkoBrowserViewModel {
                     session.windowActiveSpaceId = targetActiveSpaceId
                 }
                 for (spId, tabId) in reloadedPrefs.activeTabBySpace {
-                    if let cur = session.windowActiveTabBySpace[spId], validTabIds.contains(cur) {
+                    if let cur = session.windowActiveTabBySpace[spId], validTabIds.contains(cur) && !(replaceStarterSpaces && summary.importedSpaces > 0) {
                         continue
                     }
                     session.windowActiveTabBySpace[spId] = tabId
                 }
                 session.windowActiveTabBySpace = session.windowActiveTabBySpace.filter { validSpaceIds.contains($0.key) }
-                session.ensureActiveSurfacesLoaded()
                 session.refreshOmniboxHistorySuggestionsAsync()
             }
 
@@ -505,6 +744,34 @@ extension ArkoBrowserViewModel {
             }
 
             self.workspace.notifyAllWindowsLayoutChanged()
+            try? await Task.sleep(nanoseconds: 75_000_000)
+
+            for session in self.workspace.activeWindowSessions {
+                session.sidebarCarousel.prewarmAdjacentSlidesNow()
+                if session.onboardingMode == nil {
+                    session.ensureActiveSurfacesLoaded()
+                }
+            }
+
+            if !finalSummary.hasPendingStartupMigrations,
+               let activeSp = reloadedSpaces.first(where: { $0.id == targetActiveSpaceId }) ?? reloadedSpaces.first {
+                self.surfaceBackend.prewarmSurface(
+                    for: activeSp.profileDirectory,
+                    isDark: self.effectiveIsDark,
+                    language: reloadedPrefs.language,
+                    selectionToolbarEnabled: reloadedPrefs.selectionToolbarEnabled
+                )
+            }
+
+            onProgress?(
+                BrowserImportPreloadProgress(
+                    phase: .ready,
+                    fraction: 1.0,
+                    detailZh: "全量图标与空间预加载已完成，随时丝滑启程！",
+                    detailEn: "All icons & Spaces preloaded — ready for smooth browsing!"
+                )
+            )
+            try? await Task.sleep(nanoseconds: 240_000_000)
             onComplete(finalSummary)
         }
     }
@@ -537,6 +804,52 @@ extension ArkoBrowserViewModel {
         ]
         try? proc.run()
         NSApp.terminate(nil)
+    }
+
+    func promptRelaunchToActivateMigratedSessions(summary: NativeBrowserImportSummary) {
+        guard summary.hasPendingStartupMigrations else { return }
+
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = isZh
+            ? "立即重启以激活全部登录态与保存密码？"
+            : "Relaunch Arko to Activate All Sessions & Passwords?"
+
+        var detailParts: [String] = []
+        if summary.importedCookies > 0 {
+            detailParts.append(isZh ? "\(summary.importedCookies) 项登录态 Cookie" : "\(summary.importedCookies) login cookies")
+        }
+        if summary.importedPasswords > 0 {
+            detailParts.append(isZh ? "\(summary.importedPasswords) 项保存密码" : "\(summary.importedPasswords) saved passwords")
+        }
+        if summary.importedStorageProfiles > 0 {
+            detailParts.append(isZh ? "\(summary.importedStorageProfiles) 个档案的本地站点存储（Local Storage / IndexedDB）" : "\(summary.importedStorageProfiles) profile site-storage vaults")
+        }
+        let metricsSummary = detailParts.isEmpty
+            ? (isZh ? "新导入的登录凭证与站点数据" : "Newly imported credentials & site storage")
+            : detailParts.joined(separator: isZh ? "、" : ", ")
+
+        alert.informativeText = isZh
+            ? "已成功解密并就绪 \(metricsSummary)。由于运行中档案被浏览器内核锁定，平滑重启后将自动恢复当前窗口与标签页，并使全部 SPA 登录状态与网页密码自动填充立即完整生效。"
+            : "Migrated \(metricsSummary). Because active browser profiles are locked while running, a quick relaunch will restore your open windows & tabs and activate all SPA login tokens and password autofill."
+
+        alert.addButton(withTitle: isZh ? "立即平滑重启" : "Relaunch Now")
+        alert.addButton(withTitle: isZh ? "稍后手动重启" : "Later")
+
+        if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: hostWindow) { [weak self] response in
+                if response == .alertFirstButtonReturn {
+                    Task { @MainActor in
+                        self?.relaunchApplicationToFinalizeMigration()
+                    }
+                }
+            }
+        } else {
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
+                relaunchApplicationToFinalizeMigration()
+            }
+        }
     }
 
     // MARK: - Local `127.0.0.1` CLI/MCP Control Bridge Handler
@@ -867,15 +1180,13 @@ extension ArkoBrowserViewModel {
             resultObj = ["ok": true, "output": rawLogs]
         case "capture_page_screenshot":
             guard let tab = resolveTargetTab(from: args),
-                  let surface = surfacesByTabId[tab.id],
-                  surface.nativeView.bounds.width > 10,
-                  let rep = surface.nativeView.bitmapImageRepForCachingDisplay(in: surface.nativeView.bounds)
+                  !Self.isInternalURL(tab.url),
+                  let surface = surfacesByTabId[tab.id] ?? ensureSurface(for: tab)
             else {
                 resultObj = ["ok": false, "output": "Target webpage viewport is not currently rendered"]
                 break
             }
-            surface.nativeView.cacheDisplay(in: surface.nativeView.bounds, to: rep)
-            if let pngData = rep.representation(using: .png, properties: [:]) {
+            if let pngData = await surface.captureViewportPNG() {
                 let dataUrl = "data:image/png;base64,\(pngData.base64EncodedString())"
                 resultObj = [
                     "ok": true,

@@ -666,10 +666,13 @@ async function main() {
     const activeTab = status.activeTab
       ? `[${status.activeTab.id}] ${status.activeTab.title} (${status.activeTab.url})`
       : 'None'
+    const endpointDisplay = endpoint.socketPath
+      ? `unix://${endpoint.socketPath}`
+      : `http://${endpoint.host}:${endpoint.port}`
     process.stdout.write(
       [
         `Arko Browser v${status.version} (PID ${status.pid})`,
-        `Control Endpoint: http://${endpoint.host}:${endpoint.port}`,
+        `Control Endpoint: ${endpointDisplay}`,
         `Active Space:     ${prof}`,
         `Open Tabs:        ${status.tabCount}`,
         `Active Tab:       ${activeTab}`,

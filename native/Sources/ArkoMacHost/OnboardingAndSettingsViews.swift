@@ -25,6 +25,8 @@ struct ArkoOnboardingWizardView: View {
     @State private var replaceStarterSpaces: Bool = true
     @State private var importingId: String? = nil
     @State private var importAndAdvanceInFlight: Bool = false
+    @State private var importProgress: BrowserImportPreloadProgress? = nil
+    @State private var preloadPulseActive: Bool = false
     @State private var importedSummaries: [String: NativeBrowserImportSummary] = [:]
     @State private var hoveredLayout: ArkoLayoutMode? = nil
     @State private var hoveredBrowserId: String? = nil
@@ -135,7 +137,14 @@ struct ArkoOnboardingWizardView: View {
                         Spacer()
 
                         Button {
+                            let pendingSummary = importedSummaries.values.first(where: \.hasPendingStartupMigrations)
                             finishOnboarding()
+                            if let pendingSummary {
+                                Task { @MainActor in
+                                    try? await Task.sleep(nanoseconds: 120_000_000)
+                                    vm.promptRelaunchToActivateMigratedSessions(summary: pendingSummary)
+                                }
+                            }
                         } label: {
                             HStack(spacing: 5) {
                                 Text(vm.isZh ? "跳过引导" : "Skip Setup")
@@ -152,6 +161,8 @@ struct ArkoOnboardingWizardView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .disabled(importingId != nil)
+                        .opacity(importingId != nil ? 0.38 : 1.0)
                         .onHover { closeHovered = $0 }
                     }
                     .padding(.horizontal, 28)
@@ -384,6 +395,7 @@ struct ArkoOnboardingWizardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(importingId != nil)
         .onHover { inside in
             hoveredStepIdx = inside ? idx : (hoveredStepIdx == idx ? nil : hoveredStepIdx)
         }
@@ -571,6 +583,8 @@ struct ArkoOnboardingWizardView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .disabled(importingId != nil)
+                    .opacity(importingId != nil ? 0.35 : 1.0)
                     .onHover { closeHovered = $0 }
                 }
                 .padding(.horizontal, 24)
@@ -1155,9 +1169,15 @@ struct ArkoOnboardingWizardView: View {
                     }
                 }
 
-                // Structured Inspector & Action Card for Active Candidate
+                // Structured Inspector OR Live Multi-Stage Preloading Animation Card
                 if let activeCand = selectedCandidate {
-                    browserInspectorCard(for: activeCand, isStandaloneModal: !compactForSplit)
+                    if importingId == activeCand.id, let prog = importProgress {
+                        importPreloadingStageCard(for: activeCand, progress: prog)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                    } else {
+                        browserInspectorCard(for: activeCand, isStandaloneModal: !compactForSplit)
+                            .transition(.opacity.combined(with: .scale(scale: 0.99)))
+                    }
                 }
 
                 Spacer(minLength: 0)
@@ -1250,6 +1270,7 @@ struct ArkoOnboardingWizardView: View {
             }
         }
         .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.96))
+        .disabled(importingId != nil)
         .onHover { inside in
             hoveredBrowserId = inside ? cand.id : (hoveredBrowserId == cand.id ? nil : hoveredBrowserId)
         }
@@ -1260,7 +1281,7 @@ struct ArkoOnboardingWizardView: View {
         let isImporting = (importingId == activeCand.id)
         let completedSummary = importedSummaries[activeCand.id]
         let supportsSessions = (activeCand.kind != .safari)
-        let supportsPasswords = (vm.surfaceBackend.kind == .embeddedCEF && activeCand.kind != .safari)
+        let supportsPasswords = ((vm.surfaceBackend.isCefAvailable || vm.surfaceBackend.kind == .embeddedCEF) && activeCand.kind != .safari)
 
         VStack(alignment: .leading, spacing: 0) {
             // 1. Data Scope Header
@@ -1371,11 +1392,15 @@ struct ArkoOnboardingWizardView: View {
 
             // 3. Action Bar or Quantified Import Summary Breakdown
             if let res = completedSummary, !isImporting {
-                VStack(alignment: .leading, spacing: 7) {
+                let keychainDeniedWithCredentials = res.keychainStatus == .deniedOrUnavailable
+                    && (includeCookies || includePasswords)
+                    && (res.sourceEncryptedCookieCount > 0 || res.sourceSavedPasswordCount > 0)
+
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
-                        Image(systemName: "checkmark.seal.fill")
+                        Image(systemName: keychainDeniedWithCredentials ? "exclamationmark.triangle.fill" : "checkmark.seal.fill")
                             .font(.system(size: 14))
-                            .foregroundStyle(.green)
+                            .foregroundStyle(keychainDeniedWithCredentials ? .orange : .green)
 
                         let metrics = importMetricBadges(res)
                         if metrics.isEmpty {
@@ -1423,6 +1448,43 @@ struct ArkoOnboardingWizardView: View {
                         .disabled(importingId != nil)
                     }
 
+                    if keychainDeniedWithCredentials {
+                        HStack(spacing: 8) {
+                            Image(systemName: "key.slash.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.orange)
+                            Text(
+                                vm.isZh
+                                    ? "未获得钥匙串授权：\(res.sourceEncryptedCookieCount) 项加密登录态与 \(res.sourceSavedPasswordCount) 项保存密码待授权后迁入。"
+                                    : "Keychain access declined: \(res.sourceEncryptedCookieCount) login cookies & \(res.sourceSavedPasswordCount) saved passwords were skipped."
+                            )
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.orange)
+                            .lineLimit(2)
+
+                            Spacer(minLength: 4)
+
+                            Button {
+                                triggerImport(for: activeCand, advanceOnComplete: false, onlySessionsAndPasswords: true)
+                            } label: {
+                                Text(vm.isZh ? "重新授权同步登录态与密码" : "Authorize & Sync Credentials")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule(style: .continuous).fill(Color.orange))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(importingId != nil)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color.orange.opacity(isDark ? 0.14 : 0.09))
+                        )
+                    }
+
                     if res.hasPendingStartupMigrations {
                         HStack(spacing: 6) {
                             Image(systemName: "sparkles")
@@ -1430,29 +1492,27 @@ struct ArkoOnboardingWizardView: View {
                                 .foregroundStyle(accent)
                             Text(
                                 vm.isZh
-                                    ? "运行中档案的密码库与本地站点存储已就绪，点击重启后立即完整生效。"
-                                    : "Passwords & site storage for active profiles are staged and activate on relaunch."
+                                    ? "运行中档案的密码库、分区登录态与本地站点存储已就绪，点击重启后立即完整生效。"
+                                    : "Passwords, partitioned cookies & site storage for active profiles activate on relaunch."
                             )
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             Spacer(minLength: 4)
-                            if !isStandaloneModal {
-                                Button {
-                                    vm.relaunchApplicationToFinalizeMigration()
-                                } label: {
-                                    Text(vm.isZh ? "立即重启生效" : "Relaunch Now")
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(accent)
-                                }
-                                .buttonStyle(.plain)
+                            Button {
+                                vm.relaunchApplicationToFinalizeMigration()
+                            } label: {
+                                Text(vm.isZh ? "立即重启生效" : "Relaunch Now")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(accent)
                             }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .background(Color.green.opacity(isDark ? 0.05 : 0.03))
+                .background((keychainDeniedWithCredentials ? Color.orange : Color.green).opacity(isDark ? 0.055 : 0.032))
             } else {
                 HStack(spacing: 10) {
                     Text(
@@ -1540,26 +1600,270 @@ struct ArkoOnboardingWizardView: View {
         }
     }
 
-    private func triggerImport(for cand: DetectedBrowserCandidate, advanceOnComplete: Bool) {
-        importingId = cand.id
-        importAndAdvanceInFlight = advanceOnComplete
+    @ViewBuilder
+    private func importPreloadingStageCard(
+        for cand: DetectedBrowserCandidate,
+        progress: BrowserImportPreloadProgress
+    ) -> some View {
+        let brand = browserBrandColor(for: cand.kind)
+        let pct = max(6, min(100, Int((progress.fraction * 100.0).rounded())))
+
+        VStack(alignment: .leading, spacing: 14) {
+            // 1. Animated Source Browser -> Arko Conduit Header + Live Percentage
+            HStack(spacing: 13) {
+                ZStack {
+                    Circle()
+                        .fill(brand.opacity(isDark ? 0.22 : 0.13))
+                        .frame(width: 48, height: 48)
+                        .scaleEffect(preloadPulseActive ? 1.12 : 0.94)
+                        .opacity(preloadPulseActive ? 0.55 : 0.95)
+
+                    if let nsIcon = browserAppIcons[cand.kind] {
+                        Image(nsImage: nsIcon)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 36, height: 36)
+                    } else {
+                        fallbackBrowserEmblem(for: cand.kind)
+                            .frame(width: 34, height: 34)
+                    }
+                }
+
+                HStack(spacing: 4) {
+                    ForEach(0..<3, id: \.self) { dotIdx in
+                        Circle()
+                            .fill(accent.opacity(preloadPulseActive ? (dotIdx == 2 ? 0.95 : 0.42) : (dotIdx == 0 ? 0.95 : 0.35)))
+                            .frame(width: 4.5, height: 4.5)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+
+                ArkoCalmBrandEmblemView(size: 36, isDark: isDark, monochrome: false)
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text(
+                        progress.phase == .ready
+                            ? (vm.isZh ? "\(shortBrowserName(cand.kind)) 导入与空间预热已完成" : "\(shortBrowserName(cand.kind)) Import & Preload Complete")
+                            : (vm.isZh ? "正在导入 \(shortBrowserName(cand.kind)) 并预加载工作区…" : "Importing \(shortBrowserName(cand.kind)) & Preloading…")
+                    )
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                    Text(vm.isZh ? progress.detailZh : progress.detailEn)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 6)
+
+                Text("\(pct)%")
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundStyle(progress.phase == .ready ? Color.green : accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill((progress.phase == .ready ? Color.green : accent).opacity(isDark ? 0.18 : 0.11))
+                    )
+            }
+
+            // 2. Smooth Continuous Gradient Progress Bar
+            GeometryReader { geo in
+                let barW = max(18, geo.size.width * CGFloat(max(0.06, min(1.0, progress.fraction))))
+                ZStack(alignment: .leading) {
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(isDark ? 0.09 : 0.065))
+                        .frame(height: 7)
+
+                    Capsule(style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [brand, accent],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: barW, height: 7)
+                        .animation(.spring(response: 0.32, dampingFraction: 0.86), value: progress.fraction)
+                }
+            }
+            .frame(height: 7)
+
+            // 3. Three-Stage Preload Checklist (Guarantees Zero Post-Entry Jank)
+            VStack(alignment: .leading, spacing: 8) {
+                preloadChecklistRow(
+                    targetPhase: .structureAndSessions,
+                    current: progress,
+                    titleZh: "迁入空间结构、多级目录、书签与登录态",
+                    titleEn: "Migrate Spaces, nested folders, bookmarks & login cookies",
+                    badge: nil
+                )
+                preloadChecklistRow(
+                    targetPhase: .preloadingFavicons,
+                    current: progress,
+                    titleZh: "提取离线图标库并预加载全空间站点图标与品牌色",
+                    titleEn: "Extract offline icons & preload all site favicons and brand tints",
+                    badge: progress.iconsTotal > 0 ? "\(progress.iconsCompleted) / \(progress.iconsTotal)" : nil
+                )
+                preloadChecklistRow(
+                    targetPhase: .warmingWorkspace,
+                    current: progress,
+                    titleZh: "预热空间侧边栏画布与渲染引擎，确保进入后零卡顿",
+                    titleEn: "Pre-mount Spatial Sidebar slides & warm browser engine pool",
+                    badge: nil
+                )
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(isDark ? 0.042 : 0.028))
+            )
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(elevatedCardBg)
+                .shadow(color: accent.opacity(isDark ? 0.14 : 0.08), radius: 10, y: 3)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(accent.opacity(isDark ? 0.36 : 0.24), lineWidth: 1.1)
+        )
+        .onAppear {
+            preloadPulseActive = false
+            withAnimation(.easeInOut(duration: 0.95).repeatForever(autoreverses: true)) {
+                preloadPulseActive = true
+            }
+        }
+        .onDisappear {
+            preloadPulseActive = false
+        }
+    }
+
+    @ViewBuilder
+    private func preloadChecklistRow(
+        targetPhase: BrowserImportPreloadProgress.Phase,
+        current: BrowserImportPreloadProgress,
+        titleZh: String,
+        titleEn: String,
+        badge: String?
+    ) -> some View {
+        let isDone = current.phase > targetPhase || current.phase == .ready
+        let isActive = current.phase == targetPhase && current.phase != .ready
+
+        HStack(spacing: 9) {
+            ZStack {
+                if isDone {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.green)
+                } else if isActive {
+                    DiaMinimalSpinner(size: 12.5, lineWidth: 1.7, color: accent)
+                } else {
+                    Circle()
+                        .strokeBorder(Color.secondary.opacity(0.32), lineWidth: 1.3)
+                        .frame(width: 12.5, height: 12.5)
+                }
+            }
+            .frame(width: 15, height: 15)
+
+            Text(vm.isZh ? titleZh : titleEn)
+                .font(.system(size: 11.5, weight: isActive ? .semibold : .medium))
+                .foregroundStyle(isDone ? Color.primary.opacity(0.86) : (isActive ? Color.primary : Color.secondary.opacity(0.75)))
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            if let badge, (isActive || isDone) {
+                Text(badge)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(isDone ? Color.green : accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill((isDone ? Color.green : accent).opacity(isDark ? 0.16 : 0.10))
+                    )
+            }
+        }
+    }
+
+    private func triggerImport(
+        for cand: DetectedBrowserCandidate,
+        advanceOnComplete: Bool,
+        onlySessionsAndPasswords: Bool = false
+    ) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+            importingId = cand.id
+            importAndAdvanceInFlight = advanceOnComplete
+            importProgress = BrowserImportPreloadProgress(
+                phase: .structureAndSessions,
+                fraction: 0.08,
+                detailZh: onlySessionsAndPasswords
+                    ? "正在请求钥匙串授权并同步登录态与密码…"
+                    : "正在准备导入并锁定预热管线…",
+                detailEn: onlySessionsAndPasswords
+                    ? "Authorizing Keychain & syncing sessions and passwords…"
+                    : "Preparing import & workspace preload pipeline…"
+            )
+        }
         vm.importBrowserDataAsync(
             cand,
-            includeCookies: includeCookies,
-            includePasswords: includePasswords,
-            replaceStarterSpaces: replaceStarterSpaces
+            includeCookies: includeCookies || onlySessionsAndPasswords,
+            includePasswords: includePasswords || onlySessionsAndPasswords,
+            replaceStarterSpaces: replaceStarterSpaces,
+            onlySessionsAndPasswords: onlySessionsAndPasswords,
+            onProgress: { prog in
+                withAnimation(.easeOut(duration: 0.18)) {
+                    self.importProgress = prog
+                }
+            }
         ) { res in
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+            var mergedSummary = res
+            if onlySessionsAndPasswords, let prev = importedSummaries[cand.id] {
+                mergedSummary.importedProfiles = prev.importedProfiles
+                mergedSummary.importedSpaces = prev.importedSpaces
+                mergedSummary.importedFolders = prev.importedFolders
+                mergedSummary.importedPinnedTabs = prev.importedPinnedTabs
+                mergedSummary.importedBookmarks = prev.importedBookmarks
+                mergedSummary.importedHistoryItems = prev.importedHistoryItems
+                mergedSummary.importedExtensions = prev.importedExtensions
+                mergedSummary.hasPendingStartupMigrations = prev.hasPendingStartupMigrations || res.hasPendingStartupMigrations
+            }
+
+            let keychainBlockedCredentials = mergedSummary.keychainStatus == .deniedOrUnavailable
+                && (includeCookies || includePasswords || onlySessionsAndPasswords)
+                && (mergedSummary.sourceEncryptedCookieCount > 0 || mergedSummary.sourceSavedPasswordCount > 0)
+
+            withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
                 importingId = nil
                 importAndAdvanceInFlight = false
-                importedSummaries[cand.id] = res
+                importProgress = nil
+                importedSummaries[cand.id] = mergedSummary
             }
+
+            if keychainBlockedCredentials {
+                // Keep user on Step 1 so they clearly see the Keychain warning and one-click retry CTA!
+                return
+            }
+
             if advanceOnComplete {
                 Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 340_000_000)
+                    try? await Task.sleep(nanoseconds: 220_000_000)
                     if self.step == 1 {
                         self.navigateToStep(2)
                     }
+                }
+            } else if isStandalone && mergedSummary.hasPendingStartupMigrations {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 140_000_000)
+                    self.vm.promptRelaunchToActivateMigratedSessions(summary: mergedSummary)
                 }
             }
         }
@@ -2254,7 +2558,7 @@ struct ArkoOnboardingWizardView: View {
         case 1:
             if !importedSummaries.isEmpty {
                 let totalItems = importedSummaries.values.reduce(0) { acc, s in
-                    acc + s.importedSpaces + s.importedPinnedTabs + s.importedBookmarks + s.importedHistoryItems
+                    acc + s.importedSpaces + s.importedPinnedTabs + s.importedBookmarks + s.importedHistoryItems + s.importedExtensions
                 }
                 if totalItems > 0 {
                     return vm.isZh ? "已导入 \(totalItems) 项数据" : "Imported \(totalItems) items"
@@ -2402,12 +2706,14 @@ struct ArkoOnboardingWizardView: View {
             return [
                 ("square.grid.2x2", vm.isZh ? "空间与目录" : "Spaces & Folders"),
                 ("pin.fill", vm.isZh ? "固定标签" : "Pinned Tabs"),
-                ("bookmark.fill", vm.isZh ? "书签历史" : "Bookmarks & History")
+                ("person.badge.key.fill", vm.isZh ? "登录态与密码" : "Logins & Passwords"),
+                ("puzzlepiece.extension.fill", vm.isZh ? "扩展插件" : "Extensions")
             ]
         case .chrome, .brave, .edge:
             return [
-                ("bookmark.fill", vm.isZh ? "书签收藏" : "Bookmarks"),
-                ("clock.arrow.circlepath", vm.isZh ? "浏览历史" : "History")
+                ("person.badge.key.fill", vm.isZh ? "登录态与密码" : "Logins & Passwords"),
+                ("puzzlepiece.extension.fill", vm.isZh ? "扩展插件" : "Extensions"),
+                ("bookmark.fill", vm.isZh ? "书签与历史" : "Bookmarks & History")
             ]
         case .safari:
             return [
@@ -2429,6 +2735,9 @@ struct ArkoOnboardingWizardView: View {
         }
         if res.importedPinnedTabs > 0 {
             parts.append(vm.isZh ? "\(res.importedPinnedTabs) 固定页" : "\(res.importedPinnedTabs) Pinned")
+        }
+        if res.importedExtensions > 0 {
+            parts.append(vm.isZh ? "\(res.importedExtensions) 插件" : "\(res.importedExtensions) Extensions")
         }
         if res.importedBookmarks > 0 {
             parts.append(vm.isZh ? "\(res.importedBookmarks) 书签" : "\(res.importedBookmarks) Bookmarks")
@@ -2483,6 +2792,13 @@ struct ArkoTwoColumnSettingsModalView: View {
     @State private var isInstallingExt: Bool = false
     @State private var extStatusNote: String = ""
 
+    // Passwords & Session Sync State
+    @State private var credentialStatsByPartition: [String: CefProfileCredentialStats] = [:]
+    @State private var detectedCredentialBrowsers: [DetectedBrowserCandidate] = []
+    @State private var syncingCredentialsBrowserId: String? = nil
+    @State private var lastCredentialSyncSummary: NativeBrowserImportSummary? = nil
+    @State private var lastCredentialSyncBrowserName: String = ""
+
     private var accent: Color { Color(arkoHex: vm.effectiveSpaceHex) }
     private var isDark: Bool { vm.effectiveIsDark }
 
@@ -2490,6 +2806,7 @@ struct ArkoTwoColumnSettingsModalView: View {
         [
             ("general", "slider.horizontal.3", "通用与默认", "General"),
             ("appearance", "paintbrush", "外观与双布局", "Appearance & Spaces"),
+            ("passwords", "key.fill", "密码与登录态", "Passwords & Sessions"),
             ("ai", "sparkles", "AI 模型与订阅", "AI Models"),
             ("skills", "command", "快捷技能 (/Skills)", "Slash Skills"),
             ("tools", "link.badge.plus", "工作流连接器", "Connected Tools"),
@@ -2596,6 +2913,7 @@ struct ArkoTwoColumnSettingsModalView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         switch vm.settingsSelectedTab {
                         case "appearance": appearanceSettingsSection
+                        case "passwords": passwordsAndSessionsSettingsSection
                         case "ai": aiModelsSettingsSection
                         case "skills": customSkillsSettingsSection
                         case "tools": connectedToolsSettingsSection
@@ -2616,6 +2934,12 @@ struct ArkoTwoColumnSettingsModalView: View {
         .onAppear {
             apiKeyInput = vm.store.apiKey(for: vm.preferences.aiProvider)
             refreshLocalApps()
+            refreshCredentialSettingsState()
+        }
+        .onChange(of: vm.settingsSelectedTab) { _, tab in
+            if tab == "passwords" {
+                refreshCredentialSettingsState()
+            }
         }
         .onChange(of: vm.preferences) { _, next in
             Task { await vm.persistence.savePreferences(next) }
@@ -2656,8 +2980,6 @@ struct ArkoTwoColumnSettingsModalView: View {
             Toggle(vm.isZh ? "启用网页划词悬浮 AI 胶囊工具条" : "Show floating AI pill on text selection", isOn: $vm.preferences.selectionToolbarEnabled)
             Divider()
             Toggle(vm.isZh ? "外部应用点击链接时唤起轻量 Little Arc 快查窗" : "Open external links in Little Arc quick window", isOn: $vm.preferences.openExternalLinksInLittleArc)
-            Divider()
-            Toggle(vm.isZh ? "固定标签点击跨域外链（或按住 Shift 点击）弹出 Peek 预览卡" : "Open cross-domain links from Pinned tabs in Peek card", isOn: $vm.preferences.enablePeekOnPinnedExternalLinks)
             Divider()
             Toggle(vm.isZh ? "启用本地 127.0.0.1 CLI / MCP 安全操控桥" : "Enable local 127.0.0.1 CLI / MCP control bridge", isOn: $vm.preferences.externalControlEnabled)
             Divider()
@@ -2989,10 +3311,7 @@ struct ArkoTwoColumnSettingsModalView: View {
                         Spacer()
                         Button(vm.isZh ? "试用" : "Try") {
                             onClose()
-                            if !vm.preferences.aiSidebarOpen {
-                                vm.preferences.aiSidebarOpen = true
-                                vm.onLayoutChangeRequested?(true, true)
-                            }
+                            vm.setAISidebarOpen(true)
                             let expanded = vm.expandCustomOrBuiltinSkillPrompt(sk.command)
                             vm.sendChatPrompt(expanded, includeActiveTab: sk.contextScope != "none", includeAllTabs: sk.contextScope == "all-tabs")
                         }
@@ -3052,22 +3371,31 @@ struct ArkoTwoColumnSettingsModalView: View {
 
     @ViewBuilder
     private var extensionsSettingsSection: some View {
-        settingsCard(title: vm.isZh ? "安装 Chrome MV3 扩展" : "Install Chrome MV3 Extensions") {
+        settingsCard(title: vm.isZh ? "添加与迁移浏览器插件" : "Add & Import Browser Extensions") {
             HStack(spacing: 8) {
-                Button(vm.isZh ? "加载已解压目录…" : "Load Unpacked…") {
-                    vm.installUnpackedExtensionViaPanel()
+                Button {
+                    onClose()
+                    vm.openChromeWebStoreWindow()
+                } label: {
+                    Label(vm.isZh ? "去 Chrome 商店添加" : "Chrome Web Store", systemImage: "arrow.up.right.square")
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
 
-                Button(vm.isZh ? "导入 .crx / .zip…" : "Import .crx / .zip…") {
-                    vm.installCRXFileViaPanel()
+                Button {
+                    vm.syncExtensionsFromLocalBrowserAsync()
+                } label: {
+                    Label(vm.isZh ? "从本机浏览器导入插件" : "Import from Local Browser", systemImage: "arrow.down.circle")
                 }
                 .controlSize(.small)
 
-                Button(vm.isZh ? "浏览应用商店" : "Browse Web Store") {
-                    onClose()
-                    vm.openChromeWebStoreWindow()
+                Button(vm.isZh ? "加载已解压目录…" : "Load Unpacked…") {
+                    vm.installUnpackedExtensionViaPanel()
+                }
+                .controlSize(.small)
+
+                Button(vm.isZh ? "导入 .crx / .zip…" : "Import .crx / .zip…") {
+                    vm.installCRXFileViaPanel()
                 }
                 .controlSize(.small)
 
@@ -3302,6 +3630,239 @@ struct ArkoTwoColumnSettingsModalView: View {
                         vm.checkForAppUpdates()
                     }
                     .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    // MARK: Tab — Passwords & Login Sessions
+
+    @ViewBuilder
+    private var passwordsAndSessionsSettingsSection: some View {
+        let nonIncognitoProfiles = vm.profiles.filter { !$0.incognito }
+        let anyPendingStaged = credentialStatsByPartition.values.contains(where: \.hasPendingStagedData)
+            || (lastCredentialSyncSummary?.hasPendingStartupMigrations == true)
+
+        settingsCard(title: vm.isZh ? "各档案已保存密码与登录态隔离库" : "Per-Profile Saved Passwords & Session Vaults") {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(vm.isZh ? "原生 Chromium 密码自动填充与档案级隔离" : "Native Chromium Autofill & Profile Isolation")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(
+                        vm.isZh
+                            ? "每个档案拥有独立的 Cookie 登录态、Local Storage 与密码库，网页登录框自动提示填充。"
+                            : "Each Profile isolates its own Cookies, Local Storage, and Login Data for native form autofill."
+                    )
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                if anyPendingStaged {
+                    Button {
+                        vm.relaunchApplicationToFinalizeMigration()
+                    } label: {
+                        Label(vm.isZh ? "立即重启激活" : "Relaunch to Activate", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .controlSize(.small)
+                }
+
+                Button {
+                    let part = vm.activeSpace.profileDirectory
+                    let label = vm.activeSpace.name
+                    onClose()
+                    vm.openChromePasswordManager(forPartition: part, profileLabel: label)
+                } label: {
+                    Label(vm.isZh ? "打开当前档案密码库" : "Open Password Manager", systemImage: "key.viewfinder")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+
+            if !nonIncognitoProfiles.isEmpty {
+                Divider()
+                VStack(spacing: 8) {
+                    ForEach(nonIncognitoProfiles) { prof in
+                        let stats = credentialStatsByPartition[prof.partitionKey]
+                        let linkedSpaces = vm.spaces
+                            .filter { $0.profileDirectory == prof.partitionKey || $0.profileId == prof.id }
+                            .map(\.name)
+                        let spaceSubtitle = linkedSpaces.isEmpty ? prof.partitionKey : linkedSpaces.joined(separator: " · ")
+
+                        HStack(spacing: 10) {
+                            Text(prof.iconEmoji)
+                                .font(.system(size: 16))
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                        .fill(Color.primary.opacity(isDark ? 0.07 : 0.045))
+                                )
+
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                HStack(spacing: 6) {
+                                    Text(prof.name)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                    if prof.partitionKey == vm.activeSpace.profileDirectory {
+                                        Text(vm.isZh ? "当前空间" : "Active")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(accent)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1.5)
+                                            .background(Capsule().fill(accent.opacity(0.14)))
+                                    }
+                                }
+                                Text(spaceSubtitle)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
+
+                            if let stats {
+                                HStack(spacing: 6) {
+                                    Text(
+                                        vm.isZh
+                                            ? "\(stats.livePasswords) 项密码 · \(stats.liveCookies) Cookie"
+                                            : "\(stats.livePasswords) Passwords · \(stats.liveCookies) Cookies"
+                                    )
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+
+                                    if stats.hasPendingStagedData {
+                                        Text(
+                                            vm.isZh
+                                                ? "待重启激活"
+                                                : "Pending Relaunch"
+                                        )
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundStyle(.orange)
+                                        .padding(.horizontal, 6.5)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.orange.opacity(0.14)))
+                                    }
+                                }
+                            }
+
+                            Button(vm.isZh ? "管理密码" : "Passwords…") {
+                                onClose()
+                                vm.openChromePasswordManager(forPartition: prof.partitionKey, profileLabel: prof.name)
+                            }
+                            .controlSize(.small)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+
+        settingsCard(title: vm.isZh ? "一键补同步本机浏览器登录态与密码" : "Sync Login Sessions & Passwords from Local Browser") {
+            Text(
+                vm.isZh
+                    ? "仅增量迁入所选浏览器的多档案登录态（Cookies / Local Storage / IndexedDB）与保存密码，不会覆盖或重置当前已有的空间结构与打开标签页。"
+                    : "Incrementally syncs multi-Profile Cookies, Local Storage, IndexedDB, and Saved Passwords without modifying your current Spaces or open tabs."
+            )
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+
+            if detectedCredentialBrowsers.isEmpty {
+                Text(vm.isZh ? "未在本机检测到可导入登录态的 Chromium 浏览器（Arc / Chrome / Brave / Edge）" : "No local Chromium browsers (Arc / Chrome / Brave / Edge) detected")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 8) {
+                    ForEach(detectedCredentialBrowsers) { cand in
+                        let isBusy = syncingCredentialsBrowserId == cand.id
+                        Button {
+                            syncCredentialsOnly(from: cand)
+                        } label: {
+                            HStack(spacing: 5) {
+                                if isBusy {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: cand.kind == .arc ? "sparkles.rectangle.stack" : "arrow.triangle.2.circlepath")
+                                }
+                                Text(
+                                    vm.isZh
+                                        ? (isBusy ? "正在同步…" : "同步 \(cand.kind.displayName)")
+                                        : (isBusy ? "Syncing…" : "Sync \(cand.kind.displayName)")
+                                )
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(cand.kind == .arc ? accent : .secondary)
+                        .controlSize(.small)
+                        .disabled(syncingCredentialsBrowserId != nil)
+                    }
+                }
+            }
+
+            if let res = lastCredentialSyncSummary {
+                Divider()
+                if res.keychainStatus == .deniedOrUnavailable && (res.sourceEncryptedCookieCount > 0 || res.sourceSavedPasswordCount > 0) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text(
+                            vm.isZh
+                                ? "未获得 \(lastCredentialSyncBrowserName) 钥匙串访问授权（共 \(res.sourceEncryptedCookieCount) 项加密登录态与 \(res.sourceSavedPasswordCount) 项密码被跳过）。请重新点击上方按钮并在系统弹窗中允许访问。"
+                                : "Keychain access for \(lastCredentialSyncBrowserName) was declined (\(res.sourceEncryptedCookieCount) cookies & \(res.sourceSavedPasswordCount) passwords skipped). Click Sync again and allow Keychain access."
+                        )
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.orange)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .foregroundStyle(.green)
+                        Text(
+                            vm.isZh
+                                ? "已从 \(lastCredentialSyncBrowserName) 同步 \(res.importedCookies) 项登录态、\(res.importedPasswords) 项保存密码、\(res.importedStorageProfiles) 个档案本地站点存储。"
+                                : "Synced \(res.importedCookies) cookies, \(res.importedPasswords) passwords, and \(res.importedStorageProfiles) profile storage vaults from \(lastCredentialSyncBrowserName)."
+                        )
+                        .font(.system(size: 11.5, weight: .medium))
+                        Spacer()
+                        if res.hasPendingStartupMigrations {
+                            Button(vm.isZh ? "立即平滑重启生效" : "Relaunch Now") {
+                                vm.relaunchApplicationToFinalizeMigration()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func refreshCredentialSettingsState() {
+        detectedCredentialBrowsers = ArkoNativeImporter.detectInstalledBrowsers()
+            .filter { $0.kind != .safari }
+        let partitions = Array(Set(vm.profiles.map(\.partitionKey) + vm.spaces.map(\.profileDirectory) + ["persist:default"]))
+        Task { @MainActor in
+            credentialStatsByPartition = await vm.persistence.inspectCefProfileCredentials(partitions: partitions)
+        }
+    }
+
+    private func syncCredentialsOnly(from cand: DetectedBrowserCandidate) {
+        syncingCredentialsBrowserId = cand.id
+        lastCredentialSyncBrowserName = cand.kind.displayName
+        vm.importBrowserDataAsync(
+            cand,
+            includeCookies: true,
+            includePasswords: true,
+            replaceStarterSpaces: false,
+            onlySessionsAndPasswords: true
+        ) { res in
+            syncingCredentialsBrowserId = nil
+            lastCredentialSyncSummary = res
+            refreshCredentialSettingsState()
+            if res.hasPendingStartupMigrations && res.keychainStatus != .deniedOrUnavailable {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 140_000_000)
+                    vm.promptRelaunchToActivateMigratedSessions(summary: res)
                 }
             }
         }

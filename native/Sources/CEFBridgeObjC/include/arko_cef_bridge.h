@@ -27,7 +27,10 @@ typedef struct ArkoCefCallbacks {
                            double progress,
                            bool can_go_back,
                            bool can_go_forward);
-  void (*on_open_new_tab)(void* context, const char* tab_id, const char* target_url);
+  void (*on_open_new_tab)(void* context,
+                          const char* tab_id,
+                          const char* target_url,
+                          bool in_background);
   void (*on_page_bridge_message)(void* context,
                                  const char* tab_id,
                                  const char* json_payload);
@@ -62,6 +65,13 @@ typedef struct ArkoCefCallbacks {
   void (*on_cookies_export_result)(void* context,
                                    int64_t request_id,
                                    const char* cookies_json_utf8);
+  void (*on_cookies_flush_result)(void* context,
+                                  int64_t request_id,
+                                  bool ok);
+  void (*on_screenshot_result)(void* context,
+                               int64_t request_id,
+                               bool ok,
+                               const char* png_base64_utf8);
 } ArkoCefCallbacks;
 
 /// Installs an NSApplication subclass conforming to CefAppProtocol (CrAppControlProtocol).
@@ -114,6 +124,7 @@ ArkoCefSurfaceRef arko_cef_surface_create_ex(const char* tab_id,
 void arko_cef_surface_rebind_tab_id(ArkoCefSurfaceRef surface, const char* new_tab_id);
 void arko_cef_surface_set_bootstrap_script(ArkoCefSurfaceRef surface, const char* script);
 void* arko_cef_surface_get_nsview(ArkoCefSurfaceRef surface);
+void arko_cef_surface_sync_geometry(ArkoCefSurfaceRef surface);
 
 void arko_cef_surface_load_url(ArkoCefSurfaceRef surface, const char* url);
 void arko_cef_surface_go_back(ArkoCefSurfaceRef surface);
@@ -150,6 +161,10 @@ void arko_cef_surface_execute_js(ArkoCefSurfaceRef surface, const char* js_code)
 /// Captures Chromium's kernel-level `Accessibility.getFullAXTree` / incremental delta cache via in-process CDP.
 void arko_cef_surface_capture_ax_snapshot_async(ArkoCefSurfaceRef surface,
                                                 int64_t request_id);
+
+/// Captures a PNG viewport screenshot via in-process CDP `Page.captureScreenshot` (works without Screen Recording TCC and on background/shadow tabs).
+void arko_cef_surface_capture_screenshot_async(ArkoCefSurfaceRef surface,
+                                               int64_t request_id);
 
 /// Exports the surface's captured CDP `Network` JSON/GraphQL structured API response ring-buffer as JSON array.
 /// Caller must release the returned string via `arko_cef_free_utf8`.
@@ -243,6 +258,8 @@ bool arko_cef_set_partition_cookie_ex(const char* partition_id,
 void arko_cef_export_partition_cookies_async(const char* partition_id,
                                              int64_t request_id);
 void arko_cef_flush_partition_cookies(const char* partition_id);
+void arko_cef_flush_partition_cookies_async(const char* partition_id,
+                                            int64_t request_id);
 
 #ifdef __cplusplus
 }

@@ -250,6 +250,22 @@ class ArkoCookieExportVisitor : public CefCookieVisitor {
       if (cookie.has_expires && cookie.expires.val > 11644473600000000LL) {
         expires_ms = (cookie.expires.val - 11644473600000000LL) / 1000LL;
       }
+      int32_t same_site_code = 0;
+      switch (cookie.same_site) {
+        case CEF_COOKIE_SAME_SITE_NO_RESTRICTION:
+          same_site_code = 1;
+          break;
+        case CEF_COOKIE_SAME_SITE_LAX_MODE:
+          same_site_code = 2;
+          break;
+        case CEF_COOKIE_SAME_SITE_STRICT_MODE:
+          same_site_code = 3;
+          break;
+        default:
+          same_site_code = 0;
+          break;
+      }
+      const BOOL is_host_only = ![domNs hasPrefix:@"."];
       if (nameNs.length > 0 && domNs.length > 0) {
         [collected_ addObject:@{
           @"name" : nameNs,
@@ -258,6 +274,8 @@ class ArkoCookieExportVisitor : public CefCookieVisitor {
           @"path" : pathNs,
           @"secure" : @(cookie.secure != 0),
           @"httpOnly" : @(cookie.httponly != 0),
+          @"sameSite" : @(same_site_code),
+          @"isHostOnly" : @(is_host_only),
           @"expiresMs" : @(expires_ms)
         }];
       }
@@ -293,6 +311,33 @@ class ArkoCookieExportVisitor : public CefCookieVisitor {
   bool emitted_ = false;
   NSMutableArray<NSDictionary*>* __strong collected_ = nil;
   IMPLEMENT_REFCOUNTING(ArkoCookieExportVisitor);
+};
+
+class ArkoCookieFlushCallback : public CefCompletionCallback {
+ public:
+  explicit ArkoCookieFlushCallback(int64_t request_id)
+      : request_id_(request_id) {}
+
+  ~ArkoCookieFlushCallback() override { EmitOnce(false); }
+
+  void OnComplete() override { EmitOnce(true); }
+
+ private:
+  void EmitOnce(bool ok) {
+    if (emitted_) return;
+    emitted_ = true;
+    if (!g_callbacks.on_cookies_flush_result) return;
+    const int64_t rid = request_id_;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (g_callbacks.on_cookies_flush_result) {
+        g_callbacks.on_cookies_flush_result(g_callbacks.context, rid, ok);
+      }
+    });
+  }
+
+  int64_t request_id_ = 0;
+  bool emitted_ = false;
+  IMPLEMENT_REFCOUNTING(ArkoCookieFlushCallback);
 };
 
 }  // namespace
@@ -776,6 +821,32 @@ void arko_cef_flush_partition_cookies(const char* partition_id) {
   PerformCefMessagePumpWork();
 }
 
+void arko_cef_flush_partition_cookies_async(const char* partition_id,
+                                            int64_t request_id) {
+  if (!g_cef_initialized) {
+    if (g_callbacks.on_cookies_flush_result) {
+      g_callbacks.on_cookies_flush_result(g_callbacks.context, request_id, false);
+    }
+    return;
+  }
+  CefRefPtr<CefRequestContext> ctx =
+      AcquirePartitionContext(partition_id ? partition_id : "persist:default");
+  CefRefPtr<CefCookieManager> mgr = ctx ? ctx->GetCookieManager(nullptr) : nullptr;
+  if (!mgr) {
+    if (g_callbacks.on_cookies_flush_result) {
+      g_callbacks.on_cookies_flush_result(g_callbacks.context, request_id, false);
+    }
+    return;
+  }
+  CefRefPtr<ArkoCookieFlushCallback> cb = new ArkoCookieFlushCallback(request_id);
+  if (!mgr->FlushStore(cb)) {
+    if (g_callbacks.on_cookies_flush_result) {
+      g_callbacks.on_cookies_flush_result(g_callbacks.context, request_id, false);
+    }
+  }
+  PerformCefMessagePumpWork();
+}
+
 }  // extern "C"
 
 #else  // !defined(ARKO_HAS_CEF_SDK)
@@ -796,6 +867,7 @@ bool arko_cef_set_partition_cookie(const char*, const char*, const char*, const 
 bool arko_cef_set_partition_cookie_ex(const char*, const char*, const char*, const char*, const char*, const char*, bool, bool, int32_t, int64_t) { return false; }
 void arko_cef_export_partition_cookies_async(const char*, int64_t) {}
 void arko_cef_flush_partition_cookies(const char*) {}
+void arko_cef_flush_partition_cookies_async(const char*, int64_t) {}
 
 }  // extern "C"
 

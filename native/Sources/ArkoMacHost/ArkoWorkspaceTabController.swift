@@ -460,10 +460,7 @@ extension ArkoBrowserViewModel {
         }
 
         if decision.intent == .diaAiPrompt {
-            preferences.aiSidebarOpen = true
-            let savedPrefs = preferences
-            Task { await persistence.savePreferences(savedPrefs) }
-            onLayoutChangeRequested?(true, true)
+            setAISidebarOpen(true)
             sendChatPrompt(decision.displayQuery, includeActiveTab: true)
             return
         }
@@ -714,17 +711,18 @@ extension ArkoBrowserViewModel {
     }
 
     func createFolder(title: String) {
-        createColoredFolder(title: title, color: .indigo, parentId: nil, zone: "pinned")
+        _ = createColoredFolder(title: title, color: .indigo, parentId: nil, zone: "pinned")
     }
 
+    @discardableResult
     func createColoredFolder(
         title: String,
         color: ArkoTabGroupColor = .indigo,
         parentId: String? = nil,
         zone: String = "pinned"
-    ) {
+    ) -> ArkoTabFolderRecord? {
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
+        guard !clean.isEmpty else { return nil }
         let folder = ArkoTabFolderRecord(
             spaceId: activeSpace.id,
             title: clean,
@@ -736,6 +734,32 @@ extension ArkoBrowserViewModel {
         folders.append(folder)
         Task { await persistence.upsertTabFolder(folder) }
         workspace.notifyAllWindowsLayoutChanged()
+        return folder
+    }
+
+    @discardableResult
+    func createFolderAndBeginRename(
+        parentId: String? = nil,
+        zone: String = "pinned"
+    ) -> ArkoTabFolderRecord? {
+        if let pid = parentId,
+           let pIdx = folders.firstIndex(where: { $0.id == pid }),
+           folders[pIdx].isCollapsed {
+            folders[pIdx].isCollapsed = false
+            let expandedParent = folders[pIdx]
+            Task { await persistence.upsertTabFolder(expandedParent) }
+        }
+        let defaultTitle = isZh ? "新建文件夹" : "New Folder"
+        guard let created = createColoredFolder(
+            title: defaultTitle,
+            color: .indigo,
+            parentId: parentId,
+            zone: zone
+        ) else {
+            return nil
+        }
+        sidebarRenamingFolderId = created.id
+        return created
     }
 
     func updateFolder(id: String, title: String, color: ArkoTabGroupColor, parentId: String? = nil) {
@@ -1267,8 +1291,36 @@ extension ArkoBrowserViewModel {
         onLayoutChangeRequested?(true, true)
     }
 
+    func setAISidebarOpen(_ open: Bool, animated: Bool = true) {
+        let wasOpen = preferences.aiSidebarOpen
+        if open {
+            aiSidebarFocusPending = true
+            aiComposerFocusTick &+= 1
+        }
+        guard wasOpen != open else {
+            if open {
+                onOverlayStateChanged?()
+            }
+            return
+        }
+        preferences.aiSidebarOpen = open
+        let savedPrefs = preferences
+        Task { await persistence.savePreferences(savedPrefs) }
+        onLayoutChangeRequested?(animated, preferences.aiSidebarPinned)
+    }
+
     func toggleAISidebar() {
-        preferences.aiSidebarOpen.toggle()
+        setAISidebarOpen(!preferences.aiSidebarOpen, animated: true)
+    }
+
+    func toggleAISidebarPinned() {
+        preferences.aiSidebarPinned.toggle()
+        if !preferences.aiSidebarOpen {
+            preferences.aiSidebarOpen = true
+        }
+        if !preferences.aiSidebarPinned {
+            aiSidebarFocusPending = true
+        }
         let savedPrefs = preferences
         Task { await persistence.savePreferences(savedPrefs) }
         onLayoutChangeRequested?(true, true)
@@ -1411,9 +1463,26 @@ extension ArkoBrowserViewModel {
             mruSelectedIndex = (mruSelectedIndex + delta + candidates.count) % candidates.count
         }
         mruAutoCommitTask?.cancel()
+        // If Control is currently held down, wait for Control key release (`.flagsChanged` monitor)
+        // with a lightweight poll backup so holding Control never prematurely closes the switcher after 950ms,
+        // while releasing Control commits immediately!
         mruAutoCommitTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 950_000_000)
-            self?.commitMRUTabSelection()
+            if !NSEvent.modifierFlags.contains(.control) {
+                // Triggered via menu click without holding Control
+                try? await Task.sleep(nanoseconds: 220_000_000)
+                if !NSEvent.modifierFlags.contains(.control) {
+                    self?.commitMRUTabSelection()
+                }
+                return
+            }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 35_000_000)
+                guard let self, self.mruSwitcherOpen else { return }
+                if !NSEvent.modifierFlags.contains(.control) {
+                    self.commitMRUTabSelection()
+                    return
+                }
+            }
         }
     }
 
@@ -1673,7 +1742,12 @@ extension ArkoBrowserViewModel {
     func presentNativeSystemShareSheet() {
         guard let tab = activeTab, !Self.isInternalURL(tab.url) else { return }
         let items: [Any] = URL(string: tab.url).map { [$0] } ?? [tab.url]
-        guard let win = NSApp.keyWindow ?? NSApp.mainWindow,
+        let ownerWin = workspace.windowCoordinator?.mainCompositors.first(where: { $0.vm === self })?.mainWindow
+        var fallbackWin = NSApp.keyWindow ?? NSApp.mainWindow
+        while let p = fallbackWin?.parent {
+            fallbackWin = p
+        }
+        guard let win = ownerWin ?? fallbackWin,
               let contentView = win.contentView
         else { return }
         let anchor = siteControlsAnchorRect ?? NSRect(x: contentView.bounds.width - 120, y: 36, width: 24, height: 24)
@@ -1749,6 +1823,15 @@ extension ArkoBrowserViewModel {
             },
             onOpenNewTab: { [weak self] nextURL in
                 self?.peekSurfaceHandle?.load(url: nextURL)
+            },
+            onOpenNewTabWithDisposition: { [weak self] nextURL, inBackground in
+                guard let self else { return }
+                if inBackground {
+                    _ = self.createTab(url: nextURL, tier: .today, activate: false)
+                    self.showToast(self.isZh ? "已在后台打开新标签页" : "Opened in background tab")
+                } else {
+                    self.peekSurfaceHandle?.load(url: nextURL)
+                }
             }
         )
 
@@ -1761,18 +1844,24 @@ extension ArkoBrowserViewModel {
         guard let curPeek = peekState else { return }
         workspace.ephemeralEventHandlers.removeValue(forKey: curPeek.id)
         let liveHandle = peekSurfaceHandle
+        let sourceTabId = curPeek.sourceTabId
         self.peekState = nil
         self.peekSurfaceHandle = nil
 
         if let liveHandle {
+            let liveURL = (!liveHandle.currentURL.isEmpty && liveHandle.currentURL != "about:blank")
+                ? liveHandle.currentURL
+                : curPeek.url
+            let liveTitle = !liveHandle.currentTitle.isEmpty ? liveHandle.currentTitle : curPeek.title
             _ = adoptLiveSurfaceAsTab(
                 liveHandle,
-                url: curPeek.url,
-                title: curPeek.title,
+                url: liveURL,
+                title: liveTitle,
                 inSpace: activeSpace.id,
+                afterTabId: sourceTabId,
                 activate: true
             )
-            showToast(isZh ? "↗ 已将 Peek 预览无缝展开为标签页" : "↗ Expanded Peek into full tab")
+            showToast(isZh ? "↗ 已将预览无缝放大为新标签页" : "↗ Expanded preview into new tab")
         } else {
             _ = createTab(url: curPeek.url, tier: .today, activate: true)
         }
@@ -1799,12 +1888,20 @@ extension ArkoBrowserViewModel {
     func peekGoForward() { peekSurfaceHandle?.goForward() }
     func peekReload() { peekSurfaceHandle?.reload() }
 
+    func copyPeekURL() {
+        guard let curPeek = peekState else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(curPeek.url, forType: .string)
+        showToast(isZh ? "已复制预览页面链接" : "Copied preview link")
+    }
+
     @discardableResult
     func adoptLiveSurfaceAsTab(
         _ handle: WebSurfaceHandle,
         url: String,
         title: String,
         inSpace targetSpaceId: String,
+        afterTabId: String? = nil,
         activate: Bool = true
     ) -> ArkoTabRecord {
         let nextOrder = (tabs.filter { $0.spaceId == targetSpaceId }.map(\.sortOrder).max() ?? -1) + 1
@@ -1821,7 +1918,23 @@ extension ArkoBrowserViewModel {
         handle.rebind(tabId: rec.id)
         handle.setPinnedNavigationContext(false)
         workspace.surfacesByTabId[rec.id] = handle
-        workspace.tabSlot(for: rec.id).activeBackend = handle.activeBackendKind
+        let slot = workspace.tabSlot(for: rec.id)
+        slot.activeBackend = handle.activeBackendKind
+        slot.isLoading = handle.isLoading
+        slot.progress = handle.estimatedProgress
+        slot.canGoBack = handle.canGoBack
+        slot.canGoForward = handle.canGoForward
+
+        if let afterId = afterTabId,
+           let srcTab = tabs.first(where: { $0.id == afterId && $0.spaceId == targetSpaceId && $0.tier == .today }) {
+            reorderTab(
+                sourceTabId: rec.id,
+                targetTabId: srcTab.id,
+                insertAfter: true,
+                targetTier: .today,
+                targetFolderId: srcTab.folderId
+            )
+        }
 
         if activate {
             selectTab(rec.id)

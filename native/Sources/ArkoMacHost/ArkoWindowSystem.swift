@@ -18,12 +18,16 @@ struct ArkoPeekPreviewState: Equatable, Identifiable {
     var canGoBack: Bool = false
     var canGoForward: Bool = false
     let reason: String // "shift-click" | "pinned-external" | "manual"
+
+    var ephemeralSurfaceKey: String { id }
 }
 
 struct ActiveExtensionPopupState: Equatable, Identifiable {
     let id: String
     let extensionRecord: ArkoExtensionRecord
     let targetURL: String
+
+    var ephemeralSurfaceKey: String { id }
 }
 
 /// Fine-Grained O(1) Per-Tab `@Observable` Telemetry Entity.
@@ -147,6 +151,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         var onURLChange: ((String, Bool, Bool) -> Void)?
         var onLoadingChange: ((Bool, Double) -> Void)?
         var onOpenNewTab: ((String) -> Void)?
+        var onOpenNewTabWithDisposition: ((String, Bool) -> Void)?
     }
 
     init(store: ArkoSQLiteStore? = nil, extensionManager: ArkoExtensionManager? = nil) {
@@ -163,7 +168,28 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
         self.preferences = loadedPrefs
         self.cachedLanguage = loadedPrefs.language
         self.cachedTheme = loadedPrefs.theme
-        self.installedExtensions = resolvedExtMgr.loadInstalledExtensions()
+        var initialExtensions = resolvedExtMgr.loadInstalledExtensions()
+
+        // Seamless one-time backfill for users who already completed browser migration before extension import existed
+        if store == nil && extensionManager == nil && initialExtensions.isEmpty {
+            let backfillKey = "arko.extensions.autoBackfillV1"
+            if !UserDefaults.standard.bool(forKey: backfillKey) {
+                let existingSpaces = resolvedStore.loadSpaces()
+                let hasArcSpaces = existingSpaces.contains(where: { $0.id.hasPrefix("arc-") })
+                let alreadySetUp = loadedPrefs.onboardingCompleted || hasArcSpaces || !resolvedStore.loadBookmarks().isEmpty
+                if alreadySetUp {
+                    UserDefaults.standard.set(true, forKey: backfillKey)
+                    let outcome = ArkoNativeImporter.backfillExtensionsFromDetectedBrowsers(
+                        into: resolvedExtMgr,
+                        preferArc: hasArcSpaces
+                    )
+                    if outcome.count > 0 {
+                        initialExtensions = resolvedExtMgr.reloadInstalledExtensions()
+                    }
+                }
+            }
+        }
+        self.installedExtensions = initialExtensions
 
         self.surfaceBackend = WebSurfaceBackendFactory.makeBackend(
             runtime: runtime,
@@ -278,14 +304,26 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
 
         store.savePreferences(preferences)
         let defaultSpace = spaces.first(where: { $0.id == preferences.activeSpaceId }) ?? spaces.first
-        if let defaultSpace {
+        let activeSpaceTabs = defaultSpace.map { sp in tabs.filter { $0.spaceId == sp.id } } ?? []
+        ArkoFaviconCache.shared.hydrateFromDiskForStartup(
+            activeSpaceTabs: activeSpaceTabs,
+            allTabs: tabs,
+            bookmarks: bookmarks
+        )
+
+        let willShowFirstRunOnboarding = !preferences.onboardingCompleted && spaces.count <= 3 && tabs.count <= 6
+        if let defaultSpace, !willShowFirstRunOnboarding {
             let profDir = defaultSpace.profileDirectory
             let isDark = effectiveIsDark
             let lang = preferences.language
             let selToolbar = preferences.selectionToolbarEnabled
-            // Defer background warm-pool surface spawn so App launch & foreground tab load enjoy 100% CPU/IPC priority!
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
-                self?.surfaceBackend.prewarmSurface(
+            // Defer warm-pool renderer creation well past initial user interaction (2.8s calm idle)
+            // and skip during first-run onboarding so Chromium profile directories stay unlocked for 0-relaunch Arc import!
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.80) { [weak self] in
+                guard let self else { return }
+                let stillInOnboarding = self.activeWindowSessions.contains(where: { $0.onboardingMode != nil })
+                guard !stillInOnboarding else { return }
+                self.surfaceBackend.prewarmSurface(
                     for: profDir,
                     isDark: isDark,
                     language: lang,
@@ -506,32 +544,81 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
 
     func surface(_ tabId: String, didRequestPeekLink url: String, reason: String) {
         guard let owner = sessionDisplaying(tabId: tabId) else { return }
-        if reason == "pinned-external" && !preferences.enablePeekOnPinnedExternalLinks {
-            _ = owner.createTab(url: url, tier: .today, activate: true)
-            return
-        }
-        owner.openPeek(url: url, sourceTabId: tabId, reason: reason)
+        _ = owner.createTab(url: url, tier: .today, activate: true)
     }
 
-    func surface(_ tabId: String, didRequestOpenNewTab url: String) {
-        if let eph = ephemeralEventHandlers[tabId], let handler = eph.onOpenNewTab {
-            handler(url)
+    func surface(_ tabId: String, didTriggerHostCommand command: String) {
+        if command == "close-tab",
+           let little = windowCoordinator?.littleArcControllers.first(where: { $0.model.id == tabId }) {
+            little.window.performClose(nil)
             return
         }
+        guard let comp = windowCoordinator?.compositorDisplaying(tabId: tabId) ?? windowCoordinator?.keyOrPrimaryCompositor else {
+            return
+        }
+        let owner = comp.vm
+        switch command {
+        case "new-tab":
+            owner.openCommandBar(forNewTab: true)
+        case "focus-location":
+            owner.openCommandBar(forNewTab: false)
+        case "new-window":
+            _ = windowCoordinator?.openNewMainWindow()
+        case "new-incognito":
+            owner.createSpace(name: owner.isZh ? "无痕空间" : "Incognito", emoji: "🕶️", themeHex: "#64748B", incognito: true)
+        case "close-tab":
+            if owner.activeExtensionPopup != nil {
+                owner.closeExtensionActionPopup()
+                comp.applyCompositorLayout(animated: false, lockPrimaryWidth: false)
+            } else if owner.peekState != nil {
+                owner.closePeek()
+            } else if (windowCoordinator?.mainCompositors.count ?? 1) > 1 && owner.activeSpaceTabs.count <= 1 {
+                comp.mainWindow.performClose(nil)
+            } else if let active = owner.activeTab {
+                owner.closeTab(active.id)
+            }
+        case "reopen-closed-tab":
+            owner.reopenLastClosedTab()
+        case "find":
+            owner.openFindBar()
+            comp.applyCompositorLayout(animated: false, lockPrimaryWidth: false)
+        case "find-next":
+            if !owner.findBarOpen { owner.openFindBar() }
+            owner.runFindInPage(forward: true)
+        case "find-prev":
+            if !owner.findBarOpen { owner.openFindBar() }
+            owner.runFindInPage(forward: false)
+        case "open-library":
+            owner.libraryOpen.toggle()
+            comp.syncPresentedSheetsIfNeeded()
+        case "bookmark-tab":
+            owner.toggleBookmarkCurrentPage()
+        case "open-settings":
+            owner.settingsOpen.toggle()
+            comp.syncPresentedSheetsIfNeeded()
+        default:
+            break
+        }
+    }
+
+    func surface(_ tabId: String, didRequestOpenNewTab url: String, inBackground: Bool) {
+        let flags = NSEvent.modifierFlags
+        let shiftHeld = flags.contains(.shift)
+        let explicitBackground = inBackground || (flags.contains(.command) && !shiftHeld)
+
+        if let eph = ephemeralEventHandlers[tabId] {
+            if let dispHandler = eph.onOpenNewTabWithDisposition {
+                dispHandler(url, explicitBackground)
+                return
+            }
+            if let handler = eph.onOpenNewTab {
+                handler(url)
+                return
+            }
+        }
+
         guard let owner = sessionDisplaying(tabId: tabId) else { return }
-        let shiftHeld = NSEvent.modifierFlags.contains(.shift)
-        if shiftHeld {
-            owner.openPeek(url: url, sourceTabId: tabId, reason: "shift-click")
-            return
-        }
-        if preferences.enablePeekOnPinnedExternalLinks,
-           let srcTab = tabs.first(where: { $0.id == tabId }),
-           (srcTab.tier == .pinned || srcTab.tier == .favorites),
-           Self.isCrossRegistrableDomain(srcTab.url, url) {
-            owner.openPeek(url: url, sourceTabId: tabId, reason: "pinned-external")
-            return
-        }
-        _ = owner.createTab(url: url, tier: .today, activate: true)
+        _ = owner.createTab(url: url, tier: .today, activate: !explicitBackground)
     }
 
     func surfaceDidUpdateDownload(_ item: DownloadStatusItem) {
@@ -992,9 +1079,29 @@ final class ArkoWindowCoordinator {
         workspace.windowCoordinator = self
     }
 
+    private static func rootTopWindow(for window: NSWindow?) -> NSWindow? {
+        var cur = window
+        while let parent = cur?.parent {
+            cur = parent
+        }
+        return cur
+    }
+
+    func compositorDisplaying(tabId: String) -> NativeWindowCompositor? {
+        mainCompositors.first { comp in
+            comp.vm.visibleTabIdsInThisWindow.contains(tabId) ||
+                comp.vm.peekSurfaceHandle?.tabId == tabId ||
+                comp.vm.extensionPopupSurfaceHandle?.tabId == tabId
+        }
+    }
+
     var keyOrPrimaryCompositor: NativeWindowCompositor? {
-        if let keyWin = NSApp?.keyWindow,
-           let match = mainCompositors.first(where: { $0.mainWindow === keyWin }) {
+        if let rootKey = Self.rootTopWindow(for: NSApp?.keyWindow),
+           let match = mainCompositors.first(where: { $0.mainWindow === rootKey }) {
+            return match
+        }
+        if let rootMain = Self.rootTopWindow(for: NSApp?.mainWindow),
+           let match = mainCompositors.first(where: { $0.mainWindow === rootMain }) {
             return match
         }
         return mainCompositors.first
@@ -1005,8 +1112,8 @@ final class ArkoWindowCoordinator {
     }
 
     var keyLittleArcController: LittleArcWindowController? {
-        guard let keyWin = NSApp?.keyWindow else { return nil }
-        return littleArcControllers.first(where: { $0.window === keyWin })
+        guard let rootKey = Self.rootTopWindow(for: NSApp?.keyWindow) else { return nil }
+        return littleArcControllers.first(where: { $0.window === rootKey })
     }
 
     var totalOpenWindowCount: Int {

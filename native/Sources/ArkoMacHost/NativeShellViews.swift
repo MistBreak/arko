@@ -33,7 +33,6 @@ final class SidebarFolderActionBridge {
     var onBeginInlineRename: ((ArkoTabFolderRecord) -> Void)?
     var onCommitInlineRename: ((ArkoTabFolderRecord, String) -> Void)?
     var onCancelInlineRename: (() -> Void)?
-    var onOpenFolderPopover: ((_ editId: String?, _ title: String, _ parentId: String?, _ zone: String) -> Void)?
 }
 
 /// Isolates sidebar pointer-hover state so only the 18pt divider row (`Tidy` / `Clear` pills) observes it —
@@ -69,6 +68,13 @@ final class SidebarCarouselDriver {
 
     func unregister(_ canvas: SidebarCarouselCanvasNSView) {
         canvases.removeAll { $0.view == nil || $0.view === canvas }
+    }
+
+    func prewarmAdjacentSlidesNow() {
+        canvases.removeAll { $0.view == nil }
+        for box in canvases {
+            box.view?.prewarmNeighborsImmediately()
+        }
     }
 
     func updateGestureFrame(
@@ -646,6 +652,10 @@ private struct SidebarFloatingDragOverlayView: View {
 @MainActor
 final class SidebarCarouselCanvasNSView: NSView {
     override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+    }
+    override var fittingSize: NSSize { .zero }
 
     let vm: ArkoBrowserViewModel
     let drag: SidebarDragController
@@ -711,7 +721,6 @@ final class SidebarCarouselCanvasNSView: NSView {
         leadingHost.isHidden = true
         trailingHost.isHidden = true
         vm.sidebarCarousel.register(self)
-        scheduleNeighborPrewarm()
     }
 
     @available(*, unavailable)
@@ -768,9 +777,10 @@ final class SidebarCarouselCanvasNSView: NSView {
         self.renamingFolderId = renamingFolderId
 
         guard !vm.sidebarCarousel.isAnimating else { return }
-        if mountedPrimarySpace != activeSpace ||
+        let changed = mountedPrimarySpace != activeSpace ||
             mountedPrimaryIncludeFavs != includeFavorites ||
-            renameChanged {
+            renameChanged
+        if changed {
             mountedPrimarySpace = activeSpace
             mountedPrimaryIncludeFavs = includeFavorites
             primaryHost.rootView = SidebarSpaceSlideView(
@@ -783,8 +793,10 @@ final class SidebarCarouselCanvasNSView: NSView {
                 folderActions: folderActions,
                 hoverState: hoverState
             )
+            scheduleNeighborPrewarm()
+        } else if mountedLeadingSpace == nil && vm.spaces.count > 1 && neighborPrewarmWorkItem == nil {
+            scheduleNeighborPrewarm()
         }
-        scheduleNeighborPrewarm()
     }
 
     private func cancelNeighborPrewarm() {
@@ -792,67 +804,110 @@ final class SidebarCarouselCanvasNSView: NSView {
         neighborPrewarmWorkItem = nil
     }
 
-    /// Pre-mounts adjacent Spaces (`activeIndex - 1` and `activeIndex + 1`) asynchronously during idle
-    /// so Frame 1 of a horizontal trackpad swipe executes in <0.1ms with zero SwiftUI tree construction!
-    private func scheduleNeighborPrewarm() {
+    /// Pre-mounts adjacent Spaces (`activeIndex - 1` and `activeIndex + 1`) asynchronously after calm idle
+    /// (staggered across two runloop turns so launch & active interaction never pay a double-Space SwiftUI build!).
+    private func scheduleNeighborPrewarm(delaySeconds: TimeInterval = 1.15) {
         cancelNeighborPrewarm()
         guard window != nil, !vm.sidebarCarousel.isAnimating else { return }
 
         let item = DispatchWorkItem { [weak self] in
-            guard let self, self.window != nil, !self.vm.sidebarCarousel.isAnimating else { return }
-            let spaces = self.vm.spaces
-            let cur = self.vm.activeSpace
-            guard spaces.count > 1, let curIdx = spaces.firstIndex(where: { $0.id == cur.id }) else { return }
-            let includeFavs = !self.vm.shouldAnchorFavoritesAboveCarousel
-            let size = self.bounds.size
-            if size.width > 10 && size.height > 10 {
-                self.ensureHostBoundsSize(size)
-            }
-
-            let prevSp: ArcSpaceModel? = curIdx > 0 ? spaces[curIdx - 1] : nil
-            if let prevSp {
-                if self.mountedLeadingSpace != prevSp || self.mountedLeadingIncludeFavs != includeFavs {
-                    self.mountedLeadingSpace = prevSp
-                    self.mountedLeadingIncludeFavs = includeFavs
-                    self.leadingHost.rootView = SidebarSpaceSlideView(
-                        vm: self.vm,
-                        space: prevSp,
-                        includeFavorites: includeFavs,
-                        isInteractive: true,
-                        renamingFolderId: nil,
-                        drag: self.drag,
-                        folderActions: self.folderActions,
-                        hoverState: self.hoverState
-                    )
-                    self.leadingHost.layoutSubtreeIfNeeded()
-                }
-            } else {
-                self.mountedLeadingSpace = nil
-            }
-
-            let nextSp: ArcSpaceModel? = (curIdx + 1 < spaces.count) ? spaces[curIdx + 1] : nil
-            if let nextSp {
-                if self.mountedTrailingSpace != nextSp || self.mountedTrailingIncludeFavs != includeFavs {
-                    self.mountedTrailingSpace = nextSp
-                    self.mountedTrailingIncludeFavs = includeFavs
-                    self.trailingHost.rootView = SidebarSpaceSlideView(
-                        vm: self.vm,
-                        space: nextSp,
-                        includeFavorites: includeFavs,
-                        isInteractive: true,
-                        renamingFolderId: nil,
-                        drag: self.drag,
-                        folderActions: self.folderActions,
-                        hoverState: self.hoverState
-                    )
-                    self.trailingHost.layoutSubtreeIfNeeded()
-                }
-            } else {
-                self.mountedTrailingSpace = nil
-            }
+            self?.mountNeighborSlides(staggerTrailing: true)
         }
         neighborPrewarmWorkItem = item
-        DispatchQueue.main.async(execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delaySeconds, execute: item)
+    }
+
+    /// Explicitly pre-mounts primary + adjacent Space slides during the Browser Import preloading animation
+    /// so entering the browser enjoys instant 120Hz trackpad swipes with zero post-entry build work!
+    func prewarmNeighborsImmediately() {
+        cancelNeighborPrewarm()
+        let cur = vm.activeSpace
+        let includeFavs = !vm.shouldAnchorFavoritesAboveCarousel
+        if mountedPrimarySpace != cur || mountedPrimaryIncludeFavs != includeFavs {
+            mountedPrimarySpace = cur
+            mountedPrimaryIncludeFavs = includeFavs
+            primaryHost.rootView = SidebarSpaceSlideView(
+                vm: vm,
+                space: cur,
+                includeFavorites: includeFavs,
+                isInteractive: true,
+                renamingFolderId: renamingFolderId,
+                drag: drag,
+                folderActions: folderActions,
+                hoverState: hoverState
+            )
+            primaryHost.layoutSubtreeIfNeeded()
+        }
+        mountNeighborSlides(staggerTrailing: false)
+    }
+
+    private func mountNeighborSlides(staggerTrailing: Bool) {
+        guard window != nil, !vm.sidebarCarousel.isAnimating else { return }
+        let spaces = vm.spaces
+        let cur = vm.activeSpace
+        guard spaces.count > 1, let curIdx = spaces.firstIndex(where: { $0.id == cur.id }) else { return }
+        let includeFavs = !vm.shouldAnchorFavoritesAboveCarousel
+        let size = bounds.size
+        if size.width > 10 && size.height > 10 {
+            ensureHostBoundsSize(size)
+        }
+
+        let prevSp: ArcSpaceModel? = curIdx > 0 ? spaces[curIdx - 1] : nil
+        if let prevSp {
+            if mountedLeadingSpace != prevSp || mountedLeadingIncludeFavs != includeFavs {
+                mountedLeadingSpace = prevSp
+                mountedLeadingIncludeFavs = includeFavs
+                leadingHost.rootView = SidebarSpaceSlideView(
+                    vm: vm,
+                    space: prevSp,
+                    includeFavorites: includeFavs,
+                    isInteractive: true,
+                    renamingFolderId: nil,
+                    drag: drag,
+                    folderActions: folderActions,
+                    hoverState: hoverState
+                )
+                leadingHost.layoutSubtreeIfNeeded()
+            }
+        } else {
+            mountedLeadingSpace = nil
+        }
+
+        if staggerTrailing {
+            DispatchQueue.main.async { [weak self] in
+                self?.mountTrailingSpaceIfNeeded()
+            }
+        } else {
+            mountTrailingSpaceIfNeeded()
+        }
+    }
+
+    private func mountTrailingSpaceIfNeeded() {
+        guard window != nil, !vm.sidebarCarousel.isAnimating else { return }
+        let liveSpaces = vm.spaces
+        let liveCur = vm.activeSpace
+        guard liveSpaces.count > 1, let liveIdx = liveSpaces.firstIndex(where: { $0.id == liveCur.id }) else { return }
+        let liveIncludeFavs = !vm.shouldAnchorFavoritesAboveCarousel
+        let nextSp: ArcSpaceModel? = (liveIdx + 1 < liveSpaces.count) ? liveSpaces[liveIdx + 1] : nil
+        if let nextSp {
+            if mountedTrailingSpace != nextSp || mountedTrailingIncludeFavs != liveIncludeFavs {
+                mountedTrailingSpace = nextSp
+                mountedTrailingIncludeFavs = liveIncludeFavs
+                trailingHost.rootView = SidebarSpaceSlideView(
+                    vm: vm,
+                    space: nextSp,
+                    includeFavorites: liveIncludeFavs,
+                    isInteractive: true,
+                    renamingFolderId: nil,
+                    drag: drag,
+                    folderActions: folderActions,
+                    hoverState: hoverState
+                )
+                trailingHost.layoutSubtreeIfNeeded()
+            }
+        } else {
+            mountedTrailingSpace = nil
+        }
     }
 
     func applySwipeFrame(
@@ -1111,6 +1166,13 @@ private struct SidebarCarouselStageView: NSViewRepresentable {
             renamingFolderId: renamingFolderId
         )
     }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SidebarCarouselCanvasNSView, context: Context) -> CGSize? {
+        CGSize(
+            width: proposal.width ?? CGFloat(vm.preferences.sidebarWidth),
+            height: proposal.height ?? 320
+        )
+    }
 }
 
 struct ArcVerticalSidebarView: View {
@@ -1130,16 +1192,6 @@ struct ArcVerticalSidebarView: View {
     @State private var isRenamingSpaceInline: Bool = false
     @State private var inlineSpaceNameDraft: String = ""
     @FocusState private var inlineSpaceFieldFocused: Bool
-
-    // Inline Folder rename (`Double-Click` on Folder header)
-    @State private var renamingFolderId: String? = nil
-
-    // Folder creation / editing popover
-    @State private var showFolderPopover: Bool = false
-    @State private var editingFolderId: String? = nil
-    @State private var folderDraftTitle: String = ""
-    @State private var folderDraftParentId: String? = nil
-    @State private var folderDraftZone: String = "pinned"
 
     // Space switcher / Profile switcher / Footer utility popovers
     @State private var showSpacePopover: Bool = false
@@ -1194,7 +1246,7 @@ struct ArcVerticalSidebarView: View {
                 vm: vm,
                 activeSpace: vm.activeSpace,
                 includeFavorites: !shouldAnchorFavoritesAcrossSwipe,
-                renamingFolderId: renamingFolderId,
+                renamingFolderId: vm.sidebarRenamingFolderId,
                 drag: dragController,
                 folderActions: folderActions,
                 hoverState: hoverState
@@ -1263,23 +1315,16 @@ struct ArcVerticalSidebarView: View {
 
     private func wireFolderActionBridge() {
         folderActions.onBeginInlineRename = { folder in
-            renamingFolderId = folder.id
+            vm.sidebarRenamingFolderId = folder.id
         }
         folderActions.onCommitInlineRename = { folder, draft in
             let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            renamingFolderId = nil
+            vm.sidebarRenamingFolderId = nil
             guard !trimmed.isEmpty, trimmed != folder.title else { return }
             vm.updateFolder(id: folder.id, title: trimmed, color: folder.groupColor, parentId: folder.parentId)
         }
         folderActions.onCancelInlineRename = {
-            renamingFolderId = nil
-        }
-        folderActions.onOpenFolderPopover = { editId, title, parentId, zone in
-            editingFolderId = editId
-            folderDraftTitle = title
-            folderDraftParentId = parentId
-            folderDraftZone = zone
-            showFolderPopover = true
+            vm.sidebarRenamingFolderId = nil
         }
     }
 
@@ -1289,7 +1334,6 @@ struct ArcVerticalSidebarView: View {
     private var topSpaceHeaderRow: some View {
         let previewSp = headerPreviewSpace
         let activeProf = vm.profile(for: previewSp)
-        let showActions = headerHovered || showFolderPopover || isFloatingPeek
 
         HStack(spacing: 4) {
             if isRenamingSpaceInline {
@@ -1406,13 +1450,9 @@ struct ArcVerticalSidebarView: View {
                     }
                     Divider()
                     Button {
-                        editingFolderId = nil
-                        folderDraftTitle = ""
-                        folderDraftParentId = nil
-                        folderDraftZone = "pinned"
-                        showFolderPopover = true
+                        vm.createFolderAndBeginRename(parentId: nil, zone: "pinned")
                     } label: {
-                        Label(vm.isZh ? "新建文件夹…" : "New Folder…", systemImage: "folder.badge.plus")
+                        Label(vm.isZh ? "新建文件夹" : "New Folder", systemImage: "folder.badge.plus")
                     }
                     Divider()
                     ArkoSidebarBatchActionsMenuSection(vm: vm)
@@ -1429,43 +1469,16 @@ struct ArcVerticalSidebarView: View {
 
             Spacer(minLength: 2)
 
-            // Calm hover-only header actions (collapsed to 0 width at rest so Space title never truncates!)
-            if showActions {
-                HStack(spacing: 1.5) {
-                    Button {
-                        editingFolderId = nil
-                        folderDraftTitle = ""
-                        folderDraftParentId = nil
-                        folderDraftZone = "pinned"
-                        showFolderPopover.toggle()
-                    } label: {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.system(size: 11.5, weight: .regular))
-                            .foregroundStyle(isDark ? Color.white.opacity(0.68) : Color.black.opacity(0.60))
-                            .frame(width: 24, height: 24)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(showFolderPopover ? Color.primary.opacity(0.10) : Color.clear)
-                            )
-                    }
-                    .buttonStyle(ArcPressableButtonStyle())
-                    .help(vm.isZh ? "新建文件夹" : "New Folder")
-                    .popover(isPresented: $showFolderPopover, arrowEdge: .bottom) {
-                        folderEditorPopoverContent
-                    }
-
-                    if isFloatingPeek {
-                        DiaHoverIconButton(
-                            systemName: "sidebar.left",
-                            size: 12.5,
-                            boxSize: 24,
-                            cornerRadius: 6,
-                            isDark: isDark,
-                            helpText: vm.isZh ? "固定展开侧边栏 (⌘S)" : "Pin Sidebar Open (⌘S)"
-                        ) {
-                            vm.toggleSidebarCollapsed()
-                        }
-                    }
+            if isFloatingPeek {
+                DiaHoverIconButton(
+                    systemName: "sidebar.left",
+                    size: 12.5,
+                    boxSize: 24,
+                    cornerRadius: 6,
+                    isDark: isDark,
+                    helpText: vm.isZh ? "固定展开侧边栏 (⌘S)" : "Pin Sidebar Open (⌘S)"
+                ) {
+                    vm.toggleSidebarCollapsed()
                 }
                 .transition(.opacity)
             }
@@ -1581,56 +1594,6 @@ struct ArcVerticalSidebarView: View {
         .onHover { compactBarHovered = $0 }
         .padding(.horizontal, 9)
         .padding(.bottom, 6)
-    }
-
-    @ViewBuilder
-    private var folderEditorPopoverContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(editingFolderId == nil
-                ? (vm.isZh ? "新建文件夹" : "New Folder")
-                : (vm.isZh ? "重命名文件夹" : "Rename Folder"))
-                .font(.system(size: 12.5, weight: .semibold))
-
-            TextField(vm.isZh ? "文件夹名称（如：研发、设计、待读）" : "Folder name", text: $folderDraftTitle)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 210)
-                .onSubmit {
-                    commitFolderPopover()
-                }
-
-            HStack {
-                Spacer()
-                Button(vm.isZh ? "取消" : "Cancel") {
-                    showFolderPopover = false
-                }
-                .controlSize(.small)
-
-                Button(editingFolderId == nil ? (vm.isZh ? "创建" : "Create") : (vm.isZh ? "保存" : "Save")) {
-                    commitFolderPopover()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(folderDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(12)
-    }
-
-    private func commitFolderPopover() {
-        let clean = folderDraftTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        if let editId = editingFolderId {
-            let existingColor = vm.folders.first(where: { $0.id == editId })?.groupColor ?? .indigo
-            vm.updateFolder(id: editId, title: clean, color: existingColor, parentId: folderDraftParentId)
-        } else {
-            vm.createColoredFolder(
-                title: clean,
-                color: .indigo,
-                parentId: folderDraftParentId,
-                zone: folderDraftZone
-            )
-        }
-        showFolderPopover = false
     }
 
     // MARK: Row 4 — Dia Minimalist Bottom Dock (`[Library / Downloads]` · `[Space Pagination Dots]` · `[⋯]`)
@@ -2035,6 +1998,29 @@ private struct SidebarFavoritesGridSectionView: View {
             .padding(.horizontal, 9.5)
             .padding(.top, 2)
             .padding(.bottom, 10)
+            .background {
+                if isInteractive {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            Button {
+                                vm.openCommandBar(forNewTab: true)
+                            } label: {
+                                Label(vm.isZh ? "新建标签页" : "New Tab", systemImage: "plus")
+                            }
+
+                            Button {
+                                vm.createFolderAndBeginRename(parentId: nil, zone: "pinned")
+                            } label: {
+                                Label(vm.isZh ? "新建文件夹" : "New Folder", systemImage: "folder.badge.plus")
+                            }
+
+                            Divider()
+
+                            ArkoSidebarBatchActionsMenuSection(vm: vm)
+                        }
+                }
+            }
         }
     }
 
@@ -2245,9 +2231,9 @@ struct SidebarSpaceSlideView: View {
         }
 
         Button {
-            folderActions.onOpenFolderPopover?(nil, "", nil, "pinned")
+            vm.createFolderAndBeginRename(parentId: nil, zone: "pinned")
         } label: {
-            Label(vm.isZh ? "新建文件夹…" : "New Folder…", systemImage: "folder.badge.plus")
+            Label(vm.isZh ? "新建文件夹" : "New Folder", systemImage: "folder.badge.plus")
         }
 
         Divider()
@@ -2290,7 +2276,8 @@ struct SidebarSpaceSlideView: View {
             }
 
             GeometryReader { scrollGeo in
-                ScrollView(.vertical, showsIndicators: false) {
+                ScrollViewReader { scrollProxy in
+                    ScrollView(.vertical, showsIndicators: false) {
                     ZStack(alignment: .topLeading) {
                         Color.clear
                             .frame(maxWidth: .infinity, minHeight: scrollGeo.size.height)
@@ -2481,6 +2468,21 @@ struct SidebarSpaceSlideView: View {
                         .padding(.horizontal, 8)
                         .padding(.bottom, 12)
                     }
+                    .onAppear {
+                        if isInteractive, let targetId = renamingFolderId {
+                            DispatchQueue.main.async {
+                                scrollProxy.scrollTo(targetId)
+                            }
+                        }
+                    }
+                    .onChange(of: renamingFolderId) { _, nextId in
+                        if isInteractive, let targetId = nextId {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                scrollProxy.scrollTo(targetId)
+                            }
+                        }
+                    }
+                }
                 }
             }
         }
@@ -2509,6 +2511,7 @@ private struct SidebarFolderTreeNodeView: View {
 
     @State private var isHovered: Bool = false
     @State private var inlineDraft: String = ""
+    @State private var didAcquireInlineFocus: Bool = false
     @FocusState private var inlineFocused: Bool
 
     private var isDark: Bool { vm.effectiveIsDark }
@@ -2526,11 +2529,14 @@ private struct SidebarFolderTreeNodeView: View {
         let hasVisibleChildren = !folder.isCollapsed && (!childFolders.isEmpty || !directTabs.isEmpty)
 
         VStack(alignment: .leading, spacing: 2.5) {
-            if isRenamingThis {
-                inlineRenameHeaderRow
-            } else {
-                normalFolderHeaderRow
+            Group {
+                if isRenamingThis {
+                    inlineRenameHeaderRow
+                } else {
+                    normalFolderHeaderRow
+                }
             }
+            .id(folder.id)
 
             folderChildrenSection(childFolders: childFolders, directTabs: directTabs)
         }
@@ -2559,8 +2565,23 @@ private struct SidebarFolderTreeNodeView: View {
                 )
                 .focused($inlineFocused)
                 .onAppear {
+                    didAcquireInlineFocus = false
                     inlineDraft = folder.title
-                    DispatchQueue.main.async { inlineFocused = true }
+                    DispatchQueue.main.async {
+                        inlineFocused = true
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+                        if renamingFolderId == folder.id && !inlineFocused {
+                            inlineFocused = true
+                        }
+                    }
+                }
+                .onChange(of: inlineFocused) { _, nowFocused in
+                    if nowFocused {
+                        didAcquireInlineFocus = true
+                    } else if didAcquireInlineFocus {
+                        folderActions.onCommitInlineRename?(folder, inlineDraft)
+                    }
                 }
                 .onSubmit {
                     folderActions.onCommitInlineRename?(folder, inlineDraft)
@@ -2675,9 +2696,15 @@ private struct SidebarFolderTreeNodeView: View {
         }
 
         Button {
-            folderActions.onOpenFolderPopover?(nil, "", folder.id, folder.zone)
+            vm.createFolderAndBeginRename(parentId: nil, zone: folder.zone)
         } label: {
-            Label(vm.isZh ? "新建嵌套子文件夹…" : "New Subfolder…", systemImage: "folder.badge.plus")
+            Label(vm.isZh ? "新建文件夹" : "New Folder", systemImage: "folder.badge.plus")
+        }
+
+        Button {
+            vm.createFolderAndBeginRename(parentId: folder.id, zone: folder.zone)
+        } label: {
+            Label(vm.isZh ? "新建嵌套子文件夹" : "New Subfolder", systemImage: "folder.badge.plus")
         }
 
         Divider()
@@ -3414,6 +3441,9 @@ struct DiaAdaptiveTopBarView: View {
     @State private var showCollapsedSpacePopover: Bool = false
     @State private var showTopProfilePopover: Bool = false
     @State private var chatPillHovered: Bool = false
+    @State private var hoveredToolbarExtId: String? = nil
+    @State private var extensionsTriggerHovered: Bool = false
+    @State private var installingActiveStoreExtId: String? = nil
 
     private var isTopDark: Bool {
         vm.isTopBarDark
@@ -3557,65 +3587,183 @@ struct DiaAdaptiveTopBarView: View {
                 // 2. Dia Rounded Address Bar Pill (`domain/path` + Bookmark · Split · Copy Link · Site Controls)
                 breadcrumbAddressBar
 
-                // 3. Right Dia Toolbar Cluster: Pinned Extensions · Always-On Profile Avatar · Blue `Chat` Pill
+                // 3. Right Dia Toolbar Cluster: Default Pinned Extensions · Overflow/Manage Trigger · Profile Avatar · Blue `Chat` Pill
                 HStack(spacing: 3) {
-                    if vm.pinnedToolbarExtensions.isEmpty {
-                        DiaHoverIconButton(
-                            systemName: "puzzlepiece.extension",
-                            size: 12.5,
-                            boxSize: 26,
-                            cornerRadius: 6,
-                            isDark: isTopDark,
-                            isActive: vm.extensionsPopoverOpen,
-                            helpText: vm.isZh ? "管理 Chrome MV3 扩展插件" : "Manage Chrome MV3 Extensions"
-                        ) {
-                            vm.siteControlsMenuOpen = false
-                            vm.extensionsPopoverOpen.toggle()
-                        }
-                    } else {
-                        ForEach(vm.pinnedToolbarExtensions.prefix(6)) { ext in
-                            let nsImg = ArkoExtensionIconCache.shared.icon(for: ext)
-                            Button {
-                                vm.siteControlsMenuOpen = false
-                                vm.openExtensionActionPopup(ext)
-                                vm.onLayoutChangeRequested?(false, false)
-                            } label: {
-                                Group {
-                                    if let nsImg {
-                                        Image(nsImage: nsImg)
-                                            .resizable()
-                                            .interpolation(.high)
-                                            .scaledToFit()
-                                            .frame(width: 16, height: 16)
-                                            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
-                                    } else {
-                                        Image(systemName: "puzzlepiece.extension.fill")
-                                            .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(fg.opacity(0.78))
-                                    }
+                    // Contextual 1-Click Install Pill when browsing a Chrome Web Store extension detail page
+                    if let storeExtId = vm.activeTabChromeWebStoreExtensionId {
+                        let alreadyAdded = vm.isActiveTabWebStoreExtensionInstalled
+                        let isBusy = (installingActiveStoreExtId == storeExtId)
+                        Button {
+                            guard !alreadyAdded, !isBusy else {
+                                vm.extensionsPopoverOpen = true
+                                return
+                            }
+                            installingActiveStoreExtId = storeExtId
+                            vm.installExtensionFromWebStoreAsync(input: storeExtId) { _ in
+                                installingActiveStoreExtId = nil
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if isBusy {
+                                    ProgressView()
+                                        .controlSize(.mini)
+                                        .scaleEffect(0.72)
+                                        .frame(width: 11, height: 11)
+                                } else {
+                                    Image(systemName: alreadyAdded ? "checkmark.circle.fill" : "plus.circle.fill")
+                                        .font(.system(size: 11, weight: .semibold))
                                 }
-                                .frame(width: 26, height: 26)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(vm.activeExtensionPopup?.extensionRecord.id == ext.id ? fg.opacity(0.14) : Color.clear)
+                                Text(
+                                    alreadyAdded
+                                        ? (vm.isZh ? "已添加" : "Added")
+                                        : (isBusy ? (vm.isZh ? "安装中…" : "Adding…") : (vm.isZh ? "添加插件" : "Add Extension"))
                                 )
+                                .font(.system(size: 11, weight: .semibold))
                             }
-                            .buttonStyle(ArcPressableButtonStyle())
-                            .help("\(ext.name) (v\(ext.version))")
-                            .contextMenu {
-                                Button {
-                                    vm.toggleExtensionPinned(ext.id)
-                                } label: {
-                                    Label(vm.isZh ? "从顶栏取消固定" : "Unpin from Toolbar", systemImage: "pin.slash")
+                            .foregroundStyle(
+                                alreadyAdded
+                                    ? Color.green
+                                    : Color.white
+                            )
+                            .padding(.horizontal, 8.5)
+                            .frame(height: 24)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(
+                                        alreadyAdded
+                                            ? Color.green.opacity(isTopDark ? 0.18 : 0.12)
+                                            : Color(arkoHex: isTopDark ? "#0A84FF" : "#007AFF")
+                                    )
+                            )
+                        }
+                        .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.96))
+                        .help(
+                            alreadyAdded
+                                ? (vm.isZh ? "该扩展已安装，点击查看管理" : "Extension already installed")
+                                : (vm.isZh ? "一键从当前 Chrome 商店页面解包安装此插件" : "One-click install from this Chrome Web Store page")
+                        )
+                    }
+
+                    // Default visible pinned toolbar extensions (up to `vm.inlineToolbarExtensionLimit` = 3)
+                    ForEach(vm.visibleToolbarExtensions) { ext in
+                        let nsImg = ArkoExtensionIconCache.shared.icon(for: ext)
+                        let isPopupActive = vm.activeExtensionPopup?.extensionRecord.id == ext.id
+                        let isExtHovered = hoveredToolbarExtId == ext.id
+                        Button {
+                            vm.siteControlsMenuOpen = false
+                            vm.openExtensionActionPopup(ext)
+                            vm.onLayoutChangeRequested?(false, false)
+                        } label: {
+                            Group {
+                                if let nsImg {
+                                    Image(nsImage: nsImg)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .scaledToFit()
+                                        .frame(width: 16, height: 16)
+                                        .clipShape(RoundedRectangle(cornerRadius: 3.8, style: .continuous))
+                                } else {
+                                    Image(systemName: "puzzlepiece.extension.fill")
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(fg.opacity(0.80))
                                 }
-                                Divider()
+                            }
+                            .frame(width: 26, height: 26)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                    .fill(
+                                        isPopupActive
+                                            ? fg.opacity(0.15)
+                                            : (isExtHovered ? fg.opacity(isTopDark ? 0.10 : 0.065) : Color.clear)
+                                    )
+                            )
+                        }
+                        .buttonStyle(ArcPressableButtonStyle())
+                        .onHover { inside in
+                            hoveredToolbarExtId = inside ? ext.id : (hoveredToolbarExtId == ext.id ? nil : hoveredToolbarExtId)
+                        }
+                        .help("\(ext.name) (v\(ext.version))")
+                        .contextMenu {
+                            if ext.popupRelativePath != nil {
                                 Button {
-                                    vm.extensionsPopoverOpen = true
+                                    vm.openExtensionActionPopup(ext)
                                 } label: {
-                                    Label(vm.isZh ? "管理扩展插件…" : "Manage Extensions…", systemImage: "puzzlepiece.extension")
+                                    Label(vm.isZh ? "打开插件面板" : "Open Extension Popup", systemImage: "macwindow")
                                 }
+                            }
+                            if ext.optionsRelativePath != nil {
+                                Button {
+                                    vm.openExtensionOptionsPage(ext)
+                                } label: {
+                                    Label(vm.isZh ? "插件选项设置…" : "Extension Options…", systemImage: "slider.horizontal.3")
+                                }
+                            }
+                            Button {
+                                vm.toggleExtensionPinned(ext.id)
+                            } label: {
+                                Label(vm.isZh ? "从顶栏收起" : "Unpin from Toolbar", systemImage: "pin.slash")
+                            }
+                            Button {
+                                vm.toggleExtensionEnabled(ext.id)
+                            } label: {
+                                Label(vm.isZh ? "停用此插件" : "Disable Extension", systemImage: "pause.circle")
+                            }
+                            Divider()
+                            Button(role: .destructive) {
+                                vm.removeExtension(ext.id)
+                            } label: {
+                                Label(vm.isZh ? "移除插件" : "Remove Extension", systemImage: "trash")
+                            }
+                            Divider()
+                            Button {
+                                vm.extensionsPopoverOpen = true
+                            } label: {
+                                Label(vm.isZh ? "显示全部与添加插件…" : "Show All & Add Extensions…", systemImage: "puzzlepiece.extension")
                             }
                         }
+                    }
+
+                    // Always-present Extensions & Overflow Trigger (`🧩` or `🧩 +N` when more extensions exist)
+                    let overflowCount = vm.overflowExtensionsCount
+                    Button {
+                        vm.siteControlsMenuOpen = false
+                        vm.extensionsPopoverOpen.toggle()
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: vm.extensionsPopoverOpen ? "puzzlepiece.extension.fill" : "puzzlepiece.extension")
+                                .font(.system(size: 12.2, weight: .medium))
+                                .foregroundStyle(fg.opacity(vm.extensionsPopoverOpen || extensionsTriggerHovered ? 0.94 : 0.74))
+
+                            if overflowCount > 0 && !vm.visibleToolbarExtensions.isEmpty {
+                                Text("+\(overflowCount)")
+                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(fg.opacity(0.84))
+                            }
+                        }
+                        .padding(.horizontal, (overflowCount > 0 && !vm.visibleToolbarExtensions.isEmpty) ? 6.5 : 0)
+                        .frame(minWidth: 26, minHeight: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                .fill(
+                                    vm.extensionsPopoverOpen
+                                        ? fg.opacity(isTopDark ? 0.16 : 0.10)
+                                        : (extensionsTriggerHovered
+                                            ? fg.opacity(isTopDark ? 0.10 : 0.065)
+                                            : ((overflowCount > 0 && !vm.visibleToolbarExtensions.isEmpty)
+                                                ? fg.opacity(isTopDark ? 0.06 : 0.04)
+                                                : Color.clear))
+                                )
+                        )
+                    }
+                    .buttonStyle(ArcPressableButtonStyle())
+                    .onHover { extensionsTriggerHovered = $0 }
+                    .help(
+                        overflowCount > 0 && !vm.visibleToolbarExtensions.isEmpty
+                            ? (vm.isZh ? "展开其余 \(overflowCount) 个插件与添加管理" : "Show \(overflowCount) more extensions & add new")
+                            : (vm.isZh ? "浏览器插件管理与添加" : "Browser Extensions & Chrome Web Store")
+                    )
+                    .popover(isPresented: $vm.extensionsPopoverOpen, arrowEdge: .bottom) {
+                        ExtensionsQuickPopover(vm: vm)
                     }
 
                     // Dia Circular Profile Avatar Badge (Always visible right next to `Chat` pill)
@@ -3661,12 +3809,6 @@ struct DiaAdaptiveTopBarView: View {
                             showTopProfilePopover = false
                         }
                     }
-                    .background(
-                        Color.clear
-                            .popover(isPresented: $vm.extensionsPopoverOpen, arrowEdge: .bottom) {
-                                ExtensionsQuickPopover(vm: vm)
-                            }
-                    )
 
                     // Signature Dia Blue Bubble `Chat` Pill (`#0A84FF` / `#0088FF`)
                     diaBlueChatPillButton
@@ -3725,7 +3867,7 @@ struct DiaAdaptiveTopBarView: View {
             (isEmbeddedUnderHorizontalTabs && vm.preferences.layoutMode == .horizontal) ||
             (!isEmbeddedUnderHorizontalTabs && vm.preferences.layoutMode == .vertical)
         )
-        let probeSignature = "\(vm.preferences.layoutMode.rawValue)-\(vm.preferences.sidebarCollapsed)-\(Int(vm.preferences.sidebarWidth))-\(vm.preferences.aiSidebarOpen)-\(Int(vm.preferences.aiSidebarWidth))-\(vm.activeSplitView.enabled)-\(vm.pinnedToolbarExtensions.count)"
+        let probeSignature = "\(vm.preferences.layoutMode.rawValue)-\(vm.preferences.sidebarCollapsed)-\(Int(vm.preferences.sidebarWidth))-\(vm.isAISidebarDocked)-\(Int(vm.preferences.aiSidebarWidth))-\(vm.activeSplitView.enabled)-\(vm.pinnedToolbarExtensions.count)"
 
         HStack(spacing: 4) {
             Button {
@@ -4143,7 +4285,24 @@ struct DiaFindBarView: View {
         )
         .shadow(color: .black.opacity(0.22), radius: 14, y: 5)
         .ignoresSafeArea()
-        .onAppear { focused = true }
+        .onAppear {
+            requestFindFieldFocus()
+        }
+        .onChange(of: vm.findFocusGeneration) { _, _ in
+            requestFindFieldFocus()
+        }
+    }
+
+    private func requestFindFieldFocus() {
+        focused = false
+        DispatchQueue.main.async {
+            focused = true
+            if !vm.findQuery.isEmpty {
+                DispatchQueue.main.async {
+                    NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                }
+            }
+        }
     }
 }
 

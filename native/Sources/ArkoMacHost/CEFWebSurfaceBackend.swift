@@ -12,6 +12,8 @@ struct ExportedCefCookieRecord: Sendable {
     let path: String
     let secure: Bool
     let httpOnly: Bool
+    let sameSite: Int32
+    let isHostOnly: Bool
     let expiresMs: Int64
 }
 
@@ -441,6 +443,16 @@ final class CEFWebSurfaceHandleImpl: WebSurfaceHandle {
             arko_cef_surface_destroy(surf)
         }
     }
+
+    func syncGeometry() {
+        guard let rawSurface else { return }
+        arko_cef_surface_sync_geometry(rawSurface)
+    }
+
+    func captureViewportPNG() async -> Data? {
+        guard let rawSurface, let backend else { return nil }
+        return await backend.captureScreenshotPNG(on: rawSurface)
+    }
 }
 
 @MainActor
@@ -453,9 +465,12 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
     private var nextEvalRequestId: Int64 = 1
     private var pendingEvals: [Int64: CheckedContinuation<String, Error>] = [:]
     private var pendingAxSnapshots: [Int64: CheckedContinuation<String, Never>] = [:]
+    private var pendingScreenshots: [Int64: CheckedContinuation<Data?, Never>] = [:]
     private var pendingAxActions: [Int64: CheckedContinuation<(ok: Bool, detail: String), Never>] = [:]
     private var pendingCookieExports: [Int64: CheckedContinuation<String, Never>] = [:]
-    private var pendingFinds: [String: CheckedContinuation<FindInPageResult, Never>] = [:]
+    private var pendingCookieFlushes: [Int64: CheckedContinuation<Bool, Never>] = [:]
+    private var nextFindGeneration: UInt64 = 1
+    private var pendingFinds: [String: (generation: UInt64, cont: CheckedContinuation<FindInPageResult, Never>)] = [:]
     private var lastFindQueryByTab: [String: String] = [:]
 
     static var sharedActiveInstance: CEFWebSurfaceBackend?
@@ -519,13 +534,13 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
             }
         }
 
-        cbs.on_open_new_tab = { ctx, cTabId, cTargetUrl in
+        cbs.on_open_new_tab = { ctx, cTabId, cTargetUrl, inBackground in
             guard let ctx, let cTabId, let cTargetUrl else { return }
             let tabId = String(cString: cTabId)
             let targetUrl = String(cString: cTargetUrl)
             MainActor.assumeIsolated {
                 let backend = Unmanaged<CEFWebSurfaceBackend>.fromOpaque(ctx).takeUnretainedValue()
-                backend.delegate?.surface(tabId, didRequestOpenNewTab: targetUrl)
+                backend.delegate?.surface(tabId, didRequestOpenNewTab: targetUrl, inBackground: inBackground)
             }
         }
 
@@ -561,10 +576,10 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
             let tabId = String(cString: cTabId)
             MainActor.assumeIsolated {
                 let backend = Unmanaged<CEFWebSurfaceBackend>.fromOpaque(ctx).takeUnretainedValue()
-                if finalUpdate, let cont = backend.pendingFinds.removeValue(forKey: tabId) {
+                if finalUpdate, let entry = backend.pendingFinds.removeValue(forKey: tabId) {
                     let count = max(0, Int(matchCount))
                     let ord = count > 0 ? max(1, Int(activeOrdinal)) : 0
-                    cont.resume(returning: FindInPageResult(found: count > 0, matchCount: count, activeOrdinal: ord))
+                    entry.cont.resume(returning: FindInPageResult(found: count > 0, matchCount: count, activeOrdinal: ord))
                 }
             }
         }
@@ -628,6 +643,33 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
                 let backend = Unmanaged<CEFWebSurfaceBackend>.fromOpaque(ctx).takeUnretainedValue()
                 if let cont = backend.pendingCookieExports.removeValue(forKey: reqId) {
                     cont.resume(returning: json)
+                }
+            }
+        }
+
+        cbs.on_cookies_flush_result = { ctx, reqId, ok in
+            guard let ctx else { return }
+            MainActor.assumeIsolated {
+                let backend = Unmanaged<CEFWebSurfaceBackend>.fromOpaque(ctx).takeUnretainedValue()
+                if let cont = backend.pendingCookieFlushes.removeValue(forKey: reqId) {
+                    cont.resume(returning: ok)
+                }
+            }
+        }
+
+        cbs.on_screenshot_result = { ctx, reqId, ok, cBase64 in
+            guard let ctx else { return }
+            let pngData: Data?
+            if ok, let cBase64 {
+                let b64 = String(cString: cBase64)
+                pngData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters)
+            } else {
+                pngData = nil
+            }
+            MainActor.assumeIsolated {
+                let backend = Unmanaged<CEFWebSurfaceBackend>.fromOpaque(ctx).takeUnretainedValue()
+                if let cont = backend.pendingScreenshots.removeValue(forKey: reqId) {
+                    cont.resume(returning: pngData)
                 }
             }
         }
@@ -788,6 +830,7 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
         path: String,
         secure: Bool,
         httpOnly: Bool,
+        sameSite: Int32 = 0,
         expiresEpochMs: Int64
     ) -> Bool {
         partition.withCString { cPart in
@@ -796,8 +839,8 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
                     value.withCString { cVal in
                         domain.withCString { cDom in
                             path.withCString { cPath in
-                                arko_cef_set_partition_cookie(
-                                    cPart, cUrl, cName, cVal, cDom, cPath, secure, httpOnly, expiresEpochMs
+                                arko_cef_set_partition_cookie_ex(
+                                    cPart, cUrl, cName, cVal, cDom, cPath, secure, httpOnly, sameSite, expiresEpochMs
                                 )
                             }
                         }
@@ -810,6 +853,25 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
     func flushPartitionCookies(partition: String) {
         partition.withCString { cPart in
             arko_cef_flush_partition_cookies(cPart)
+        }
+    }
+
+    @discardableResult
+    func flushPartitionCookiesAsync(partition: String) async -> Bool {
+        let reqId = nextEvalRequestId
+        nextEvalRequestId += 1
+
+        return await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
+            pendingCookieFlushes[reqId] = cont
+            partition.withCString { cPart in
+                arko_cef_flush_partition_cookies_async(cPart, reqId)
+            }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                if let stale = self?.pendingCookieFlushes.removeValue(forKey: reqId) {
+                    stale.resume(returning: false)
+                }
+            }
         }
     }
 
@@ -842,6 +904,8 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
             let path = (item["path"] as? String) ?? "/"
             let secure = (item["secure"] as? Bool) ?? false
             let httpOnly = (item["httpOnly"] as? Bool) ?? false
+            let sameSite = Int32((item["sameSite"] as? Int) ?? 0)
+            let isHostOnly = (item["isHostOnly"] as? Bool) ?? !domain.hasPrefix(".")
             let expiresMs = (item["expiresMs"] as? Int64) ?? Int64((item["expiresMs"] as? Int) ?? 0)
             return ExportedCefCookieRecord(
                 name: name,
@@ -850,6 +914,8 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
                 path: path,
                 secure: secure,
                 httpOnly: httpOnly,
+                sameSite: sameSite,
+                isHostOnly: isHostOnly,
                 expiresMs: expiresMs
             )
         }
@@ -864,6 +930,10 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
             cont.resume(returning: "{}")
         }
         pendingAxSnapshots.removeAll()
+        for (_, cont) in pendingScreenshots {
+            cont.resume(returning: nil)
+        }
+        pendingScreenshots.removeAll()
         for (_, cont) in pendingAxActions {
             cont.resume(returning: (ok: false, detail: "shutdown"))
         }
@@ -872,8 +942,12 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
             cont.resume(returning: "[]")
         }
         pendingCookieExports.removeAll()
-        for (_, cont) in pendingFinds {
-            cont.resume(returning: FindInPageResult(found: false, matchCount: 0, activeOrdinal: 0))
+        for (_, cont) in pendingCookieFlushes {
+            cont.resume(returning: false)
+        }
+        pendingCookieFlushes.removeAll()
+        for (_, entry) in pendingFinds {
+            entry.cont.resume(returning: FindInPageResult(found: false, matchCount: 0, activeOrdinal: 0))
         }
         pendingFinds.removeAll()
 
@@ -908,7 +982,7 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
         activeHandles.removeValue(forKey: tabId)
         lastFindQueryByTab.removeValue(forKey: tabId)
         if let pending = pendingFinds.removeValue(forKey: tabId) {
-            pending.resume(returning: FindInPageResult(found: false, matchCount: 0, activeOrdinal: 0))
+            pending.cont.resume(returning: FindInPageResult(found: false, matchCount: 0, activeOrdinal: 0))
         }
     }
 
@@ -994,6 +1068,22 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
         }
     }
 
+    fileprivate func captureScreenshotPNG(on rawSurface: ArkoCefSurfaceRef) async -> Data? {
+        let reqId = nextEvalRequestId
+        nextEvalRequestId += 1
+
+        return await withCheckedContinuation { cont in
+            pendingScreenshots[reqId] = cont
+            arko_cef_surface_capture_screenshot_async(rawSurface, reqId)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                if let stale = self?.pendingScreenshots.removeValue(forKey: reqId) {
+                    stale.resume(returning: nil)
+                }
+            }
+        }
+    }
+
     fileprivate func performFindDetailed(
         on rawSurface: ArkoCefSurfaceRef,
         tabId: String,
@@ -1001,21 +1091,26 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
         forward: Bool
     ) async -> FindInPageResult {
         if let prev = pendingFinds.removeValue(forKey: tabId) {
-            prev.resume(returning: FindInPageResult(found: false, matchCount: 0, activeOrdinal: 0))
+            prev.cont.resume(returning: FindInPageResult(found: false, matchCount: 0, activeOrdinal: 0))
         }
         let findNext = (lastFindQueryByTab[tabId] == query)
         lastFindQueryByTab[tabId] = query
+        let gen = nextFindGeneration
+        nextFindGeneration &+= 1
 
         return await withCheckedContinuation { cont in
-            pendingFinds[tabId] = cont
+            pendingFinds[tabId] = (generation: gen, cont: cont)
             query.withCString { cQuery in
                 arko_cef_surface_find(rawSurface, cQuery, forward, findNext)
             }
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if let stale = self?.pendingFinds.removeValue(forKey: tabId) {
-                    stale.resume(returning: FindInPageResult(found: false, matchCount: 0, activeOrdinal: 0))
-                }
+                guard let self,
+                      let cur = self.pendingFinds[tabId],
+                      cur.generation == gen
+                else { return }
+                self.pendingFinds.removeValue(forKey: tabId)
+                cur.cont.resume(returning: FindInPageResult(found: false, matchCount: 0, activeOrdinal: 0))
             }
         }
     }
@@ -1055,6 +1150,10 @@ final class CEFWebSurfaceBackend: WebSurfaceBackend {
             if let url = body["url"] as? String, !url.isEmpty {
                 let reason = (body["reason"] as? String) ?? "shift-click"
                 delegate?.surface(tabId, didRequestPeekLink: url, reason: reason)
+            }
+        case "host-command":
+            if let cmd = body["command"] as? String, !cmd.isEmpty {
+                delegate?.surface(tabId, didTriggerHostCommand: cmd)
             }
         default:
             break

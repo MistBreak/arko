@@ -33,6 +33,7 @@
 #include "include/cef_display_handler.h"
 #include "include/cef_download_handler.h"
 #include "include/cef_find_handler.h"
+#include "include/cef_keyboard_handler.h"
 #include "include/cef_life_span_handler.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_permission_handler.h"
@@ -54,6 +55,7 @@
  @private
   id _winMoveObserver;
   id _winResizeObserver;
+  id _ancestorFrameObserver;
 }
 @property(nonatomic, assign) BOOL isDarkTheme;
 @property(nonatomic, weak) NSWindow* hostedChromeWindow;
@@ -81,6 +83,7 @@
 
 - (void)dealloc {
   [self removeParentWindowObservers];
+  [self removeAncestorFrameObservers];
 }
 
 - (void)removeParentWindowObservers {
@@ -93,6 +96,37 @@
     [nc removeObserver:_winResizeObserver];
     _winResizeObserver = nil;
   }
+}
+
+- (void)removeAncestorFrameObservers {
+  if (_ancestorFrameObserver) {
+    [[NSNotificationCenter defaultCenter] removeObserver:_ancestorFrameObserver];
+    _ancestorFrameObserver = nil;
+  }
+}
+
+- (void)installAncestorFrameObservers {
+  [self removeAncestorFrameObservers];
+  if (!self.superview || !self.window) return;
+  NSView* cur = self.superview;
+  while (cur && cur != self.window.contentView) {
+    cur.postsFrameChangedNotifications = YES;
+    cur = cur.superview;
+  }
+  __weak ArkoCefContainerView* weakSelf = self;
+  _ancestorFrameObserver = [[NSNotificationCenter defaultCenter]
+      addObserverForName:NSViewFrameDidChangeNotification
+                  object:nil
+                   queue:[NSOperationQueue mainQueue]
+              usingBlock:^(NSNotification* note) {
+                ArkoCefContainerView* strongSelf = weakSelf;
+                if (!strongSelf || !strongSelf.window) return;
+                NSView* changed = (NSView*)note.object;
+                if ([changed isKindOfClass:[NSView class]] &&
+                    [strongSelf isDescendantOf:changed]) {
+                  [strongSelf syncEmbeddedChromeWindow];
+                }
+              }];
 }
 
 - (void)setIsDarkTheme:(BOOL)isDarkTheme {
@@ -110,6 +144,7 @@
 
 - (void)viewWillMoveToWindow:(NSWindow*)newWindow {
   [self removeParentWindowObservers];
+  [self removeAncestorFrameObservers];
   if (!newWindow) {
     NSWindow* childWin = self.hostedChromeWindow;
     if (childWin) {
@@ -142,6 +177,15 @@
                                      usingBlock:^(NSNotification*) {
                                        [weakSelf syncEmbeddedChromeWindow];
                                      }];
+    [self installAncestorFrameObservers];
+  }
+  [self syncEmbeddedChromeWindow];
+}
+
+- (void)viewDidMoveToSuperview {
+  [super viewDidMoveToSuperview];
+  if (self.window) {
+    [self installAncestorFrameObservers];
   }
   [self syncEmbeddedChromeWindow];
 }
@@ -186,6 +230,16 @@
       [childWin.parentWindow removeChildWindow:childWin];
     }
     [parentWin addChildWindow:childWin ordered:NSWindowAbove];
+    // Ensure existing modal sheets & popovers always stay above embedded Chromium child windows!
+    for (NSWindow* sibling in [parentWin.childWindows copy]) {
+      if (sibling == childWin) continue;
+      NSString* clsName = NSStringFromClass([sibling class]);
+      if (sibling == parentWin.attachedSheet ||
+          [clsName containsString:@"Popover"] ||
+          [clsName containsString:@"Sheet"]) {
+        [sibling orderWindow:NSWindowAbove relativeTo:childWin.windowNumber];
+      }
+    }
     // Re-notify parent window so its Hardware HUD Overlay Child Window stays topmost in WindowServer Z-order!
     [[NSNotificationCenter defaultCenter]
         postNotificationName:@"ArkoDidAttachChromeChildWindow"
@@ -202,6 +256,11 @@
     }
     [childWin orderOut:nil];
   }
+}
+
+- (void)setFrameOrigin:(NSPoint)newOrigin {
+  [super setFrameOrigin:newOrigin];
+  [self syncEmbeddedChromeWindow];
 }
 
 - (void)setFrameSize:(NSSize)newSize {
@@ -224,6 +283,237 @@ namespace {
 
 using namespace arko_cef_internal;
 
+class ArkoDeferredNewTabPopupClient : public CefClient,
+                                      public CefLifeSpanHandler,
+                                      public CefRequestHandler,
+                                      public CefDisplayHandler {
+ public:
+  ArkoDeferredNewTabPopupClient(std::string opener_tab_id, bool in_background)
+      : opener_tab_id_(std::move(opener_tab_id)),
+        in_background_(in_background) {}
+
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+
+  void AttachHostWindow(CefRefPtr<CefWindow> window, NSWindow* ns_window) {
+    host_window_ = window;
+    ns_window_ = ns_window;
+    if (pending_reveal_) {
+      RevealStandaloneWindowIfNeeded();
+    }
+  }
+
+  void ClearHostWindow() {
+    host_window_ = nullptr;
+    ns_window_ = nil;
+  }
+
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
+  void OnBeforeClose(CefRefPtr<CefBrowser> browser) override;
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
+                      CefRefPtr<CefFrame> frame,
+                      CefRefPtr<CefRequest> request,
+                      bool user_gesture,
+                      bool is_redirect) override;
+  void OnTitleChange(CefRefPtr<CefBrowser> browser,
+                     const CefString& title) override;
+
+  static ArkoDeferredNewTabPopupClient* FindForBrowserId(int browser_id);
+
+ private:
+  void RevealStandaloneWindowIfNeeded();
+  void CloseHiddenWindowAsync();
+
+  std::string opener_tab_id_;
+  bool in_background_ = false;
+  int browser_id_ = -1;
+  bool intercepted_ = false;
+  bool revealed_ = false;
+  bool pending_reveal_ = false;
+  CefRefPtr<CefBrowser> browser_;
+  CefRefPtr<CefWindow> host_window_;
+  __weak NSWindow* ns_window_ = nil;
+
+  IMPLEMENT_REFCOUNTING(ArkoDeferredNewTabPopupClient);
+};
+
+std::unordered_map<int, ArkoDeferredNewTabPopupClient*> g_deferred_tab_popups;
+
+ArkoDeferredNewTabPopupClient* ArkoDeferredNewTabPopupClient::FindForBrowserId(
+    int browser_id) {
+  auto it = g_deferred_tab_popups.find(browser_id);
+  return it != g_deferred_tab_popups.end() ? it->second : nullptr;
+}
+
+class ArkoDeferredHiddenPopupWindowDelegate : public CefWindowDelegate {
+ public:
+  ArkoDeferredHiddenPopupWindowDelegate(
+      CefRefPtr<CefBrowserView> browser_view,
+      CefRefPtr<ArkoDeferredNewTabPopupClient> popup_client)
+      : browser_view_(browser_view), popup_client_(popup_client) {}
+
+  cef_runtime_style_t GetWindowRuntimeStyle() override {
+    return CEF_RUNTIME_STYLE_CHROME;
+  }
+
+  cef_show_state_t GetInitialShowState(CefRefPtr<CefWindow> /*window*/) override {
+    return CEF_SHOW_STATE_HIDDEN;
+  }
+
+  void OnWindowCreated(CefRefPtr<CefWindow> window) override {
+    window->AddChildView(browser_view_);
+    id raw_handle = (__bridge id)window->GetWindowHandle();
+    NSWindow* cef_nswin = nil;
+    if ([raw_handle isKindOfClass:[NSWindow class]]) {
+      cef_nswin = (NSWindow*)raw_handle;
+    } else if ([raw_handle isKindOfClass:[NSView class]]) {
+      cef_nswin = [(NSView*)raw_handle window];
+    }
+    if (cef_nswin) {
+      cef_nswin.alphaValue = 0.0;
+      cef_nswin.ignoresMouseEvents = YES;
+      [cef_nswin setFrame:NSMakeRect(-16000, -16000, 960, 720) display:NO];
+      [cef_nswin orderOut:nil];
+    }
+    if (popup_client_) {
+      popup_client_->AttachHostWindow(window, cef_nswin);
+    }
+  }
+
+  void OnWindowDestroyed(CefRefPtr<CefWindow> /*window*/) override {
+    if (popup_client_) {
+      popup_client_->ClearHostWindow();
+      popup_client_ = nullptr;
+    }
+    browser_view_ = nullptr;
+  }
+
+  CefRect GetInitialBounds(CefRefPtr<CefWindow> /*window*/) override {
+    return CefRect(-16000, -16000, 960, 720);
+  }
+
+  bool IsFrameless(CefRefPtr<CefWindow> /*window*/) override { return false; }
+  bool WithStandardWindowButtons(CefRefPtr<CefWindow> /*window*/) override {
+    return true;
+  }
+  bool CanClose(CefRefPtr<CefWindow> /*window*/) override { return true; }
+
+ private:
+  CefRefPtr<CefBrowserView> browser_view_;
+  CefRefPtr<ArkoDeferredNewTabPopupClient> popup_client_;
+  IMPLEMENT_REFCOUNTING(ArkoDeferredHiddenPopupWindowDelegate);
+};
+
+void ArkoDeferredNewTabPopupClient::OnAfterCreated(
+    CefRefPtr<CefBrowser> browser) {
+  CEF_REQUIRE_UI_THREAD();
+  browser_ = browser;
+  if (browser) {
+    browser_id_ = browser->GetIdentifier();
+    g_deferred_tab_popups[browser_id_] = this;
+  }
+}
+
+void ArkoDeferredNewTabPopupClient::OnBeforeClose(
+    CefRefPtr<CefBrowser> /*browser*/) {
+  CEF_REQUIRE_UI_THREAD();
+  if (browser_id_ >= 0) {
+    g_deferred_tab_popups.erase(browser_id_);
+    browser_id_ = -1;
+  }
+  browser_ = nullptr;
+  host_window_ = nullptr;
+  ns_window_ = nil;
+}
+
+void ArkoDeferredNewTabPopupClient::RevealStandaloneWindowIfNeeded() {
+  if (revealed_ || intercepted_) return;
+  if (!host_window_) {
+    pending_reveal_ = true;
+    return;
+  }
+  pending_reveal_ = false;
+  revealed_ = true;
+  NSWindow* win = ns_window_;
+  if (win) {
+    win.alphaValue = 1.0;
+    win.ignoresMouseEvents = NO;
+  }
+  host_window_->CenterWindow(CefSize(960, 720));
+  host_window_->Show();
+}
+
+void ArkoDeferredNewTabPopupClient::CloseHiddenWindowAsync() {
+  CefRefPtr<CefWindow> win = host_window_;
+  CefRefPtr<CefBrowser> br = browser_;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (win) {
+      win->Close();
+    } else if (br && br->GetHost()) {
+      br->GetHost()->CloseBrowser(true);
+    }
+  });
+}
+
+bool ArkoDeferredNewTabPopupClient::OnBeforeBrowse(
+    CefRefPtr<CefBrowser> /*browser*/,
+    CefRefPtr<CefFrame> frame,
+    CefRefPtr<CefRequest> request,
+    bool /*user_gesture*/,
+    bool /*is_redirect*/) {
+  CEF_REQUIRE_UI_THREAD();
+  if (!frame || !frame->IsMain() || !request || intercepted_ || revealed_) {
+    return false;
+  }
+  const std::string nav_url = request->GetURL().ToString();
+  if (nav_url.empty() || nav_url == "about:blank") {
+    return false;
+  }
+  const bool is_http =
+      nav_url.rfind("http://", 0) == 0 || nav_url.rfind("https://", 0) == 0;
+  if (!is_http) {
+    RevealStandaloneWindowIfNeeded();
+    return false;
+  }
+  const std::string method = request->GetMethod().ToString();
+  if (method.empty() || method == "GET") {
+    intercepted_ = true;
+    const std::string tid = opener_tab_id_;
+    const bool in_bg = in_background_;
+    if (!tid.empty() && g_callbacks.on_open_new_tab) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (g_callbacks.on_open_new_tab) {
+          g_callbacks.on_open_new_tab(g_callbacks.context, tid.c_str(),
+                                      nav_url.c_str(), in_bg);
+        }
+      });
+    }
+    CloseHiddenWindowAsync();
+    return true;
+  }
+
+  // Preserve POST form target="_blank" submissions in a real window so body payload isn't dropped
+  RevealStandaloneWindowIfNeeded();
+  return false;
+}
+
+void ArkoDeferredNewTabPopupClient::OnTitleChange(
+    CefRefPtr<CefBrowser> browser,
+    const CefString& title) {
+  CEF_REQUIRE_UI_THREAD();
+  if (intercepted_ || revealed_) return;
+  const std::string t = title.ToString();
+  if (t.empty() || t == "about:blank") return;
+  // A script populated `about:blank` directly via `document.write(...)` (e.g. print preview)
+  if (browser && browser->GetMainFrame()) {
+    const std::string cur_url = browser->GetMainFrame()->GetURL().ToString();
+    if (cur_url.empty() || cur_url == "about:blank") {
+      RevealStandaloneWindowIfNeeded();
+    }
+  }
+}
+
 class ArkoChromeBrowserViewDelegate : public CefBrowserViewDelegate {
  public:
   explicit ArkoChromeBrowserViewDelegate(bool show_toolbar)
@@ -236,6 +526,25 @@ class ArkoChromeBrowserViewDelegate : public CefBrowserViewDelegate {
   ChromeToolbarType GetChromeToolbarType(
       CefRefPtr<CefBrowserView> /*browser_view*/) override {
     return show_toolbar_ ? CEF_CTT_NORMAL : CEF_CTT_NONE;
+  }
+
+  bool OnPopupBrowserViewCreated(
+      CefRefPtr<CefBrowserView> /*browser_view*/,
+      CefRefPtr<CefBrowserView> popup_browser_view,
+      bool is_devtools) override {
+    if (!is_devtools && popup_browser_view) {
+      if (auto popup_browser = popup_browser_view->GetBrowser()) {
+        if (auto* deferred = ArkoDeferredNewTabPopupClient::FindForBrowserId(
+                popup_browser->GetIdentifier())) {
+          CefRefPtr<ArkoDeferredHiddenPopupWindowDelegate> win_delegate =
+              new ArkoDeferredHiddenPopupWindowDelegate(popup_browser_view,
+                                                        deferred);
+          CefWindow::CreateTopLevelWindow(win_delegate);
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
  private:
@@ -461,6 +770,7 @@ class ArkoSurfaceClient : public CefClient,
                           public CefDownloadHandler,
                           public CefFindHandler,
                           public CefCommandHandler,
+                          public CefKeyboardHandler,
                           public CefMessageRouterBrowserSide::Handler {
  public:
   explicit ArkoSurfaceClient(ArkoCefSurfaceOpaque* owner);
@@ -478,6 +788,7 @@ class ArkoSurfaceClient : public CefClient,
   CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
   CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
   CefRefPtr<CefCommandHandler> GetCommandHandler() override { return this; }
+  CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
 
   bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
                                 CefRefPtr<CefFrame> frame,
@@ -536,6 +847,12 @@ class ArkoSurfaceClient : public CefClient,
                  CefRefPtr<CefFrame> frame,
                  int httpStatusCode) override;
 
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
+                        CefRefPtr<CefFrame> frame,
+                        const CefString& target_url,
+                        CefRequestHandler::WindowOpenDisposition target_disposition,
+                        bool user_gesture) override;
+
   bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
                       CefRefPtr<CefFrame> frame,
                       CefRefPtr<CefRequest> request,
@@ -578,6 +895,11 @@ class ArkoSurfaceClient : public CefClient,
                        int command_id,
                        cef_window_open_disposition_t disposition) override;
 
+  bool OnPreKeyEvent(CefRefPtr<CefBrowser> browser,
+                     const CefKeyEvent& event,
+                     CefEventHandle os_event,
+                     bool* is_keyboard_shortcut) override;
+
   bool OnQuery(CefRefPtr<CefBrowser> browser,
                CefRefPtr<CefFrame> frame,
                int64_t query_id,
@@ -593,6 +915,7 @@ class ArkoSurfaceClient : public CefClient,
   void RefreshIsolatedBootstrapRegistration();
 
   void CaptureAxSnapshotAsync(int64_t request_id);
+  void CaptureScreenshotAsync(int64_t request_id);
   void ExecuteAxActionAsync(int64_t request_id,
                             const std::string& action,
                             int32_t ref_id,
@@ -642,6 +965,7 @@ class ArkoSurfaceClient : public CefClient,
   std::unordered_map<int, std::pair<int64_t, std::string>> pending_ax_tree_calls_;
   std::unordered_map<int, PendingCdpAction> pending_cdp_actions_;
   std::unordered_map<int, PendingJsEvalJob> pending_js_eval_calls_;
+  std::unordered_map<int, int64_t> pending_screenshot_calls_;
   std::unordered_map<std::string, TrackedNetworkJsonCandidate> inflight_net_requests_;
   std::unordered_map<int, TrackedNetworkJsonCandidate> pending_net_body_calls_;
   std::unordered_map<int32_t, MappedAxBackendNode> ax_node_map_;
@@ -1138,6 +1462,38 @@ void ArkoSurfaceClient::FinalizeAxHarvestJobIfReady(int64_t job_id) {
 
     EmitAxSnapshotCallback(finished.request_id, true, out_json);
   }
+}
+
+void ArkoSurfaceClient::CaptureScreenshotAsync(int64_t request_id) {
+  CEF_REQUIRE_UI_THREAD();
+  auto host = browser_ ? browser_->GetHost() : nullptr;
+  if (!EnsureIsolatedBridgeAttached(host)) {
+    if (g_callbacks.on_screenshot_result) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (g_callbacks.on_screenshot_result) {
+          g_callbacks.on_screenshot_result(g_callbacks.context, request_id,
+                                           false, "");
+        }
+      });
+    }
+    return;
+  }
+  const int sent_id = SendCdpCommand(host, "", "Page.captureScreenshot", @{
+    @"format" : @"png",
+    @"captureBeyondViewport" : @NO
+  });
+  if (sent_id <= 0) {
+    if (g_callbacks.on_screenshot_result) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (g_callbacks.on_screenshot_result) {
+          g_callbacks.on_screenshot_result(g_callbacks.context, request_id,
+                                           false, "");
+        }
+      });
+    }
+    return;
+  }
+  pending_screenshot_calls_[sent_id] = request_id;
 }
 
 void ArkoSurfaceClient::ExecuteAxActionAsync(int64_t request_id,
@@ -1713,7 +2069,29 @@ bool ArkoSurfaceClient::HandleRawDevToolsMessage(CefRefPtr<CefBrowser> browser,
       return true;
     }
 
-    // 5. Handle Multi-Step Hardware Input Pipeline
+    // 5. Handle `Page.captureScreenshot` Result
+    auto ss_it = pending_screenshot_calls_.find(message_id);
+    if (ss_it != pending_screenshot_calls_.end()) {
+      const int64_t req_id = ss_it->second;
+      pending_screenshot_calls_.erase(ss_it);
+      std::string b64_png;
+      if (success && resultDict &&
+          [resultDict[@"data"] isKindOfClass:[NSString class]]) {
+        b64_png = std::string([((NSString*)resultDict[@"data"]) UTF8String] ?: "");
+      }
+      const bool shot_ok = !b64_png.empty();
+      if (g_callbacks.on_screenshot_result) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (g_callbacks.on_screenshot_result) {
+            g_callbacks.on_screenshot_result(g_callbacks.context, req_id,
+                                             shot_ok, b64_png.c_str());
+          }
+        });
+      }
+      return true;
+    }
+
+    // 6. Handle Multi-Step Hardware Input Pipeline
     auto act_it = pending_cdp_actions_.find(message_id);
     if (act_it == pending_cdp_actions_.end()) {
       return true;
@@ -1970,13 +2348,22 @@ bool ArkoSurfaceClient::OnBeforePopup(
     return true;
   }
 
-  const bool is_real_popup =
+  const bool has_popup_dimensions =
       target_disposition == CEF_WOD_NEW_POPUP ||
       popupFeatures.widthSet != 0 ||
-      popupFeatures.heightSet != 0 ||
-      url_str.empty() ||
-      url_str == "about:blank";
-  if (is_real_popup) {
+      popupFeatures.heightSet != 0;
+  const bool is_blank_target = url_str.empty() || url_str == "about:blank";
+
+  // Deferred `const w = window.open('', '_blank'); await api(); w.location.href = url` buttons:
+  // keep hidden offscreen until the first URL assignment, then route `GET` http(s) loads to Peek!
+  if (!has_popup_dimensions && is_blank_target && owner_ && !owner_->tab_id.empty()) {
+    const bool in_bg = (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB);
+    client = new ArkoDeferredNewTabPopupClient(owner_->tab_id, in_bg);
+    windowInfo.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+    return false;
+  }
+
+  if (has_popup_dimensions || is_blank_target) {
     const int w = popupFeatures.widthSet ? std::max(360, popupFeatures.width) : 520;
     const int h = popupFeatures.heightSet ? std::max(420, popupFeatures.height) : 680;
     const int x = popupFeatures.xSet ? popupFeatures.x : 180;
@@ -1989,13 +2376,58 @@ bool ArkoSurfaceClient::OnBeforePopup(
 
   if (owner_ && !owner_->tab_id.empty() && g_callbacks.on_open_new_tab) {
     const std::string tid = owner_->tab_id;
+    const bool in_bg = (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB);
     dispatch_async(dispatch_get_main_queue(), ^{
       if (g_callbacks.on_open_new_tab) {
-        g_callbacks.on_open_new_tab(g_callbacks.context, tid.c_str(), url_str.c_str());
+        g_callbacks.on_open_new_tab(g_callbacks.context, tid.c_str(),
+                                    url_str.c_str(), in_bg);
       }
     });
   }
   return true;
+}
+
+bool ArkoSurfaceClient::OnOpenURLFromTab(
+    CefRefPtr<CefBrowser> /*browser*/,
+    CefRefPtr<CefFrame> /*frame*/,
+    const CefString& target_url,
+    CefRequestHandler::WindowOpenDisposition target_disposition,
+    bool /*user_gesture*/) {
+  CEF_REQUIRE_UI_THREAD();
+  const std::string url_str = target_url.ToString();
+  if (url_str.empty()) {
+    return false;
+  }
+  const bool opens_new_tab_or_window =
+      target_disposition == CEF_WOD_NEW_FOREGROUND_TAB ||
+      target_disposition == CEF_WOD_NEW_BACKGROUND_TAB ||
+      target_disposition == CEF_WOD_NEW_WINDOW ||
+      target_disposition == CEF_WOD_OFF_THE_RECORD;
+  if (!opens_new_tab_or_window) {
+    return false;
+  }
+
+  if (owner_ && owner_->is_shadow_agent) {
+    if (url_str != "about:blank" && browser_) {
+      if (auto main_frame = browser_->GetMainFrame()) {
+        main_frame->LoadURL(url_str);
+      }
+    }
+    return true;
+  }
+
+  if (owner_ && !owner_->tab_id.empty() && g_callbacks.on_open_new_tab) {
+    const std::string tid = owner_->tab_id;
+    const bool in_bg = (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB);
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (g_callbacks.on_open_new_tab) {
+        g_callbacks.on_open_new_tab(g_callbacks.context, tid.c_str(),
+                                    url_str.c_str(), in_bg);
+      }
+    });
+    return true;
+  }
+  return false;
 }
 
 void ArkoSurfaceClient::OnBeforeClose(CefRefPtr<CefBrowser> browser) {
@@ -2281,25 +2713,117 @@ void ArkoSurfaceClient::OnFindResult(CefRefPtr<CefBrowser> /*browser*/,
   });
 }
 
+bool ArkoSurfaceClient::OnPreKeyEvent(CefRefPtr<CefBrowser> /*browser*/,
+                                      const CefKeyEvent& event,
+                                      CefEventHandle os_event,
+                                      bool* /*is_keyboard_shortcut*/) {
+  CEF_REQUIRE_UI_THREAD();
+  if (!owner_ || owner_->is_shadow_agent || os_event == kNullEventHandle) {
+    return false;
+  }
+  if (event.type != KEYEVENT_RAWKEYDOWN && event.type != KEYEVENT_KEYDOWN) {
+    return false;
+  }
+  NSEvent* ns_event = CAST_CEF_EVENT_HANDLE_TO_NSEVENT(os_event);
+  if (!ns_event || ns_event.type != NSEventTypeKeyDown) {
+    return false;
+  }
+
+  const NSEventModifierFlags mods =
+      ns_event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
+  const bool has_cmd = (mods & NSEventModifierFlagCommand) != 0;
+  const bool has_ctrl = (mods & NSEventModifierFlagControl) != 0;
+  const bool has_opt = (mods & NSEventModifierFlagOption) != 0;
+  const bool has_shift = (mods & NSEventModifierFlagShift) != 0;
+
+  if (!has_cmd && !has_ctrl) {
+    return false;
+  }
+
+  NSString* chars = [[ns_event charactersIgnoringModifiers] lowercaseString] ?: @"";
+  // Preserve native Chromium web text editing shortcuts (`⌘C`, `⌘V`, `⌘X`, `⌘A`, `⌘Z`, `⇧⌘Z`, `⇧⌘V`, `⌥⇧⌘V`)
+  if (has_cmd && !has_ctrl && !has_opt && !has_shift) {
+    if ([chars isEqualToString:@"c"] || [chars isEqualToString:@"v"] ||
+        [chars isEqualToString:@"x"] || [chars isEqualToString:@"a"] ||
+        [chars isEqualToString:@"z"]) {
+      return false;
+    }
+  }
+  if (has_cmd && has_shift && !has_ctrl) {
+    if ([chars isEqualToString:@"z"] || [chars isEqualToString:@"v"]) {
+      return false;
+    }
+  }
+
+  if ([NSThread isMainThread] && [NSApp mainMenu]) {
+    if ([[NSApp mainMenu] performKeyEquivalent:ns_event]) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool ArkoSurfaceClient::OnChromeCommand(
     CefRefPtr<CefBrowser> /*browser*/,
     int command_id,
     cef_window_open_disposition_t /*disposition*/) {
   CEF_REQUIRE_UI_THREAD();
-  if (command_id == IDC_NEW_TAB || command_id == IDC_NEW_WINDOW ||
-      command_id == IDC_NEW_INCOGNITO_WINDOW) {
-    if (owner_ && !owner_->tab_id.empty() && g_callbacks.on_open_new_tab) {
+  const char* host_cmd = nullptr;
+  switch (command_id) {
+    case IDC_NEW_TAB:
+      host_cmd = "new-tab";
+      break;
+    case IDC_NEW_WINDOW:
+      host_cmd = "new-window";
+      break;
+    case IDC_NEW_INCOGNITO_WINDOW:
+      host_cmd = "new-incognito";
+      break;
+    case IDC_CLOSE_TAB:
+    case IDC_CLOSE_WINDOW:
+      host_cmd = "close-tab";
+      break;
+    case IDC_RESTORE_TAB:
+      host_cmd = "reopen-closed-tab";
+      break;
+    case IDC_FOCUS_LOCATION:
+      host_cmd = "focus-location";
+      break;
+    case IDC_FIND:
+      host_cmd = "find";
+      break;
+    case IDC_FIND_NEXT:
+      host_cmd = "find-next";
+      break;
+    case IDC_FIND_PREVIOUS:
+      host_cmd = "find-prev";
+      break;
+    case IDC_SHOW_HISTORY:
+    case IDC_SHOW_BOOKMARK_MANAGER:
+    case IDC_SHOW_DOWNLOADS:
+      host_cmd = "open-library";
+      break;
+    case IDC_BOOKMARK_THIS_TAB:
+      host_cmd = "bookmark-tab";
+      break;
+    case IDC_OPTIONS:
+      host_cmd = "open-settings";
+      break;
+    default:
+      break;
+  }
+  if (host_cmd != nullptr) {
+    if (owner_ && !owner_->tab_id.empty() && g_callbacks.on_page_bridge_message) {
       const std::string tid = owner_->tab_id;
+      const std::string payload =
+          std::string("{\"type\":\"host-command\",\"command\":\"") + host_cmd + "\"}";
       dispatch_async(dispatch_get_main_queue(), ^{
-        if (g_callbacks.on_open_new_tab) {
-          g_callbacks.on_open_new_tab(g_callbacks.context, tid.c_str(),
-                                      "arko://newtab");
+        if (g_callbacks.on_page_bridge_message) {
+          g_callbacks.on_page_bridge_message(g_callbacks.context, tid.c_str(),
+                                             payload.c_str());
         }
       });
     }
-    return true;
-  }
-  if (command_id == IDC_CLOSE_TAB || command_id == IDC_CLOSE_WINDOW) {
     return true;
   }
   return false;
@@ -2459,6 +2983,11 @@ void arko_cef_surface_set_bootstrap_script(ArkoCefSurfaceRef surface,
 void* arko_cef_surface_get_nsview(ArkoCefSurfaceRef surface) {
   if (!surface || !surface->container_view) return nullptr;
   return (__bridge void*)surface->container_view;
+}
+
+void arko_cef_surface_sync_geometry(ArkoCefSurfaceRef surface) {
+  if (!surface || !surface->container_view) return;
+  [surface->container_view syncEmbeddedChromeWindow];
 }
 
 void arko_cef_surface_load_url(ArkoCefSurfaceRef surface, const char* url) {
@@ -2648,6 +3177,18 @@ void arko_cef_surface_capture_ax_snapshot_async(ArkoCefSurfaceRef surface,
   PerformCefMessagePumpWork();
 }
 
+void arko_cef_surface_capture_screenshot_async(ArkoCefSurfaceRef surface,
+                                               int64_t request_id) {
+  if (!surface || !surface->client) {
+    if (g_callbacks.on_screenshot_result) {
+      g_callbacks.on_screenshot_result(g_callbacks.context, request_id, false, "");
+    }
+    return;
+  }
+  surface->client->CaptureScreenshotAsync(request_id);
+  PerformCefMessagePumpWork();
+}
+
 char* arko_cef_surface_export_network_apis_json(ArkoCefSurfaceRef surface) {
   if (!surface || !surface->client || !surface->client->net_api_ring()) {
     return arko_cef_util::DuplicateCString("[]");
@@ -2724,6 +3265,7 @@ ArkoCefSurfaceRef arko_cef_surface_create(const char*, const char*, const char*,
 void arko_cef_surface_rebind_tab_id(ArkoCefSurfaceRef, const char*) {}
 void arko_cef_surface_set_bootstrap_script(ArkoCefSurfaceRef, const char*) {}
 void* arko_cef_surface_get_nsview(ArkoCefSurfaceRef) { return nullptr; }
+void arko_cef_surface_sync_geometry(ArkoCefSurfaceRef) {}
 void arko_cef_surface_load_url(ArkoCefSurfaceRef, const char*) {}
 void arko_cef_surface_go_back(ArkoCefSurfaceRef) {}
 void arko_cef_surface_go_forward(ArkoCefSurfaceRef) {}
@@ -2741,6 +3283,7 @@ void arko_cef_surface_eval_js_world_async(ArkoCefSurfaceRef, int64_t, const char
 void arko_cef_surface_eval_js_async(ArkoCefSurfaceRef, int64_t, const char*) {}
 void arko_cef_surface_execute_js(ArkoCefSurfaceRef, const char*) {}
 void arko_cef_surface_capture_ax_snapshot_async(ArkoCefSurfaceRef, int64_t) {}
+void arko_cef_surface_capture_screenshot_async(ArkoCefSurfaceRef, int64_t) {}
 char* arko_cef_surface_export_network_apis_json(ArkoCefSurfaceRef) {
   return arko_cef_util::DuplicateCString("[]");
 }

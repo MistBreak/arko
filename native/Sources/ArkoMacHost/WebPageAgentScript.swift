@@ -447,51 +447,6 @@ enum WebPageAgentScript {
             observeHeadMetaMutations();
           }
 
-          const registrableRoot = (host) => {
-            const clean = String(host || "").toLowerCase().replace(/^www\\./, "");
-            const parts = clean.split(".").filter(Boolean);
-            if (parts.length <= 2) return clean;
-            const twoPartTlds = new Set(["co.uk", "org.uk", "com.cn", "net.cn", "org.cn", "co.jp", "com.au", "com.hk", "com.tw"]);
-            const tail2 = parts.slice(-2).join(".");
-            if (twoPartTlds.has(tail2) && parts.length >= 3) {
-              return parts.slice(-3).join(".");
-            }
-            return tail2;
-          };
-
-          document.addEventListener("click", (e) => {
-            if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey) return;
-            const rawTarget = e.target && e.target.nodeType === 1 ? e.target : e.target?.parentElement;
-            const anchor = rawTarget?.closest?.("a[href]");
-            if (!anchor) return;
-            const rawHref = anchor.getAttribute("href") || "";
-            if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:")) return;
-            let resolved = null;
-            try {
-              resolved = new URL(anchor.href, location.href);
-            } catch (_) {
-              return;
-            }
-            if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return;
-
-            if (e.shiftKey) {
-              e.preventDefault();
-              e.stopPropagation();
-              post({ type: "peek-link", url: resolved.href, reason: "shift-click" });
-              return;
-            }
-
-            if (state.isPinnedTab && location.protocol.startsWith("http")) {
-              const curRoot = registrableRoot(location.hostname);
-              const nextRoot = registrableRoot(resolved.hostname);
-              if (curRoot && nextRoot && curRoot !== nextRoot) {
-                e.preventDefault();
-                e.stopPropagation();
-                post({ type: "peek-link", url: resolved.href, reason: "pinned-external" });
-              }
-            }
-          }, true);
-
           const updateOverlayConfig = (cfg) => {
             if (!cfg) return;
             if (typeof cfg.lang === "string") state.lang = cfg.lang;

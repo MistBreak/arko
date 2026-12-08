@@ -156,16 +156,30 @@ final class ArkoBrowserViewModel {
     var findBarOpen = false {
         didSet { if findBarOpen != oldValue { onOverlayStateChanged?() } }
     }
+    var findFocusGeneration: UInt64 = 0
     var findQuery = ""
     var findMatched: Bool?
     var findMatchCount: Int = 0
     var findActiveOrdinal: Int = 0
 
-    var settingsOpen = false
+    var settingsOpen = false {
+        didSet { if settingsOpen != oldValue { onOverlayStateChanged?() } }
+    }
     var settingsSelectedTab: String = "general"
-    var libraryOpen = false
-    var connectToolsOpen = false
-    var onboardingMode: String? = nil
+    var libraryOpen = false {
+        didSet { if libraryOpen != oldValue { onOverlayStateChanged?() } }
+    }
+    var connectToolsOpen = false {
+        didSet { if connectToolsOpen != oldValue { onOverlayStateChanged?() } }
+    }
+    var onboardingMode: String? = nil {
+        didSet {
+            if oldValue != nil && onboardingMode == nil {
+                ensureActiveSurfacesLoaded()
+                onLayoutChangeRequested?(false, false)
+            }
+        }
+    }
     var updateState = ArkoUpdateState(
         currentVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.5.0"
     )
@@ -176,9 +190,12 @@ final class ArkoBrowserViewModel {
     var extensionPopoverAnchorRect: NSRect? = nil
     var draggingTabId: String? = nil
     var draggingFolderId: String? = nil
+    var sidebarRenamingFolderId: String? = nil
     var hasPendingLiveTabOrderChanges: Bool = false
     var downloadsPopoverOpen = false
-    var extensionsPopoverOpen = false
+    var extensionsPopoverOpen = false {
+        didSet { if extensionsPopoverOpen != oldValue { onOverlayStateChanged?() } }
+    }
     var activeExtensionPopup: ActiveExtensionPopupState? {
         didSet { if (activeExtensionPopup != nil) != (oldValue != nil) { onOverlayStateChanged?() } }
     }
@@ -190,7 +207,9 @@ final class ArkoBrowserViewModel {
     }
     var peekSurfaceHandle: WebSurfaceHandle?
 
-    var readerPayload: ExtractedReaderPayload?
+    var readerPayload: ExtractedReaderPayload? {
+        didSet { if readerPayload != oldValue { onOverlayStateChanged?() } }
+    }
     var inlineWriteHUD: InlineWriteHUDState? {
         didSet { if (inlineWriteHUD != nil) != (oldValue != nil) { onOverlayStateChanged?() } }
     }
@@ -203,6 +222,18 @@ final class ArkoBrowserViewModel {
     var forceBlankDraft: Bool = false
     var isStreamingChat = false
     var isAgentOperatingPage = false
+    var aiComposerFocusTick: Int = 0
+    @ObservationIgnored var aiSidebarFocusPending: Bool = false
+
+    /// True only when the right Chat sidebar is open AND explicitly pinned — compresses browser viewport.
+    var isAISidebarDocked: Bool {
+        preferences.aiSidebarOpen && preferences.aiSidebarPinned
+    }
+
+    /// True when the right Chat sidebar is open in unpinned floating overlay mode — floats over browser content without compressing it.
+    var isAISidebarFloating: Bool {
+        preferences.aiSidebarOpen && !preferences.aiSidebarPinned
+    }
 
     // Non-observable internal async tasks & memoized Space theme cache (zero 120Hz observation churn!)
     @ObservationIgnored let sidebarCarousel = SidebarCarouselDriver()
@@ -252,8 +283,6 @@ final class ArkoBrowserViewModel {
             }
         }
 
-        ensureActiveSurfacesLoaded()
-        refreshOmniboxHistorySuggestionsAsync()
         if !workspace.preferences.onboardingCompleted && workspace.activeWindowSessions.count <= 1 {
             if workspace.spaces.count > 3 || workspace.tabs.count > 6 {
                 workspace.preferences.onboardingCompleted = true
@@ -262,6 +291,11 @@ final class ArkoBrowserViewModel {
                 self.onboardingMode = "onboarding"
             }
         }
+
+        if self.onboardingMode == nil {
+            ensureActiveSurfacesLoaded()
+        }
+        refreshOmniboxHistorySuggestionsAsync()
     }
 
     func refreshOmniboxHistorySuggestionsAsync() {
@@ -314,6 +348,27 @@ final class ArkoBrowserViewModel {
 
     var pinnedToolbarExtensions: [ArkoExtensionRecord] {
         installedExtensions.filter { $0.enabled && $0.pinnedInToolbar }
+    }
+
+    /// Default number of pinned extension icons shown directly inline in the top toolbar before collapsing into the overflow trigger.
+    var inlineToolbarExtensionLimit: Int { 3 }
+
+    var visibleToolbarExtensions: [ArkoExtensionRecord] {
+        Array(pinnedToolbarExtensions.prefix(inlineToolbarExtensionLimit))
+    }
+
+    var overflowExtensionsCount: Int {
+        max(0, installedExtensions.count - visibleToolbarExtensions.count)
+    }
+
+    var activeTabChromeWebStoreExtensionId: String? {
+        guard let url = activeTab?.url else { return nil }
+        return ArkoExtensionManager.parseChromeWebStoreDetailExtensionId(from: url)
+    }
+
+    var isActiveTabWebStoreExtensionInstalled: Bool {
+        guard let extId = activeTabChromeWebStoreExtensionId else { return false }
+        return installedExtensions.contains { $0.id == extId || $0.webStoreId == extId }
     }
 
     // MARK: - Computed Space, Theme & Tab Projections
@@ -459,14 +514,14 @@ final class ArkoBrowserViewModel {
         let sp = activeSplitView
         guard sp.enabled, let id = sp.leftTabId else { return nil }
         let spId = sp.spaceId
-        return tabs.first(where: { $0.id == id && $0.spaceId == spId })
+        return tabs.first(where: { $0.id == id && ($0.spaceId == spId || $0.tier == .favorites) })
     }
 
     var rightSplitTab: ArkoTabRecord? {
         let sp = activeSplitView
         guard sp.enabled, let id = sp.rightTabId else { return nil }
         let spId = sp.spaceId
-        return tabs.first(where: { $0.id == id && $0.spaceId == spId })
+        return tabs.first(where: { $0.id == id && ($0.spaceId == spId || $0.tier == .favorites) })
     }
 
     var activeSpaceChatThreads: [DiaChatThreadRecord] {
@@ -656,7 +711,8 @@ final class ArkoBrowserViewModel {
         let selEnabled = preferences.selectionToolbarEnabled
         idlePrewarmWorkItem?.cancel()
         let prewarmWork = DispatchWorkItem { [weak self] in
-            self?.surfaceBackend.prewarmSurface(
+            guard let self, self.onboardingMode == nil else { return }
+            self.surfaceBackend.prewarmSurface(
                 for: profDir,
                 isDark: dark,
                 language: lang,
@@ -664,13 +720,15 @@ final class ArkoBrowserViewModel {
             )
         }
         idlePrewarmWorkItem = prewarmWork
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.50, execute: prewarmWork)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.40, execute: prewarmWork)
 
         evictColdSurfacesIfNeeded(protecting: tab.id)
         return handle
     }
 
     func ensureActiveSurfacesLoaded(immediateWarmOnly: Bool = false) {
+        deferredSpaceSurfaceTask?.cancel()
+        deferredSpaceSurfaceTask = nil
         if immediateWarmOnly {
             if activeSplitView.enabled {
                 if let left = leftSplitTab, workspace.surfacesByTabId[left.id] != nil { _ = ensureSurface(for: left) }
@@ -685,18 +743,6 @@ final class ArkoBrowserViewModel {
             if let right = rightSplitTab { _ = ensureSurface(for: right) }
         } else if let cur = activeTab {
             _ = ensureSurface(for: cur)
-        }
-        // Defer Favorite tab pre-mount until idle so foreground navigation never competes with background Chromium renderer spawns!
-        let curActiveId = activeTab?.id
-        if let firstFav = favoriteTabs.first(where: { $0.id != curActiveId && workspace.surfacesByTabId[$0.id] == nil }) {
-            deferredSpaceSurfaceTask?.cancel()
-            deferredSpaceSurfaceTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 650_000_000)
-                guard let self, !Task.isCancelled else { return }
-                if self.workspace.surfacesByTabId[firstFav.id] == nil {
-                    _ = self.ensureSurface(for: firstFav)
-                }
-            }
         }
     }
 

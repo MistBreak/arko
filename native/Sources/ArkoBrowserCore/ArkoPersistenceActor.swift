@@ -142,7 +142,10 @@ public actor ArkoPersistenceActor {
         includeCookies: Bool,
         includePasswords: Bool = false,
         includeSiteStorage: Bool? = nil,
+        includeExtensions: Bool = true,
         replaceStarterSpaces: Bool = true,
+        onlySessionsAndPasswords: Bool = false,
+        extensionManager: ArkoExtensionManager? = nil,
         isCefPartitionLoaded: (@Sendable (String) -> Bool)? = nil
     ) -> NativeBrowserImportSummary {
         ArkoNativeImporter.importFromBrowser(
@@ -151,8 +154,27 @@ public actor ArkoPersistenceActor {
             includeSafeStorageCookies: includeCookies,
             includeSavedPasswords: includePasswords,
             includeSiteStorage: includeSiteStorage,
+            includeExtensions: includeExtensions,
             replaceStarterSpaces: replaceStarterSpaces,
+            onlySessionsAndPasswords: onlySessionsAndPasswords,
+            extensionManager: extensionManager,
             isCefPartitionLoaded: isCefPartitionLoaded
+        )
+    }
+
+    public func inspectCefProfileCredentials(
+        partitions: [String]
+    ) -> [String: CefProfileCredentialStats] {
+        ArkoNativeImporter.inspectCefProfileCredentialStats(for: partitions)
+    }
+
+    public func extractOfflineFavicons(
+        candidate: DetectedBrowserCandidate,
+        targetURLs: [String]
+    ) -> [String: Data] {
+        ArkoNativeImporter.extractOfflineFaviconPNGs(
+            from: candidate,
+            forTargetURLs: targetURLs
         )
     }
 }

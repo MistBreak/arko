@@ -9,6 +9,10 @@ import ArkoBrowserCore
 @MainActor
 private final class WindowDragNSView: NSView {
     override var mouseDownCanMoveWindow: Bool { true }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+    }
+    override var fittingSize: NSSize { .zero }
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 {
@@ -27,6 +31,10 @@ struct ArkoWindowDragArea: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
 }
 
 // MARK: - 2. Tactile Arc/Dia Pressable Button Styles & Hover Toolbar Buttons
@@ -319,7 +327,7 @@ struct ArkoCalmBrandEmblemView: View {
 
 // MARK: - 4. High-DPI Native Favicon Cache + Brand Tint Extractor (`FaviconIcon.tsx` + `favicon-utils.ts` parity)
 
-struct FaviconBrandTint: Sendable, Equatable {
+struct FaviconBrandTint: Codable, Sendable, Equatable {
     let r: Double
     let g: Double
     let b: Double
@@ -342,11 +350,19 @@ final class ArkoFaviconCache {
     private var memoryImages: [String: NSImage] = [:]
     private var memoryInsertionOrder: [String] = []
     private var brandTints: [String: FaviconBrandTint] = [:]
+    private var knownDiskFilenames: Set<String> = []
     private var missingOnDiskKeys: Set<String> = []
     private var failedKeys: [String: Date] = [:]
     private var inFlightTasks: [String: Task<Void, Never>] = [:]
+    private var activeNetworkFetchCount: Int = 0
+    private var networkSlotWaiters: [CheckedContinuation<Void, Never>] = []
+    private let maxConcurrentNetworkFetches: Int = 6
+    private var brandTintSaveWorkItem: DispatchWorkItem?
+
     private let cacheDir: URL
+    private let brandTintsManifestURL: URL
     private let networkSession: URLSession
+    private let fastPreloadSession: URLSession
 
     private init() {
         let fm = FileManager.default
@@ -355,40 +371,35 @@ final class ArkoFaviconCache {
         let dir = caches.appendingPathComponent("Arko/Favicons", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         self.cacheDir = dir
+        self.brandTintsManifestURL = dir.appendingPathComponent("brand-tints-v1.json")
+
+        if let files = try? fm.contentsOfDirectory(atPath: dir.path) {
+            self.knownDiskFilenames = Set(files.filter { $0.hasSuffix(".png") })
+        }
+        if let manifestData = try? Data(contentsOf: self.brandTintsManifestURL),
+           let decoded = try? JSONDecoder().decode([String: FaviconBrandTint].self, from: manifestData) {
+            self.brandTints = decoded
+        }
 
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 4.5
-        cfg.timeoutIntervalForResource = 6.0
+        cfg.timeoutIntervalForRequest = 4.0
+        cfg.timeoutIntervalForResource = 5.5
         cfg.httpMaximumConnectionsPerHost = 6
         self.networkSession = URLSession(configuration: cfg)
+
+        let preloadCfg = URLSessionConfiguration.ephemeral
+        preloadCfg.timeoutIntervalForRequest = 2.4
+        preloadCfg.timeoutIntervalForResource = 3.2
+        preloadCfg.httpMaximumConnectionsPerHost = 6
+        self.fastPreloadSession = URLSession(configuration: preloadCfg)
     }
 
     static func registrableHost(for rawURL: String) -> String? {
-        guard let u = URL(string: rawURL),
-              let scheme = u.scheme?.lowercased(),
-              (scheme == "http" || scheme == "https"),
-              let rawHost = u.host?.lowercased(),
-              !rawHost.isEmpty
-        else { return nil }
-        let clean = rawHost.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
-        if clean == "localhost" || !clean.contains(".") || clean.hasSuffix(".local") || clean.hasSuffix(".internal") {
-            return nil
-        }
-        let octets = clean.split(separator: ".")
-        if octets.count == 4 && octets.allSatisfy({ Int($0) != nil }) {
-            return nil
-        }
-        return clean
+        ArkoNativeImporter.registrableHostKey(for: rawURL)
     }
 
     static func cacheKey(explicitFaviconURL: String?, pageURL: String) -> String {
-        if let explicitFaviconURL, !explicitFaviconURL.isEmpty {
-            return "fav:\(explicitFaviconURL)"
-        }
-        if let host = registrableHost(for: pageURL) {
-            return "host:\(host)"
-        }
-        return "url:\(pageURL)"
+        ArkoNativeImporter.faviconCacheKey(explicitFaviconURL: explicitFaviconURL, pageURL: pageURL)
     }
 
     /// Pure O(1) memory-only lookup safe for 120Hz SwiftUI `View.body` evaluation (zero disk I/O or bitmap sampling!).
@@ -404,6 +415,113 @@ final class ArkoFaviconCache {
         brandTints[key]
     }
 
+    /// Pre-populates in-memory `NSImage` entries for the active Space's cached disk icons right at startup
+    /// so Frame 1 renders crisp site icons & brand colors with zero `.task` storms or monogram flicker,
+    /// then warms remaining Spaces' disk-cached icons off-main-thread in a quiet background batch.
+    func hydrateFromDiskForStartup(
+        activeSpaceTabs: [ArkoTabRecord],
+        allTabs: [ArkoTabRecord],
+        bookmarks: [ArkoBookmarkRecord]
+    ) {
+        var hydratedSync = 0
+        for tab in activeSpaceTabs {
+            guard hydratedSync < 48 else { break }
+            guard !tab.url.isEmpty, tab.url != "arko://newtab", !tab.url.hasPrefix("arko://") else { continue }
+            let key = Self.cacheKey(explicitFaviconURL: tab.faviconURL, pageURL: tab.url)
+            guard memoryImages[key] == nil else { continue }
+            let filename = Self.diskFilename(forKey: key)
+            guard knownDiskFilenames.contains(filename) else { continue }
+            let fileURL = cacheDir.appendingPathComponent(filename)
+            if let img = NSImage(contentsOf: fileURL), img.size.width > 1 {
+                let tint = brandTints[key] ?? FaviconBrandTint(r: 0.5, g: 0.5, b: 0.55, isVibrant: false)
+                recordMemoryEntry(img, tint: tint, forKey: key, filename: filename, persistManifest: false)
+                hydratedSync += 1
+            }
+        }
+
+        // Collect remaining disk-cached keys across other Spaces & Bookmarks to warm asynchronously off `@MainActor`
+        var pendingDiskItems: [(key: String, filename: String, fileURL: URL, needsTintSample: Bool)] = []
+        var seenKeys = Set(memoryImages.keys)
+
+        for tab in allTabs {
+            guard pendingDiskItems.count < 320 else { break }
+            guard !tab.url.isEmpty, tab.url != "arko://newtab", !tab.url.hasPrefix("arko://") else { continue }
+            let key = Self.cacheKey(explicitFaviconURL: tab.faviconURL, pageURL: tab.url)
+            guard seenKeys.insert(key).inserted else { continue }
+            let filename = Self.diskFilename(forKey: key)
+            guard knownDiskFilenames.contains(filename) else { continue }
+            pendingDiskItems.append((key, filename, cacheDir.appendingPathComponent(filename), brandTints[key] == nil))
+        }
+        for bm in bookmarks.prefix(96) {
+            guard pendingDiskItems.count < 360 else { break }
+            let key = Self.cacheKey(explicitFaviconURL: bm.faviconURL, pageURL: bm.url)
+            guard seenKeys.insert(key).inserted else { continue }
+            let filename = Self.diskFilename(forKey: key)
+            guard knownDiskFilenames.contains(filename) else { continue }
+            pendingDiskItems.append((key, filename, cacheDir.appendingPathComponent(filename), brandTints[key] == nil))
+        }
+
+        guard !pendingDiskItems.isEmpty else { return }
+        let itemsToWarm = pendingDiskItems
+        Task.detached(priority: .utility) {
+            var loadedBatch: [(key: String, filename: String, data: Data, sampledTint: FaviconBrandTint?)] = []
+            loadedBatch.reserveCapacity(itemsToWarm.count)
+            for item in itemsToWarm {
+                guard let data = try? Data(contentsOf: item.fileURL), !data.isEmpty else { continue }
+                var sampled: FaviconBrandTint? = nil
+                if item.needsTintSample, let img = NSImage(data: data), img.size.width > 1 {
+                    sampled = Self.sampleBrandTint(from: img)
+                }
+                loadedBatch.append((item.key, item.filename, data, sampled))
+            }
+            guard !loadedBatch.isEmpty else { return }
+            let finalizedBatch = loadedBatch
+            await MainActor.run {
+                let cache = ArkoFaviconCache.shared
+                var didSampleNewTint = false
+                for entry in finalizedBatch {
+                    guard cache.memoryImages[entry.key] == nil,
+                          let img = NSImage(data: entry.data),
+                          img.size.width > 1
+                    else { continue }
+                    let tint = cache.brandTints[entry.key]
+                        ?? entry.sampledTint
+                        ?? FaviconBrandTint(r: 0.5, g: 0.5, b: 0.55, isVibrant: false)
+                    if entry.sampledTint != nil { didSampleNewTint = true }
+                    cache.recordMemoryEntry(
+                        img,
+                        tint: tint,
+                        forKey: entry.key,
+                        filename: entry.filename,
+                        persistManifest: false
+                    )
+                }
+                if didSampleNewTint {
+                    cache.scheduleBrandTintsManifestSave()
+                }
+            }
+        }
+    }
+
+    private func acquireNetworkFetchSlot() async {
+        if activeNetworkFetchCount < maxConcurrentNetworkFetches {
+            activeNetworkFetchCount += 1
+            return
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            networkSlotWaiters.append(cont)
+        }
+    }
+
+    private func releaseNetworkFetchSlot() {
+        if !networkSlotWaiters.isEmpty {
+            let next = networkSlotWaiters.removeFirst()
+            next.resume()
+        } else {
+            activeNetworkFetchCount = max(0, activeNetworkFetchCount - 1)
+        }
+    }
+
     func loadImage(explicitFaviconURL: String?, pageURL: String) async -> NSImage? {
         let key = Self.cacheKey(explicitFaviconURL: explicitFaviconURL, pageURL: pageURL)
         if let mem = memoryImages[key] {
@@ -417,87 +535,71 @@ final class ArkoFaviconCache {
             return memoryImages[key]
         }
 
-        let diskURL = missingOnDiskKeys.contains(key) ? nil : diskFileURL(forKey: key)
+        let filename = Self.diskFilename(forKey: key)
+        let shouldCheckDisk = knownDiskFilenames.contains(filename) && !missingOnDiskKeys.contains(key)
+        let diskURL = cacheDir.appendingPathComponent(filename)
+        let existingTint = brandTints[key]
         let session = self.networkSession
 
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
             defer { self.inFlightTasks.removeValue(forKey: key) }
 
-            // 0. Check disk cache off the main thread so cold hits never stall 120Hz UI frames
-            if let diskURL {
+            // 0. Check disk cache off the main thread (reusing persisted brand tint if already in manifest!)
+            if shouldCheckDisk {
                 let diskLoaded: (Data, FaviconBrandTint)? = await Task.detached(priority: .utility) {
-                    guard let data = try? Data(contentsOf: diskURL), !data.isEmpty,
-                          let img = NSImage(data: data), img.size.width > 1 else {
+                    guard let data = try? Data(contentsOf: diskURL), !data.isEmpty else {
+                        return nil
+                    }
+                    if let existingTint {
+                        return (data, existingTint)
+                    }
+                    guard let img = NSImage(data: data), img.size.width > 1 else {
                         return nil
                     }
                     return (data, Self.sampleBrandTint(from: img))
                 }.value
 
                 if let (diskData, tint) = diskLoaded, let img = NSImage(data: diskData), img.size.width > 1 {
-                    self.recordMemoryEntry(img, tint: tint, forKey: key)
+                    self.recordMemoryEntry(
+                        img,
+                        tint: tint,
+                        forKey: key,
+                        filename: filename,
+                        persistManifest: existingTint == nil
+                    )
                     return
                 } else {
                     self.missingOnDiskKeys.insert(key)
+                    self.knownDiskFilenames.remove(filename)
                 }
             }
 
-            // 1. Decode `data:image/...` inline URI directly without network round-trip
+            // 1. Decode `data:image/...` inline URI off the main thread without network round-trip
             if let explicit = explicitFaviconURL, explicit.lowercased().hasPrefix("data:image") {
-                if let img = Self.decodeDataURIImage(explicit) {
-                    self.storeInCache(img, data: nil, forKey: key)
+                let decodedInline: (Data, FaviconBrandTint)? = await Task.detached(priority: .utility) {
+                    guard let raw = Self.decodeDataURIRawBytes(explicit) else { return nil }
+                    return Self.normalizeAndPersistImageBytes(raw, to: diskURL)
+                }.value
+                if let (pngData, tint) = decodedInline, let img = NSImage(data: pngData), img.size.width > 1 {
+                    self.recordMemoryEntry(img, tint: tint, forKey: key, filename: filename, persistManifest: true)
                     return
                 }
             }
 
-            // 2. Build ordered candidate URLs: explicit favicon URL -> Google S2 64px -> origin `/favicon.ico`
-            var candidates: [URL] = []
-            if let explicit = explicitFaviconURL,
-               !explicit.isEmpty,
-               !explicit.lowercased().hasPrefix("data:"),
-               let u = URL(string: explicit) {
-                candidates.append(u)
-            }
-            if let host = Self.registrableHost(for: pageURL),
-               let encoded = host.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let s2 = URL(string: "https://www.google.com/s2/favicons?domain=\(encoded)&sz=64") {
-                if !candidates.contains(s2) {
-                    candidates.append(s2)
-                }
-            }
-            if let page = URL(string: pageURL),
-               let scheme = page.scheme?.lowercased(),
-               (scheme == "https" || scheme == "http"),
-               let host = page.host,
-               Self.registrableHost(for: pageURL) != nil {
-                var comps = URLComponents()
-                comps.scheme = scheme
-                comps.host = host
-                comps.port = page.port
-                comps.path = "/favicon.ico"
-                if let ico = comps.url, !candidates.contains(ico) {
-                    candidates.append(ico)
-                }
-            }
-
+            // 2. Build ordered candidate URLs & fetch with bounded concurrency + off-main-thread decode & tint sampling
+            let candidates = Self.buildCandidateURLs(explicitFaviconURL: explicitFaviconURL, pageURL: pageURL)
             guard !candidates.isEmpty else { return }
 
-            for cand in candidates {
-                do {
-                    var req = URLRequest(url: cand)
-                    req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
-                    let (data, resp) = try await session.data(for: req)
-                    if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                        continue
-                    }
-                    guard !data.isEmpty, data.count <= 524_288 else { continue }
-                    if let img = NSImage(data: data), img.size.width > 1, img.size.height > 1 {
-                        self.storeInCache(img, data: data, forKey: key)
-                        return
-                    }
-                } catch {
-                    continue
-                }
+            await self.acquireNetworkFetchSlot()
+            let fetched: (Data, FaviconBrandTint)? = await Task.detached(priority: .utility) {
+                await Self.fetchDecodeAndPersistCandidates(candidates, session: session, to: diskURL)
+            }.value
+            self.releaseNetworkFetchSlot()
+
+            if let (pngData, tint) = fetched, let img = NSImage(data: pngData), img.size.width > 1 {
+                self.recordMemoryEntry(img, tint: tint, forKey: key, filename: filename, persistManifest: true)
+                return
             }
 
             self.failedKeys[key] = Date()
@@ -508,52 +610,334 @@ final class ArkoFaviconCache {
         return memoryImages[key]
     }
 
-    private func recordMemoryEntry(_ image: NSImage, tint: FaviconBrandTint, forKey key: String) {
+    /// Batch preloads & persists all site favicons and 16x16 vibrant brand tints during Browser Import
+    /// (combining instant offline SQLite `Favicons` blobs with bounded concurrent network fill for remaining hosts)
+    /// so entering the browser has 100% ready icons and zero post-launch prefetch stutter!
+    func preloadWorkspaceAssets(
+        tabs: [ArkoTabRecord],
+        bookmarks: [ArkoBookmarkRecord],
+        offlinePNGsByKey: [String: Data],
+        onProgress: @escaping @MainActor (_ completed: Int, _ total: Int) -> Void
+    ) async {
+        struct PreloadTarget: Sendable {
+            let key: String
+            let filename: String
+            let fileURL: URL
+            let explicitFaviconURL: String?
+            let pageURL: String
+            let offlineBlob: Data?
+        }
+
+        // Prioritize Favorites -> Pinned -> Today tabs -> Top Bookmarks, deduplicating by cacheKey
+        let orderedTabs = tabs.sorted { lhs, rhs in
+            func rank(_ tier: ArcTabTier) -> Int {
+                switch tier {
+                case .favorites: return 0
+                case .pinned: return 1
+                case .today: return 2
+                }
+            }
+            let rL = rank(lhs.tier)
+            let rR = rank(rhs.tier)
+            return rL != rR ? (rL < rR) : (lhs.sortOrder < rhs.sortOrder)
+        }
+
+        var targets: [PreloadTarget] = []
+        var seenKeys = Set<String>()
+
+        func appendCandidate(explicitFavicon: String?, url: String) {
+            guard !url.isEmpty,
+                  url != "arko://newtab",
+                  !url.hasPrefix("arko://"),
+                  (url.lowercased().hasPrefix("https://") || url.lowercased().hasPrefix("http://"))
+            else { return }
+            let key = Self.cacheKey(explicitFaviconURL: explicitFavicon, pageURL: url)
+            guard seenKeys.insert(key).inserted else { return }
+
+            let filename = Self.diskFilename(forKey: key)
+            let fileURL = cacheDir.appendingPathComponent(filename)
+            let offline = offlinePNGsByKey[key]
+
+            // Already warm in memory AND brand tint computed? Still allow fresh offline blob upgrade if uncached on disk.
+            if memoryImages[key] != nil && brandTints[key] != nil && knownDiskFilenames.contains(filename) {
+                return
+            }
+            // Already on disk? Just hydrate off-main-thread without network!
+            targets.append(
+                PreloadTarget(
+                    key: key,
+                    filename: filename,
+                    fileURL: fileURL,
+                    explicitFaviconURL: explicitFavicon,
+                    pageURL: url,
+                    offlineBlob: offline
+                )
+            )
+        }
+
+        for tab in orderedTabs {
+            appendCandidate(explicitFavicon: tab.faviconURL, url: tab.url)
+        }
+        for bm in bookmarks.prefix(96) {
+            appendCandidate(explicitFavicon: bm.faviconURL, url: bm.url)
+        }
+
+        let totalCount = targets.count
+        guard totalCount > 0 else {
+            onProgress(1, 1)
+            return
+        }
+
+        onProgress(0, totalCount)
+
+        let existingDiskSet = self.knownDiskFilenames
+        let existingTints = self.brandTints
+        let session = self.fastPreloadSession
+        let maxWorkers = min(8, totalCount)
+
+        struct ResolvedPreloadOutcome: Sendable {
+            let key: String
+            let filename: String
+            let pngData: Data?
+            let tint: FaviconBrandTint?
+        }
+
+        var completedCount = 0
+
+        await withTaskGroup(of: ResolvedPreloadOutcome.self) { group in
+            var nextIndex = 0
+            while nextIndex < maxWorkers {
+                let item = targets[nextIndex]
+                nextIndex += 1
+                let hasDisk = existingDiskSet.contains(item.filename)
+                let savedTint = existingTints[item.key]
+                group.addTask(priority: .utility) {
+                    if hasDisk, let diskData = try? Data(contentsOf: item.fileURL), !diskData.isEmpty {
+                        if let savedTint {
+                            return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: diskData, tint: savedTint)
+                        }
+                        if let img = NSImage(data: diskData), img.size.width > 1 {
+                            return ResolvedPreloadOutcome(
+                                key: item.key,
+                                filename: item.filename,
+                                pngData: diskData,
+                                tint: Self.sampleBrandTint(from: img)
+                            )
+                        }
+                    }
+                    if let blob = item.offlineBlob,
+                       let (png, tint) = Self.normalizeAndPersistImageBytes(blob, to: item.fileURL) {
+                        return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
+                    }
+                    if let explicit = item.explicitFaviconURL,
+                       explicit.lowercased().hasPrefix("data:image"),
+                       let raw = Self.decodeDataURIRawBytes(explicit),
+                       let (png, tint) = Self.normalizeAndPersistImageBytes(raw, to: item.fileURL) {
+                        return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
+                    }
+                    let cands = Self.buildCandidateURLs(explicitFaviconURL: item.explicitFaviconURL, pageURL: item.pageURL)
+                    if !cands.isEmpty,
+                       let (png, tint) = await Self.fetchDecodeAndPersistCandidates(cands, session: session, to: item.fileURL) {
+                        return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
+                    }
+                    return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: nil, tint: nil)
+                }
+            }
+
+            while let outcome = await group.next() {
+                completedCount += 1
+                if let pngData = outcome.pngData,
+                   let tint = outcome.tint,
+                   let img = NSImage(data: pngData),
+                   img.size.width > 1 {
+                    self.recordMemoryEntry(
+                        img,
+                        tint: tint,
+                        forKey: outcome.key,
+                        filename: outcome.filename,
+                        persistManifest: false
+                    )
+                }
+                onProgress(completedCount, totalCount)
+
+                if nextIndex < totalCount {
+                    let item = targets[nextIndex]
+                    nextIndex += 1
+                    let hasDisk = existingDiskSet.contains(item.filename)
+                    let savedTint = existingTints[item.key]
+                    group.addTask(priority: .utility) {
+                        if hasDisk, let diskData = try? Data(contentsOf: item.fileURL), !diskData.isEmpty {
+                            if let savedTint {
+                                return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: diskData, tint: savedTint)
+                            }
+                            if let img = NSImage(data: diskData), img.size.width > 1 {
+                                return ResolvedPreloadOutcome(
+                                    key: item.key,
+                                    filename: item.filename,
+                                    pngData: diskData,
+                                    tint: Self.sampleBrandTint(from: img)
+                                )
+                            }
+                        }
+                        if let blob = item.offlineBlob,
+                           let (png, tint) = Self.normalizeAndPersistImageBytes(blob, to: item.fileURL) {
+                            return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
+                        }
+                        if let explicit = item.explicitFaviconURL,
+                           explicit.lowercased().hasPrefix("data:image"),
+                           let raw = Self.decodeDataURIRawBytes(explicit),
+                           let (png, tint) = Self.normalizeAndPersistImageBytes(raw, to: item.fileURL) {
+                            return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
+                        }
+                        let cands = Self.buildCandidateURLs(explicitFaviconURL: item.explicitFaviconURL, pageURL: item.pageURL)
+                        if !cands.isEmpty,
+                           let (png, tint) = await Self.fetchDecodeAndPersistCandidates(cands, session: session, to: item.fileURL) {
+                            return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: png, tint: tint)
+                        }
+                        return ResolvedPreloadOutcome(key: item.key, filename: item.filename, pngData: nil, tint: nil)
+                    }
+                }
+            }
+        }
+
+        flushBrandTintsManifestNow()
+    }
+
+    private func recordMemoryEntry(
+        _ image: NSImage,
+        tint: FaviconBrandTint,
+        forKey key: String,
+        filename: String,
+        persistManifest: Bool
+    ) {
         if memoryImages[key] == nil {
             memoryInsertionOrder.append(key)
-            if memoryInsertionOrder.count > 320 {
+            if memoryInsertionOrder.count > 640 {
                 let evicted = memoryInsertionOrder.removeFirst()
                 memoryImages.removeValue(forKey: evicted)
             }
         }
         memoryImages[key] = image
+        let tintChanged = (brandTints[key] != tint)
         brandTints[key] = tint
+        knownDiskFilenames.insert(filename)
         missingOnDiskKeys.remove(key)
+        failedKeys.removeValue(forKey: key)
+        if persistManifest && tintChanged {
+            scheduleBrandTintsManifestSave()
+        }
     }
 
-    private func storeInCache(_ image: NSImage, data: Data?, forKey key: String) {
-        let tint = Self.sampleBrandTint(from: image)
-        recordMemoryEntry(image, tint: tint, forKey: key)
-        if let raw = data ?? image.tiffRepresentation {
-            let fileURL = diskFileURL(forKey: key)
-            Task.detached(priority: .utility) {
-                if let rep = NSBitmapImageRep(data: raw),
-                   let png = rep.representation(using: .png, properties: [:]) {
-                    try? png.write(to: fileURL, options: .atomic)
-                } else {
-                    try? raw.write(to: fileURL, options: .atomic)
-                }
+    private func scheduleBrandTintsManifestSave() {
+        brandTintSaveWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.flushBrandTintsManifestNow()
+        }
+        brandTintSaveWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.80, execute: item)
+    }
+
+    private func flushBrandTintsManifestNow() {
+        brandTintSaveWorkItem?.cancel()
+        brandTintSaveWorkItem = nil
+        let snapshot = self.brandTints
+        let targetURL = self.brandTintsManifestURL
+        Task.detached(priority: .utility) {
+            if let encoded = try? JSONEncoder().encode(snapshot) {
+                try? encoded.write(to: targetURL, options: .atomic)
             }
         }
     }
 
-    private func diskFileURL(forKey key: String) -> URL {
+    nonisolated private static func diskFilename(forKey key: String) -> String {
         let digest = SHA256.hash(data: Data(key.utf8))
         let hex = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
-        return cacheDir.appendingPathComponent("\(hex).png")
+        return "\(hex).png"
     }
 
-    private static func decodeDataURIImage(_ uri: String) -> NSImage? {
+    nonisolated private static func buildCandidateURLs(explicitFaviconURL: String?, pageURL: String) -> [URL] {
+        var candidates: [URL] = []
+        if let explicit = explicitFaviconURL,
+           !explicit.isEmpty,
+           !explicit.lowercased().hasPrefix("data:"),
+           let u = URL(string: explicit) {
+            candidates.append(u)
+        }
+        if let host = ArkoNativeImporter.registrableHostKey(for: pageURL),
+           let encoded = host.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+           let s2 = URL(string: "https://www.google.com/s2/favicons?domain=\(encoded)&sz=64") {
+            if !candidates.contains(s2) {
+                candidates.append(s2)
+            }
+        }
+        if let page = URL(string: pageURL),
+           let scheme = page.scheme?.lowercased(),
+           (scheme == "https" || scheme == "http"),
+           let host = page.host,
+           ArkoNativeImporter.registrableHostKey(for: pageURL) != nil {
+            var comps = URLComponents()
+            comps.scheme = scheme
+            comps.host = host
+            comps.port = page.port
+            comps.path = "/favicon.ico"
+            if let ico = comps.url, !candidates.contains(ico) {
+                candidates.append(ico)
+            }
+        }
+        return candidates
+    }
+
+    nonisolated private static func normalizeAndPersistImageBytes(_ rawData: Data, to fileURL: URL) -> (Data, FaviconBrandTint)? {
+        guard !rawData.isEmpty, rawData.count <= 524_288,
+              let img = NSImage(data: rawData),
+              img.size.width > 1, img.size.height > 1
+        else { return nil }
+        let tint = sampleBrandTint(from: img)
+        let persisted: Data
+        if let rep = NSBitmapImageRep(data: rawData),
+           let png = rep.representation(using: .png, properties: [:]) {
+            persisted = png
+        } else {
+            persisted = rawData
+        }
+        try? persisted.write(to: fileURL, options: .atomic)
+        return (persisted, tint)
+    }
+
+    nonisolated private static func fetchDecodeAndPersistCandidates(
+        _ candidates: [URL],
+        session: URLSession,
+        to fileURL: URL
+    ) async -> (Data, FaviconBrandTint)? {
+        for cand in candidates {
+            do {
+                var req = URLRequest(url: cand)
+                req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36", forHTTPHeaderField: "User-Agent")
+                let (data, resp) = try await session.data(for: req)
+                if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                    continue
+                }
+                if let normalized = normalizeAndPersistImageBytes(data, to: fileURL) {
+                    return normalized
+                }
+            } catch {
+                continue
+            }
+        }
+        return nil
+    }
+
+    nonisolated private static func decodeDataURIRawBytes(_ uri: String) -> Data? {
         guard let comma = uri.firstIndex(of: ",") else { return nil }
         let meta = uri[..<comma].lowercased()
         let payload = String(uri[uri.index(after: comma)...])
         if meta.contains(";base64") {
             let cleaned = payload.replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
             guard let data = Data(base64Encoded: cleaned), !data.isEmpty else { return nil }
-            return NSImage(data: data)
+            return data
         } else if let decoded = payload.removingPercentEncoding,
-                  let data = decoded.data(using: .utf8) {
-            return NSImage(data: data)
+                  let data = decoded.data(using: .utf8), !data.isEmpty {
+            return data
         }
         return nil
     }
@@ -1016,12 +1400,12 @@ private final class OmniboxAnchorProbeNSView: NSView {
               !isHiddenOrHasHiddenAncestor,
               let win = window,
               let contentView = win.contentView,
-              bounds.width > 24,
-              bounds.height > 10
+              bounds.width >= 16,
+              bounds.height >= 10
         else { return }
 
         let rectInRoot = convert(bounds, to: contentView)
-        guard rectInRoot.width > 24, rectInRoot.height > 10 else { return }
+        guard rectInRoot.width >= 16, rectInRoot.height >= 10 else { return }
 
         let delta = abs(rectInRoot.minX - lastReportedRect.minX)
             + abs(rectInRoot.minY - lastReportedRect.minY)
@@ -1057,6 +1441,10 @@ struct OmniboxAnchorProbeView: NSViewRepresentable {
         probe.isActiveAnchor = isActiveAnchor
         probe.onRectChange = onRectChange
         probe.reportIfNeeded()
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
     }
 }
 

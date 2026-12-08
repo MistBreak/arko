@@ -270,9 +270,8 @@ export class BrowserManager {
         })
     }
     void this.refreshConnectedTools(this.store.activeProfileId, true)
-    this.scheduleWarmViewForProfile(this.store.activeProfileId, 180)
-    this.scheduleFavoriteTabsPrewarm(this.store.activeProfileId, 1350)
-    this.scheduleFaviconPreload(450)
+    this.scheduleWarmViewForProfile(this.store.activeProfileId, 2800)
+    this.scheduleFaviconPreload(2600)
 
     this.onNativeThemeUpdated = () => {
       this.syncAllViewsOverlayConfig()
@@ -4502,9 +4501,8 @@ export class BrowserManager {
     this.persistTabs()
     this.syncViewsLayout()
     this.broadcastState()
-    this.scheduleWarmViewForProfile(profile.id, 180)
-    this.scheduleFavoriteTabsPrewarm(profile.id, 900)
-    this.scheduleFaviconPreload(120)
+    this.scheduleWarmViewForProfile(profile.id, 2200)
+    this.scheduleFaviconPreload(1200)
     void this.refreshConnectedTools(profile.id, true)
   }
 
@@ -5925,7 +5923,14 @@ export class BrowserManager {
     this.hydrateCachedFaviconsSync()
     this.persistTabs()
     this.syncViewsLayout()
-    this.scheduleFaviconPreload(250)
+    this.emitImportProgress(
+      'library',
+      97,
+      `Preloading site icons & warming workspace cache…`,
+      `正在预加载站点图标与空间渲染缓存…`
+    )
+    await this.runFaviconPreloadSweep()
+    this.scheduleWarmViewForProfile(this.store.activeProfileId, 40)
     void this.refreshConnectedTools(this.store.activeProfileId, false).then(() => {
       this.broadcastState()
     })

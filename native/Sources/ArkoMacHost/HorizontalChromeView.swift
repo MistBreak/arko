@@ -56,12 +56,6 @@ struct ArkoTabContextMenuContent: View {
 
             if !ArkoBrowserViewModel.isInternalURL(tab.url) {
                 Button {
-                    vm.openPeek(url: tab.url, sourceTabId: tab.id, reason: "context-menu")
-                } label: {
-                    Label(vm.isZh ? "在 Peek 卡片中预览" : "Preview in Peek Card", systemImage: "macwindow.on.rectangle")
-                }
-
-                Button {
                     _ = vm.dispatch(.openLittleArc(url: tab.url))
                 } label: {
                     Label(vm.isZh ? "弹出为 Little Arc 快查窗" : "Pop Out to Little Arc", systemImage: "pip.exit")
@@ -173,14 +167,11 @@ struct ArkoTabContextMenuContent: View {
                 Divider()
                 if vm.preferences.layoutMode == .vertical {
                     Button {
-                        let title = vm.isZh ? "新建文件夹" : "New Folder"
-                        vm.createColoredFolder(
-                            title: title,
-                            color: .indigo,
+                        if let created = vm.createFolderAndBeginRename(
+                            parentId: nil,
                             zone: tab.tier == .today ? "unpinned" : "pinned"
-                        )
-                        if let newest = vm.activeSpaceFolders.last {
-                            vm.assignTab(tab.id, toFolder: newest.id)
+                        ) {
+                            vm.assignTab(tab.id, toFolder: created.id)
                         }
                     } label: {
                         Text(vm.isZh ? "+ 新建文件夹并移入" : "+ New Folder")
@@ -189,13 +180,12 @@ struct ArkoTabContextMenuContent: View {
                     ForEach(ArkoTabGroupColor.allCases, id: \.self) { color in
                         Button {
                             let title = vm.isZh ? "\(color.label(isZh: true))分组" : "\(color.label(isZh: false)) Group"
-                            vm.createColoredFolder(
+                            if let created = vm.createColoredFolder(
                                 title: title,
                                 color: color,
                                 zone: tab.tier == .today ? "unpinned" : "pinned"
-                            )
-                            if let newest = vm.activeSpaceFolders.last {
-                                vm.assignTab(tab.id, toFolder: newest.id)
+                            ) {
+                                vm.assignTab(tab.id, toFolder: created.id)
                             }
                         } label: {
                             Text(vm.isZh ? "+ 新建「\(color.label(isZh: true))」分组并移入" : "+ New \(color.label(isZh: false)) Group")
@@ -209,6 +199,14 @@ struct ArkoTabContextMenuContent: View {
                         : (vm.isZh ? "移入彩色标签分组" : "Move to Tab Group"),
                     systemImage: "folder"
                 )
+            }
+
+            if vm.preferences.layoutMode == .vertical {
+                Button {
+                    vm.createFolderAndBeginRename(parentId: nil, zone: "pinned")
+                } label: {
+                    Label(vm.isZh ? "新建文件夹" : "New Folder", systemImage: "folder.badge.plus")
+                }
             }
 
             if vm.spaces.count > 1 {
@@ -975,7 +973,7 @@ struct DiaHorizontalChromeBarView: View {
                 }
 
                 let isEditingCompactBar = vm.commandBarOpen && !vm.commandBarCreatesNewTab
-                let compactProbeSignature = "\(vm.preferences.layoutMode.rawValue)-\(vm.preferences.compactTopBar)-\(vm.activeSpace.id)-\(vm.preferences.aiSidebarOpen)"
+                let compactProbeSignature = "\(vm.preferences.layoutMode.rawValue)-\(vm.preferences.compactTopBar)-\(vm.activeSpace.id)-\(vm.isAISidebarDocked)"
                 let compactParts = DiaAdaptiveTopBarView.formatURLDomainAndPath(curActiveURL ?? "")
                 let isCompactPlaceholder = curActiveURL == nil || curActiveURL == "arko://newtab" || (curActiveURL?.isEmpty ?? true)
 
@@ -1236,6 +1234,17 @@ struct DiaHorizontalChromeBarView: View {
                 HStack(spacing: 4) {
                     compactNavIcon("arrow.up.left.and.arrow.down.right", help: vm.isZh ? "展开完整智能地址栏 (⇧⌘B)" : "Expand Smart Bar (⇧⌘B)") {
                         vm.toggleCompactTopBar()
+                    }
+                    compactNavIcon(
+                        "puzzlepiece.extension",
+                        active: vm.extensionsPopoverOpen,
+                        help: vm.isZh ? "浏览器插件管理与添加" : "Browser Extensions"
+                    ) {
+                        vm.siteControlsMenuOpen = false
+                        vm.extensionsPopoverOpen.toggle()
+                    }
+                    .popover(isPresented: $vm.extensionsPopoverOpen, arrowEdge: .bottom) {
+                        ExtensionsQuickPopover(vm: vm)
                     }
                     compactNavIcon("rectangle.split.2x1", active: vm.activeSplitView.enabled, help: vm.isZh ? "并排分屏" : "Split View") {
                         vm.toggleSplitView()

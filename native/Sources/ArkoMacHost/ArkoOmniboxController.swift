@@ -81,63 +81,73 @@ extension ArkoBrowserViewModel {
         var seenURLs = Set<String>()
 
         if q.isEmpty {
-            let curActiveId = commandBarCreatesNewTab ? nil : activeTab?.id
-            let candidateTabs = tabs.filter { !Self.isInternalURL($0.url) && $0.id != curActiveId }
-            for tab in candidateTabs.prefix(4) {
+            if let cur = activeTab, !Self.isInternalURL(cur.url) {
+                seenURLs.insert(cur.url)
+            }
+            let curActiveId = activeTab?.id
+            let candidateTabs = tabs
+                .filter { !Self.isInternalURL($0.url) && $0.id != curActiveId }
+                .sorted { a, b in
+                    let aTs = workspace.liveLastActiveMsByTabId[a.id] ?? a.lastActiveEpochMs
+                    let bTs = workspace.liveLastActiveMsByTabId[b.id] ?? b.lastActiveEpochMs
+                    if aTs != bTs { return aTs > bTs }
+                    return a.sortOrder < b.sortOrder
+                }
+
+            for tab in candidateTabs.prefix(3) {
+                let domain = Self.displayDomain(for: tab.url)
                 items.append(
                     OmniboxSuggestionItem(
                         id: "switch-empty-\(tab.id)",
                         kind: .switchToTab(tabId: tab.id),
-                        title: tab.title.isEmpty ? Self.displayDomain(for: tab.url) : tab.title,
-                        subtitle: isZh ? "切换到已打开标签 · \(Self.displayDomain(for: tab.url))" : "Switch to Tab · \(Self.displayDomain(for: tab.url))",
+                        title: tab.title.isEmpty ? domain : tab.title,
+                        subtitle: domain,
                         targetValue: tab.url,
                         iconSystemName: "arrow.right.circle.fill"
                     )
                 )
                 seenURLs.insert(tab.url)
             }
-            for bm in bookmarks where !seenURLs.contains(bm.url) {
-                items.append(
-                    OmniboxSuggestionItem(
-                        id: "bm-\(bm.id)",
-                        kind: .bookmark,
-                        title: bm.title.isEmpty ? Self.stripDisplayProtocol(bm.url) : bm.title,
-                        subtitle: Self.stripDisplayProtocol(bm.url),
-                        targetValue: bm.url,
-                        iconSystemName: "star.fill"
-                    )
-                )
-                seenURLs.insert(bm.url)
-                if items.count >= 6 { break }
-            }
-            for h in cachedOmniboxHistory where !seenURLs.contains(h.url) {
+
+            var addedHistoryCount = 0
+            for h in cachedOmniboxHistory where !seenURLs.contains(h.url) && !Self.isInternalURL(h.url) {
+                let domain = Self.displayDomain(for: h.url)
+                let cleanSub = domain.isEmpty ? Self.stripDisplayProtocol(h.url) : domain
                 items.append(
                     OmniboxSuggestionItem(
                         id: "hist-\(h.url)",
                         kind: .history,
-                        title: h.title.isEmpty ? Self.stripDisplayProtocol(h.url) : h.title,
-                        subtitle: Self.stripDisplayProtocol(h.url),
+                        title: h.title.isEmpty ? cleanSub : h.title,
+                        subtitle: cleanSub,
                         targetValue: h.url,
                         iconSystemName: "clock"
                     )
                 )
                 seenURLs.insert(h.url)
-                if items.count >= 8 { break }
+                addedHistoryCount += 1
+                if addedHistoryCount >= 3 || items.count >= 6 { break }
             }
-            let allSkills = ResolvedSlashSkillItem.allSkills(custom: preferences.customSlashSkills, isZh: isZh)
-            for skill in allSkills.prefix(items.count < 5 ? 3 : 2) {
-                items.append(
-                    OmniboxSuggestionItem(
-                        id: "skill-\(skill.id)",
-                        kind: .slashSkill(command: skill.command),
-                        title: "\(skill.command) — \(skill.label)",
-                        subtitle: skill.subtitle,
-                        targetValue: skill.command,
-                        iconSystemName: "sparkles"
+
+            if addedHistoryCount == 0 && items.count < 4 {
+                for bm in bookmarks where !seenURLs.contains(bm.url) {
+                    let domain = Self.displayDomain(for: bm.url)
+                    let cleanSub = domain.isEmpty ? Self.stripDisplayProtocol(bm.url) : domain
+                    items.append(
+                        OmniboxSuggestionItem(
+                            id: "bm-\(bm.id)",
+                            kind: .bookmark,
+                            title: bm.title.isEmpty ? cleanSub : bm.title,
+                            subtitle: cleanSub,
+                            targetValue: bm.url,
+                            iconSystemName: "star"
+                        )
                     )
-                )
+                    seenURLs.insert(bm.url)
+                    if items.count >= 5 { break }
+                }
             }
-            return Array(items.prefix(9))
+
+            return Array(items.prefix(6))
         }
 
         let effectiveRawTarget = isCommandBarUnchangedInitialURL ? commandBarInitialURL : q
@@ -244,15 +254,16 @@ extension ArkoBrowserViewModel {
             )
         }
 
-        let skipTabId = commandBarCreatesNewTab ? nil : activeTab?.id
+        let skipTabId = activeTab?.id
         for tab in tabs where !Self.isInternalURL(tab.url) && tab.id != skipTabId {
             if tab.title.lowercased().contains(lowerQ) || tab.url.lowercased().contains(lowerQ) {
+                let domain = Self.displayDomain(for: tab.url)
                 items.append(
                     OmniboxSuggestionItem(
                         id: "switch-\(tab.id)",
                         kind: .switchToTab(tabId: tab.id),
-                        title: tab.title.isEmpty ? Self.displayDomain(for: tab.url) : tab.title,
-                        subtitle: isZh ? "切换到已打开标签 · \(Self.displayDomain(for: tab.url))" : "Switch to Tab · \(Self.displayDomain(for: tab.url))",
+                        title: tab.title.isEmpty ? domain : tab.title,
+                        subtitle: domain,
                         targetValue: tab.url,
                         iconSystemName: "arrow.right.circle.fill"
                     )
@@ -262,14 +273,16 @@ extension ArkoBrowserViewModel {
 
         for bm in bookmarks where !seenURLs.contains(bm.url) {
             if bm.title.lowercased().contains(lowerQ) || bm.url.lowercased().contains(lowerQ) {
+                let domain = Self.displayDomain(for: bm.url)
+                let cleanSub = domain.isEmpty ? Self.stripDisplayProtocol(bm.url) : domain
                 items.append(
                     OmniboxSuggestionItem(
                         id: "bm-q-\(bm.id)",
                         kind: .bookmark,
-                        title: bm.title.isEmpty ? Self.stripDisplayProtocol(bm.url) : bm.title,
-                        subtitle: Self.stripDisplayProtocol(bm.url),
+                        title: bm.title.isEmpty ? cleanSub : bm.title,
+                        subtitle: cleanSub,
                         targetValue: bm.url,
-                        iconSystemName: "star.fill"
+                        iconSystemName: "star"
                     )
                 )
                 seenURLs.insert(bm.url)
@@ -278,20 +291,22 @@ extension ArkoBrowserViewModel {
 
         for h in cachedOmniboxHistory where !seenURLs.contains(h.url) {
             if h.title.lowercased().contains(lowerQ) || h.url.lowercased().contains(lowerQ) {
+                let domain = Self.displayDomain(for: h.url)
+                let cleanSub = domain.isEmpty ? Self.stripDisplayProtocol(h.url) : domain
                 items.append(
                     OmniboxSuggestionItem(
                         id: "h-\(h.url)",
                         kind: .history,
-                        title: h.title.isEmpty ? Self.stripDisplayProtocol(h.url) : h.title,
-                        subtitle: Self.stripDisplayProtocol(h.url),
+                        title: h.title.isEmpty ? cleanSub : h.title,
+                        subtitle: cleanSub,
                         targetValue: h.url,
-                        iconSystemName: "clock.arrow.circlepath"
+                        iconSystemName: "clock"
                     )
                 )
                 seenURLs.insert(h.url)
             }
         }
-        return Array(items.prefix(8))
+        return Array(items.prefix(6))
     }
 
     func executeCommandBarSelection(_ explicitItem: OmniboxSuggestionItem? = nil, openInSplit: Bool = false) {
@@ -304,7 +319,7 @@ extension ArkoBrowserViewModel {
             : commandBarQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         closeCommandBar(restoreWebFocus: false)
 
-        if runSlashSkillIfLocal(raw) {
+        if explicitItem == nil && runSlashSkillIfLocal(raw) {
             return
         }
 
@@ -338,12 +353,7 @@ extension ArkoBrowserViewModel {
                     }
                     sendChatPrompt(resolved.expandedPrompt, threadId: thread.id, includeActiveTab: includeActive, mentions: autoMentions)
                 } else {
-                    if !preferences.aiSidebarOpen {
-                        preferences.aiSidebarOpen = true
-                        let snap = preferences
-                        Task { await persistence.savePreferences(snap) }
-                        onLayoutChangeRequested?(true, true)
-                    }
+                    setAISidebarOpen(true)
                     sendChatPrompt(resolved.expandedPrompt, includeActiveTab: includeActive, mentions: autoMentions)
                 }
                 return
@@ -476,31 +486,30 @@ extension ArkoBrowserViewModel {
         let targetTab = activeSplitView.enabled
             ? (activeSplitView.activePane == "right" ? rightSplitTab : leftSplitTab) ?? activeTab
             : activeTab
-        guard let tab = targetTab, let surface = surfacesByTabId[tab.id] else {
+        guard let tab = targetTab,
+              !Self.isInternalURL(tab.url),
+              let surface = surfacesByTabId[tab.id]
+        else {
             showToast(isZh ? "请先打开一个网页标签页再截图" : "Open a web tab first to capture screenshot")
             return
         }
-        let view = surface.nativeView
-        guard view.bounds.width > 10 && view.bounds.height > 10,
-              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
-        else {
-            showToast(isZh ? "未能捕获当前页面视图" : "Could not capture viewport image")
-            return
+        Task { @MainActor in
+            guard let pngData = await surface.captureViewportPNG(),
+                  let img = NSImage(data: pngData)
+            else {
+                self.showToast(self.isZh ? "未能捕获当前页面视图" : "Could not capture viewport image")
+                return
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([img])
+
+            let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            let stamp = Int(Date().timeIntervalSince1970)
+            let outURL = downloadsDir.appendingPathComponent("Arko-Screenshot-\(stamp).png")
+            try? pngData.write(to: outURL)
+            self.showToast(self.isZh ? "📸 已截图复制到剪贴板并保存至下载目录" : "📸 Captured screenshot to clipboard & Downloads")
         }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        guard let pngData = rep.representation(using: .png, properties: [:]) else { return }
-
-        let img = NSImage(size: view.bounds.size)
-        img.addRepresentation(rep)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([img])
-
-        let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        let stamp = Int(Date().timeIntervalSince1970)
-        let outURL = downloadsDir.appendingPathComponent("Arko-Screenshot-\(stamp).png")
-        try? pngData.write(to: outURL)
-        showToast(isZh ? "📸 已截图复制到剪贴板并保存至下载目录" : "📸 Captured screenshot to clipboard & Downloads")
     }
 
     func toggleReaderView() {
@@ -522,6 +531,12 @@ extension ArkoBrowserViewModel {
         }
     }
 
+    func openFindBar() {
+        findBarOpen = true
+        findFocusGeneration &+= 1
+        onLayoutChangeRequested?(false, false)
+    }
+
     func runFindInPage(forward: Bool = true) {
         guard let surface = activeInteractiveSurface else { return }
         let q = findQuery
@@ -539,6 +554,7 @@ extension ArkoBrowserViewModel {
         findMatchCount = 0
         findActiveOrdinal = 0
         peekSurfaceHandle?.clearFindSelection()
+        activeInteractiveSurface?.clearFindSelection()
         if let tab = activeTab {
             surfacesByTabId[tab.id]?.clearFindSelection()
         }

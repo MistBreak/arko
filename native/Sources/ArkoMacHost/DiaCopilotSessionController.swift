@@ -76,12 +76,7 @@ extension ArkoBrowserViewModel {
         } else {
             _ = insertAndActivateTab(url: chatURL, title: resolved.title, tier: .today, spaceId: activeSpace.id, activate: true)
         }
-        if preferences.aiSidebarOpen {
-            preferences.aiSidebarOpen = false
-            let snap = preferences
-            Task { await persistence.savePreferences(snap) }
-            onLayoutChangeRequested?(true, true)
-        }
+        setAISidebarOpen(false)
     }
 
     func dockChatTabToSidebar(threadId: String) {
@@ -95,12 +90,7 @@ extension ArkoBrowserViewModel {
                 navigateActiveOrTargetTab(input: "arko://newtab", targetTabId: hitTab.id)
             }
         }
-        if !preferences.aiSidebarOpen {
-            preferences.aiSidebarOpen = true
-            let snap = preferences
-            Task { await persistence.savePreferences(snap) }
-            onLayoutChangeRequested?(true, true)
-        }
+        setAISidebarOpen(true)
     }
 
     func exportThreadMarkdown(_ thread: DiaChatThreadRecord) {
@@ -1064,12 +1054,7 @@ extension ArkoBrowserViewModel {
             quickSelectionHUD = nil
             quotedSelectionText = trimmed
             quotedTabTitle = hitTab?.title ?? ""
-            if !preferences.aiSidebarOpen {
-                preferences.aiSidebarOpen = true
-                let snap = preferences
-                Task { await persistence.savePreferences(snap) }
-                onLayoutChangeRequested?(true, true)
-            }
+            setAISidebarOpen(true)
             return
         }
 
@@ -1201,12 +1186,7 @@ extension ArkoBrowserViewModel {
 
         forceBlankDraft = false
         activeThreadId = targetThreadId
-        if !preferences.aiSidebarOpen {
-            preferences.aiSidebarOpen = true
-            let snap = preferences
-            Task { await persistence.savePreferences(snap) }
-            onLayoutChangeRequested?(true, true)
-        }
+        setAISidebarOpen(true)
     }
 
     func saveMemoryQuick(_ content: String) {

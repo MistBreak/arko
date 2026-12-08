@@ -915,6 +915,7 @@ struct ArcCommandPaletteCard: View {
         let radius: CGFloat = isAnchoredTopBar ? 11.5 : 16.0
         let showSuggestionsBlock = !contextPickerOpen && !suggestions.isEmpty
         let canSubmit = !trimmedQuery.isEmpty || hasAttachments
+        let showActionStrip = hasAttachments || contextPickerOpen || (!trimmedQuery.isEmpty && !vm.isCommandBarUnchangedInitialURL)
 
         VStack(alignment: .leading, spacing: 0) {
             // Row 1: In-Place Aligned URL / Search / AI Input Row (`0.0pt` text shift from resting top bar!)
@@ -1007,13 +1008,24 @@ struct ArcCommandPaletteCard: View {
                         .help(vm.isZh ? "清空输入" : "Clear")
                     }
 
-                    if !isAnchoredTopBar && vm.commandBarCreatesNewTab {
-                        Text(vm.isZh ? "新标签" : "New Tab")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(fg.opacity(0.55))
-                            .padding(.horizontal, 7.5)
-                            .padding(.vertical, 3)
-                            .background(Capsule().fill(fg.opacity(0.07)))
+                    if !showActionStrip {
+                        Button {
+                            withAnimation(.spring(response: 0.18, dampingFraction: 0.90)) {
+                                contextPickerOpen.toggle()
+                            }
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(fg.opacity(0.45))
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(fg.opacity(0.05))
+                                )
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(vm.isZh ? "添加标签页或文件 (@)" : "Add tabs or files (@)")
                     }
                 }
             }
@@ -1064,92 +1076,87 @@ struct ArcCommandPaletteCard: View {
                 }
             }
 
-            // Row 2: Calm Dia Action Strip (`+ 添加标签页或文件`, contextual `Tab · 问 AI`, `分屏 ⌥↵`, `前往 ↵`)
-            HStack(spacing: 7) {
-                Button {
-                    withAnimation(.spring(response: 0.18, dampingFraction: 0.90)) {
-                        contextPickerOpen.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text(vm.isZh ? "添加标签页或文件" : "Add tabs or files")
-                            .font(.system(size: 11.5, weight: .medium))
-                    }
-                    .foregroundStyle(fg.opacity(contextPickerOpen ? 0.95 : 0.72))
-                    .padding(.horizontal, 9.5)
-                    .frame(height: isAnchoredTopBar ? 24 : 26)
-                    .background(Capsule().fill(contextPickerOpen ? fg.opacity(0.10) : Color.clear))
-                    .overlay(Capsule().strokeBorder(fg.opacity(contextPickerOpen ? 0.20 : 0.11), lineWidth: 0.8))
-                }
-                .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.96))
-
-                if !trimmedQuery.isEmpty && !vm.isCommandBarUnchangedInitialURL && !hasAttachments {
+            // Row 2: Contextual Action Strip (Only shown when typing, attaching context, or picking context)
+            if showActionStrip {
+                HStack(spacing: 7) {
                     Button {
-                        forcedMode = effectiveIsAI ? "web" : "ai"
-                    } label: {
-                        Text(effectiveIsAI ? (vm.isZh ? "Tab · 网页" : "Tab · Web") : (vm.isZh ? "Tab · 问 AI" : "Tab · Ask AI"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(fg.opacity(0.56))
-                            .padding(.horizontal, 8)
-                            .frame(height: 23)
-                            .background(Capsule().fill(fg.opacity(0.05)))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Spacer(minLength: 6)
-
-                if !effectiveIsAI && !trimmedQuery.isEmpty && !vm.isCommandBarUnchangedInitialURL {
-                    Button {
-                        submitOmnibox(openInSplit: true)
-                    } label: {
-                        HStack(spacing: 3.5) {
-                            Image(systemName: "rectangle.split.2x1")
-                                .font(.system(size: 10))
-                            Text(vm.isZh ? "分屏 ⌥↵" : "Split ⌥↵")
-                                .font(.system(size: 11, weight: .medium))
+                        withAnimation(.spring(response: 0.18, dampingFraction: 0.90)) {
+                            contextPickerOpen.toggle()
                         }
-                        .foregroundStyle(fg.opacity(0.62))
-                        .padding(.horizontal, 8)
-                        .frame(height: isAnchoredTopBar ? 24 : 26)
-                        .background(Capsule().fill(fg.opacity(0.06)))
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(vm.isZh ? "添加上下文" : "Add context")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(fg.opacity(contextPickerOpen ? 0.95 : 0.68))
+                        .padding(.horizontal, 9)
+                        .frame(height: isAnchoredTopBar ? 24 : 25)
+                        .background(Capsule().fill(contextPickerOpen ? fg.opacity(0.10) : Color.clear))
+                        .overlay(Capsule().strokeBorder(fg.opacity(contextPickerOpen ? 0.20 : 0.11), lineWidth: 0.8))
                     }
-                    .buttonStyle(.plain)
-                }
+                    .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.96))
 
-                Button {
-                    submitOmnibox(openInSplit: false)
-                } label: {
-                    HStack(spacing: 4.5) {
-                        Text(effectiveIsAI ? (vm.isZh ? "提问" : "Ask") : (vm.isZh ? "前往" : "Go"))
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Image(systemName: "return")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .opacity(0.8)
+                    if !trimmedQuery.isEmpty && !vm.isCommandBarUnchangedInitialURL && !hasAttachments {
+                        Button {
+                            forcedMode = effectiveIsAI ? "web" : "ai"
+                        } label: {
+                            Text(effectiveIsAI ? (vm.isZh ? "Tab · 网页" : "Tab · Web") : (vm.isZh ? "Tab · 问 AI" : "Tab · Ask AI"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(fg.opacity(0.52))
+                                .padding(.horizontal, 8)
+                                .frame(height: 23)
+                                .background(Capsule().fill(fg.opacity(0.05)))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .foregroundStyle(
-                        canSubmit
-                            ? (cardIsDark ? Color(red: 0.09, green: 0.09, blue: 0.11) : .white)
-                            : fg.opacity(0.35)
-                    )
-                    .padding(.horizontal, 12)
-                    .frame(height: isAnchoredTopBar ? 25 : 27)
-                    .background(
-                        Capsule().fill(
-                            canSubmit
-                                ? (cardIsDark ? Color(white: 0.92) : Color(red: 0.09, green: 0.09, blue: 0.11))
-                                : fg.opacity(0.07)
-                        )
-                    )
+
+                    Spacer(minLength: 6)
+
+                    if !effectiveIsAI && !trimmedQuery.isEmpty && !vm.isCommandBarUnchangedInitialURL {
+                        Button {
+                            submitOmnibox(openInSplit: true)
+                        } label: {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "rectangle.split.2x1")
+                                    .font(.system(size: 10))
+                                Text(vm.isZh ? "分屏 ⌥↵" : "Split ⌥↵")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundStyle(fg.opacity(0.58))
+                            .padding(.horizontal, 8)
+                            .frame(height: isAnchoredTopBar ? 24 : 25)
+                            .background(Capsule().fill(fg.opacity(0.06)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if canSubmit {
+                        Button {
+                            submitOmnibox(openInSplit: false)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(effectiveIsAI ? (vm.isZh ? "提问" : "Ask") : (vm.isZh ? "前往" : "Go"))
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Image(systemName: "return")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .opacity(0.8)
+                            }
+                            .foregroundStyle(cardIsDark ? Color(red: 0.09, green: 0.09, blue: 0.11) : .white)
+                            .padding(.horizontal, 11)
+                            .frame(height: isAnchoredTopBar ? 24 : 26)
+                            .background(
+                                Capsule().fill(cardIsDark ? Color(white: 0.92) : Color(red: 0.09, green: 0.09, blue: 0.11))
+                            )
+                        }
+                        .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.95))
+                    }
                 }
-                .buttonStyle(ArcPressableButtonStyle(pressedScale: 0.95))
-                .disabled(!canSubmit)
+                .padding(.horizontal, isAnchoredTopBar ? 10 : 13)
+                .padding(.top, 1)
+                .padding(.bottom, isAnchoredTopBar ? 7 : 9)
             }
-            .padding(.horizontal, isAnchoredTopBar ? 10 : 13)
-            .padding(.top, isAnchoredTopBar ? 1 : 2)
-            .padding(.bottom, isAnchoredTopBar ? 7 : 10)
 
             if contextPickerOpen {
                 Rectangle()
@@ -1222,12 +1229,9 @@ struct ArcCommandPaletteCard: View {
 
     private var inputPlaceholder: String {
         if hasAttachments {
-            return vm.isZh ? "针对已添加的标签页或文件提问…" : "Ask anything about the added tabs or files…"
+            return vm.isZh ? "针对已添加的内容提问…" : "Ask about added context…"
         }
-        if vm.commandBarCreatesNewTab {
-            return vm.isZh ? "搜索网页、输入网址、切换标签，或输入 / 调用技能…" : "Search, enter URL, switch tab, or ask Dia…"
-        }
-        return vm.isZh ? "搜索网页、输入网址，或直接提问…" : "Search, enter a URL, or ask anything…"
+        return vm.isZh ? "搜索、输入网址或提问…" : "Search, enter URL, or ask…"
     }
 
     private func handleArrowNavigation(delta: Int, currentSuggestions: [OmniboxSuggestionItem]) {
@@ -1242,10 +1246,22 @@ struct ArcCommandPaletteCard: View {
         vm.commandBarSelectedIndex = (vm.commandBarSelectedIndex + delta + count) % count
     }
 
+    private func isSubtleHistoryItem(_ item: OmniboxSuggestionItem) -> Bool {
+        if case .history = item.kind { return true }
+        return false
+    }
+
     @ViewBuilder
     private func omniboxSuggestionsSection(_ suggestions: [OmniboxSuggestionItem]) -> some View {
-        VStack(spacing: 1.5) {
+        VStack(spacing: 1) {
             ForEach(Array(suggestions.enumerated()), id: \.element.id) { idx, item in
+                if idx > 0 && isSubtleHistoryItem(item) && !isSubtleHistoryItem(suggestions[idx - 1]) {
+                    Rectangle()
+                        .fill(fg.opacity(cardIsDark ? 0.055 : 0.05))
+                        .frame(height: 0.6)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 2.5)
+                }
                 omniboxSuggestionRow(idx: idx, item: item)
             }
         }
@@ -1255,36 +1271,83 @@ struct ArcCommandPaletteCard: View {
     @ViewBuilder
     private func omniboxSuggestionRow(idx: Int, item: OmniboxSuggestionItem) -> some View {
         let selected = idx == vm.commandBarSelectedIndex
+        let isHistory = isSubtleHistoryItem(item)
         let selectedTextCol: Color = cardIsDark ? .white : Color(white: 0.08)
         let rowBg: Color = selected
-            ? (cardIsDark ? Color.white.opacity(0.095) : Color.black.opacity(0.06))
+            ? (cardIsDark ? Color.white.opacity(isHistory ? 0.07 : 0.095) : Color.black.opacity(isHistory ? 0.045 : 0.06))
             : Color.clear
-
-        Button {
-            vm.executeCommandBarSelection(item, openInSplit: NSEvent.modifierFlags.contains(.option))
-        } label: {
-            HStack(spacing: 9) {
-                omniboxSuggestionIcon(for: item)
-                    .frame(width: 17, height: 17)
-
-                Text(item.title)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(selected ? selectedTextCol : fg.opacity(0.88))
-                    .lineLimit(1)
-
-                Spacer(minLength: 8)
-
-                omniboxSuggestionTrailing(for: item, selected: selected)
+        let titleColor: Color = {
+            if isHistory {
+                return selected ? fg.opacity(0.82) : fg.opacity(0.46)
             }
-            .padding(.horizontal, 9)
-            .frame(height: 34)
-            .background(
-                RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                    .fill(rowBg)
-            )
-            .contentShape(Rectangle())
+            return selected ? selectedTextCol : fg.opacity(0.86)
+        }()
+
+        // Sibling buttons inside HStack (never nested Button-in-Button!) so macOS SwiftUI click handling is 100% reliable.
+        HStack(spacing: 6) {
+            Button {
+                vm.executeCommandBarSelection(item, openInSplit: NSEvent.modifierFlags.contains(.option))
+            } label: {
+                HStack(spacing: 8.5) {
+                    omniboxSuggestionIcon(for: item, selected: selected)
+                        .frame(width: 16, height: 16)
+
+                    Text(item.title)
+                        .font(.system(size: isHistory ? 12.0 : 12.5, weight: isHistory ? .regular : .medium))
+                        .foregroundStyle(titleColor)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    omniboxSuggestionInlineTrailing(for: item, selected: selected, isHistory: isHistory)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if case .switchToTab(let tid) = item.kind, selected {
+                Button {
+                    vm.closeCommandBar(restoreWebFocus: false)
+                    vm.toggleSplitView(with: tid)
+                } label: {
+                    Text(vm.isZh ? "分屏" : "Split")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(fg.opacity(0.58))
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(fg.opacity(0.07)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    vm.executeCommandBarSelection(item, openInSplit: false)
+                } label: {
+                    HStack(spacing: 3.5) {
+                        Text(vm.isZh ? "切换" : "Switch")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(fg.opacity(0.82))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundStyle(cardIsDark ? Color(white: 0.1) : .white)
+                            .frame(width: 17, height: 17)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                    .fill(cardIsDark ? Color.white.opacity(0.92) : Color(white: 0.12))
+                            )
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 9)
+        .frame(height: isHistory ? 29 : 33)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(rowBg)
+        )
         .onHover { inside in
             if inside && vm.commandBarSelectedIndex != idx {
                 vm.commandBarSelectedIndex = idx
@@ -1293,75 +1356,52 @@ struct ArcCommandPaletteCard: View {
     }
 
     @ViewBuilder
-    private func omniboxSuggestionIcon(for item: OmniboxSuggestionItem) -> some View {
+    private func omniboxSuggestionIcon(for item: OmniboxSuggestionItem, selected: Bool) -> some View {
         switch item.kind {
         case .switchToTab(let tid):
             if let tab = vm.tabs.first(where: { $0.id == tid }) {
                 TabLeadingGlyph(tab: tab, size: 14)
             } else {
                 Image(systemName: item.iconSystemName)
-                    .font(.system(size: 13))
+                    .font(.system(size: 12.5))
                     .foregroundStyle(fg.opacity(0.55))
             }
-        case .bookmark, .history:
-            if item.targetValue.hasPrefix("http") {
-                TabLeadingGlyph(
-                    tab: ArkoTabRecord(spaceId: vm.activeSpace.id, url: item.targetValue, title: item.title),
-                    size: 14
-                )
-            } else {
-                Image(systemName: item.iconSystemName)
-                    .font(.system(size: 13))
-                    .foregroundStyle(fg.opacity(0.55))
-            }
+        case .history:
+            // Understated monochrome history glyph so history stays low-key relative to open tabs
+            Image(systemName: "clock")
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(fg.opacity(selected ? 0.54 : 0.28))
+        case .bookmark:
+            Image(systemName: "star")
+                .font(.system(size: 11.5, weight: .regular))
+                .foregroundStyle(fg.opacity(selected ? 0.62 : 0.36))
         case .askDiaAI, .slashSkill:
             Image(systemName: item.iconSystemName)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(accent)
         default:
             Image(systemName: item.iconSystemName)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(fg.opacity(0.58))
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(fg.opacity(0.55))
         }
     }
 
     @ViewBuilder
-    private func omniboxSuggestionTrailing(for item: OmniboxSuggestionItem, selected: Bool) -> some View {
-        if case .switchToTab(let tid) = item.kind {
-            HStack(spacing: 6) {
-                Button {
-                    vm.closeCommandBar(restoreWebFocus: false)
-                    vm.toggleSplitView(with: tid)
-                } label: {
-                    Text(vm.isZh ? "分屏" : "Split")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(fg.opacity(0.62))
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(fg.opacity(0.07)))
-                }
-                .buttonStyle(.plain)
-
-                HStack(spacing: 4) {
-                    Text(vm.isZh ? "切换到标签" : "Switch to Tab")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(fg.opacity(selected ? 0.88 : 0.48))
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(selected ? (cardIsDark ? Color(white: 0.1) : .white) : fg.opacity(0.62))
-                        .frame(width: 18, height: 18)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(selected ? (cardIsDark ? Color.white : Color(white: 0.1)) : fg.opacity(0.08))
-                        )
-                }
+    private func omniboxSuggestionInlineTrailing(for item: OmniboxSuggestionItem, selected: Bool, isHistory: Bool) -> some View {
+        if case .switchToTab = item.kind {
+            if !selected && !item.subtitle.isEmpty {
+                Text(item.subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(fg.opacity(0.36))
+                    .lineLimit(1)
+                    .frame(maxWidth: 180, alignment: .trailing)
             }
         } else if !item.subtitle.isEmpty {
             Text(item.subtitle)
                 .font(.system(size: 11))
-                .foregroundStyle(fg.opacity(0.46))
+                .foregroundStyle(fg.opacity(isHistory ? (selected ? 0.44 : 0.26) : (selected ? 0.56 : 0.38)))
                 .lineLimit(1)
-                .frame(maxWidth: 220, alignment: .trailing)
+                .frame(maxWidth: 200, alignment: .trailing)
         }
     }
 
@@ -1516,12 +1556,7 @@ struct ArcCommandPaletteCard: View {
                 }
                 vm.sendChatPrompt(prompt, threadId: thread.id, includeActiveTab: includeActive, mentions: finalMentions)
             } else {
-                if !vm.preferences.aiSidebarOpen {
-                    vm.preferences.aiSidebarOpen = true
-                    let snap = vm.preferences
-                    Task { await vm.persistence.savePreferences(snap) }
-                    vm.onLayoutChangeRequested?(true, true)
-                }
+                vm.setAISidebarOpen(true)
                 vm.sendChatPrompt(prompt, includeActiveTab: includeActive, mentions: finalMentions)
             }
             mentions = []

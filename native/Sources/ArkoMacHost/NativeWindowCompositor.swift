@@ -21,14 +21,13 @@ private final class NonHitTestingFlippedLayerView: NSView {
 private final class OverlayRootPassthroughView: NSView {
     override var isFlipped: Bool { true }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
-        for sub in subviews.reversed() where !sub.isHidden && sub.alphaValue > 0.01 {
-            let ptInSub = sub.convert(point, from: self)
-            if sub.bounds.contains(ptInSub), let hit = sub.hitTest(ptInSub) {
-                return hit
-            }
-        }
-        return nil
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
     }
 }
 
@@ -169,11 +168,16 @@ private final class PassthroughOverlayHostingView<Content: View>: NSHostingView<
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         if shouldCaptureAllEvents?() == true {
             return super.hitTest(point)
         }
-        if let rect = activeRectProvider?(), rect.contains(point) {
+        let ptInSelf = convert(point, from: superview)
+        if let rect = activeRectProvider?(), rect.contains(ptInSelf) {
             return super.hitTest(point)
         }
         return nil
@@ -194,7 +198,7 @@ private final class LeftEdgeHoverSensorView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -203,6 +207,7 @@ private final class LeftEdgeHoverSensorView: NSView {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        guard NSApp.isActive, window?.attachedSheet == nil else { return }
         onHoverEntered?()
     }
 }
@@ -436,12 +441,24 @@ private struct ArcPeekHeaderBarView: View {
                 Spacer()
 
                 Button {
+                    vm.copyPeekURL()
+                } label: {
+                    Image(systemName: "link")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 24)
+                        .background(Circle().fill(Color.primary.opacity(0.06)))
+                }
+                .buttonStyle(.plain)
+                .help(vm.isZh ? "复制预览页面链接" : "Copy preview URL")
+
+                Button {
                     vm.promotePeekToFullTab()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 10, weight: .bold))
-                        Text(vm.isZh ? "展开为标签页" : "Expand to Tab")
+                        Text(vm.isZh ? "放大为新标签页" : "Expand to New Tab")
                             .font(.system(size: 11.5, weight: .semibold))
                     }
                     .foregroundStyle(.white)
@@ -450,7 +467,7 @@ private struct ArcPeekHeaderBarView: View {
                     .background(Capsule().fill(accent))
                 }
                 .buttonStyle(.plain)
-                .help(vm.isZh ? "无缝展开为正式标签页，无需重新加载 (⌘O)" : "Promote Peek to full tab without reload (⌘O)")
+                .help(vm.isZh ? "无缝放大为新标签页，保留当前操作状态无需重新加载 (⌘O)" : "Expand preview into a new tab without reload (⌘O)")
 
                 Button {
                     vm.closePeek()
@@ -568,9 +585,12 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
     // Keeps warm non-active WebSurfaces attached to NSWindow hierarchy (`isHidden = true`) so GPU tiles never flush!
     private let warmParkingView = FlippedLayerView()
 
+    private let aiSidebarShadowContainer = FlippedLayerView()
     private let aiSidebarClipView = FlippedLayerView()
     private var aiSidebarHostingView: NSHostingView<DiaAISidebarView>?
     private let aiResizeSash = InteractiveSashView()
+    private var isFloatingAISidebarAnimatingOut = false
+    private var aiAnimationToken: UInt64 = 0
 
     // Arc-Style Peek Hardware Overlay Container
     private let peekBackdropView = ClickDismissBackdropView()
@@ -630,7 +650,9 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
 
     private var scrollMonitorToken: Any?
     private var keyMonitorToken: Any?
+    private var flagsMonitorToken: Any?
     private var mouseDownMonitorToken: Any?
+    private var mouseMoveMonitorToken: Any?
     private var mouseDragMonitorToken: Any?
     private var mouseUpMonitorToken: Any?
 
@@ -640,6 +662,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
     private var lastPrimaryShadowSize: NSSize = .zero
     private var lastPeekShadowSize: NSSize = .zero
     private var lastExtShadowSize: NSSize = .zero
+    private var lastAIShadowSize: NSSize = .zero
 
     private func syncShadowPathIfNeeded(on view: NSView, size: NSSize, cornerRadius: CGFloat, cached: inout NSSize) {
         guard size.width > 4, size.height > 4 else { return }
@@ -829,18 +852,30 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         }
         rootView.addSubview(splitSashView)
 
-        // Right Dia AI Copilot Sidebar Container (`aiSidebarHostingView` mounted lazily when opened!)
+        // Right Dia AI Copilot Sidebar Container (`aiSidebarHostingView` mounted lazily when opened;
+        // floats inside `overlayRootView` above WebSurfaces when unpinned, or docks in `rootView` when pinned!)
+        aiSidebarShadowContainer.wantsLayer = true
+        aiSidebarShadowContainer.layer?.masksToBounds = false
+        aiSidebarShadowContainer.layer?.shadowColor = NSColor.black.cgColor
+        aiSidebarShadowContainer.layer?.shadowOpacity = 0.0
+        aiSidebarShadowContainer.layer?.shadowRadius = 14
+        aiSidebarShadowContainer.layer?.shadowOffset = CGSize(width: -1, height: 4)
+        aiSidebarShadowContainer.isHidden = true
+
         aiSidebarClipView.wantsLayer = true
         aiSidebarClipView.layer?.masksToBounds = true
-        aiSidebarClipView.layer?.cornerRadius = 10
+        aiSidebarClipView.layer?.cornerRadius = 13
         aiSidebarClipView.layer?.cornerCurve = .continuous
         aiSidebarClipView.layer?.backgroundColor = NSColor.clear.cgColor
-        rootView.addSubview(aiSidebarClipView)
+        aiSidebarClipView.autoresizingMask = [.width, .height]
+        aiSidebarShadowContainer.addSubview(aiSidebarClipView)
+        rootView.addSubview(aiSidebarShadowContainer)
 
         aiResizeSash.onDragWindowX = { [weak self] winX, ended in
             guard let self else { return }
             let winW = self.rootView.bounds.width
-            let nextW = min(560.0, max(300.0, Double(winW - winX)))
+            let rightMargin: Double = self.vm.preferences.aiSidebarPinned ? 6.0 : 12.0
+            let nextW = min(560.0, max(300.0, Double(winW) - rightMargin - Double(winX)))
             self.vm.preferences.aiSidebarWidth = nextW
             if ended {
                 let snap = self.vm.preferences
@@ -901,6 +936,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             return self.vm.commandBarOpen ||
                 self.vm.mruSwitcherOpen ||
                 self.vm.siteBoostPopoverOpen ||
+                (self.vm.extensionsPopoverOpen && self.vm.preferences.compactTopBar) ||
                 self.vm.siteControlsMenuOpen ||
                 self.vm.inlineWriteHUD != nil ||
                 self.vm.quickSelectionHUD != nil
@@ -933,8 +969,12 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         hudWin.allowsKeyFocus = { [weak self] in
             guard let self else { return false }
             return self.vm.commandBarOpen ||
+                self.vm.isAISidebarFloating ||
+                self.vm.peekState != nil ||
+                self.vm.activeExtensionPopup != nil ||
                 self.vm.findBarOpen ||
                 self.vm.siteBoostPopoverOpen ||
+                (self.vm.extensionsPopoverOpen && self.vm.preferences.compactTopBar) ||
                 self.vm.inlineWriteHUD != nil
         }
         hudWin.contentView = overlayRootView
@@ -986,11 +1026,19 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             self.applyCompositorLayout(animated: animated, lockPrimaryWidth: lockPrimaryWidth)
         }
         vm.onOverlayStateChanged = { [weak self] in
-            self?.syncHardwareOverlayZOrder()
+            guard let self else { return }
+            self.syncPresentedSheetsIfNeeded()
+            self.syncHardwareOverlayZOrder()
         }
         vm.onSurfaceFocusRequested = { [weak self] handle in
             guard let self else { return }
-            handle.focusResponder(in: self.mainWindow)
+            let hostWindow = handle.nativeView.window ?? self.mainWindow
+            if hostWindow === self.hardwareOverlayWindow,
+               handle.activeBackendKind == .nativeWebKit120Hz,
+               hostWindow?.isKeyWindow == false {
+                hostWindow?.makeKey()
+            }
+            handle.focusResponder(in: hostWindow)
         }
         vm.onSpaceCarouselAnimateRequested = { [weak self] seedOffsetPx, previousSpace in
             guard let self else { return }
@@ -1010,17 +1058,65 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
 
     // MARK: - 120Hz Trackpad & Mouse Space/Profile Carousel + Drag Cleanup Monitors
 
+    private func belongsToThisWindow(_ win: NSWindow?) -> Bool {
+        guard let win else { return false }
+        if win === mainWindow || win === hardwareOverlayWindow {
+            return true
+        }
+        var cur = win.parent
+        while let p = cur {
+            if p === mainWindow {
+                return true
+            }
+            cur = p.parent
+        }
+        return false
+    }
+
+    private func convertEventLocationToRoot(_ event: NSEvent) -> NSPoint {
+        guard let evWin = event.window else {
+            let inMain = mainWindow.convertPoint(fromScreen: NSEvent.mouseLocation)
+            return rootView.convert(inMain, from: nil)
+        }
+        if evWin === mainWindow {
+            return rootView.convert(event.locationInWindow, from: nil)
+        }
+        let screenPt = evWin.convertPoint(toScreen: event.locationInWindow)
+        let inMain = mainWindow.convertPoint(fromScreen: screenPt)
+        return rootView.convert(inMain, from: nil)
+    }
+
+    private func hasMarkedIMEText(in eventWindow: NSWindow?) -> Bool {
+        if let tv = eventWindow?.firstResponder as? NSTextView, tv.hasMarkedText() {
+            return true
+        }
+        if let tv = hardwareOverlayWindow?.firstResponder as? NSTextView, tv.hasMarkedText() {
+            return true
+        }
+        if let tv = mainWindow?.firstResponder as? NSTextView, tv.hasMarkedText() {
+            return true
+        }
+        return false
+    }
+
     private func installTrackpadAndSheetMonitors() {
         scrollMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             self?.handleScrollWheelEvent(event) ?? event
         }
+        flagsMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self else { return event }
+            if self.vm.mruSwitcherOpen && !event.modifierFlags.contains(.control) {
+                self.vm.commitMRUTabSelection()
+            }
+            return event
+        }
         keyMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, (event.window === self.mainWindow || event.window === self.hardwareOverlayWindow) else { return event }
+            guard let self, self.belongsToThisWindow(event.window) else { return event }
             if event.keyCode == 53 { // Escape
+                if self.hasMarkedIMEText(in: event.window) {
+                    return event
+                }
                 if self.vm.commandBarOpen {
-                    if let tv = self.mainWindow.firstResponder as? NSTextView, tv.hasMarkedText() {
-                        return event
-                    }
                     self.vm.closeCommandBar()
                     return nil
                 }
@@ -1028,8 +1124,20 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                     self.vm.mruSwitcherOpen = false
                     return nil
                 }
+                if self.vm.inlineWriteHUD != nil {
+                    self.vm.inlineWriteHUD = nil
+                    return nil
+                }
+                if self.vm.quickSelectionHUD != nil {
+                    self.vm.dismissQuickSelectionHUD()
+                    return nil
+                }
                 if self.vm.siteBoostPopoverOpen {
                     self.vm.siteBoostPopoverOpen = false
+                    return nil
+                }
+                if self.vm.extensionsPopoverOpen && self.vm.preferences.compactTopBar {
+                    self.vm.extensionsPopoverOpen = false
                     return nil
                 }
                 if self.vm.siteControlsMenuOpen {
@@ -1049,12 +1157,47 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                     self.vm.closeFindBar()
                     return nil
                 }
+                if self.vm.sidebarHoverPeekOpen {
+                    self.vm.sidebarHoverPeekOpen = false
+                    return nil
+                }
+                if self.vm.isAISidebarFloating {
+                    let winClass = event.window.map { NSStringFromClass(type(of: $0)) } ?? ""
+                    if !winClass.contains("Popover") {
+                        self.vm.setAISidebarOpen(false)
+                        return nil
+                    }
+                }
+            }
+            return event
+        }
+        mouseMoveMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            guard let self,
+                  self.vm.preferences.sidebarCollapsed,
+                  self.vm.sidebarHoverPeekOpen
+            else { return event }
+            let inMain = self.mainWindow.convertPoint(fromScreen: NSEvent.mouseLocation)
+            let pt = self.rootView.convert(inMain, from: nil)
+            let maxPeekX = CGFloat(self.vm.preferences.sidebarWidth) + 28.0
+            if pt.x > maxPeekX || pt.x < -24.0 || pt.y < -12.0 || pt.y > self.rootView.bounds.height + 12.0 {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.88)) {
+                    self.vm.sidebarHoverPeekOpen = false
+                }
             }
             return event
         }
         mouseDownMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self, (event.window === self.mainWindow || event.window === self.hardwareOverlayWindow) else { return event }
-            let pt = self.rootView.convert(event.locationInWindow, from: nil)
+            guard let self, self.belongsToThisWindow(event.window) else { return event }
+            let pt = self.convertEventLocationToRoot(event)
+
+            if self.vm.preferences.sidebarCollapsed && self.vm.sidebarHoverPeekOpen {
+                let maxPeekX = CGFloat(self.vm.preferences.sidebarWidth) + 18.0
+                if pt.x > maxPeekX {
+                    withAnimation(.spring(response: 0.20, dampingFraction: 0.90)) {
+                        self.vm.sidebarHoverPeekOpen = false
+                    }
+                }
+            }
 
             if self.vm.activeSplitView.enabled && !self.vm.commandBarOpen && self.vm.peekState == nil {
                 if self.primaryClipView.frame.contains(pt) && self.vm.activeSplitView.activePane != "left" {
@@ -1091,7 +1234,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             return event
         }
         mouseDragMonitorToken = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDragged) { [weak self] event in
-            guard let self, (event.window === self.mainWindow || event.window === self.hardwareOverlayWindow) else { return event }
+            guard let self, self.belongsToThisWindow(event.window) else { return event }
             if self.vm.draggingTabId != nil || self.vm.draggingFolderId != nil {
                 self.mouseSwipeTrackingActive = false
                 self.mouseSwipeAxisLocked = false
@@ -1099,7 +1242,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                 return event
             }
             guard self.mouseSwipeTrackingActive else { return event }
-            let pt = self.rootView.convert(event.locationInWindow, from: nil)
+            let pt = self.convertEventLocationToRoot(event)
             let dx = Double(pt.x - self.mouseSwipeStartPt.x)
             let dy = Double(pt.y - self.mouseSwipeStartPt.y)
             let dt = max(0.004, min(0.05, event.timestamp - self.mouseSwipeLastTime))
@@ -1214,7 +1357,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
     }
 
     private func handleScrollWheelEvent(_ event: NSEvent) -> NSEvent? {
-        guard event.window === mainWindow || event.window === hardwareOverlayWindow else { return event }
+        guard belongsToThisWindow(event.window) else { return event }
 
         // 1. Always handle ongoing or ending horizontal swipe regardless of cursor drift or zero-delta `.ended` frame!
         if swipePhase == .absorbingMomentum {
@@ -1271,7 +1414,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             return event
         }
 
-        let loc = rootView.convert(event.locationInWindow, from: nil)
+        let loc = convertEventLocationToRoot(event)
         guard isPointEligibleForSpaceSwipe(loc, modifiers: event.modifierFlags) else {
             if swipePhase == .undecided { swipePhase = .idle }
             return event
@@ -1758,6 +1901,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             sheetWin.titleVisibility = .hidden
             sheetWin.titlebarAppearsTransparent = true
             sheetWin.titlebarSeparatorStyle = .none
+            sheetWin.appearance = NSAppearance(named: vm.effectiveIsDark ? .darkAqua : .aqua)
             sheetWin.contentView = makeChromelessHostingView(
                 rootView: ArkoTwoColumnSettingsModalView(vm: vm) { [weak self] in
                     self?.vm.settingsOpen = false
@@ -1787,6 +1931,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             rWin.titleVisibility = .hidden
             rWin.titlebarAppearsTransparent = true
             rWin.titlebarSeparatorStyle = .none
+            rWin.appearance = NSAppearance(named: vm.effectiveIsDark ? .darkAqua : .aqua)
             rWin.contentView = makeChromelessHostingView(
                 rootView: ArkoRichReaderModalView(vm: vm, payload: payload) { [weak self] in
                     self?.vm.readerPayload = nil
@@ -1816,6 +1961,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             libWin.titleVisibility = .hidden
             libWin.titlebarAppearsTransparent = true
             libWin.titlebarSeparatorStyle = .none
+            libWin.appearance = NSAppearance(named: vm.effectiveIsDark ? .darkAqua : .aqua)
             libWin.contentView = makeChromelessHostingView(
                 rootView: ArkoLibraryModalView(vm: vm) { [weak self] in
                     self?.vm.libraryOpen = false
@@ -1845,6 +1991,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             ctWin.titleVisibility = .hidden
             ctWin.titlebarAppearsTransparent = true
             ctWin.titlebarSeparatorStyle = .none
+            ctWin.appearance = NSAppearance(named: vm.effectiveIsDark ? .darkAqua : .aqua)
             ctWin.contentView = makeChromelessHostingView(
                 rootView: ArkoConnectToolsModalView(vm: vm) { [weak self] in
                     self?.vm.connectToolsOpen = false
@@ -1912,6 +2059,10 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             let targetAppearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
             mainWindow.appearance = targetAppearance
             hardwareOverlayWindow?.appearance = targetAppearance
+            settingsSheetWindow?.appearance = targetAppearance
+            readerSheetWindow?.appearance = targetAppearance
+            librarySheetWindow?.appearance = targetAppearance
+            connectToolsSheetWindow?.appearance = targetAppearance
             onboardingSheetWindow?.appearance = targetAppearance
         }
         repositionTrafficLights()
@@ -1922,6 +2073,8 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         let sidebarCollapsed = isHorizontalMode ? true : vm.preferences.sidebarCollapsed
         let aiW = vm.preferences.aiSidebarWidth
         let aiOpen = vm.preferences.aiSidebarOpen
+        let aiPinned = vm.preferences.aiSidebarPinned
+        let aiDocked = aiOpen && aiPinned
         let split = vm.activeSplitView
         let baseChromeH: Double = isHorizontalMode
             ? (vm.preferences.compactTopBar ? 42.0 : 76.0)
@@ -1933,7 +2086,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             leftSidebarWidth: sidebarW,
             leftSidebarProgress: sidebarCollapsed ? 0.0 : 1.0,
             rightAIWidth: aiW,
-            rightAIProgress: aiOpen ? 1.0 : 0.0,
+            rightAIProgress: aiDocked ? 1.0 : 0.0,
             topBarHeight: baseChromeH,
             findBarHeight: 0.0,
             outerPadding: 6.0,
@@ -1968,7 +2121,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         if isUnifiedVerticalCard {
             // 1:1 Dia Framed Sheet: Top Bar + Webpage live inside ONE unified 10pt elevated card!
             let cardX: CGFloat = sidebarCollapsed ? 6.0 : CGFloat(sidebarW).rounded()
-            let rightInset: CGFloat = aiOpen ? (CGFloat(aiW).rounded() + 12.0) : 6.0
+            let rightInset: CGFloat = aiDocked ? (CGFloat(aiW).rounded() + 12.0) : 6.0
             let cardW = max(160.0, (winSize.width - cardX - rightInset).rounded())
             let cardY: CGFloat = 5.0
             let cardH = max(120.0, (winSize.height - cardY - 6.0).rounded())
@@ -2001,7 +2154,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             topBarFrame = NSRect(
                 x: isHorizontalMode ? 0 : CGFloat(targetPlan.topBarFrame.x),
                 y: isHorizontalMode ? 0 : CGFloat(targetPlan.topBarFrame.y),
-                width: isHorizontalMode ? (aiOpen ? max(200, winSize.width - CGFloat(aiW) - 6) : winSize.width) : CGFloat(targetPlan.topBarFrame.width),
+                width: isHorizontalMode ? (aiDocked ? max(200, winSize.width - CGFloat(aiW) - 6) : winSize.width) : CGFloat(targetPlan.topBarFrame.width),
                 height: headerH
             )
             topBarClipView.layer?.backgroundColor = NSColor.clear.cgColor
@@ -2112,9 +2265,12 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                     width: primaryClipRect.width,
                     height: primaryInnerRect.height
                 )
-            let pillW = min(332.0, max(220.0, activeViewport.width - 24.0))
+            let viewportMaxX = (aiOpen && !aiPinned)
+                ? min(activeViewport.maxX, winSize.width - CGFloat(aiW) - 20.0)
+                : activeViewport.maxX
+            let pillW = min(332.0, max(220.0, viewportMaxX - activeViewport.minX - 24.0))
             findBarHostingView?.frame = NSRect(
-                x: max(activeViewport.minX + 12.0, activeViewport.maxX - pillW - 14.0),
+                x: max(activeViewport.minX + 12.0, viewportMaxX - pillW - 14.0),
                 y: activeViewport.minY + 10.0,
                 width: pillW,
                 height: 36.0
@@ -2123,28 +2279,90 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             findBarHostingView?.isHidden = true
         }
 
-        let aiX = aiOpen ? winSize.width - CGFloat(aiW) - 6 : winSize.width + 4
+        let floatingTopY: CGFloat = headerH > 0.5 ? (isHorizontalMode ? headerH + 6.0 : 49.0) : 10.0
+        let aiCornerRadius: CGFloat = aiPinned ? 10.0 : 13.0
+        let aiY: CGFloat = aiPinned ? 5.0 : floatingTopY
+        let aiHeight: CGFloat = aiPinned
+            ? max(100.0, winSize.height - 11.0)
+            : max(160.0, winSize.height - floatingTopY - 12.0)
+        let aiOpenX: CGFloat = aiPinned
+            ? (winSize.width - CGFloat(aiW) - 6.0)
+            : (winSize.width - CGFloat(aiW) - 12.0)
+        let aiClosedX: CGFloat = winSize.width + 22.0
         let aiFrame = NSRect(
-            x: aiX,
-            y: 5,
+            x: aiOpen ? aiOpenX : aiClosedX,
+            y: aiY,
             width: CGFloat(aiW),
-            height: max(100, winSize.height - 11)
+            height: aiHeight
         )
+
+        aiAnimationToken &+= 1
+        let currentAIToken = aiAnimationToken
+
+        let targetAIParent: NSView = aiPinned ? rootView : overlayRootView
+        let wasAIVisible = !aiSidebarShadowContainer.isHidden && (aiSidebarHostingView?.isHidden == false)
+        let prevAIFrame = aiSidebarShadowContainer.frame
+
+        if aiSidebarShadowContainer.superview !== targetAIParent {
+            aiSidebarShadowContainer.removeFromSuperview()
+            aiResizeSash.removeFromSuperview()
+            if aiPinned {
+                rootView.addSubview(aiSidebarShadowContainer)
+                rootView.addSubview(aiResizeSash)
+            } else {
+                overlayRootView.addSubview(aiSidebarShadowContainer, positioned: .below, relativeTo: peekBackdropView)
+                overlayRootView.addSubview(aiResizeSash, positioned: .above, relativeTo: aiSidebarShadowContainer)
+            }
+            if wasAIVisible && prevAIFrame.width > 10 {
+                aiSidebarShadowContainer.frame = prevAIFrame
+            }
+        }
+
+        aiSidebarClipView.layer?.cornerRadius = aiCornerRadius
+        if aiPinned {
+            aiSidebarShadowContainer.layer?.shadowOpacity = 0.0
+        } else {
+            aiSidebarShadowContainer.layer?.shadowOpacity = isDark ? 0.28 : 0.12
+            syncShadowPathIfNeeded(
+                on: aiSidebarShadowContainer,
+                size: aiFrame.size,
+                cornerRadius: aiCornerRadius,
+                cached: &lastAIShadowSize
+            )
+        }
+
         if aiOpen {
+            isFloatingAISidebarAnimatingOut = false
             if aiSidebarHostingView == nil {
                 let aiHost = makeChromelessHostingView(rootView: DiaAISidebarView(vm: vm))
                 aiHost.wantsLayer = true
                 aiHost.layer?.backgroundColor = NSColor.clear.cgColor
+                aiHost.autoresizingMask = [.width, .height]
                 aiSidebarClipView.addSubview(aiHost)
                 aiSidebarHostingView = aiHost
             }
+            if animated && !wasAIVisible {
+                let seedRect = NSRect(x: aiClosedX, y: aiY, width: CGFloat(aiW), height: aiHeight)
+                aiSidebarShadowContainer.frame = seedRect
+                aiSidebarClipView.frame = NSRect(origin: .zero, size: seedRect.size)
+                aiSidebarHostingView?.frame = NSRect(origin: .zero, size: seedRect.size)
+            } else {
+                aiSidebarClipView.frame = NSRect(origin: .zero, size: aiFrame.size)
+                aiSidebarHostingView?.frame = NSRect(origin: .zero, size: aiFrame.size)
+            }
+            aiSidebarShadowContainer.isHidden = false
             aiSidebarHostingView?.isHidden = false
-            aiSidebarHostingView?.frame = NSRect(x: 0, y: 0, width: CGFloat(aiW), height: aiFrame.height)
+        } else if animated && wasAIVisible {
+            isFloatingAISidebarAnimatingOut = !aiPinned
+            aiSidebarShadowContainer.isHidden = false
+            aiSidebarHostingView?.isHidden = false
         } else {
+            isFloatingAISidebarAnimatingOut = false
+            aiSidebarShadowContainer.isHidden = true
             aiSidebarHostingView?.isHidden = true
         }
         aiResizeSash.isHidden = !aiOpen
-        aiResizeSash.frame = NSRect(x: aiFrame.minX - 5, y: 5, width: 6, height: aiFrame.height)
+        aiResizeSash.frame = NSRect(x: aiFrame.minX - 5, y: aiFrame.minY, width: 6, height: aiFrame.height)
 
         syncHardwareOverlayZOrder()
 
@@ -2169,7 +2387,10 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         )
 
         if animated {
-            if lockPrimaryWidth {
+            let primaryGeometryChanged = !NSEqualRects(primaryClipView.frame, primaryClipRect)
+                || (split.enabled && !NSEqualRects(secondaryClipView.frame, secondaryClipRect))
+
+            if lockPrimaryWidth && primaryGeometryChanged {
                 let wideWidth = max(primaryClipView.frame.width, primaryInnerRect.width)
                 let holdRect = NSRect(x: 0, y: primaryInnerRect.minY, width: wideWidth, height: primaryInnerRect.height)
                 primaryInternalHost.frame = holdRect
@@ -2177,11 +2398,11 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                    let pSurface = vm.surfacesByTabId[pTab.id] {
                     pSurface.nativeView.frame = holdRect
                 }
-            } else {
+            } else if !NSEqualRects(primaryInternalHost.frame, primaryInnerRect) {
                 primaryInternalHost.frame = primaryInnerRect
             }
-            if split.enabled {
-                secondaryInternalHost?.frame = secondaryInnerRect
+            if split.enabled, let sHost = secondaryInternalHost, !NSEqualRects(sHost.frame, secondaryInnerRect) {
+                sHost.frame = secondaryInnerRect
             }
 
             let springTiming = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
@@ -2191,16 +2412,27 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                 ctx.timingFunction = springTiming
                 ctx.allowsImplicitAnimation = true
 
-                sidebarClipView.animator().frame = sidebarFrame
-                topBarClipView.animator().frame = topBarFrame
-                primaryShadowView.animator().frame = primaryClipRect
-                primaryClipView.animator().frame = primaryClipRect
-                aiSidebarClipView.animator().frame = aiFrame
+                if !NSEqualRects(sidebarClipView.frame, sidebarFrame) {
+                    sidebarClipView.animator().frame = sidebarFrame
+                }
+                if !NSEqualRects(topBarClipView.frame, topBarFrame) {
+                    topBarClipView.animator().frame = topBarFrame
+                }
+                if !NSEqualRects(primaryShadowView.frame, primaryClipRect) {
+                    primaryShadowView.animator().frame = primaryClipRect
+                }
+                if !NSEqualRects(primaryClipView.frame, primaryClipRect) {
+                    primaryClipView.animator().frame = primaryClipRect
+                }
+                aiSidebarShadowContainer.animator().frame = aiFrame
+                aiSidebarClipView.animator().frame = NSRect(origin: .zero, size: aiFrame.size)
 
                 if split.enabled {
                     secondaryClipView.isHidden = false
                     splitSashView.isHidden = false
-                    secondaryClipView.animator().frame = secondaryClipRect
+                    if !NSEqualRects(secondaryClipView.frame, secondaryClipRect) {
+                        secondaryClipView.animator().frame = secondaryClipRect
+                    }
                     splitSashView.animator().frame = NSRect(
                         x: CGFloat(targetPlan.splitDividerFrame.x),
                         y: secondaryClipRect.minY,
@@ -2214,6 +2446,17 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             } completionHandler: { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    if currentAIToken == self.aiAnimationToken {
+                        self.aiSidebarClipView.frame = NSRect(origin: .zero, size: aiFrame.size)
+                        self.aiSidebarHostingView?.frame = NSRect(origin: .zero, size: aiFrame.size)
+                        if !self.vm.preferences.aiSidebarOpen {
+                            self.isFloatingAISidebarAnimatingOut = false
+                            self.aiSidebarShadowContainer.isHidden = true
+                            self.aiSidebarHostingView?.isHidden = true
+                            self.syncHardwareOverlayZOrder()
+                        }
+                    }
+                    guard primaryGeometryChanged else { return }
                     self.primaryInternalHost.frame = finalPrimaryInner
                     let curSplit = self.vm.activeSplitView
                     if let pTab = curSplit.enabled ? self.vm.leftSplitTab : self.vm.activeTab,
@@ -2221,12 +2464,14 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                         pSurface.nativeView.frame = finalPrimaryInner
                         pSurface.nativeView.needsLayout = true
                         pSurface.nativeView.layoutSubtreeIfNeeded()
+                        pSurface.syncGeometry()
                     }
                     if curSplit.enabled,
                        let sTab = self.vm.rightSplitTab,
                        let sSurface = self.vm.surfacesByTabId[sTab.id] {
                         sSurface.nativeView.needsLayout = true
                         sSurface.nativeView.layoutSubtreeIfNeeded()
+                        sSurface.syncGeometry()
                     }
                 }
             }
@@ -2236,7 +2481,9 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             primaryShadowView.frame = primaryClipRect
             primaryClipView.frame = primaryClipRect
             primaryInternalHost.frame = primaryInnerRect
-            aiSidebarClipView.frame = aiFrame
+            aiSidebarShadowContainer.frame = aiFrame
+            aiSidebarClipView.frame = NSRect(origin: .zero, size: aiFrame.size)
+            aiSidebarHostingView?.frame = NSRect(origin: .zero, size: aiFrame.size)
 
             if split.enabled {
                 secondaryClipView.isHidden = false
@@ -2252,6 +2499,16 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             } else {
                 secondaryClipView.isHidden = true
                 splitSashView.isHidden = true
+            }
+
+            if let pTab = split.enabled ? vm.leftSplitTab : vm.activeTab,
+               let pSurface = vm.surfacesByTabId[pTab.id] {
+                pSurface.syncGeometry()
+            }
+            if split.enabled,
+               let sTab = vm.rightSplitTab,
+               let sSurface = vm.surfacesByTabId[sTab.id] {
+                sSurface.syncGeometry()
             }
         }
     }
@@ -2319,7 +2576,9 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                 if nv.superview !== primaryClipView {
                     primaryClipView.addSubview(nv, positioned: .below, relativeTo: primaryInternalHost)
                 }
-                nv.frame = primaryInnerRect
+                if !NSEqualRects(nv.frame, primaryInnerRect) {
+                    nv.frame = primaryInnerRect
+                }
                 nv.isHidden = false
             } else if tid == visibleSecondaryId && !ownedByOtherWindows.contains(tid) {
                 if nv.superview !== secondaryClipView {
@@ -2329,7 +2588,9 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
                         secondaryClipView.addSubview(nv)
                     }
                 }
-                nv.frame = secondaryInnerRect
+                if !NSEqualRects(nv.frame, secondaryInnerRect) {
+                    nv.frame = secondaryInnerRect
+                }
                 nv.isHidden = false
             } else if !ownedByOtherWindows.contains(tid) {
                 if nv.superview === primaryClipView || nv.superview === secondaryClipView || nv.superview == nil {
@@ -2455,24 +2716,54 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             hudWin.setFrame(targetFrame, display: false)
         }
         mainWin.addChildWindow(hudWin, ordered: .above)
+        if let sheet = mainWin.attachedSheet {
+            sheet.order(.above, relativeTo: hudWin.windowNumber)
+        }
+        for sibling in mainWin.childWindows ?? [] where sibling !== hudWin {
+            if NSStringFromClass(type(of: sibling)).contains("Popover") {
+                sibling.order(.above, relativeTo: hudWin.windowNumber)
+            }
+        }
     }
 
     private func syncHardwareOverlayZOrder() {
         guard let mainWin = mainWindow, let hudWin = hardwareOverlayWindow else { return }
-        let interactiveOverlayActive = vm.commandBarOpen ||
+        let hasModalSheet = (mainWin.attachedSheet != nil)
+        let interactiveOverlayActive = !hasModalSheet && (
+            vm.commandBarOpen ||
+            vm.isAISidebarFloating ||
             vm.peekState != nil ||
             vm.activeExtensionPopup != nil ||
             vm.findBarOpen ||
             vm.mruSwitcherOpen ||
             vm.siteBoostPopoverOpen ||
+            (vm.extensionsPopoverOpen && vm.preferences.compactTopBar) ||
             vm.siteControlsMenuOpen ||
             vm.inlineWriteHUD != nil ||
             vm.quickSelectionHUD != nil ||
             (vm.preferences.sidebarCollapsed && vm.sidebarHoverPeekOpen)
+        )
 
-        let anyOverlayVisible = interactiveOverlayActive ||
+        let anyOverlayVisible = !hasModalSheet && (
+            interactiveOverlayActive ||
+            isFloatingAISidebarAnimatingOut ||
             vm.spaceSwitchHUD != nil ||
             vm.toastMessage != nil
+        )
+
+        let needsMandatoryOverlayKeyFocus = !hasModalSheet && (
+            vm.commandBarOpen ||
+            vm.findBarOpen ||
+            vm.siteBoostPopoverOpen ||
+            (vm.extensionsPopoverOpen && vm.preferences.compactTopBar) ||
+            vm.inlineWriteHUD != nil ||
+            (vm.peekState != nil && vm.peekSurfaceHandle?.activeBackendKind == .nativeWebKit120Hz) ||
+            (vm.activeExtensionPopup != nil && vm.extensionPopupSurfaceHandle?.activeBackendKind == .nativeWebKit120Hz)
+        )
+        let shouldAcquireFloatingAIFocus = !hasModalSheet && vm.isAISidebarFloating && vm.aiSidebarFocusPending
+        if shouldAcquireFloatingAIFocus {
+            vm.aiSidebarFocusPending = false
+        }
 
         if overlayRootView.isHidden == anyOverlayVisible {
             overlayRootView.isHidden = !anyOverlayVisible
@@ -2487,18 +2778,31 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             if !NSEqualRects(hudWin.frame, targetFrame) {
                 hudWin.setFrame(targetFrame, display: false)
             }
-            if hudWin.parent !== mainWin || interactiveOverlayActive {
+            if !hasModalSheet && (hudWin.parent !== mainWin || interactiveOverlayActive || isFloatingAISidebarAnimatingOut) {
                 if hudWin.parent !== mainWin {
                     mainWin.addChildWindow(hudWin, ordered: .above)
                 } else if mainWin.childWindows?.last !== hudWin {
                     mainWin.removeChildWindow(hudWin)
                     mainWin.addChildWindow(hudWin, ordered: .above)
                 }
+                for sibling in mainWin.childWindows ?? [] where sibling !== hudWin {
+                    if NSStringFromClass(type(of: sibling)).contains("Popover") {
+                        sibling.order(.above, relativeTo: hudWin.windowNumber)
+                    }
+                }
             }
-            if (vm.commandBarOpen || vm.inlineWriteHUD != nil) && !hudWin.isKeyWindow {
+            if (needsMandatoryOverlayKeyFocus || shouldAcquireFloatingAIFocus) && !hudWin.isKeyWindow {
                 hudWin.makeKey()
-            } else if !interactiveOverlayActive && hudWin.isKeyWindow {
-                mainWin.makeKey()
+            } else if !needsMandatoryOverlayKeyFocus && !vm.isAISidebarFloating && hudWin.isKeyWindow {
+                if let sheet = mainWin.attachedSheet {
+                    sheet.makeKey()
+                } else if vm.isAISidebarDocked {
+                    mainWin.makeKey()
+                } else if let surface = vm.activeInteractiveSurface, !surface.nativeView.isHidden {
+                    surface.focusResponder(in: surface.nativeView.window ?? mainWin)
+                } else {
+                    mainWin.makeKey()
+                }
             }
         }
     }
@@ -2552,9 +2856,17 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
             NSEvent.removeMonitor(keyMonitorToken)
             self.keyMonitorToken = nil
         }
+        if let flagsMonitorToken {
+            NSEvent.removeMonitor(flagsMonitorToken)
+            self.flagsMonitorToken = nil
+        }
         if let mouseDownMonitorToken {
             NSEvent.removeMonitor(mouseDownMonitorToken)
             self.mouseDownMonitorToken = nil
+        }
+        if let mouseMoveMonitorToken {
+            NSEvent.removeMonitor(mouseMoveMonitorToken)
+            self.mouseMoveMonitorToken = nil
         }
         if let mouseDragMonitorToken {
             NSEvent.removeMonitor(mouseDragMonitorToken)

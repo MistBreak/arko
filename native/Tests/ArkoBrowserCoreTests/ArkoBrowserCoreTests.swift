@@ -558,7 +558,7 @@ final class ArkoBrowserCoreTests: XCTestCase {
         XCTAssertFalse(ArkoWindowRoutingPolicy.shouldOpenExternalURLInLittleArc("arko://newtab", preferenceEnabled: true))
         XCTAssertFalse(ArkoWindowRoutingPolicy.shouldOpenExternalURLInLittleArc("https://x.com/arko/status/1", preferenceEnabled: false))
 
-        // Preferences SQLite persistence roundtrip for Little Arc & Peek flags
+        // Preferences SQLite persistence roundtrip for Little Arc & Dia-style direct new-tab default
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("arko-win-prefs-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -568,7 +568,7 @@ final class ArkoBrowserCoreTests: XCTestCase {
         )
         var prefs = sqlStore.loadPreferences()
         XCTAssertTrue(prefs.openExternalLinksInLittleArc)
-        XCTAssertTrue(prefs.enablePeekOnPinnedExternalLinks)
+        XCTAssertFalse(prefs.enablePeekOnPinnedExternalLinks)
         prefs.openExternalLinksInLittleArc = false
         sqlStore.savePreferences(prefs)
         XCTAssertFalse(sqlStore.loadPreferences().openExternalLinksInLittleArc)
@@ -1164,6 +1164,50 @@ final class ArkoBrowserCoreTests: XCTestCase {
         XCTAssertEqual(geminiFav.title, "Google Gemini")
         let deepTab = try XCTUnwrap(allTabs.first(where: { $0.url == "https://grafana.example.com" }))
         XCTAssertEqual(deepTab.folderId, system.id)
+
+        // Verify every imported Arc Space lands on a calm lightweight `arko://newtab` so cold launch never spawns external web pages
+        let importedPrefs = sqlStore.loadPreferences()
+        for sp in spaces {
+            let activeTid = try XCTUnwrap(importedPrefs.activeTabBySpace[sp.id])
+            let activeTab = try XCTUnwrap(allTabs.first(where: { $0.id == activeTid }))
+            XCTAssertEqual(activeTab.url, "arko://newtab")
+        }
+
+        // Verify offline Chromium/Arc `Favicons` SQLite bitmap extraction picks the highest-DPI PNG via indexed `page_url` range scan
+        let favDbURL = arcRoot.appendingPathComponent("User Data/Default/Favicons")
+        var favDb: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(favDbURL.path, &favDb), SQLITE_OK)
+        let favSchema = """
+        CREATE TABLE icon_mapping(id INTEGER PRIMARY KEY, page_url TEXT NOT NULL, icon_id INTEGER);
+        CREATE INDEX icon_mapping_page_url_idx ON icon_mapping(page_url);
+        CREATE TABLE favicon_bitmaps(id INTEGER PRIMARY KEY, icon_id INTEGER NOT NULL, last_updated INTEGER DEFAULT 0, image_data BLOB, width INTEGER DEFAULT 0, height INTEGER DEFAULT 0);
+        INSERT INTO icon_mapping(id, page_url, icon_id) VALUES (1, 'https://gemini.google.com/app', 10);
+        """
+        XCTAssertEqual(sqlite3_exec(favDb, favSchema, nil, nil, nil), SQLITE_OK)
+        let fakePng16 = Data([0x89, 0x50, 0x4E, 0x47] + Array(repeating: UInt8(0x11), count: 40))
+        let fakePng64 = Data([0x89, 0x50, 0x4E, 0x47] + Array(repeating: UInt8(0x64), count: 72))
+        var insStmt: OpaquePointer?
+        XCTAssertEqual(
+            sqlite3_prepare_v2(favDb, "INSERT INTO favicon_bitmaps(icon_id, last_updated, image_data, width, height) VALUES (10, ?1, ?2, ?3, ?3);", -1, &insStmt, nil),
+            SQLITE_OK
+        )
+        for (ts, blob, dim) in [(Int64(100), fakePng16, Int32(16)), (Int64(200), fakePng64, Int32(64))] {
+            sqlite3_reset(insStmt)
+            sqlite3_bind_int64(insStmt, 1, ts)
+            blob.withUnsafeBytes { raw in
+                _ = sqlite3_bind_blob(insStmt, 2, raw.baseAddress, Int32(blob.count), unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            }
+            sqlite3_bind_int(insStmt, 3, dim)
+            XCTAssertEqual(sqlite3_step(insStmt), SQLITE_DONE)
+        }
+        sqlite3_finalize(insStmt)
+        sqlite3_close(favDb)
+
+        let extractedFavs = ArkoNativeImporter.extractOfflineFaviconPNGs(
+            from: candidate,
+            forTargetURLs: ["https://gemini.google.com"]
+        )
+        XCTAssertEqual(extractedFavs["host:gemini.google.com"], fakePng64)
 
         // Re-importing a second time must be 100% idempotent (zero duplicate spaces, profiles, folders, or tabs)
         let tabCountAfterFirst = allTabs.count
@@ -1922,5 +1966,508 @@ final class ArkoBrowserCoreTests: XCTestCase {
         XCTAssertEqual(defaultLogins["https://existing.arko.dev/|local@arko.dev"], "keep-me-intact")
         XCTAssertEqual(defaultLogins["https://github.com/login|carp@example.com"], "Gh#Pass!2026;")
         XCTAssertEqual(defaultLogins["https://notion.so/login|carp@example.com"], "Notion_Acct_Pw!")
+
+        // Verify re-encrypted SQLite `Cookies` files on disk for both unlocked `Profile 1` and staged->merged `Default`!
+        XCTAssertEqual(summary.keychainStatus, .authorized)
+        XCTAssertEqual(summary.sourceEncryptedCookieCount, 3)
+        XCTAssertEqual(summary.sourceSavedPasswordCount, 3)
+
+        func readDecryptedCefCookies(at dbURL: URL) -> [String: String] {
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return [:] }
+            defer { if let db { sqlite3_close(db) } }
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "SELECT host_key, name, encrypted_value FROM cookies;", -1, &stmt, nil) == SQLITE_OK else { return [:] }
+            defer { sqlite3_finalize(stmt) }
+            var out: [String: String] = [:]
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                let hk = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
+                let nm = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
+                let len = Int(sqlite3_column_bytes(stmt, 2))
+                if len > 0, let ptr = sqlite3_column_blob(stmt, 2) {
+                    let blob = Data(bytes: ptr, count: len)
+                    if let val = ArkoNativeImporter.decryptChromiumV10Value(blob, aesKey16: cefMockKey, stripHostDigestPrefix: true, expectedHostKey: hk) {
+                        out["\(hk)|\(nm)"] = val
+                    }
+                }
+            }
+            return out
+        }
+
+        let workDiskCookies = readDecryptedCefCookies(at: workCefDir.appendingPathComponent("Cookies"))
+        XCTAssertEqual(workDiskCookies["linear.app|linear_session"], "lin_live_abc987")
+
+        let defaultDiskCookies = readDecryptedCefCookies(at: cefRoot.appendingPathComponent("Default/Cookies"))
+        XCTAssertEqual(defaultDiskCookies["github.com|__Host-user_session_same_site"], "gh_host_token_123")
+        XCTAssertEqual(defaultDiskCookies[".github.com|dotcom_user"], "carpchoi")
+        XCTAssertNil(defaultDiskCookies[".expired.example.com|stale_sid"])
+
+        let stats = ArkoNativeImporter.inspectCefProfileCredentialStats(
+            for: ["persist:default", "persist:profile-1"],
+            cefUserDataRoot: cefRoot
+        )
+        XCTAssertEqual(stats["persist:default"]?.livePasswords, 3)
+        XCTAssertEqual(stats["persist:default"]?.liveCookies, 2)
+        XCTAssertEqual(stats["persist:default"]?.hasPendingStagedData, false)
+        XCTAssertEqual(stats["persist:profile-1"]?.livePasswords, 1)
+        XCTAssertEqual(stats["persist:profile-1"]?.liveCookies, 1)
+    }
+
+    func testChipsCookiesMergeOversizedIndexedDBIsolationAndIncrementalCredentialSync() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("arko-chips-idb-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let arcRoot = tempRoot.appendingPathComponent("Arc", isDirectory: true)
+        let arcDefault = arcRoot.appendingPathComponent("User Data/Default", isDirectory: true)
+        let cefRoot = tempRoot.appendingPathComponent("CEFUserData", isDirectory: true)
+        let cefDefault = cefRoot.appendingPathComponent("Default", isDirectory: true)
+        try fm.createDirectory(at: arcDefault, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cefDefault, withIntermediateDirectories: true)
+
+        let arcKey = try XCTUnwrap(ArkoNativeImporter.deriveChromiumSafeStorageKey(password: "arc-secret-v2"))
+        let cefMockKey = try XCTUnwrap(ArkoNativeImporter.deriveChromiumSafeStorageKey(password: ArkoNativeImporter.cefMockKeychainPassword))
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        let winOffset: Int64 = 11_644_473_600_000_000
+        let nowMicros = Int64(Date().timeIntervalSince1970 * 1_000_000) + winOffset
+        let futureMicros = nowMicros + (30 * 86_400 * 1_000_000)
+
+        func createFullV24CookiesDB(at url: URL, key: Data, rows: [(host: String, topFrame: String, name: String, val: String, sourceScheme: Int32)]) throws {
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open_v2(url.path, &db, SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+            defer { if let db { sqlite3_close(db) } }
+            let ddl = """
+            CREATE TABLE meta(key LONGVARCHAR NOT NULL UNIQUE PRIMARY KEY, value LONGVARCHAR);
+            INSERT INTO meta VALUES('version', '24');
+            CREATE TABLE cookies(
+                creation_utc INTEGER NOT NULL,
+                host_key TEXT NOT NULL,
+                top_frame_site_key TEXT NOT NULL,
+                name TEXT NOT NULL,
+                value TEXT NOT NULL,
+                encrypted_value BLOB NOT NULL,
+                path TEXT NOT NULL,
+                expires_utc INTEGER NOT NULL,
+                is_secure INTEGER NOT NULL,
+                is_httponly INTEGER NOT NULL,
+                last_access_utc INTEGER NOT NULL,
+                has_expires INTEGER NOT NULL,
+                is_persistent INTEGER NOT NULL,
+                priority INTEGER NOT NULL,
+                samesite INTEGER NOT NULL,
+                source_scheme INTEGER NOT NULL,
+                source_port INTEGER NOT NULL,
+                last_update_utc INTEGER NOT NULL,
+                source_type INTEGER NOT NULL,
+                has_cross_site_ancestor INTEGER NOT NULL
+            );
+            CREATE UNIQUE INDEX cookies_unique_index ON cookies(host_key, top_frame_site_key, has_cross_site_ancestor, name, path, source_scheme, source_port);
+            """
+            XCTAssertEqual(sqlite3_exec(db, ddl, nil, nil, nil), SQLITE_OK)
+            var stmt: OpaquePointer?
+            let ins = "INSERT INTO cookies VALUES (?1, ?2, ?3, ?4, '', ?5, '/', ?6, 1, 1, ?1, 1, 1, 1, 0, ?7, 443, ?1, 1, 0);"
+            XCTAssertEqual(sqlite3_prepare_v2(db, ins, -1, &stmt, nil), SQLITE_OK)
+            defer { sqlite3_finalize(stmt) }
+            for (i, r) in rows.enumerated() {
+                sqlite3_reset(stmt)
+                let enc = try XCTUnwrap(ArkoNativeImporter.encryptChromiumV10Value(r.val, aesKey16: key, hostKeyForDigestPrefix: r.host))
+                sqlite3_bind_int64(stmt, 1, nowMicros + Int64(i))
+                sqlite3_bind_text(stmt, 2, r.host, -1, transient)
+                sqlite3_bind_text(stmt, 3, r.topFrame, -1, transient)
+                sqlite3_bind_text(stmt, 4, r.name, -1, transient)
+                enc.withUnsafeBytes { raw in
+                    _ = sqlite3_bind_blob(stmt, 5, raw.baseAddress, Int32(enc.count), transient)
+                }
+                sqlite3_bind_int64(stmt, 6, futureMicros)
+                sqlite3_bind_int(stmt, 7, r.sourceScheme)
+                XCTAssertEqual(sqlite3_step(stmt), SQLITE_DONE)
+            }
+        }
+
+        // Pre-seed live CEF Default Cookies with an existing local cookie
+        try createFullV24CookiesDB(
+            at: cefDefault.appendingPathComponent("Cookies"),
+            key: cefMockKey,
+            rows: [(".arko.local", "", "arko_existing", "stay_alive", 2)]
+        )
+        // Seed Arc Default Cookies with a CHIPS partitioned SSO cookie (`top_frame_site_key` non-empty!)
+        try createFullV24CookiesDB(
+            at: arcDefault.appendingPathComponent("Cookies"),
+            key: arcKey,
+            rows: [(".auth.clerk.dev", "https://notion.so", "__Host-chips_sso", "clerk_part_tok", 2)]
+        )
+
+        // Seed 1Password-style `Local Extension Settings` + 1 normal `IndexedDB` origin + 1 oversized (>80MB) `IndexedDB` origin
+        let extSettings = arcDefault.appendingPathComponent("Local Extension Settings/aeblfdkhhhdcdjpifhhbdiojplfjncoa", isDirectory: true)
+        try fm.createDirectory(at: extSettings, withIntermediateDirectories: true)
+        try Data("MANIFEST-000001\n".utf8).write(to: extSettings.appendingPathComponent("CURRENT"))
+        try Data([0xAA, 0xBB]).write(to: extSettings.appendingPathComponent("000003.ldb"))
+
+        let goodIdb = arcDefault.appendingPathComponent("IndexedDB/https_linear.app_0.indexeddb.leveldb", isDirectory: true)
+        try fm.createDirectory(at: goodIdb, withIntermediateDirectories: true)
+        try Data("MANIFEST-000001\n".utf8).write(to: goodIdb.appendingPathComponent("CURRENT"))
+        try Data([0x11, 0x22, 0x33]).write(to: goodIdb.appendingPathComponent("000002.ldb"))
+
+        let giantIdb = arcDefault.appendingPathComponent("IndexedDB/https_giant-offline-cache.example_0.indexeddb.leveldb", isDirectory: true)
+        try fm.createDirectory(at: giantIdb, withIntermediateDirectories: true)
+        try Data("MANIFEST-000001\n".utf8).write(to: giantIdb.appendingPathComponent("CURRENT"))
+        let oversizedFile = giantIdb.appendingPathComponent("000099.ldb")
+        fm.createFile(atPath: oversizedFile.path, contents: nil)
+        let fh = try FileHandle(forWritingTo: oversizedFile)
+        try fh.truncate(atOffset: 85 * 1024 * 1024) // 85 MB (> 80 MB single-origin cap)
+        try fh.close()
+
+        let store = try ArkoSQLiteStore(
+            databaseURL: tempRoot.appendingPathComponent("arko-inc.sqlite3"),
+            useSystemKeychain: false
+        )
+        let spacesBefore = store.loadSpaces().map(\.id)
+
+        // Run incremental `onlySessionsAndPasswords: true` while `persist:default` is locked by CEF
+        let incSummary = ArkoNativeImporter.importFromBrowser(
+            DetectedBrowserCandidate(kind: .arc, rootPath: arcRoot.path),
+            into: store,
+            includeSafeStorageCookies: true,
+            includeSavedPasswords: true,
+            includeSiteStorage: true,
+            onlySessionsAndPasswords: true,
+            explicitSafeStoragePassword: "arc-secret-v2",
+            cefUserDataRoot: cefRoot,
+            isCefPartitionLoaded: { $0 == "persist:default" }
+        )
+
+        XCTAssertEqual(store.loadSpaces().map(\.id), spacesBefore) // Existing workspace spaces untouched!
+        XCTAssertEqual(incSummary.importedSpaces, 0)
+        XCTAssertEqual(incSummary.importedCookies, 1)
+        XCTAssertTrue(incSummary.hasPendingStartupMigrations)
+
+        // Apply staged startup migration and verify CHIPS `top_frame_site_key` + atomic IndexedDB behavior
+        XCTAssertEqual(ArkoNativeImporter.applyPendingCefProfileMigrations(cefUserDataRoot: cefRoot), 1)
+        XCTAssertTrue(fm.fileExists(atPath: cefDefault.appendingPathComponent("Local Extension Settings/aeblfdkhhhdcdjpifhhbdiojplfjncoa/CURRENT").path))
+        XCTAssertTrue(fm.fileExists(atPath: cefDefault.appendingPathComponent("IndexedDB/https_linear.app_0.indexeddb.leveldb/CURRENT").path))
+        // Giant 85MB origin was skipped cleanly as an atomic unit (zero half-copied corrupt directory!)
+        XCTAssertFalse(fm.fileExists(atPath: cefDefault.appendingPathComponent("IndexedDB/https_giant-offline-cache.example_0.indexeddb.leveldb").path))
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(cefDefault.appendingPathComponent("Cookies").path, &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        defer { if let db { sqlite3_close(db) } }
+        var stmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, "SELECT host_key, top_frame_site_key, name, encrypted_value FROM cookies;", -1, &stmt, nil), SQLITE_OK)
+        defer { sqlite3_finalize(stmt) }
+        var verifiedChips = false
+        var preservedLocal = false
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let hk = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
+            let tf = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
+            let nm = sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? ""
+            let len = Int(sqlite3_column_bytes(stmt, 3))
+            if len > 0, let ptr = sqlite3_column_blob(stmt, 3) {
+                let dec = ArkoNativeImporter.decryptChromiumV10Value(Data(bytes: ptr, count: len), aesKey16: cefMockKey, stripHostDigestPrefix: true, expectedHostKey: hk)
+                if nm == "__Host-chips_sso" && tf == "https://notion.so" && dec == "clerk_part_tok" {
+                    verifiedChips = true
+                }
+                if nm == "arko_existing" && dec == "stay_alive" {
+                    preservedLocal = true
+                }
+            }
+        }
+        XCTAssertTrue(verifiedChips)
+        XCTAssertTrue(preservedLocal)
+    }
+
+    func testOneClickChromiumAndArcExtensionMigrationAndWebStoreURLDetection() throws {
+        // 1. Verify strict Chrome Web Store detail URL detection
+        XCTAssertEqual(
+            ArkoExtensionManager.parseChromeWebStoreDetailExtensionId(
+                from: "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh?hl=zh-CN"
+            ),
+            "ddkjiahejlhfcafbddmgiahcphecmpfh"
+        )
+        XCTAssertEqual(
+            ArkoExtensionManager.parseChromeWebStoreDetailExtensionId(
+                from: "https://chrome.google.com/webstore/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh"
+            ),
+            "eimadpbcbfnmbkopoojfekhnkhdbieeh"
+        )
+        XCTAssertNil(
+            ArkoExtensionManager.parseChromeWebStoreDetailExtensionId(
+                from: "https://example.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh"
+            )
+        )
+
+        // 2. Seed a realistic Chrome multi-extension profile (`Extensions/<32-char-id>/<ver>`, `Preferences`, `_metadata`, dev unpacked, `Local Extension Settings`)
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("arko-ext-mig-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let chromeRoot = tempRoot.appendingPathComponent("ChromeUserData", isDirectory: true)
+        let defaultProfile = chromeRoot.appendingPathComponent("Default", isDirectory: true)
+        let cefRoot = tempRoot.appendingPathComponent("CEFUserData", isDirectory: true)
+        let extMgr = ArkoExtensionManager(extensionsDirectoryURL: cefRoot.appendingPathComponent("ArkoExtensions", isDirectory: true))
+
+        let ublockId = "ddkjiahejlhfcafbddmgiahcphecmpfh"
+        let darkReaderId = "eimadpbcbfnmbkopoojfekhnkhdbieeh"
+        let disabledExtId = "cjpalhdlnbpafiamejdnhcphjbkeiagm"
+        let componentBloatId = "ghbmnnjooekpmoecnnnilnnbdlolhkhi"
+        let themeExtId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let devUnpackedId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+        // uBlock with older `1.9.0_0` and newer `1.24.2_0` + `_metadata` folder that must be stripped
+        let ublockOld = defaultProfile.appendingPathComponent("Extensions/\(ublockId)/1.9.0_0", isDirectory: true)
+        let ublockNew = defaultProfile.appendingPathComponent("Extensions/\(ublockId)/1.24.2_0", isDirectory: true)
+        try fm.createDirectory(at: ublockOld, withIntermediateDirectories: true)
+        try fm.createDirectory(at: ublockNew.appendingPathComponent("_metadata"), withIntermediateDirectories: true)
+        try Data(#"{"manifest_version":3,"name":"uBlock Origin Lite","version":"1.9.0","action":{"default_popup":"popup.html"}}"#.utf8)
+            .write(to: ublockOld.appendingPathComponent("manifest.json"))
+        try Data(#"{"manifest_version":3,"name":"uBlock Origin Lite","version":"1.24.2","action":{"default_popup":"popup.html"},"options_page":"options.html"}"#.utf8)
+            .write(to: ublockNew.appendingPathComponent("manifest.json"))
+        try Data("<html>popup</html>".utf8).write(to: ublockNew.appendingPathComponent("popup.html"))
+        try Data("<html>options</html>".utf8).write(to: ublockNew.appendingPathComponent("options.html"))
+        try Data("sig".utf8).write(to: ublockNew.appendingPathComponent("_metadata/verified_contents.json"))
+
+        // Dark Reader (enabled, unpinned in Chrome Preferences)
+        let darkDir = defaultProfile.appendingPathComponent("Extensions/\(darkReaderId)/4.9.92_0", isDirectory: true)
+        try fm.createDirectory(at: darkDir, withIntermediateDirectories: true)
+        try Data(#"{"manifest_version":3,"name":"Dark Reader","version":"4.9.92","action":{"default_popup":"ui/popup.html"}}"#.utf8)
+            .write(to: darkDir.appendingPathComponent("manifest.json"))
+
+        // Disabled extension (`disable_reasons: [1]`)
+        let disabledDir = defaultProfile.appendingPathComponent("Extensions/\(disabledExtId)/1.58.0_0", isDirectory: true)
+        try fm.createDirectory(at: disabledDir, withIntermediateDirectories: true)
+        try Data(#"{"manifest_version":3,"name":"Paused Helper","version":"1.58.0"}"#.utf8)
+            .write(to: disabledDir.appendingPathComponent("manifest.json"))
+
+        // Pre-installed default bloat (`was_installed_by_default: true`, unpinned -> skipped)
+        let bloatDir = defaultProfile.appendingPathComponent("Extensions/\(componentBloatId)/1.0.0_0", isDirectory: true)
+        try fm.createDirectory(at: bloatDir, withIntermediateDirectories: true)
+        try Data(#"{"manifest_version":3,"name":"Default Offline Docs","version":"1.0.0"}"#.utf8)
+            .write(to: bloatDir.appendingPathComponent("manifest.json"))
+
+        // Pure Chrome theme (`"theme": {}` -> skipped)
+        let themeDir = defaultProfile.appendingPathComponent("Extensions/\(themeExtId)/1.0.0_0", isDirectory: true)
+        try fm.createDirectory(at: themeDir, withIntermediateDirectories: true)
+        try Data(#"{"manifest_version":3,"name":"Ocean Slate Theme","version":"1.0.0","theme":{"colors":{}}}"#.utf8)
+            .write(to: themeDir.appendingPathComponent("manifest.json"))
+
+        // Developer unpacked extension (`location: 4`)
+        let devDir = tempRoot.appendingPathComponent("my-local-dev-ext", isDirectory: true)
+        try fm.createDirectory(at: devDir, withIntermediateDirectories: true)
+        try Data(#"{"manifest_version":3,"name":"My Dev Inspector","version":"0.3.1","options_ui":{"page":"settings.html"}}"#.utf8)
+            .write(to: devDir.appendingPathComponent("manifest.json"))
+
+        // Extension local storage (`Local Extension Settings/<id>/CURRENT`)
+        let extStorageDir = defaultProfile.appendingPathComponent("Local Extension Settings/\(ublockId)", isDirectory: true)
+        try fm.createDirectory(at: extStorageDir, withIntermediateDirectories: true)
+        try Data("MANIFEST-000001\n".utf8).write(to: extStorageDir.appendingPathComponent("CURRENT"))
+
+        let prefsJSON: [String: Any] = [
+            "extensions": [
+                "pinned_extensions": [devUnpackedId, ublockId],
+                "settings": [
+                    ublockId: ["location": 1, "state": 1],
+                    darkReaderId: ["location": 1, "state": 1],
+                    disabledExtId: ["location": 1, "disable_reasons": [1]],
+                    componentBloatId: ["location": 1, "was_installed_by_default": true],
+                    devUnpackedId: ["location": 4, "state": 1, "path": devDir.path]
+                ]
+            ]
+        ]
+        let prefsData = try JSONSerialization.data(withJSONObject: prefsJSON, options: [.prettyPrinted])
+        try prefsData.write(to: defaultProfile.appendingPathComponent("Preferences"))
+
+        let store = try ArkoSQLiteStore(
+            databaseURL: tempRoot.appendingPathComponent("arko.sqlite3"),
+            useSystemKeychain: false
+        )
+        let candidate = DetectedBrowserCandidate(kind: .chrome, rootPath: chromeRoot.path)
+        let summary = ArkoNativeImporter.importFromBrowser(
+            candidate,
+            into: store,
+            includeSafeStorageCookies: false,
+            includeSiteStorage: true,
+            includeExtensions: true,
+            cefUserDataRoot: cefRoot,
+            extensionManager: extMgr,
+            isCefPartitionLoaded: { _ in false }
+        )
+
+        XCTAssertEqual(summary.importedExtensions, 4) // uBlock (1.24.2), Dark Reader, Paused Helper (disabled), My Dev Inspector
+        let installed = extMgr.loadInstalledExtensions()
+        XCTAssertEqual(installed.count, 4)
+
+        // Verify user's explicit `pinned_extensions` order came first (`devUnpackedId`, then `ublockId`)
+        XCTAssertEqual(installed[0].id, devUnpackedId)
+        XCTAssertTrue(installed[0].pinnedInToolbar)
+        XCTAssertEqual(installed[0].sourceKind, "unpacked")
+        XCTAssertEqual(installed[0].chromeExtensionOptionsURL, "chrome-extension://\(devUnpackedId)/settings.html")
+
+        XCTAssertEqual(installed[1].id, ublockId)
+        XCTAssertEqual(installed[1].version, "1.24.2") // Picked latest version over 1.9.0!
+        XCTAssertTrue(installed[1].pinnedInToolbar)
+        XCTAssertTrue(installed[1].enabled)
+        XCTAssertFalse(fm.fileExists(atPath: URL(fileURLWithPath: installed[1].directoryPath).appendingPathComponent("_metadata").path))
+
+        let darkRec = try XCTUnwrap(installed.first(where: { $0.id == darkReaderId }))
+        XCTAssertTrue(darkRec.enabled)
+        XCTAssertFalse(darkRec.pinnedInToolbar) // Unpinned in Chrome Preferences -> stays unpinned in overflow popover!
+
+        let pausedRec = try XCTUnwrap(installed.first(where: { $0.id == disabledExtId }))
+        XCTAssertFalse(pausedRec.enabled)
+        XCTAssertFalse(pausedRec.pinnedInToolbar)
+
+        // Verify `Local Extension Settings` was migrated into target CEF profile
+        XCTAssertTrue(
+            fm.fileExists(atPath: cefRoot.appendingPathComponent("Default/Local Extension Settings/\(ublockId)/CURRENT").path)
+        )
+    }
+
+    func testUnixDomainSocketControlServerHandlesDelayedClientWriteWithoutEpipe() throws {
+        let shortId = String(UUID().uuidString.prefix(8))
+        let tempDir = URL(fileURLWithPath: "/tmp/arko-uds-\(shortId)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let token = "test-bearer-token-\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        let endpointURL = tempDir.appendingPathComponent("control-endpoint.json")
+        let sockURL = tempDir.appendingPathComponent("control.sock")
+
+        let server = ArkoLocalControlServer(
+            token: token,
+            endpointFileURL: endpointURL,
+            socketFileURL: sockURL,
+            appVersion: "0.6.0",
+            chromiumVersion: "156.0.8078.129"
+        ) { name, _ in
+            if name.contains("status") {
+                return #"{"version":"0.6.0","tabCount":3,"activeProfileId":"space-personal"}"#
+            }
+            return #"{"ok":true}"#
+        }
+        try server.start(enableLoopbackFallback: false)
+        defer { server.stop() }
+
+        let clientFd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(clientFd, 0)
+        defer { Darwin.close(clientFd) }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let utf8 = Array(server.boundSocketPath.utf8CString)
+        withUnsafeMutableBytes(of: &addr.sun_path) { rawBuf in
+            for i in 0..<utf8.count {
+                rawBuf[i] = UInt8(bitPattern: utf8[i])
+            }
+        }
+        let connectRes = withUnsafePointer(to: &addr) { ptr -> Int32 in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.connect(clientFd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        XCTAssertEqual(connectRes, 0, "connect() to AF_UNIX control.sock failed with errno \(errno)")
+
+        // Simulate Node/MCP async event-loop delay between `connect()` and `write()`
+        // (Previously, inherited O_NONBLOCK on accepted clientFd caused server Darwin.read to fail immediately with EAGAIN & close fd -> EPIPE!)
+        Thread.sleep(forTimeInterval: 0.04)
+
+        let rawRequest = "GET /v1/status HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer \(token)\r\nConnection: close\r\n\r\n"
+        let reqBytes = Array(rawRequest.utf8)
+        let written = reqBytes.withUnsafeBytes { buf in
+            Darwin.write(clientFd, buf.baseAddress!, buf.count)
+        }
+        XCTAssertEqual(written, reqBytes.count, "Client write() failed (errno \(errno)) — regression of inherited O_NONBLOCK EPIPE bug!")
+
+        var respData = Data()
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = Darwin.read(clientFd, &chunk, chunk.count)
+            if n > 0 {
+                respData.append(contentsOf: chunk[0..<n])
+            } else {
+                break
+            }
+        }
+        let respText = String(data: respData, encoding: .utf8) ?? ""
+        XCTAssertTrue(respText.contains("HTTP/1.1 200 OK"), "Expected HTTP 200 OK, got: \(respText)")
+        XCTAssertTrue(respText.contains("\"tabCount\":3"), "Expected status JSON payload, got: \(respText)")
+    }
+
+    func testAISidebarFloatingByDefaultAndPinnedViewportCompression() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arko-ai-sidebar-pin-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sqlStore = try ArkoSQLiteStore(
+            databaseURL: tempDir.appendingPathComponent("arko.sqlite3"),
+            useSystemKeychain: false
+        )
+
+        // 1. Default preferences keep `aiSidebarPinned == false` (floating overlay mode)
+        var prefs = sqlStore.loadPreferences()
+        XCTAssertFalse(prefs.aiSidebarOpen)
+        XCTAssertFalse(prefs.aiSidebarPinned)
+
+        // 2. Legacy JSON without `aiSidebarPinned` safely decodes as `false`
+        let legacyJSON = Data(#"{"aiSidebarOpen":true,"aiSidebarWidth":400}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(ArkoNativePreferences.self, from: legacyJSON)
+        XCTAssertTrue(decodedLegacy.aiSidebarOpen)
+        XCTAssertFalse(decodedLegacy.aiSidebarPinned)
+
+        // 3. Pinning persists across SQLite save/load
+        prefs.aiSidebarOpen = true
+        prefs.aiSidebarPinned = true
+        sqlStore.savePreferences(prefs)
+        let reloaded = sqlStore.loadPreferences()
+        XCTAssertTrue(reloaded.aiSidebarOpen)
+        XCTAssertTrue(reloaded.aiSidebarPinned)
+
+        // 4. Viewport plan compresses browser width ONLY when pinned (`rightAIProgress: 1.0`), NOT when floating (`0.0`)
+        let closedPlan = ArkoNativeRuntime.computeViewportPlan(
+            windowWidth: 1440,
+            windowHeight: 920,
+            leftSidebarWidth: 236,
+            leftSidebarProgress: 1.0,
+            rightAIWidth: 388,
+            rightAIProgress: 0.0,
+            topBarHeight: 38,
+            findBarHeight: 0,
+            outerPadding: 6,
+            splitEnabled: false,
+            splitRatio: 0.5,
+            splitGap: 10,
+            lockedPrimaryWidth: 0
+        )
+        let floatingOpenPlan = ArkoNativeRuntime.computeViewportPlan(
+            windowWidth: 1440,
+            windowHeight: 920,
+            leftSidebarWidth: 236,
+            leftSidebarProgress: 1.0,
+            rightAIWidth: 388,
+            rightAIProgress: 0.0,
+            topBarHeight: 38,
+            findBarHeight: 0,
+            outerPadding: 6,
+            splitEnabled: false,
+            splitRatio: 0.5,
+            splitGap: 10,
+            lockedPrimaryWidth: 0
+        )
+        let pinnedOpenPlan = ArkoNativeRuntime.computeViewportPlan(
+            windowWidth: 1440,
+            windowHeight: 920,
+            leftSidebarWidth: 236,
+            leftSidebarProgress: 1.0,
+            rightAIWidth: 388,
+            rightAIProgress: 1.0,
+            topBarHeight: 38,
+            findBarHeight: 0,
+            outerPadding: 6,
+            splitEnabled: false,
+            splitRatio: 0.5,
+            splitGap: 10,
+            lockedPrimaryWidth: 0
+        )
+        XCTAssertEqual(floatingOpenPlan.primaryClipFrame.width, closedPlan.primaryClipFrame.width, accuracy: 0.01)
+        XCTAssertLessThan(pinnedOpenPlan.primaryClipFrame.width, floatingOpenPlan.primaryClipFrame.width - 380.0)
     }
 }

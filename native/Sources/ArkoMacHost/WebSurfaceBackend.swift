@@ -107,9 +107,17 @@ protocol WebSurfaceEventsDelegate: AnyObject {
     func surface(_ tabId: String, didUpdateAudioPlaying isPlaying: Bool)
     func surface(_ tabId: String, didTriggerSelectionAction action: String, selection: String, anchorX: Double, anchorY: Double)
     func surface(_ tabId: String, didRequestInlineWrite currentText: String, placeholder: String, viewportRect: NSRect?)
-    func surface(_ tabId: String, didRequestOpenNewTab url: String)
+    func surface(_ tabId: String, didRequestOpenNewTab url: String, inBackground: Bool)
     func surface(_ tabId: String, didRequestPeekLink url: String, reason: String)
+    func surface(_ tabId: String, didTriggerHostCommand command: String)
     func surfaceDidUpdateDownload(_ item: DownloadStatusItem)
+}
+
+extension WebSurfaceEventsDelegate {
+    func surface(_ tabId: String, didTriggerHostCommand command: String) {}
+    func surface(_ tabId: String, didRequestOpenNewTab url: String) {
+        surface(tabId, didRequestOpenNewTab: url, inBackground: false)
+    }
 }
 
 @MainActor
@@ -151,7 +159,13 @@ protocol WebSurfaceHandle: AnyObject {
     func queryEditableTarget() async -> EditableTargetSnapshot?
     func applyInlineText(_ text: String, mode: String) async -> Bool
     func executeAgentAction(action: String, refId: Int?, value: String?, pressEnter: Bool) async -> Bool
+    func captureViewportPNG() async -> Data?
+    func syncGeometry()
     func teardown()
+}
+
+extension WebSurfaceHandle {
+    func syncGeometry() {}
 }
 
 @MainActor
@@ -486,12 +500,14 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         set { webView.pageZoom = max(0.5, min(2.5, newValue)) }
     }
 
+    fileprivate weak var backend: WKWebSurfaceBackend?
     private let bridgeProxy = WeakPageBridgeProxy()
     private var observations: [NSKeyValueObservation] = []
     private var downloadMeta = NSMapTable<WKDownload, NSDictionary>.weakToStrongObjects()
     private var activeDownloadsById: [String: WKDownload] = [:]
     private var downloadObservers: [String: NSKeyValueObservation] = [:]
     private var auxiliaryPopupWindows: [ObjectIdentifier: NSWindow] = [:]
+    private var deferredBlankTabWebViews: [ObjectIdentifier: (webView: WKWebView, inBackground: Bool)] = [:]
 
     init(
         tabId: String,
@@ -579,7 +595,9 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
     private var isPinnedContext: Bool = false
 
     func rebind(tabId newTabId: String) {
+        let prevId = self.tabId
         self.tabId = newTabId
+        backend?.rebindActiveHandle(from: prevId, to: newTabId, handle: self)
     }
 
     func setPinnedNavigationContext(_ isPinnedOrFavorite: Bool) {
@@ -859,9 +877,48 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         return (res as? Bool) ?? false
     }
 
+    func captureViewportPNG() async -> Data? {
+        let config = WKSnapshotConfiguration()
+        if webView.bounds.width > 4 && webView.bounds.height > 4 {
+            config.rect = webView.bounds
+        }
+        if let nsImage = try? await withCheckedThrowingContinuation({ (cont: CheckedContinuation<NSImage, Error>) in
+            webView.takeSnapshot(with: config) { image, error in
+                if let image {
+                    cont.resume(returning: image)
+                } else {
+                    cont.resume(throwing: error ?? NSError(domain: "WKWebSurfaceHandle", code: 1))
+                }
+            }
+        }),
+           let tiff = nsImage.tiffRepresentation,
+           let rep = NSBitmapImageRep(data: tiff),
+           let png = rep.representation(using: .png, properties: [:]) {
+            return png
+        }
+
+        let bounds = webView.bounds
+        guard bounds.width > 4 && bounds.height > 4,
+              let rep = webView.bitmapImageRepForCachingDisplay(in: bounds)
+        else { return nil }
+        webView.cacheDisplay(in: bounds, to: rep)
+        return rep.representation(using: .png, properties: [:])
+    }
+
     func teardown() {
+        backend?.unregisterSurface(tabId: tabId, handle: self)
         observations.removeAll()
         downloadObservers.removeAll()
+        for (_, entry) in deferredBlankTabWebViews {
+            entry.webView.stopLoading()
+            entry.webView.navigationDelegate = nil
+            entry.webView.uiDelegate = nil
+        }
+        deferredBlankTabWebViews.removeAll()
+        for (_, popupWin) in auxiliaryPopupWindows {
+            popupWin.close()
+        }
+        auxiliaryPopupWindows.removeAll()
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: "arkoPageBridge",
             contentWorld: Self.isolatedAgentWorld
@@ -915,6 +972,20 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
 
     // MARK: - WKUIDelegate & WKNavigationDelegate
 
+    private func presentAuxiliaryPopupPanel(for popupWebView: WKWebView, title: String, width: CGFloat, height: CGFloat) {
+        let panel = NSPanel(
+            contentRect: NSRect(x: 200, y: 160, width: width, height: height),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = title
+        panel.contentView = popupWebView
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        auxiliaryPopupWindows[ObjectIdentifier(popupWebView)] = panel
+    }
+
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -922,34 +993,45 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         let target = navigationAction.request.url?.absoluteString ?? ""
-        let isRealPopup = windowFeatures.width != nil || windowFeatures.height != nil || target.isEmpty || target == "about:blank"
-        if isRealPopup {
+        let hasPopupDimensions = windowFeatures.width != nil || windowFeatures.height != nil
+        let isBlankTarget = target.isEmpty || target == "about:blank"
+        let inBackground = (navigationAction.modifierFlags.contains(.command) && !navigationAction.modifierFlags.contains(.shift))
+            || navigationAction.buttonNumber == 2
+
+        // Deferred `const w = window.open('', '_blank'); await api(); w.location.href = url` buttons:
+        // hold offscreen until the first `GET` http(s) navigation, then route into Peek / New Tab!
+        if !hasPopupDimensions && isBlankTarget {
+            let deferredWV = WKWebView(frame: NSRect(x: 0, y: 0, width: 960, height: 720), configuration: configuration)
+            deferredWV.uiDelegate = self
+            deferredWV.navigationDelegate = self
+            deferredWV.customUserAgent = webView.customUserAgent
+            deferredBlankTabWebViews[ObjectIdentifier(deferredWV)] = (deferredWV, inBackground)
+            return deferredWV
+        }
+
+        if hasPopupDimensions {
             let w = max(360, CGFloat(windowFeatures.width?.doubleValue ?? 520))
             let h = max(420, CGFloat(windowFeatures.height?.doubleValue ?? 680))
             let popupWebView = WKWebView(frame: NSRect(x: 0, y: 0, width: w, height: h), configuration: configuration)
             popupWebView.uiDelegate = self
             popupWebView.navigationDelegate = self
             popupWebView.customUserAgent = webView.customUserAgent
-            let panel = NSPanel(
-                contentRect: NSRect(x: 200, y: 160, width: w, height: h),
-                styleMask: [.titled, .closable, .resizable],
-                backing: .buffered,
-                defer: false
+            presentAuxiliaryPopupPanel(
+                for: popupWebView,
+                title: navigationAction.request.url?.host ?? "Arko Sign In",
+                width: w,
+                height: h
             )
-            panel.title = navigationAction.request.url?.host ?? "Arko Sign In"
-            panel.contentView = popupWebView
-            panel.center()
-            panel.makeKeyAndOrderFront(nil)
-            auxiliaryPopupWindows[ObjectIdentifier(popupWebView)] = panel
             return popupWebView
         }
         if !target.isEmpty {
-            delegate?.surface(tabId, didRequestOpenNewTab: target)
+            delegate?.surface(tabId, didRequestOpenNewTab: target, inBackground: inBackground)
         }
         return nil
     }
 
     func webViewDidClose(_ webView: WKWebView) {
+        deferredBlankTabWebViews.removeValue(forKey: ObjectIdentifier(webView))
         if let popupWin = auxiliaryPopupWindows.removeValue(forKey: ObjectIdentifier(webView)) {
             popupWin.close()
         }
@@ -1038,6 +1120,7 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard webView === self.webView else { return }
         // Once first frame commits, allow opaque backing for fastest tile compositing
         webView.setValue(true, forKey: "drawsBackground")
         if let u = webView.url?.absoluteString {
@@ -1046,6 +1129,18 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let deferred = deferredBlankTabWebViews[ObjectIdentifier(webView)] {
+            let currentURL = webView.url?.absoluteString ?? ""
+            if currentURL.isEmpty || currentURL == "about:blank" {
+                let title = (webView.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty && title != "about:blank" {
+                    deferredBlankTabWebViews.removeValue(forKey: ObjectIdentifier(webView))
+                    presentAuxiliaryPopupPanel(for: deferred.webView, title: title, width: 820, height: 640)
+                }
+            }
+            return
+        }
+        guard webView === self.webView else { return }
         delegate?.surface(tabId, didUpdateLoading: false, progress: 1.0)
         if let t = webView.title, !t.isEmpty {
             delegate?.surface(tabId, didUpdateTitle: t)
@@ -1058,6 +1153,44 @@ final class WKWebSurfaceHandleImpl: NSObject, WebSurfaceHandle, WKNavigationDele
         preferences: WKWebpagePreferences,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
+        let wvKey = ObjectIdentifier(webView)
+        if let deferred = deferredBlankTabWebViews[wvKey] {
+            let target = navigationAction.request.url?.absoluteString ?? ""
+            if !target.isEmpty && target != "about:blank" {
+                let lower = target.lowercased()
+                let isHTTP = lower.hasPrefix("http://") || lower.hasPrefix("https://")
+                let method = (navigationAction.request.httpMethod ?? "GET").uppercased()
+                deferredBlankTabWebViews.removeValue(forKey: wvKey)
+                if isHTTP && method == "GET" {
+                    deferred.webView.navigationDelegate = nil
+                    deferred.webView.uiDelegate = nil
+                    decisionHandler(.cancel, preferences)
+                    delegate?.surface(tabId, didRequestOpenNewTab: target, inBackground: deferred.inBackground)
+                    return
+                }
+                presentAuxiliaryPopupPanel(
+                    for: deferred.webView,
+                    title: navigationAction.request.url?.host ?? "Arko",
+                    width: 960,
+                    height: 720
+                )
+            }
+        }
+
+        if webView === self.webView,
+           navigationAction.navigationType == .linkActivated,
+           let target = navigationAction.request.url?.absoluteString,
+           (target.lowercased().hasPrefix("http://") || target.lowercased().hasPrefix("https://")) {
+            let isCmdOrMiddle = navigationAction.modifierFlags.contains(.command) || navigationAction.buttonNumber == 2
+            let isShiftOnly = navigationAction.modifierFlags.contains(.shift) && !isCmdOrMiddle
+            if isCmdOrMiddle || isShiftOnly {
+                let inBg = isCmdOrMiddle && !navigationAction.modifierFlags.contains(.shift)
+                decisionHandler(.cancel, preferences)
+                delegate?.surface(tabId, didRequestOpenNewTab: target, inBackground: inBg)
+                return
+            }
+        }
+
         if navigationAction.shouldPerformDownload {
             decisionHandler(.download, preferences)
             return
@@ -1293,6 +1426,7 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
     ) -> WebSurfaceHandle {
         if let warm = warmPoolByPartition.removeValue(forKey: partition) {
             warm.tabId = tabId
+            warm.backend = self
             warm.delegate = delegate
             warm.applyTheme(isDark: isDark, language: language, selectionToolbarEnabled: selectionToolbarEnabled)
             activeHandlesByTab[tabId] = warm
@@ -1312,9 +1446,25 @@ final class WKWebSurfaceBackend: WebSurfaceBackend {
             chromiumVersion: chromiumVersion,
             isDark: isDark
         )
+        surface.backend = self
         surface.delegate = delegate
         activeHandlesByTab[tabId] = surface
         return surface
+    }
+
+    fileprivate func rebindActiveHandle(from oldTabId: String, to newTabId: String, handle: WKWebSurfaceHandleImpl) {
+        if !oldTabId.isEmpty, activeHandlesByTab[oldTabId] === handle {
+            activeHandlesByTab.removeValue(forKey: oldTabId)
+        }
+        if !newTabId.isEmpty {
+            activeHandlesByTab[newTabId] = handle
+        }
+    }
+
+    fileprivate func unregisterSurface(tabId: String, handle: WKWebSurfaceHandleImpl) {
+        if !tabId.isEmpty, activeHandlesByTab[tabId] === handle {
+            activeHandlesByTab.removeValue(forKey: tabId)
+        }
     }
 
     @discardableResult
@@ -1549,53 +1699,117 @@ final class CompositeWebSurfaceBackend: WebSurfaceBackend {
 
         let wkCookieStore = SpaceDataStoreRegistry.dataStore(for: partition).httpCookieStore
 
-        // 1. Push WebKit cookies -> Chromium partition
+        // Snapshot current Chromium partition cookies first so we preserve `SameSite=None` & host-only flags
+        // and avoid overwriting identical cookies already stored in Chromium.
+        let cefCookies = await cef.exportPartitionCookies(for: partition)
+        var cefIndex: [String: ExportedCefCookieRecord] = [:]
+        for item in cefCookies {
+            let cleanHost = item.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+            let normPath = item.path.isEmpty ? "/" : item.path
+            cefIndex["\(cleanHost)\u{1F}\(normPath)\u{1F}\(item.name)"] = item
+        }
+
+        // 1. Push new or updated WebKit cookies -> Chromium partition (preserving host-only & SameSite attributes!)
         let wkCookies = await withCheckedContinuation { (cont: CheckedContinuation<[HTTPCookie], Never>) in
             wkCookieStore.getAllCookies { list in
                 cont.resume(returning: list)
             }
         }
+        var wkIndex: [String: HTTPCookie] = [:]
+        var didMutateCef = false
+
         for cookie in wkCookies {
             let cleanDomain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
             guard !cleanDomain.isEmpty, !cookie.name.isEmpty else { continue }
-            let scheme = cookie.isSecure ? "https" : "http"
-            let url = "\(scheme)://\(cleanDomain)\(cookie.path.isEmpty ? "/" : cookie.path)"
+            let normPath = cookie.path.isEmpty ? "/" : cookie.path
+            let lookupKey = "\(cleanDomain.lowercased())\u{1F}\(normPath)\u{1F}\(cookie.name)"
+            wkIndex[lookupKey] = cookie
+
+            if let existingCef = cefIndex[lookupKey], existingCef.value == cookie.value {
+                continue
+            }
+
+            let isHostPrefixed = cookie.name.hasPrefix("__Host-")
+            let domainAttr: String
+            if let existingCef = cefIndex[lookupKey] {
+                domainAttr = (!isHostPrefixed && !existingCef.isHostOnly) ? existingCef.domain : ""
+            } else {
+                domainAttr = (!isHostPrefixed && cookie.domain.hasPrefix(".")) ? cookie.domain : ""
+            }
+
+            let mappedSameSite: Int32
+            if cookie.sameSitePolicy == HTTPCookieStringPolicy.sameSiteLax {
+                mappedSameSite = 2
+            } else if cookie.sameSitePolicy == HTTPCookieStringPolicy.sameSiteStrict {
+                mappedSameSite = 3
+            } else if let rawSS = (cookie.properties?[HTTPCookiePropertyKey("SameSite")] as? String)?.lowercased(),
+                      rawSS == "none" {
+                mappedSameSite = 1
+            } else if let existingCef = cefIndex[lookupKey], existingCef.sameSite != 0 {
+                mappedSameSite = existingCef.sameSite
+            } else {
+                mappedSameSite = 0
+            }
+
+            let effectiveSecure = cookie.isSecure || isHostPrefixed || cookie.name.hasPrefix("__Secure-") || mappedSameSite == 1
+            let scheme = effectiveSecure ? "https" : "http"
+            let url = "\(scheme)://\(cleanDomain)\(normPath)"
             let expiresMs = cookie.expiresDate.map { Int64($0.timeIntervalSince1970 * 1000.0) } ?? 0
-            cef.setPartitionCookie(
+            if cef.setPartitionCookie(
                 partition: partition,
                 url: url,
                 name: cookie.name,
                 value: cookie.value,
-                domain: cookie.domain,
-                path: cookie.path,
-                secure: cookie.isSecure,
+                domain: domainAttr,
+                path: isHostPrefixed ? "/" : normPath,
+                secure: effectiveSecure,
                 httpOnly: cookie.isHTTPOnly,
+                sameSite: mappedSameSite,
                 expiresEpochMs: expiresMs
-            )
+            ) {
+                didMutateCef = true
+            }
         }
-        cef.flushPartitionCookies(partition: partition)
+        if didMutateCef {
+            _ = await cef.flushPartitionCookiesAsync(partition: partition)
+        }
 
-        // 2. Pull Chromium partition cookies -> WebKit `WKHTTPCookieStore`
-        let cefCookies = await cef.exportPartitionCookies(for: partition)
+        // 2. Pull new or updated Chromium partition cookies -> WebKit `WKHTTPCookieStore`
         for item in cefCookies {
+            let cleanHost = item.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            guard !cleanHost.isEmpty, !item.name.isEmpty else { continue }
+            let normPath = item.path.isEmpty ? "/" : item.path
+            let lookupKey = "\(cleanHost.lowercased())\u{1F}\(normPath)\u{1F}\(item.name)"
+            if let existingWk = wkIndex[lookupKey], existingWk.value == item.value {
+                continue
+            }
+
+            let effectiveDomain = item.isHostOnly ? cleanHost : item.domain
             var props: [HTTPCookiePropertyKey: Any] = [
                 .name: item.name,
                 .value: item.value,
-                .domain: item.domain,
-                .path: item.path.isEmpty ? "/" : item.path
+                .domain: effectiveDomain,
+                .path: normPath
             ]
+            if item.isHostOnly, let originURL = URL(string: "\(item.secure ? "https" : "http")://\(cleanHost)\(normPath)") {
+                props[.originURL] = originURL
+            }
             if item.secure {
                 props[.secure] = "TRUE"
+            }
+            if item.httpOnly {
+                props[HTTPCookiePropertyKey("HttpOnly")] = "TRUE"
             }
             if item.expiresMs > 0 {
                 props[.expires] = Date(timeIntervalSince1970: TimeInterval(item.expiresMs) / 1000.0)
             }
+            if item.sameSite == 2 {
+                props[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteLax
+            } else if item.sameSite == 3 {
+                props[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteStrict
+            }
             if let httpCookie = HTTPCookie(properties: props) {
-                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                    wkCookieStore.setCookie(httpCookie) {
-                        cont.resume()
-                    }
-                }
+                await wkCookieStore.setCookie(httpCookie)
             }
         }
     }

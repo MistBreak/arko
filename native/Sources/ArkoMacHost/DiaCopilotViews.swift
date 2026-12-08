@@ -8,21 +8,39 @@ struct DiaAISidebarView: View {
     @Bindable var vm: ArkoBrowserViewModel
 
     var body: some View {
+        let isFloating = !vm.preferences.aiSidebarPinned
+        let radius: CGFloat = isFloating ? 13 : 10
+
         DiaConversationPanel(vm: vm, explicitThreadId: nil, isFullTab: false)
             .ignoresSafeArea()
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(
-                        vm.effectiveIsDark
-                            ? Color(red: 0.082, green: 0.082, blue: 0.094).opacity(0.92)
-                            : Color.white.opacity(0.94)
-                    )
-            )
+            .background {
+                if isFloating {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(.ultraThinMaterial)
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .fill(
+                                vm.effectiveIsDark
+                                    ? Color(red: 0.082, green: 0.086, blue: 0.102).opacity(0.84)
+                                    : Color.white.opacity(0.86)
+                            )
+                    }
+                } else {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .fill(
+                            vm.effectiveIsDark
+                                ? Color(red: 0.082, green: 0.082, blue: 0.094).opacity(0.92)
+                                : Color.white.opacity(0.94)
+                        )
+                }
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(
-                        vm.effectiveIsDark ? Color.white.opacity(0.09) : Color.black.opacity(0.075),
-                        lineWidth: 0.75
+                        vm.effectiveIsDark
+                            ? Color.white.opacity(isFloating ? 0.15 : 0.09)
+                            : Color.black.opacity(isFloating ? 0.11 : 0.075),
+                        lineWidth: isFloating ? 1.0 : 0.75
                     )
             )
     }
@@ -103,6 +121,16 @@ struct DiaConversationPanel: View {
         }
         .onAppear {
             includeActivePage = vm.preferences.includeActiveTabByDefault
+            if vm.preferences.aiSidebarOpen && !isFullTab {
+                DispatchQueue.main.async {
+                    composerFocused = true
+                }
+            }
+        }
+        .onChange(of: vm.aiComposerFocusTick) { _, _ in
+            if vm.preferences.aiSidebarOpen && !isFullTab {
+                composerFocused = true
+            }
         }
         .onChange(of: vm.quotedSelectionText) { _, next in
             if !next.isEmpty {
@@ -176,6 +204,28 @@ struct DiaConversationPanel: View {
             headerOverflowMenu
 
             if !isFullTab {
+                let isSidebarPinned = vm.preferences.aiSidebarPinned
+                Button {
+                    vm.toggleAISidebarPinned()
+                } label: {
+                    Image(systemName: isSidebarPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 11.5, weight: isSidebarPinned ? .semibold : .medium))
+                        .rotationEffect(.degrees(isSidebarPinned ? 0 : 35))
+                        .foregroundStyle(isSidebarPinned ? accent : .secondary)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                .fill(isSidebarPinned ? accent.opacity(vm.effectiveIsDark ? 0.18 : 0.12) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(
+                    isSidebarPinned
+                        ? (vm.isZh ? "取消固定（悬浮在网页上方，不压缩空间）" : "Unpin sidebar (float over page)")
+                        : (vm.isZh ? "固定到右侧（压缩网页显示区域）" : "Pin sidebar (dock beside page)")
+                )
+
                 Button {
                     vm.toggleAISidebar()
                 } label: {
@@ -186,7 +236,11 @@ struct DiaConversationPanel: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(vm.isZh ? "收起对话栏 (⌘E)" : "Close Sidebar (⌘E)")
+                .help(
+                    isSidebarPinned
+                        ? (vm.isZh ? "收起对话栏 (⌘E)" : "Close Sidebar (⌘E)")
+                        : (vm.isZh ? "缩回对话浮层 (⌘E / Esc)" : "Collapse Floating Chat (⌘E / Esc)")
+                )
             }
         }
         .padding(.horizontal, 10)
@@ -196,6 +250,20 @@ struct DiaConversationPanel: View {
     @ViewBuilder
     private var headerOverflowMenu: some View {
         Menu {
+            if !isFullTab {
+                Button {
+                    vm.toggleAISidebarPinned()
+                } label: {
+                    Label(
+                        vm.preferences.aiSidebarPinned
+                            ? (vm.isZh ? "取消固定侧栏（悬浮显示）" : "Unpin Sidebar (Float over page)")
+                            : (vm.isZh ? "固定侧栏（并排压缩网页）" : "Pin Sidebar (Dock beside page)"),
+                        systemImage: vm.preferences.aiSidebarPinned ? "sidebar.right" : "pin"
+                    )
+                }
+                Divider()
+            }
+
             if let th = currentThread {
                 Button {
                     vm.togglePinThread(th.id)

@@ -159,6 +159,12 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
                 break
             }
 
+            // Clear inherited O_NONBLOCK from listening socket so SO_RCVTIMEO / blocking HTTP reads work reliably
+            let acceptedFlags = fcntl(clientFd, F_GETFL, 0)
+            if acceptedFlags >= 0 && (acceptedFlags & O_NONBLOCK) != 0 {
+                _ = fcntl(clientFd, F_SETFL, acceptedFlags & ~O_NONBLOCK)
+            }
+
             // Kernel-verified peer credential check (`getpeereid` prevents cross-UID local privilege escalation!)
             var peerUid: uid_t = UInt32.max
             var peerGid: gid_t = UInt32.max
@@ -193,6 +199,8 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
                         parsedReq = req
                         break
                     }
+                } else if n < 0 && errno == EINTR {
+                    continue
                 } else {
                     break
                 }
@@ -211,8 +219,13 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
                         var offset = 0
                         while offset < rawBuf.count {
                             let written = Darwin.write(fd, base.advanced(by: offset), rawBuf.count - offset)
-                            if written <= 0 { break }
-                            offset += written
+                            if written > 0 {
+                                offset += written
+                            } else if written < 0 && errno == EINTR {
+                                continue
+                            } else {
+                                break
+                            }
                         }
                     }
                 }

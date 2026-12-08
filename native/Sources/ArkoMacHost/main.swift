@@ -130,6 +130,7 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
         addShortcut(to: viewMenu, title: "Reload Page", key: "r", mask: [.command], action: #selector(reloadPageAction))
         addShortcut(to: viewMenu, title: "Stop Loading", key: ".", mask: [.command], action: #selector(stopLoadingAction))
         addShortcut(to: viewMenu, title: "Zoom In", key: "=", mask: [.command], action: #selector(zoomInAction))
+        addShortcut(to: viewMenu, title: "Zoom In (+)", key: "+", mask: [.command, .shift], action: #selector(zoomInAction))
         addShortcut(to: viewMenu, title: "Zoom Out", key: "-", mask: [.command], action: #selector(zoomOutAction))
         addShortcut(to: viewMenu, title: "Actual Size", key: "0", mask: [.command], action: #selector(zoomResetAction))
         viewMenu.addItem(.separator())
@@ -281,7 +282,7 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func findInPageAction() {
         guard let comp = coordinator.keyOrPrimaryCompositor else { return }
-        comp.vm.findBarOpen = true
+        comp.vm.openFindBar()
         comp.applyCompositorLayout(animated: false, lockPrimaryWidth: false)
     }
 
@@ -317,13 +318,13 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func findNextAction() {
         guard let vm = coordinator.keyOrPrimaryViewModel else { return }
-        if !vm.findBarOpen { vm.findBarOpen = true }
+        if !vm.findBarOpen { vm.openFindBar() }
         vm.runFindInPage(forward: true)
     }
 
     @objc private func findPrevAction() {
         guard let vm = coordinator.keyOrPrimaryViewModel else { return }
-        if !vm.findBarOpen { vm.findBarOpen = true }
+        if !vm.findBarOpen { vm.openFindBar() }
         vm.runFindInPage(forward: false)
     }
 
