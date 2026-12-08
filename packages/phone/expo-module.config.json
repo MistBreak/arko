@@ -1,0 +1,9 @@
+{
+  "platforms": ["android", "ios"],
+  "android": {
+    "modules": ["com.arko.phone.PageViewModule", "com.arko.phone.BlockingModule", "com.arko.phone.DownloadsModule", "com.arko.phone.SyncModule", "com.arko.phone.SystemModule", "com.arko.phone.DefaultBrowserModule", "com.arko.phone.ScanModule", "com.arko.phone.SpeechModule", "com.arko.phone.FaviconModule", "com.arko.phone.NetworkModule", "com.arko.phone.ClipboardModule", "com.arko.phone.LookModule", "com.arko.phone.LegacyModule", "com.arko.phone.KeyboardModule", "com.arko.phone.CompletingFieldModule", "com.arko.phone.AccessibilityModule", "com.arko.phone.FadeModule", "com.arko.phone.BackModule", "com.arko.phone.SettingsUIModule", "com.arko.phone.MotionModule", "com.arko.phone.BrowseForMeModule", "com.arko.phone.MaterialModule", "com.arko.phone.LoginsModule", "com.arko.phone.AppIconModule"]
+  },
+  "ios": {
+    "modules": ["PageViewModule", "BlockingModule", "DownloadsModule", "SystemModule", "DefaultBrowserModule", "LegacyModule", "SyncModule", "ScanModule", "LookModule", "SpeechModule", "CompletingFieldModule", "PhoneNetworkModule", "FadeModule", "PasteButtonModule", "PhoneClipboardModule", "MenusModule", "MotionModule", "SettingsUIModule", "ScreenLayoutModule", "SearchStageModule", "BrowseForMeModule", "PhoneSymbolModule", "AppIconModule", "LoginsModule"]
+  }
+}

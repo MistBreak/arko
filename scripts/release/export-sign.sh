@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage="usage: scripts/release/export-sign.sh <dist> <archive> <identity> <provisioning profile>"
+dist="${1:?$usage}"
+archive="${2:?$usage}"
+identity="${3:?$usage}"
+provisioning_profile="${4:-}"
+. "$(dirname "$0")/lib.sh"
+arch="$(mac_arch)" || exit 1
+app="$dist/export/Arko.app"
+[ -n "$provisioning_profile" ] || die "the GPUI app has no Xcode archive to export: set RELEASE_PROVISIONING_PROFILE to the Developer ID profile"
+
+app_entitlements="$root/crates/arko-app/resources/release/Arko.entitlements"
+grants_browser_passkeys "$provisioning_profile" && app_entitlements="$root/crates/arko-app/resources/release/Arko-ICloudPasskeys.entitlements"
+echo "==> Export (Developer ID, $(basename "$provisioning_profile"), $(basename "$app_entitlements"))"
+"$root/scripts/lib/export-developer-id.sh" "$archive/Products/Applications/Arko.app" "$app" "$provisioning_profile" \
+  "$app_entitlements" "$identity" com.arko.browser > "$dist/export.log" 2>&1 || { cat "$dist/export.log" >&2; exit 1; }
+[ "$(lipo -archs "$app/Contents/MacOS/Arko")" = "$arch" ] || die "the app's executable is $(lipo -archs "$app/Contents/MacOS/Arko"), not $arch"
+
+echo "==> Official plugins (fetched on Install; the app carries only the pin and the program registry)"
+plist="$app/Contents/Info.plist"
+[ ! -e "$app/Contents/Resources/Plugins" ] || die "the export bundles plugins; official plugins are fetched on Install"
+/usr/libexec/PlistBuddy -c "Delete :ArkoBuiltInPlugins" "$plist" 2>/dev/null || true
+signed_pin="$(python3 -I "$root/scripts/release/official-plugins.py" signed-pin)" || die "the official plugins' pin couldn't be read"
+plutil -replace ArkoOfficialPlugins -json "$signed_pin" "$plist" || die "couldn't write ArkoOfficialPlugins into Info.plist"
+registry="$(python3 -I "$root/scripts/release/official-plugins.py" registry)" || die "the pin's program registry couldn't be made"
+plutil -replace ArkoProgramRegistry -json "$registry" "$plist" || die "couldn't write ArkoProgramRegistry into Info.plist"
+
+echo "==> Licenses"
+licenses="$app/Contents/Resources/Licenses"
+mkdir -p "$licenses"
+cp "$root"/LICENSE* "$root/NOTICE" "$licenses/"
+
+echo "==> Sign Chrome's framework"
+entitlements_dir="$arkocore/scripts/signing"
+fw="$app/Contents/Frameworks/Chromium Framework.framework"
+fwv="$(cd "$fw/Versions/Current" && pwd -P)" || die "no Chromium Framework.framework in the export"
+"$arkocore/scripts/strip-engine.sh" "$app" "$dist/symbols"
+"$arkocore/scripts/prune-bundle.sh" "$app"
+for lib in "$fwv"/Libraries/*.dylib; do sign_as "$identity" "$lib"; done
+for helper in "$fwv"/Helpers/*.app; do
+  case "$(basename "$helper")" in
+    *"Renderer).app") sign_as "$identity" --options restrict,kill,runtime --entitlements "$entitlements_dir/renderer.entitlements" "$helper" ;;
+    *"GPU).app") sign_as "$identity" --options restrict,kill,runtime --entitlements "$entitlements_dir/gpu.entitlements" "$helper" ;;
+    *) sign_as "$identity" --options restrict,library,kill,runtime "$helper" ;;
+  esac
+done
+sign_as "$identity" --options restrict,library,kill,runtime "$fwv/Helpers/chrome_crashpad_handler"
+sign_as "$identity" --options restrict,library,kill,runtime "$fwv/Helpers/app_mode_loader"
+[ -e "$fwv/Helpers/web_app_shortcut_copier" ] && sign_as "$identity" --options restrict,library,kill,runtime \
+  --identifier com.arko.browser.web_app_shortcut_copier "$fwv/Helpers/web_app_shortcut_copier"
+sign_as "$identity" "$fw"
+sign_as "$identity" --preserve-metadata=entitlements,requirements,flags,runtime "$app"

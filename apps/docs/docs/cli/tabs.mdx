@@ -1,0 +1,189 @@
+---
+title: "Tabs, groups and windows"
+description: "List and organize tabs and groups, apply whole layouts, list windows and run Arko's own commands from the terminal."
+date: "2026-12-01"
+category: "Command Line"
+categoryOrder: 4
+categoryIcon: "terminal"
+order: 2
+---
+# Tabs, groups and windows
+
+`arko tabs`, `arko groups` and `arko apply` do what the sidebar does, and `arko run` runs Arko's own commands.
+
+These commands use the same actions as the sidebar, so pins, nested groups and sync behave exactly as when you do it by hand. Nothing here changes which tab a window shows unless you ask (`--activate`, `tabs activate`) or close the tab it shows, and nothing focuses a window. Private windows are never listed or changed.
+
+## Read the workspace
+
+```bash
+arko tabs                      # every window's tabs per profile, groups nested as in the sidebar
+arko tabs --json               # the same tree with stable ids
+arko tabs --flat               # one tab per line
+arko tabs --flat --json        # one object per tab
+arko tabs --window w-2         # one window
+arko tabs --profile <profile-id>        # one profile
+arko groups                    # every group
+arko groups --json
+arko windows                   # windows and their tabs
+```
+
+The tree lists, per window and per profile (each profile's tabs in a window form a **space**): **Top Apps** (the tiles), the **pinned** section (pinned rows and pinned groups), then the rest of the tabs.
+
+**Ids** look like `tab-…` for tabs, `g-…` for groups and `w-…` for windows. Read them from `arko tabs` (profile ids too, with `--json`), then pass them to the commands below. `arko run` takes the window and tab ids `arko windows` prints. A group argument also takes the group's **name** (case doesn't matter, looked up in the last focused window); a name two groups share is refused with both ids.
+
+### Which tab is using my CPU?
+
+```bash
+arko tabs --usage              # each tab's process id, CPU and memory, hottest first
+arko tabs --pid 61234          # the tabs running in process 61234
+arko tabs --usage --flat --json
+```
+
+CPU is a percentage of one core, as Chrome's Task Manager shows it. Tabs that share a process show that process's numbers, and a sleeping tab has none. The first `--usage` in a while takes about 2 seconds, because CPU is measured over time. Use `--pid` to name a process you saw in `top` or Activity Monitor.
+
+## Organize tabs
+
+### Open tabs
+
+```bash
+arko tabs open https://example.com news.ycombinator.com          # background tabs in the last focused window
+arko tabs open https://a.example https://b.example --group Work   # inside a group
+arko tabs open https://mail.example --pin tile                    # as a Top Apps tile
+arko tabs open https://docs.example --pin row                     # as a pinned row
+arko tabs open https://example.com --activate                     # and show it
+arko tabs open https://example.com --after tab-12                 # right after a tab
+arko tabs open https://example.com --profile <profile-id>                  # in a window of another profile
+```
+
+Only `http`, `https` and `file` URLs, `about:blank`, and `arko://history`, `arko://bookmarks`, `arko://downloads` and `arko://newtab` open. `example.com` works without a scheme.
+
+### Move, pin and arrange
+
+```bash
+arko tabs move tab-1 tab-2 --group Work       # into a group
+arko tabs move tab-3 --top                    # out of every group
+arko tabs move tab-4 --after tab-9            # next to a tab, in its group and section
+arko tabs move tab-5 --before g-3             # just before a group
+arko tabs move tab-6 --window w-2             # to another window
+arko tabs move tab-7 --profile <profile-id>            # to another profile
+arko tabs pin tab-8                           # as a Top Apps tile (the default)
+arko tabs pin tab-8 --row                     # as a pinned row
+arko tabs unpin tab-8
+```
+
+Tabs move without reloading and keep the order you give. Next to a tile they become tiles; next to a pinned row they become pinned rows; next to a tab in a group they join that group.
+
+### Mute, sleep, close
+
+```bash
+arko tabs mute tab-1 tab-2
+arko tabs unmute tab-1            # also unmutes its site, if it was muted
+arko tabs sleep tab-3 tab-4       # pinned tabs unload, others are discarded
+arko tabs wake tab-3              # load again, in the background
+arko tabs close tab-5             # a pinned tab unloads, as with its close button
+arko tabs activate tab-6          # show it in its window (doesn't focus the window)
+```
+
+`sleep` never touches a tab a window is showing. `close` never closes a window: a window left empty gets a New Tab.
+
+### Rename and change icons
+
+```bash
+arko tabs rename tab-1 "Inbox"       # its own name
+arko tabs rename tab-1               # back to the page's title
+arko tabs icon tab-1 📬              # an emoji from Arko's icon picker
+arko tabs icon tab-1 symbol:tray     # an SF Symbol
+arko tabs icon tab-1 none            # a pinned row shows its title alone
+arko tabs icon tab-1                 # back to the site's icon
+```
+
+## Organize groups
+
+```bash
+arko groups create tab-1 tab-2 --name Work --icon 🚀 --color blue
+arko groups create --url https://a.example --url https://b.example --name Reading
+arko groups create --parent Work --name Papers --collapsed
+arko groups create tab-9 --unpinned          # below the pinned section
+arko groups update Work --collapse --icon symbol:briefcase
+arko groups update Work --expand --color green
+arko groups update Work --reset-icon
+arko groups rename Work "Client work"
+arko groups rename g-4 ""                    # a name made from its tabs
+arko groups move Reading --parent Work       # nest it
+arko groups move Reading --top               # out of its parent
+arko groups move Reading --pin               # into the pinned section
+arko groups move Reading --after g-2
+arko groups move Reading --profile <profile-id>
+arko groups ungroup Imported                 # the tabs stay, the group goes
+arko groups close Reading                    # History › Recently Closed Groups brings it back
+arko groups delete Old                       # gone, with its tabs
+```
+
+- `create` makes a group from the tabs you name, the URLs you give (opened in the background), or else one new tab. New groups are **pinned**, as with New Group with Tab in the sidebar, unless `--unpinned` or `--parent`.
+- **Icons**: an emoji from Arko's icon picker (`🚀`), `symbol:<SF Symbol name>` (`symbol:star`), or `none`.
+- **Colours**: `grey`, `blue`, `red`, `yellow`, `green`, `pink`, `purple`, `cyan`, `orange`; `neutral` (the default: a box only under the pointer) or `none` (no box).
+- Pinned groups are in every window of their profile, so they don't move between windows.
+- A group backed by a shared folder can't be ungrouped, closed, deleted, unpinned or moved from here.
+
+<Callout type="warning">
+  `arko groups close` and `delete` don't ask for confirmation, unlike the sidebar. `delete` also skips Recently Closed Groups.
+</Callout>
+
+## Apply a whole layout
+
+`arko apply` runs several tab and group operations in one call, in order. It checks every operation before the first one runs, stops at the first that fails, and says which ones ran. `$N` refers to what operation N made: its group, or else its tabs.
+
+```bash
+arko apply --json <<'EOF'
+[{"op": "group.create", "urls": ["https://a.example", "https://b.example"], "name": "Research", "pinned": false},
+ {"op": "group.create", "parent": "$0", "tabs": ["tab-7", "tab-8"], "name": "Papers", "icon": "📚"},
+ {"op": "group.update", "group": "$1", "collapsed": true},
+ {"op": "tab.move", "tabs": ["tab-9"], "group": null}]
+EOF
+```
+
+It reads JSON from a file (`arko apply layout.json`) or stdin: a list of operations, or `{"ops": [...]}`.
+
+| `op` | Fields |
+| --- | --- |
+| `open` | `urls`, `window`, `profile`, `group`, `before` or `after`, `pin` (`tile` or `row`), `activate` |
+| `tab.move` | `tabs`, `group` (an id, a name, or `null` for the top level), `before` or `after`, `window`, `profile` |
+| `tab.pin`, `tab.unpin` | `tabs`, `as` (`tile` or `row`) |
+| `tab.activate` | `tab` |
+| `tab.mute`, `tab.unmute`, `tab.sleep`, `tab.wake`, `tab.close` | `tabs` |
+| `tab.rename` | `tab`, `title` (`null` resets) |
+| `tab.icon` | `tab`, `icon` (`null` resets) |
+| `group.create` | `tabs`, `urls`, `window`, `profile`, `parent`, `pinned` (default `true`), `name`, `icon`, `color`, `collapsed`, `before` or `after` |
+| `group.update` | `group`, and at least one of `name`, `icon`, `color`, `collapsed` |
+| `group.move` | `group`, `parent` (an id or `null`), `pinned`, `before` or `after`, `window`, `profile` |
+| `group.ungroup`, `group.close`, `group.delete` | `group` |
+
+A batch holds at most 500 operations, and a list of URLs at most 100. With `--json`, the reply lists every tab and group the batch touched as they ended up, so you can check the result without listing again.
+
+## Windows and Arko's commands
+
+`arko run` runs any of Arko's own commands (the ones in its menus, shortcuts and command bar) exactly as its menu item or shortcut would:
+
+```bash
+arko commands                           # ids, titles and variants
+arko commands --json
+arko run newTab
+arko run selectTab 3                    # a variant
+arko run selectTab:3                    # the same
+arko run toggleSidebar --window 2       # a window id from arko windows (default: the last focused)
+arko run togglePin --window 2 --tab 5   # a tab id from arko windows; never changes focus
+```
+
+Commands that quit Arko, change which engine shows a page, change control itself or need an argument other than a variant (a profile, a bookmark, a window) aren't available. `arko commands` lists only the ones that are.
+
+`arko windows` lists the windows and their tabs. For new windows, splits, Little Arko and window sizes, use [`arko call`](/cli/call) with the `windows.*`, `splits.*` and `littleArko.*` methods.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Done |
+| `1` | Refused, a bad request, or a target that isn't there. Nothing after the failing operation ran |
+| `2` | Arko can't be reached, or the connection dropped after the request went out, so it may or may not have run |
+
+`arko run` exits `1` for an unknown command (with the closest ids) or a window that isn't there.

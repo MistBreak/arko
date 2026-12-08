@@ -1,0 +1,107 @@
+---
+title: "Automation"
+description: "Control Arko from AppleScript, Raycast, other apps' links and your own programs."
+date: "2026-12-01"
+category: "Extend"
+categoryOrder: 5
+categoryIcon: "puzzle"
+order: 2
+---
+# Automation
+
+Arko can be scripted from AppleScript, Raycast and your own programs, and it can react to what happens in the browser.
+
+## AppleScript
+
+Arko has an AppleScript dictionary, like Chrome's and Dia's. Open it in Script Editor with **File › Open Dictionary…** and pick Arko. It covers:
+
+- **windows**: `id`, `name`, `URL`, `active tab`, `active tab index` (settable), `active profile`, `incognito`, `minimized`, `zoomed`, and their tabs.
+- **tabs**: `id`, `title`, `URL` (settable, which loads the address), `loading`, `isPinned`, `isFocused`.
+- **profiles**: `id`, `name`, `index`, and their tabs.
+- **commands**: `make`, `close`, `reload`, `go back`, `go forward`, `focus` (a tab, or a profile in the front window) and `execute` (run JavaScript in a tab).
+
+```applescript
+tell application "Arko"
+  make new window with properties {URL:"https://example.com"}
+  make new tab with properties {URL:"https://mistbreak.github.io/arko"}
+  set URL of active tab of front window to "https://example.com"
+  get title of every tab of front window
+  reload active tab of front window
+  focus (tab 2 of front window)
+end tell
+```
+
+The first time a script or app controls Arko, macOS asks whether to allow it. You can change that later in **System Settings › Privacy & Security › Automation**.
+
+<Callout type="note">
+  `execute` is off by default, as in Chrome. To let scripts run JavaScript in pages, check **View › Developer › Allow JavaScript from Apple Events**. Until then, `execute` fails with an error saying it's turned off.
+</Callout>
+
+## Raycast
+
+The Arko extension for Raycast lists your tabs and profiles and switches to them. It talks to Arko through AppleScript, so Arko has to be running.
+
+| Command | What it does |
+| --- | --- |
+| **Search Tabs** | Every window's tabs, in sidebar order. <kbd>↵</kbd> switches to a tab, <kbd>⇧⌘C</kbd> copies its URL, <kbd>⌃X</kbd> closes it. |
+| **Search Profiles** | Your profiles, with how many tabs each has open. <kbd>↵</kbd> shows one in the front window, <kbd>⌘↵</kbd> in a new window. |
+| **New Tab** | Opens a tab with a URL or a search, read the way the command bar reads it. |
+| **New Window** | Opens a window in your default profile, or the profile you name. |
+| **New Incognito Window** | Opens an incognito window. |
+
+The extension's source is in the Arko repository, under `extras/raycast-arko`. To install it from there, you need Raycast and Node 22 or newer:
+
+```bash
+cd extras/raycast-arko
+npm install
+npm run dev
+```
+
+The extension stays in Raycast after you stop `npm run dev`. The first time it runs, allow Raycast to control Arko when macOS asks.
+
+## Links from other apps
+
+When Arko is your default browser, it opens `http`, `https` and `file` links from other apps. **Settings › Automations › Link routing** decides where they go: add rules that send links from an app, or links to a site, to a profile, as a new tab, a new window or in Little Arko, and pick what happens to links no rule catches.
+
+Inside Arko, `arko://` addresses open Arko's own pages, for example `arko://history`, `arko://bookmarks`, `arko://downloads` and `arko://settings`. Arko doesn't register an `arko://` scheme with macOS, so other apps can't open these addresses.
+
+## Programs and scripts
+
+For anything beyond AppleScript, use the [`arko` command](/cli). It works while **Settings › Advanced › Command line and automation › Let programs control Arko** is on.
+
+```bash
+arko run newTab                  # run one of Arko's commands
+arko tabs --json                 # read the workspace
+arko call windows --json         # call any method (arko methods lists them)
+```
+
+### React to events
+
+`arko events` prints what happens in the browser as it happens, and `arko on` runs a program for each event:
+
+```bash
+arko events tab.navigated tab.opened
+arko on tab.navigated --match 'https://*.youtube.com/*' -- ~/bin/yt-hook
+```
+
+Events include `window.opened`, `window.focused`, `tab.opened`, `tab.closed`, `tab.activated`, `tab.navigated`, `tab.moved`, `tab.crashed`, `media.started`, `media.stopped`, `split.created`, `pin.added`, `profile.switched`, `app.launched` and more. Run `arko events --help` for the full list.
+
+The program gets the event's JSON on stdin, plus `ARKO_EVENT`, `ARKO_URL`, `ARKO_TITLE`, `ARKO_TAB_ID`, `ARKO_WINDOW_ID` and `ARKO_PROFILE` in its environment. URLs arrive without their query and fragment unless you add `--full-urls`. Private windows never send events.
+
+To keep a reaction running all the time, write it as a hook in `hooks.json`. See [Hooks](/config#hooks).
+
+### The control socket
+
+Under the hood, the `arko` command talks to Arko over a Unix socket, `ArkoControl.sock`, in Arko's data folder. It exists only while control is on, and only your user account can connect. Each line is one JSON message:
+
+```json
+{"id": 1, "method": "run", "params": {"command": "newTab"}}
+```
+
+Arko answers with `{"id": 1, "result": …}` or `{"id": 1, "error": {"code": "…", "message": "…"}}`.
+
+On macOS, a program that isn't the bundled `arko` must be allowed first: Arko asks "A program wants to control Arko" and you choose **Allow Once**, **Allow for 30 Minutes**, **Always Allow** or **Don't Allow**. Manage them in **Settings › Advanced › Programs you let in**.
+
+<Callout type="info">
+  Most scripts don't need the socket directly. `arko call <method> --json` sends any method and prints the answer, and `arko methods` lists what your version of Arko offers.
+</Callout>

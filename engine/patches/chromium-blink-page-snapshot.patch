@@ -1,0 +1,418 @@
+--- a/content/browser/renderer_host/render_widget_host_impl.cc
++++ b/content/browser/renderer_host/render_widget_host_impl.cc
+@@ -4746,4 +4746,57 @@ void RenderWidgetHostImpl::CompositorMetricRecorder::TryToRecordMetrics() {
+   }
+ }
+ 
++void RenderWidgetHost::CaptureArkoPageSnapshot(
++    int32_t excluded_script_id,
++    uint32_t max_frames,
++    uint32_t max_dom_nodes,
++    uint32_t max_ax_nodes,
++    const std::vector<std::string>& allowed_frame_tokens,
++    ArkoPageSnapshotCallback callback) {
++  std::move(callback).Run(blink::mojom::ArkoPageSnapshotPtr());
++}
++
++void RenderWidgetHost::RunArkoHitProbe(double x,
++                                        double y,
++                                        int32_t target_backend_node_id,
++                                        bool has_target,
++                                        int32_t excluded_script_id,
++                                        ArkoHitProbeCallback callback) {
++  std::move(callback).Run(blink::mojom::ArkoHitProbeResultPtr());
++}
++
++void RenderWidgetHostImpl::CaptureArkoPageSnapshot(
++    int32_t excluded_script_id,
++    uint32_t max_frames,
++    uint32_t max_dom_nodes,
++    uint32_t max_ax_nodes,
++    const std::vector<std::string>& allowed_frame_tokens,
++    ArkoPageSnapshotCallback callback) {
++  if (!blink_widget_) {
++    std::move(callback).Run(blink::mojom::ArkoPageSnapshotPtr());
++    return;
++  }
++  blink_widget_->CaptureArkoPageSnapshot(
++      excluded_script_id, max_frames, max_dom_nodes, max_ax_nodes,
++      allowed_frame_tokens,
++      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++          std::move(callback), blink::mojom::ArkoPageSnapshotPtr()));
++}
++
++void RenderWidgetHostImpl::RunArkoHitProbe(double x,
++                                            double y,
++                                            int32_t target_backend_node_id,
++                                            bool has_target,
++                                            int32_t excluded_script_id,
++                                            ArkoHitProbeCallback callback) {
++  if (!blink_widget_) {
++    std::move(callback).Run(blink::mojom::ArkoHitProbeResultPtr());
++    return;
++  }
++  blink_widget_->RunArkoHitProbe(
++      x, y, target_backend_node_id, has_target, excluded_script_id,
++      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++          std::move(callback), blink::mojom::ArkoHitProbeResultPtr()));
++}
++
+ }  // namespace content
+--- a/content/browser/renderer_host/render_widget_host_impl.h
++++ b/content/browser/renderer_host/render_widget_host_impl.h
+@@ -361,6 +361,19 @@ class CONTENT_EXPORT RenderWidgetHostImpl
+   // RenderProcessHostObserver implementation.
+   void RenderProcessExited(RenderProcessHost* host,
+                            const ChildProcessTerminationInfo& info) override;
++  void CaptureArkoPageSnapshot(
++      int32_t excluded_script_id,
++      uint32_t max_frames,
++      uint32_t max_dom_nodes,
++      uint32_t max_ax_nodes,
++      const std::vector<std::string>& allowed_frame_tokens,
++      ArkoPageSnapshotCallback callback) override;
++  void RunArkoHitProbe(double x,
++                        double y,
++                        int32_t target_backend_node_id,
++                        bool has_target,
++                        int32_t excluded_script_id,
++                        ArkoHitProbeCallback callback) override;
+ 
+   // blink::mojom::WidgetHost implementation.
+   void UpdateTooltipUnderCursor(
+--- a/content/public/browser/render_widget_host.h
++++ b/content/public/browser/render_widget_host.h
+@@ -22,6 +22,7 @@
+ #include "content/public/common/drop_data.h"
+ #include "third_party/blink/public/common/page/drag_operation.h"
+ #include "third_party/blink/public/mojom/input/input_event_result.mojom-shared.h"
++#include "third_party/blink/public/mojom/widget/platform_widget.mojom-forward.h"
+ #include "third_party/perfetto/include/perfetto/tracing/traced_value_forward.h"
+ #include "ui/base/dragdrop/mojom/drag_drop_types.mojom-forward.h"
+ #include "ui/base/mojom/menu_source_type.mojom-forward.h"
+@@ -415,6 +416,25 @@ class CONTENT_EXPORT RenderWidgetHost {
+   // Otherwise, returns std::nullopt.
+   virtual std::optional<GlobalRenderFrameHostId> GetPopupCreatorFrameId()
+       const = 0;
++
++  using ArkoPageSnapshotCallback =
++      base::OnceCallback<void(blink::mojom::ArkoPageSnapshotPtr)>;
++  virtual void CaptureArkoPageSnapshot(
++      int32_t excluded_script_id,
++      uint32_t max_frames,
++      uint32_t max_dom_nodes,
++      uint32_t max_ax_nodes,
++      const std::vector<std::string>& allowed_frame_tokens,
++      ArkoPageSnapshotCallback callback);
++
++  using ArkoHitProbeCallback =
++      base::OnceCallback<void(blink::mojom::ArkoHitProbeResultPtr)>;
++  virtual void RunArkoHitProbe(double x,
++                                double y,
++                                int32_t target_backend_node_id,
++                                bool has_target,
++                                int32_t excluded_script_id,
++                                ArkoHitProbeCallback callback);
+ };
+ 
+ }  // namespace content
+--- a/content/test/mock_widget.cc
++++ b/content/test/mock_widget.cc
+@@ -101,4 +101,24 @@ void MockWidget::SetupBrowserRenderInputRouterConnections(
+   input_receiver_.Bind(std::move(browser_request));
+ }
+ 
++
++void MockWidget::CaptureArkoPageSnapshot(
++    int32_t excluded_script_id,
++    uint32_t max_frames,
++    uint32_t max_dom_nodes,
++    uint32_t max_ax_nodes,
++    const std::vector<std::string>& allowed_frame_tokens,
++    CaptureArkoPageSnapshotCallback callback) {
++  std::move(callback).Run(nullptr);
++}
++
++void MockWidget::RunArkoHitProbe(double x,
++                                  double y,
++                                  int32_t target_backend_node_id,
++                                  bool has_target,
++                                  int32_t excluded_script_id,
++                                  RunArkoHitProbeCallback callback) {
++  std::move(callback).Run(nullptr);
++}
++
+ }  // namespace content
+--- a/content/test/mock_widget.h
++++ b/content/test/mock_widget.h
+@@ -76,6 +76,19 @@ class MockWidget : public blink::mojom::Widget,
+   void SetupBrowserRenderInputRouterConnections(
+       mojo::PendingReceiver<blink::mojom::RenderInputRouterClient>
+           browser_request) override;
++  void CaptureArkoPageSnapshot(
++      int32_t excluded_script_id,
++      uint32_t max_frames,
++      uint32_t max_dom_nodes,
++      uint32_t max_ax_nodes,
++      const std::vector<std::string>& allowed_frame_tokens,
++      CaptureArkoPageSnapshotCallback callback) override;
++  void RunArkoHitProbe(double x,
++                        double y,
++                        int32_t target_backend_node_id,
++                        bool has_target,
++                        int32_t excluded_script_id,
++                        RunArkoHitProbeCallback callback) override;
+ 
+  private:
+   std::optional<bool> is_hidden_;
+--- a/third_party/blink/public/mojom/widget/platform_widget.mojom
++++ b/third_party/blink/public/mojom/widget/platform_widget.mojom
+@@ -18,6 +18,75 @@ import "ui/base/ime/mojom/text_input_state.mojom";
+ import "services/viz/public/mojom/hit_test/input_target_client.mojom";
+ import "ui/base/mojom/menu_source_type.mojom";
+ 
++struct ArkoSnapshotAxNode {
++  int32 node_id;
++  int32 parent_id;
++  int32 backend_dom_node_id;
++  bool ignored;
++  string role;
++  string name;
++  string value;
++  string url;
++  bool editable;
++  bool disabled;
++  bool focused;
++  bool modal;
++  int8 checked;
++  int8 expanded;
++  array<int32> child_ids;
++};
++
++struct ArkoSnapshotDomNode {
++  int32 backend_node_id;
++  bool has_bounds;
++  gfx.mojom.RectF bounds;
++  bool has_client_rect;
++  gfx.mojom.RectF client_rect;
++  bool clickable;
++  bool sensitive;
++  string child_frame_token;
++};
++
++struct ArkoFrameSnapshot {
++  string frame_token;
++  string parent_frame_token;
++  int32 owner_dom_node_id;
++  string document_url;
++  gfx.mojom.SizeF frame_size;
++  gfx.mojom.Vector2dF scroll_offset;
++  bool classified;
++  bool dom_truncated;
++  bool ax_truncated;
++  array<ArkoSnapshotDomNode> dom_nodes;
++  array<ArkoSnapshotAxNode> ax_nodes;
++};
++
++struct ArkoPageSnapshot {
++  gfx.mojom.SizeF viewport;
++  bool viewport_ok;
++  bool frames_truncated;
++  array<ArkoFrameSnapshot> frames;
++};
++
++struct ArkoHitAncestor {
++  int32 backend_node_id;
++  string node_name;
++  array<string> click_types;
++};
++
++struct ArkoHitProbeResult {
++  bool ok;
++  string error;
++  int32 hit_backend_node_id;
++  string hit_frame_id;
++  string hit_node_name;
++  string owned_frame_id;
++  bool has_target_result;
++  bool occluded;
++  bool target_found;
++  array<ArkoHitAncestor> ancestors;
++};
++
+ struct InitialFrameSinkParams {
+   pending_remote<viz.mojom.CompositorFrameSink> initial_frame_sink;
+   pending_receiver<viz.mojom.CompositorFrameSinkClient>
+@@ -135,6 +204,20 @@ interface Widget {
+   // none this will do nothing.
+   CancelSuccessfulPresentationTimeRequest();
+ 
++  CaptureArkoPageSnapshot(int32 excluded_script_id,
++                           uint32 max_frames,
++                           uint32 max_dom_nodes,
++                           uint32 max_ax_nodes,
++                           array<string> allowed_frame_tokens)
++      => (ArkoPageSnapshot? snapshot);
++
++  RunArkoHitProbe(double x,
++                   double y,
++                   int32 target_backend_node_id,
++                   bool has_target,
++                   int32 excluded_script_id)
++      => (ArkoHitProbeResult? result);
++
+   // Setup the RenderInputRouter mojo connection between the browser and the
+   // renderer process.
+   SetupBrowserRenderInputRouterConnections(
+--- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
++++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+@@ -31,5 +31,7 @@
+ #include "third_party/blink/renderer/core/frame/web_frame_widget_impl.h"
+ 
++#include "arko/core/arko_page_snapshot.h"  // nogncheck
++
+ #include <algorithm>
+ #include <memory>
+ #include <optional>
+@@ -6295,4 +6297,29 @@ void WebFrameWidgetImpl::RejectAWCPromise(uint64_t id) {
+ 
+ #endif  // !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+ 
++void WebFrameWidgetImpl::CaptureArkoPageSnapshot(
++    int32_t excluded_script_id,
++    uint32_t max_frames,
++    uint32_t max_dom_nodes,
++    uint32_t max_ax_nodes,
++    const Vector<String>& allowed_frame_tokens,
++    mojom::blink::Widget::CaptureArkoPageSnapshotCallback callback) {
++  LocalFrame* root = LocalRootImpl() ? LocalRootImpl()->GetFrame() : nullptr;
++  ArkoCapturePageSnapshot(root, excluded_script_id, max_frames, max_dom_nodes,
++                           max_ax_nodes, allowed_frame_tokens,
++                           std::move(callback));
++}
++
++void WebFrameWidgetImpl::RunArkoHitProbe(
++    double x,
++    double y,
++    int32_t target_backend_node_id,
++    bool has_target,
++    int32_t excluded_script_id,
++    mojom::blink::Widget::RunArkoHitProbeCallback callback) {
++  LocalFrame* root = LocalRootImpl() ? LocalRootImpl()->GetFrame() : nullptr;
++  ArkoRunHitProbe(root, x, y, target_backend_node_id, has_target,
++                   excluded_script_id, std::move(callback));
++}
++
+ }  // namespace blink
+--- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.h
++++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.h
+@@ -520,6 +520,20 @@ class CORE_EXPORT WebFrameWidgetImpl
+       const cc::CompositorCommitData& commit_data) override;
+   void ShowContextMenu(ui::mojom::blink::MenuSourceType source_type,
+                        const gfx::Point& location) override;
++  void CaptureArkoPageSnapshot(
++      int32_t excluded_script_id,
++      uint32_t max_frames,
++      uint32_t max_dom_nodes,
++      uint32_t max_ax_nodes,
++      const Vector<String>& allowed_frame_tokens,
++      mojom::blink::Widget::CaptureArkoPageSnapshotCallback callback) override;
++  void RunArkoHitProbe(
++      double x,
++      double y,
++      int32_t target_backend_node_id,
++      bool has_target,
++      int32_t excluded_script_id,
++      mojom::blink::Widget::RunArkoHitProbeCallback callback) override;
+   void BindInputTargetClient(
+       mojo::PendingReceiver<viz::mojom::blink::InputTargetClient> receiver)
+       override;
+--- a/third_party/blink/renderer/platform/widget/widget_base.cc
++++ b/third_party/blink/renderer/platform/widget/widget_base.cc
+@@ -2179,4 +2179,28 @@ bool WidgetBase::AreMainFramesPausedOrDeferred() const {
+   return host->MainFrameUpdatesAreDeferred() || host->IsRenderingPaused();
+ }
+ 
++
++void WidgetBase::CaptureArkoPageSnapshot(
++    int32_t excluded_script_id,
++    uint32_t max_frames,
++    uint32_t max_dom_nodes,
++    uint32_t max_ax_nodes,
++    const Vector<String>& allowed_frame_tokens,
++    mojom::blink::Widget::CaptureArkoPageSnapshotCallback callback) {
++  client_->CaptureArkoPageSnapshot(excluded_script_id, max_frames,
++                                    max_dom_nodes, max_ax_nodes,
++                                    allowed_frame_tokens, std::move(callback));
++}
++
++void WidgetBase::RunArkoHitProbe(
++    double x,
++    double y,
++    int32_t target_backend_node_id,
++    bool has_target,
++    int32_t excluded_script_id,
++    mojom::blink::Widget::RunArkoHitProbeCallback callback) {
++  client_->RunArkoHitProbe(x, y, target_backend_node_id, has_target,
++                            excluded_script_id, std::move(callback));
++}
++
+ }  // namespace blink
+--- a/third_party/blink/renderer/platform/widget/widget_base.h
++++ b/third_party/blink/renderer/platform/widget/widget_base.h
+@@ -180,6 +180,20 @@ class PLATFORM_EXPORT WidgetBase : public mojom::blink::Widget,
+   void SetupBrowserRenderInputRouterConnections(
+       mojo::PendingReceiver<mojom::blink::RenderInputRouterClient>
+           browser_request) override;
++  void CaptureArkoPageSnapshot(
++      int32_t excluded_script_id,
++      uint32_t max_frames,
++      uint32_t max_dom_nodes,
++      uint32_t max_ax_nodes,
++      const Vector<String>& allowed_frame_tokens,
++      mojom::blink::Widget::CaptureArkoPageSnapshotCallback callback) override;
++  void RunArkoHitProbe(
++      double x,
++      double y,
++      int32_t target_backend_node_id,
++      bool has_target,
++      int32_t excluded_script_id,
++      mojom::blink::Widget::RunArkoHitProbeCallback callback) override;
+ 
+   // LayerTreeViewDelegate overrides:
+   // Applies viewport related properties during a commit from the compositor
+--- a/third_party/blink/renderer/platform/widget/widget_base_client.h
++++ b/third_party/blink/renderer/platform/widget/widget_base_client.h
+@@ -15,6 +15,7 @@
+ #include "services/viz/public/mojom/hit_test/input_target_client.mojom-blink.h"
+ #include "third_party/blink/public/common/metrics/document_update_reason.h"
+ #include "third_party/blink/public/mojom/input/input_handler.mojom-blink.h"
++#include "third_party/blink/public/mojom/widget/platform_widget.mojom-blink.h"
+ #include "third_party/blink/public/platform/web_input_event_result.h"
+ #include "third_party/blink/public/platform/web_text_input_type.h"
+ #include "third_party/blink/public/web/web_lifecycle_update.h"
+@@ -248,6 +249,24 @@ class WidgetBaseClient {
+                                const gfx::Point& location) {}
+   virtual void BindInputTargetClient(
+       mojo::PendingReceiver<viz::mojom::blink::InputTargetClient> receiver) {}
++  virtual void CaptureArkoPageSnapshot(
++      int32_t excluded_script_id,
++      uint32_t max_frames,
++      uint32_t max_dom_nodes,
++      uint32_t max_ax_nodes,
++      const Vector<String>& allowed_frame_tokens,
++      mojom::blink::Widget::CaptureArkoPageSnapshotCallback callback) {
++    std::move(callback).Run(nullptr);
++  }
++  virtual void RunArkoHitProbe(
++      double x,
++      double y,
++      int32_t target_backend_node_id,
++      bool has_target,
++      int32_t excluded_script_id,
++      mojom::blink::Widget::RunArkoHitProbeCallback callback) {
++    std::move(callback).Run(nullptr);
++  }
+ };
+ 
+ }  // namespace blink

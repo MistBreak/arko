@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "Arko",
+    "slug": "arko-phone",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "android": {
+      "package": "com.arko.browser.android",
+      "edgeToEdgeEnabled": true
+    },
+    "ios": {
+      "bundleIdentifier": "com.arko.browser.ios",
+      "supportsTablet": false
+    },
+    "experiments": {
+      "tsconfigPaths": false
+    }
+  }
+}

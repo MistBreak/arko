@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@arko/plugin-sdk",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitOverride": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": [],
+    "paths": {
+      "@arko/plugin-sdk": ["./src/index.ts"],
+      "@arko/plugin-sdk/jsx-runtime": ["./src/jsxRuntime.ts"],
+      "@arko/plugin-sdk/jsx-dev-runtime": ["./src/jsxRuntime.ts"],
+      "@arko/plugin-sdk/protocol": ["./src/protocol.ts"]
+    }
+  },
+  "include": ["src"]
+}

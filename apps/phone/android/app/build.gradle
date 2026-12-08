@@ -1,0 +1,164 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "org.jetbrains.kotlin.plugin.compose"
+apply plugin: "com.facebook.react"
+
+def projectRoot = rootDir.getAbsoluteFile().getParentFile().getAbsolutePath()
+def repoRoot = new File(projectRoot).getParentFile().getParentFile()
+def nodeResolve = { String expression -> ["node", "--print", expression].execute(null, rootDir).text.trim() }
+def reactNativePackage = nodeResolve("require.resolve('react-native/package.json')")
+def bundleExport = findProperty('arkoBundleExport')
+def bundleExportRecord = bundleExport ? new File(bundleExport.toString(), ".arko-bundle.json") : null
+if (bundleExportRecord && !bundleExportRecord.isFile()) {
+    throw new GradleException("-ParkoBundleExport=${bundleExport} is not a folder made by apps/phone/scripts/bundle-export.ts")
+}
+def bundleProjectRoot = bundleExport ? new File(bundleExport.toString(), "apps/phone").canonicalPath : projectRoot
+def bundleExportCommit = bundleExportRecord ? new groovy.json.JsonSlurper().parse(bundleExportRecord).commit.toString() : null
+
+react {
+    root = file(bundleProjectRoot)
+    entryFile = file(["node", "-e", "require('expo/scripts/resolveAppEntry')", bundleProjectRoot, "android", "absolute"].execute(null, rootDir).text.trim())
+    reactNativeDir = new File(reactNativePackage).getParentFile().getAbsoluteFile()
+    hermesCommand = new File(nodeResolve("require.resolve('hermes-compiler/package.json', { paths: [require.resolve('react-native/package.json')] })")).getParentFile().getAbsolutePath() + "/hermesc/%OS-BIN%/hermesc"
+    codegenDir = new File(nodeResolve("require.resolve('@react-native/codegen/package.json', { paths: [require.resolve('react-native/package.json')] })")).getParentFile().getAbsoluteFile()
+    enableBundleCompression = (findProperty('android.enableBundleCompression') ?: false).toBoolean()
+    cliFile = new File(nodeResolve("require.resolve('@expo/cli', { paths: [require.resolve('expo/package.json', { paths: [${groovy.json.JsonOutput.toJson(bundleProjectRoot)}] })] })"))
+    bundleCommand = "export:embed"
+    autolinkLibrariesWithApp()
+}
+
+def arkoLab = findProperty('arkoLab') == 'true'
+if (arkoLab != (System.getenv('EXPO_PUBLIC_ARKO_LAB') == 'true')) {
+    throw new GradleException("-ParkoLab and EXPO_PUBLIC_ARKO_LAB disagree: build through apps/phone/scripts/gradle-locked, or set both or neither")
+}
+def bundleGuard = "${projectRoot}/scripts/bundle-guard.ts"
+def runBundleGuard = { List<String> arguments ->
+    def process = new ProcessBuilder((["node", "--no-warnings", bundleGuard] + arguments + ["--root", repoRoot.absolutePath]).collect { it.toString() }).directory(repoRoot).redirectErrorStream(true).start()
+    def output = process.inputStream.text.trim()
+    [process.waitFor(), output]
+}
+def nativeCommit = ["git", "rev-parse", "HEAD"].execute(null, repoRoot).text.trim()
+def arkoCommit = bundleExportCommit ?: nativeCommit
+def arkoDirty = bundleExport ? "no" : (runBundleGuard(["dirty"])[1] == "no" ? "no" : "yes")
+def arkoBundleSource = bundleExport ? "export of the commit" : "working tree"
+def arkoNative = runBundleGuard(["native"])[1]
+def arkoReleaseVersion = findProperty('arkoVersionName') ?: ''
+def arkoVersionCode = (findProperty('arkoVersionCode') ?: '2') as int
+def arkoReleasePackage = 'com.arko.browser.android'
+def arkoDevBuild = !arkoReleaseVersion && findProperty('arkoReleasePackage') != 'true'
+def arkoPackage = arkoDevBuild ? "${arkoReleasePackage}.dev" : arkoReleasePackage
+def arkoShortcutsSource = file('src/main/res-shortcuts')
+def arkoShortcuts = arkoShortcutsSource
+if (arkoDevBuild) {
+    arkoShortcuts = layout.buildDirectory.dir('generated/arko-dev-shortcuts').get().asFile
+    arkoShortcutsSource.eachFileRecurse(groovy.io.FileType.FILES) { source ->
+        def copy = new File(arkoShortcuts, arkoShortcutsSource.toPath().relativize(source.toPath()).toString())
+        copy.parentFile.mkdirs()
+        copy.text = source.text.replace("android:targetPackage=\"${arkoReleasePackage}\"", "android:targetPackage=\"${arkoPackage}\"")
+    }
+}
+if (arkoReleaseVersion && arkoLab) throw new GradleException("a release version is for builds without the lab switch: drop -ParkoLab or the version")
+def bundleGuardState = new File(buildDir, "bundle-guard/state.json")
+tasks.matching { it.name.startsWith('createBundle') && it.name.endsWith('JsAndAssets') }.configureEach { task ->
+    inputs.property('arkoLab', arkoLab)
+    inputs.property('arkoCommit', arkoCommit)
+    inputs.property('arkoBundleSource', arkoBundleSource)
+    outputs.upToDateWhen { false }
+    doFirst {
+        if (bundleExport) {
+            def recorded = new groovy.json.JsonSlurper().parse(bundleExportRecord).commit.toString()
+            if (recorded != arkoCommit) throw new GradleException("the bundle export at ${bundleExport} is of ${recorded}, but the build stamped ${arkoCommit}")
+            logger.lifecycle("bundle-export: bundling ${arkoCommit} from ${bundleExport}")
+            return
+        }
+        def (status, output) = runBundleGuard(["before", "--state", bundleGuardState.absolutePath, "--expect", arkoCommit])
+        logger.lifecycle(output)
+        if (status != 0) throw new GradleException(output)
+    }
+    doLast {
+        if (bundleExport) return
+        def (status, output) = runBundleGuard(["after", "--state", bundleGuardState.absolutePath])
+        logger.lifecycle(output)
+        if (status != 0) throw new GradleException(output)
+    }
+}
+
+def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBuilds') ?: false).toBoolean()
+
+android {
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    namespace 'com.arko.browser.android'
+    sourceSets.main.res.srcDirs += "src/main/res-system"
+    sourceSets.main.res.srcDirs += arkoShortcuts
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.returnDefaultValues = true
+        unitTests.all { test -> test.filter.failOnNoMatchingTests = false }
+    }
+    defaultConfig {
+        applicationId arkoPackage
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode arkoVersionCode
+        versionName arkoReleaseVersion ?: "dev"
+        resValue "string", "app_name", arkoDevBuild ? "Arko Dev" : "Arko"
+        resValue "string", "arko_release_version", arkoReleaseVersion
+        resValue "string", "arko_build_commit", arkoCommit
+        resValue "string", "arko_build_dirty", arkoDirty
+        resValue "string", "arko_build_source", arkoBundleSource
+        resValue "string", "arko_build_native", arkoNative
+        resValue "bool", "arko_sync_offered", arkoLab ? "true" : "false"
+        manifestPlaceholders += [arkoProfileable: arkoLab ? "true" : "false", arkoScreenOrientation: arkoLab ? "unspecified" : "portrait"]
+        buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
+    }
+    signingConfigs {
+        debug {
+            storeFile file('debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
+        release {
+            signingConfig signingConfigs.debug
+            shrinkResources((findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false').toBoolean())
+            minifyEnabled enableMinifyInReleaseBuilds
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            crunchPngs((findProperty('android.enablePngCrunchInReleaseBuilds') ?: 'true').toBoolean())
+        }
+    }
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging((findProperty('expo.useLegacyPackaging') ?: 'false').toBoolean())
+        }
+        dex {
+            useLegacyPackaging((findProperty('arkoCompressDex') ?: 'false').toBoolean())
+        }
+    }
+    androidResources {
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    implementation("com.facebook.react:hermes-android")
+    implementation("androidx.core:core-splashscreen:1.2.0")
+    implementation(project(":arko-design"))
+    implementation("androidx.glance:glance-appwidget:1.2.0")
+    implementation(platform("androidx.compose:compose-bom:2026.06.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.activity:activity-compose:1.13.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("androidx.test:core:1.7.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+}

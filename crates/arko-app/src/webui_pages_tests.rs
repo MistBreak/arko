@@ -1,0 +1,103 @@
+use std::sync::Arc;
+
+use arko_engine::MockBrowserEngine;
+use arko_state::ids::IdGen;
+use arko_state::persistence::session::SessionData;
+use arko_state::windows::WindowKind;
+use arko_state::{Action, BrowserState, BrowserStore};
+use arko_ui::UiHost;
+use arko_ui::settings::SettingsWindowView;
+use arko_ui::settings::rows::Pane;
+use gpui::{Render, TestAppContext};
+
+use crate::{AppCoordinator, CoordinatorConfig, telemetry_events, webui_pages};
+
+#[gpui::test]
+fn the_active_settings_window_pane_reaches_native_crash_context(cx: &mut TestAppContext) {
+    let started = crate::telemetry::test_client::start_isolated(true);
+    let _counting = arko_telemetry::counts::counting_scope(arko_telemetry::consent_now());
+    let store = Arc::new(BrowserStore::in_memory(
+        BrowserState::from_session(SessionData::fresh(Default::default()), 1_795_000_000_000),
+        IdGen::with_launch("settings-crash-context"),
+    ));
+    let app = AppCoordinator::new(
+        Arc::clone(&store),
+        Arc::new(MockBrowserEngine::started()),
+        CoordinatorConfig {
+            background: true,
+            scratch: true,
+            ..CoordinatorConfig::default()
+        },
+    );
+    app.dispatch_action(Action::OpenWindow {
+        kind: WindowKind::Main,
+        profile: None,
+        url: Some("arko://history".into()),
+        frame: None,
+    })
+    .expect("History opens");
+    app.set_waker(|| {});
+    app.start();
+    app.pump();
+    assert_eq!(
+        webui_pages::active_page(&store.snapshot()).as_deref(),
+        Some("history")
+    );
+    webui_pages::start(&store, arko_state::store::now_ms());
+    webui_pages::record();
+
+    cx.update(arko_ui::bind_global_keybindings);
+    let host: Arc<dyn UiHost> = app;
+    let settings = cx
+        .update(|cx| {
+            arko_ui::settings::destination::request(
+                arko_ui::settings::SettingsDestination::pane(Pane::Appearance),
+                cx,
+            );
+            arko_ui::open_settings_window(host, cx)
+        })
+        .expect("Settings opens")
+        .downcast::<SettingsWindowView>()
+        .expect("the real Settings view");
+    settings
+        .update(cx, |_, window, _| window.activate_window())
+        .expect("Settings is open");
+    for _ in 0..1_000 {
+        if settings
+            .update(cx, |_, window, _| window.is_window_active())
+            .expect("Settings is open")
+        {
+            break;
+        }
+        cx.executor().tick();
+    }
+    settings
+        .update(cx, |view, window, cx| {
+            assert!(
+                window.is_window_active(),
+                "Settings must be the active window"
+            );
+            assert_eq!(view.pane(), Pane::Appearance);
+            let _ = view.render(window, cx);
+        })
+        .expect("Settings is open");
+
+    webui_pages::record();
+    let report = arko_telemetry::native_crash::Report {
+        time: arko_state::store::now_ms() as f64,
+        ..Default::default()
+    };
+    let context =
+        arko_telemetry::sanitize::clean_properties(&telemetry_events::crash_context(&report));
+    assert_eq!(
+        context[webui_pages::CRASH_FIELD]
+            .as_str()
+            .and_then(|pages| pages.split(',').next()),
+        Some("settings/appearance:0"),
+        "ctx_webui_pages must prefer the active Settings pane over the History tab"
+    );
+    settings
+        .update(cx, |_, window, _| window.remove_window())
+        .expect("Settings closes");
+    drop(started);
+}

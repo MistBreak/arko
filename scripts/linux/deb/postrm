@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+  if [ -f /etc/apparmor.d/arko ]; then
+    if command -v apparmor_parser >/dev/null 2>&1; then apparmor_parser -R /etc/apparmor.d/arko >/dev/null 2>&1 || true; fi
+    rm -f /etc/apparmor.d/arko
+  fi
+  rm -f /var/cache/apparmor/*/arko
+fi
+exit 0

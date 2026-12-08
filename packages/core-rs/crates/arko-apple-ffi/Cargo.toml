@@ -1,0 +1,18 @@
+[package]
+name = "arko-apple-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "arko_apple"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = ["rustcrypto"]
+rustcrypto = ["arko-ffi/rustcrypto"]
+
+[dependencies]
+arko-ffi = { path = "../arko-ffi", default-features = false }
+arko-import-ffi = { path = "../arko-import-ffi" }

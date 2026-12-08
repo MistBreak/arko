@@ -1,0 +1,4 @@
+apps/android/store/src/main/kotlin/com/arko/store/BrowserDatabase.kt	const val FILE_NAME = "browser.db"
+apps/android/store/src/main/kotlin/com/arko/store/BrowserStore.kt	const val PREFERENCES_NAME = "arko.browser"
+apps/android/appmodel/src/main/kotlin/com/arko/appmodel/AppEnvironment.kt	const val BLOCKING_PREFERENCES = "arko.blocking"
+apps/android/browsing/src/main/kotlin/com/arko/browsing/ReaderView.kt	const val STORE = "arko.reader"

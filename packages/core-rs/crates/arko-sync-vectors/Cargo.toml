@@ -1,0 +1,13 @@
+[package]
+name = "arko-sync-vectors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+arko-crypto = { workspace = true, features = ["rustcrypto", "ed25519"] }
+arko-sync-core = { workspace = true, features = ["rustcrypto"] }
+base64.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true

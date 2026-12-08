@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/arko_surface</item>
+        <item name="windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="postSplashScreenTheme">@style/AppTheme</item>
+    </style>
+    <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/arko_surface</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:scrollViewStyle">@style/ArkoScrollView</item>
+        <item name="android:horizontalScrollViewStyle">@style/ArkoHorizontalScrollView</item>
+        <item name="android:listViewStyle">@style/ArkoListView</item>
+        <item name="android:gridViewStyle">@style/ArkoGridView</item>
+    </style>
+    <style name="ArkoScrollView" parent="@android:style/Widget.Material.ScrollView">
+        <item name="android:overScrollMode">never</item>
+    </style>
+    <style name="ArkoHorizontalScrollView" parent="@android:style/Widget.Material.HorizontalScrollView">
+        <item name="android:overScrollMode">never</item>
+    </style>
+    <style name="ArkoListView" parent="@android:style/Widget.Material.ListView">
+        <item name="android:overScrollMode">never</item>
+    </style>
+    <style name="ArkoGridView" parent="@android:style/Widget.Material.GridView">
+        <item name="android:overScrollMode">never</item>
+    </style>
+    <style name="ShareTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+</resources>

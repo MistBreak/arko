@@ -1,0 +1,143 @@
+import("//build/rust/rust_static_library.gni")
+import("//build/rust/rust_unit_test.gni")
+import("//testing/test.gni")
+
+declare_args() {
+  arko_core_rs_checkout = ""
+}
+
+arko_crypto_sources = [
+  "crates/arko-crypto/src/boringssl.rs",
+  "crates/arko-crypto/src/lib.rs",
+  "crates/arko-crypto/src/small_order.rs",
+]
+
+arko_sync_core_sources = [
+  "crates/arko-sync-core/src/base32.rs",
+  "crates/arko-sync-core/src/error.rs",
+  "crates/arko-sync-core/src/foundation_base64.rs",
+  "crates/arko-sync-core/src/keys.rs",
+  "crates/arko-sync-core/src/lib.rs",
+  "crates/arko-sync-core/src/lowercase_letters.rs",
+  "crates/arko-sync-core/src/phrase.rs",
+  "crates/arko-sync-core/src/vault.rs",
+  "crates/arko-sync-core/src/wordlist.rs",
+]
+
+arko_ffi_sources = [ "crates/arko-ffi/src/lib.rs" ]
+
+rust_static_library("arko_crypto") {
+  crate_name = "arko_crypto"
+  crate_root = "crates/arko-crypto/src/lib.rs"
+  sources = arko_crypto_sources
+  edition = "2021"
+  features = [
+    "boringssl",
+    "ed25519",
+  ]
+  deps = [
+    "//third_party/boringssl:bssl_crypto",
+    "//third_party/rust/zeroize/v1:lib",
+  ]
+  visibility = [ ":*" ]
+}
+
+rust_static_library("arko_sync_core") {
+  crate_name = "arko_sync_core"
+  crate_root = "crates/arko-sync-core/src/lib.rs"
+  sources = arko_sync_core_sources
+  edition = "2021"
+  deps = [
+    ":arko_crypto",
+    "//third_party/rust/base64/v0_22:lib",
+    "//third_party/rust/zeroize/v1:lib",
+  ]
+  visibility = [ ":*" ]
+}
+
+rust_static_library("arko_core_rust") {
+  crate_name = "arko_core"
+  crate_root = "crates/arko-ffi/src/lib.rs"
+  sources = arko_ffi_sources
+  edition = "2021"
+  allow_unsafe = true
+  deps = [
+    ":arko_sync_core",
+    "//third_party/rust/serde/v1:lib",
+    "//third_party/rust/serde_json/v1:lib",
+    "//third_party/rust/zeroize/v1:lib",
+  ]
+  visibility = [ ":*" ]
+}
+
+source_set("arko_core") {
+  public = [ "include/arko_core.h" ]
+  public_deps = [ ":arko_core_rust" ]
+}
+
+rust_unit_test("arko_crypto_known_answers") {
+  crate_root = "crates/arko-crypto/tests/known_answers.rs"
+  sources = [ "crates/arko-crypto/tests/known_answers.rs" ]
+  edition = "2021"
+  features = [ "ed25519" ]
+  deps = [ ":arko_crypto" ]
+}
+
+template("arko_sync_vectors_test") {
+  rust_unit_test(target_name) {
+    crate_root = invoker.crate_root
+    sources = [
+      "crates/arko-sync-vectors/tests/support/mod.rs",
+      invoker.crate_root,
+    ]
+    edition = "2021"
+    rustenv = [ "CARGO_MANIFEST_DIR=$arko_core_rs_checkout/packages/core-rs/crates/arko-sync-vectors" ]
+    deps = [
+      ":arko_crypto",
+      ":arko_sync_core",
+      "//third_party/rust/base64/v0_22:lib",
+      "//third_party/rust/serde_json/v1:lib",
+      "//third_party/rust/zeroize/v1:lib",
+    ]
+  }
+}
+
+if (arko_core_rs_checkout != "") {
+  arko_sync_vectors_test("arko_sync_vectors") {
+    crate_root = "crates/arko-sync-vectors/tests/vectors.rs"
+  }
+
+  arko_sync_vectors_test("arko_sync_vectors_phrase") {
+    crate_root = "crates/arko-sync-vectors/tests/phrase.rs"
+  }
+
+  arko_sync_vectors_test("arko_sync_vectors_password_reads") {
+    crate_root = "crates/arko-sync-vectors/tests/password_reads.rs"
+  }
+}
+
+test("arko_core_rs_unittests") {
+  sources = [ "tests/chromium/arko_core_rs_unittest.cc" ]
+  deps = [
+    ":arko_core",
+    "//base",
+    "//base/test:run_all_unittests",
+    "//testing/gtest",
+  ]
+}
+
+group("tests") {
+  testonly = true
+  deps = [
+    ":arko_core",
+    ":arko_core_rs_unittests",
+    ":arko_crypto_known_answers",
+  ]
+  if (arko_core_rs_checkout != "") {
+    deps += [
+      ":arko_sync_vectors",
+      ":arko_sync_vectors_password_reads",
+      ":arko_sync_vectors_phrase",
+    ]
+  }
+}

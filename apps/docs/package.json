@@ -1,0 +1,11 @@
+{
+  "name": "@arko/docs",
+  "private": true,
+  "scripts": {
+    "dev": "doccupine watch",
+    "build": "doccupine build"
+  },
+  "dependencies": {
+    "doccupine": "0.1.6"
+  }
+}

@@ -1,0 +1,125 @@
+---
+title: "Install and update"
+description: "Download Arko for Mac, Linux or Windows, and choose how it updates."
+date: "2026-12-01"
+category: "Getting Started"
+categoryOrder: 0
+categoryIcon: "rocket"
+order: 1
+---
+# Install and update
+
+Download Arko from [mistbreak.github.io/arko](https://mistbreak.github.io/arko/downloads/), install it, and choose whether you get updates from the Stable or Nightly channel.
+
+## Install Arko
+
+<Tabs>
+  <TabContent title="macOS" icon="apple">
+    **You need:** a Mac with Apple Silicon (M1 or later) running macOS 14 Sonoma or later.
+
+    <Steps>
+      <Step title="Download">
+        Get the DMG from [mistbreak.github.io/arko/downloads](https://mistbreak.github.io/arko/downloads/).
+      </Step>
+      <Step title="Install">
+        Open the DMG and drag Arko into your Applications folder.
+      </Step>
+      <Step title="Open Arko">
+        Start Arko from Applications. Setup walks you through your layout, look and search engine, and offers to import from your old browser.
+      </Step>
+    </Steps>
+
+    Prefer Homebrew? Run:
+
+    ```bash
+    brew install arko-browser/tap/arko
+    ```
+
+    For the Nightly build, use `brew install arko-browser/tap/arko@nightly` instead.
+
+    Arko is signed and notarized by Apple.
+  </TabContent>
+  <TabContent title="Linux" icon="terminal">
+    **You need:** a 64-bit Intel or AMD (x86-64) PC, on Wayland or X11.
+
+    Each release on GitHub has several formats. Pick the one that fits your distribution:
+
+    | Distribution | Format | Install with |
+    |---|---|---|
+    | Debian 13, Ubuntu 24.04 and later | `.deb` | `sudo apt install ./Arko-<version>-linux-x64.deb` |
+    | Fedora, RHEL family | `.rpm` | `sudo dnf install ./Arko-<version>-linux-x64.rpm` |
+    | openSUSE | `.rpm` | `sudo zypper install --allow-unsigned-rpm ./Arko-<version>-linux-x64.rpm` |
+    | Any, with Flatpak | `.flatpak` | `flatpak install --user ./Arko-<version>-linux-x64.flatpak` |
+    | Arch | `arko-bin` source package | `makepkg -si` inside the unpacked package |
+    | Any, no install | AppImage | `chmod +x` the file, then run it |
+    | Any | Tarball | see below |
+
+    To install from the tarball:
+
+    ```bash
+    tar xf Arko-<version>-linux-x64.tar.xz
+    sudo ./arko/install.sh
+    ```
+
+    <Callout type="warning">
+      The AppImage needs unprivileged user namespaces, which Ubuntu 24.04 and later restrict. On those versions, use the `.deb`.
+    </Callout>
+  </TabContent>
+  <TabContent title="Windows" icon="monitor">
+    **You need:** Windows 10 or 11, on x64 or Arm64.
+
+    <Steps>
+      <Step title="Download">
+        Get `Arko-Setup-x64.exe` or `Arko-Setup-arm64.exe` from [mistbreak.github.io/arko/downloads](https://mistbreak.github.io/arko/downloads/).
+      </Step>
+      <Step title="Run the installer">
+        The installer is per user, so it doesn't need an administrator. The installer isn't signed yet, so SmartScreen asks first: choose **More info**, then **Run anyway**.
+      </Step>
+    </Steps>
+
+    <Callout type="note">
+      Arko for Windows is an early (alpha) build. Expect rough edges.
+    </Callout>
+  </TabContent>
+</Tabs>
+
+## Updates
+
+<Tabs>
+  <TabContent title="macOS" icon="apple">
+    Arko checks for updates on its own. To check now, choose **Arko › Check for Updates…**.
+
+    In **Settings › General › Updates** you can:
+
+    - Turn **Install updates automatically** on or off. With it on, updates install the next time Arko restarts.
+    - See your version and check for updates.
+
+    After an update, Arko opens the release notes in a new tab. You can find them again in **Help › Release Notes**.
+  </TabContent>
+  <TabContent title="Linux" icon="terminal">
+    - **`.deb`, tarball and AppImage:** Arko updates itself. With **Settings › General › Updates › Download updates automatically** on, updates download in the background, and the **Update** button installs them (asking for your password on a `.deb` or tarball) and restarts Arko.
+    - **`.rpm`, Flatpak and Arch:** Arko tells you when a new release is out. Install it the same way you installed the first one.
+  </TabContent>
+  <TabContent title="Windows" icon="monitor">
+    Arko updates itself.
+  </TabContent>
+</Tabs>
+
+## Stable or Nightly
+
+Arko has two update channels. Pick one in **Settings › General › Updates › Update channel**.
+
+| Channel | What you get |
+|---|---|
+| **Stable** | Fully tested releases. The right choice for most people. |
+| **Nightly** | Fixes and new features first, with less testing. Nightly users get Stable releases too. |
+
+On Windows, every build is a Nightly for now.
+
+<Callout type="warning">
+  To go back from Nightly to Stable, quit Arko, install the latest stable release from mistbreak.github.io/arko over it, then set **Update channel** back to **Stable**. Don't install a version older than the one you last ran: an older Arko runs an older Chromium, which can't open profiles a newer one has used.
+</Callout>
+
+## Make Arko your default browser
+
+Open **Settings › General › Default browser** and choose to make Arko your default. You can also do this during setup.

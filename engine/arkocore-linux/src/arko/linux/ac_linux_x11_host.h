@@ -1,0 +1,63 @@
+#ifndef ARKO_LINUX_AC_LINUX_X11_HOST_H_
+#define ARKO_LINUX_AC_LINUX_X11_HOST_H_
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "arko/linux/public/arko_engine_api.h"
+
+class BrowserWindowInterface;
+
+namespace arkocore::linux_app {
+
+struct WindowGeometry {
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = 0;
+  bool mapped = false;
+};
+
+class LinuxDisplayInfo {
+ public:
+  LinuxDisplayInfo();
+  LinuxDisplayInfo(const LinuxDisplayInfo&) = delete;
+  LinuxDisplayInfo& operator=(const LinuxDisplayInfo&) = delete;
+  ~LinuxDisplayInfo();
+
+  const ArkoEngineDisplay* Get();
+  uint32_t Kind();
+
+ private:
+  void EnsureInitialized();
+
+  bool initialized_ = false;
+  std::string name_;
+  ArkoEngineDisplay display_ = {};
+};
+
+bool IsRunningOnX11();
+uint32_t X11WindowOf(BrowserWindowInterface* browser);
+double DeviceScaleForBrowser(BrowserWindowInterface* browser);
+bool X11WindowExists(uint64_t xid);
+void ParkX11PageWindow(uint32_t page_xid);
+bool ShowX11PageInParent(uint32_t page_xid,
+                         uint32_t parent_xid,
+                         int x,
+                         int y,
+                         int width,
+                         int height,
+                         BrowserWindowInterface* browser);
+void HideX11PageWindow(uint32_t page_xid, bool reparent_to_root);
+void ReparentX11WindowToRoot(uint32_t page_xid);
+void ClearX11WindowShape(uint32_t window_xid);
+bool X11WindowIsChildOf(uint32_t child_xid, uint32_t parent_xid);
+bool X11WindowIsDescendantOf(uint32_t child_xid, uint32_t ancestor_xid);
+void FocusX11PageWindow(uint32_t page_xid);
+uint32_t FocusedX11Window();
+std::optional<WindowGeometry> X11WindowGeometry(uint32_t window_xid);
+
+}
+
+#endif

@@ -1,0 +1,247 @@
+---
+title: "Scripting"
+description: "Use the arko command in shell scripts: JSON output, exit codes, global options, environment variables, error handling and complete recipes."
+date: "2026-12-01"
+category: "Command Line"
+categoryOrder: 4
+categoryIcon: "terminal"
+order: 6
+---
+# Scripting
+
+Everything the `arko` command prints can feed another program, so it fits into shell scripts, cron jobs, keyboard tools and editors.
+
+## JSON output
+
+Most commands take `--json`:
+
+```bash
+arko tabs --flat --json           # one object per tab
+arko history --days 7 --json
+arko pinned --json
+arko call windows --json
+arko browse snapshot -i --json
+```
+
+Pipe it to [`jq`](https://jqlang.org) to pick what you need:
+
+```bash
+arko history --days 7 --domains --limit 10 --json | jq -r '.[] | "\(.visits)\t\(.domain)"'
+```
+
+Some commands print JSON without `--json`:
+
+- `arko browse query` prints one JSON object per line (one per match).
+- `arko browse cdp` prints the DevTools result as JSON.
+- `arko browse script` prints its return value as JSON.
+
+To save data rather than print it, use `--out <file>` on `arko browse read`, `eval`, `script` and `batch`. A `.json` file gets JSON; for `script`, `read` and `eval` a `.csv` file gets a table.
+
+<Callout type="note">
+  By default `arko browse` wraps text that came from a web page between markers with a random nonce, so a program reading it can tell page content from the command's own output. Pass `--no-content-boundaries` (or set `AGENT_BROWSER_CONTENT_BOUNDARIES=0`) when you pipe page text into another tool and don't want them.
+</Callout>
+
+### Output limits
+
+Text output from `arko browse` stops at about 12,000 characters (20,000 for `script`), with a last line saying how to narrow it. `--json`, output redirected to a file, and `--out` are never cut. `--max-output <chars>` changes the cap (`0` for none), and `--full` removes it.
+
+## Exit codes
+
+Every command uses the same scheme:
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `0` | Done | |
+| `1` | Arko refused or failed the request, a check failed, or the input was wrong | Read the message on stderr |
+| `2` | Arko can't be reached (not running, or control is off), the options weren't valid, or the connection dropped after the request went out | Start Arko or turn control on; after a dropped connection, check whether it ran before retrying |
+| `130` | Interrupted (Ctrl-C) | |
+
+A few commands add their own:
+
+- `arko scripts install` and `uninstall`: `3` means Arko didn't answer within 10 seconds, so the outcome is unknown.
+- `arko hooks list`, `arko config check` and `arko theme check`: `1` means the file has a problem.
+- `arko config get` and `arko theme get`: `1` means the file doesn't set that key.
+- `arko tabs --pid N`: `1` when no tab runs in that process.
+
+The command never retries a request whose outcome is unknown, because it may have run. Your script should check before running it again, especially anything that sends, buys or deletes.
+
+## Error handling
+
+```bash
+#!/bin/sh
+set -u
+
+if ! arko windows >/dev/null 2>&1; then
+  echo "Arko isn't running, or Settings › Advanced › Let programs control Arko is off." >&2
+  exit 1
+fi
+
+arko tabs open https://example.com --group Work
+case $? in
+  0) ;;
+  1) echo "Arko refused it (is there a group named Work?)" >&2; exit 1 ;;
+  2) echo "Lost the connection; the tab may or may not have opened." >&2; exit 1 ;;
+esac
+```
+
+`arko browse --json` puts an error on stdout as one JSON line with a `code` (such as `no_session_tab`, `stale_ref` or `policy_refused`), so a script can tell failures apart.
+
+## Global options
+
+These go before or after the command name, for the commands that take them:
+
+| Option | Environment variable | What it does |
+| --- | --- | --- |
+| `--data-dir DIR` | `ARKO_DATA_DIR` | Use another Arko data folder instead of the installed app's. It also moves the config folder to `DIR/config` |
+| `--json` | | Print JSON |
+| `--timeout S` | | How long to wait for an answer, in seconds |
+| `--port N` | `ARKO_PORT` | Talk to a plain DevTools server on `127.0.0.1:N` (for testing) |
+| `--ws URL` | `ARKO_WS` | Talk to a browser WebSocket URL (for testing) |
+
+A flag wins over its environment variable.
+
+## Environment variables
+
+| Variable | Used by | What it does |
+| --- | --- | --- |
+| `ARKO_DATA_DIR` | every command | Another Arko data folder |
+| `ARKO_PORT`, `ARKO_WS` | commands that drive pages | A test browser to talk to |
+| `ARKO_CDP_URL` | `arko scripts test` | A DevTools endpoint to test against |
+| `VISUAL`, `EDITOR` | `arko config edit` | The editor to open (else `vi`) |
+| `DO_NOT_TRACK=1`, `ARKO_TELEMETRY=0` | every command | Send no usage data from the command |
+| `ARKO_CRUX_API_KEY` | `arko browse perf insight --crux` | The Chrome UX Report API key |
+| `ARKO_BROWSE_AUTO_SESSION=0` | `arko browse` | Use the shared default session instead of one per folder |
+| `AGENT_BROWSER_SESSION` | `arko browse` | Same as `--session` |
+| `AGENT_BROWSER_NAMESPACE` | `arko browse` | Same as `--namespace` |
+| `AGENT_BROWSER_JSON` | `arko browse` | Same as `--json` |
+| `AGENT_BROWSER_HUMANIZE=1`, `AGENT_BROWSER_NO_HUMANIZE=1` | `arko browse` | Human-like or instant input for every command |
+| `AGENT_BROWSER_MAX_OUTPUT` | `arko browse` | Same as `--max-output` |
+| `AGENT_BROWSER_CONTENT_BOUNDARIES=0` | `arko browse` | Same as `--no-content-boundaries` |
+| `AGENT_BROWSER_NO_AUTO_DIALOG` | `arko browse` | Same as `--no-auto-dialog` |
+| `AGENT_BROWSER_SCREENSHOT_*` | `arko browse screenshot` | Defaults for `--screenshot-dir`, `--screenshot-format` and `--screenshot-quality` |
+
+The `AGENT_BROWSER_*` names are fixed by the command; use them as written.
+
+## Recipes
+
+Every recipe uses only real commands. Try each step by hand first, then put them in a script.
+
+### 1. Open your morning tabs in a group
+
+```bash
+#!/bin/sh
+arko groups create \
+  --url https://mail.example.com \
+  --url https://calendar.example.com \
+  --url https://news.ycombinator.com \
+  --name Morning --icon ☀️ --color yellow
+```
+
+Run it from a keyboard tool or a login item. To run it at a time every day, use a [scheduled hook](/cli/events#scheduled-hooks) instead.
+
+### 2. Put the hungriest tabs to sleep
+
+```bash
+#!/bin/sh
+arko tabs --usage --flat --json \
+  | jq -r '.[] | select(.cpu != null and .cpu > 50 and .active != true) | .id' \
+  | xargs -r arko tabs sleep
+```
+
+`sleep` never touches a tab a window is showing, so this is safe to run while you work.
+
+### 3. Find duplicate tabs
+
+```bash
+#!/bin/sh
+arko tabs --flat --json \
+  | jq -r 'group_by(.url)[] | select(length > 1) | .[1:][] | "\(.id)\t\(.url)"'
+```
+
+This prints the extra copies. Add `| cut -f1 | xargs arko tabs close` once you're happy with the list.
+
+### 4. A weekly "where did my time go" report
+
+```bash
+#!/bin/sh
+{
+  echo "# Top sites, week of $(date +%F)"
+  arko history --days 7 --domains --limit 15 --json \
+    | jq -r '.[] | "- \(.domain): \(.visits) visits, \(.pages) pages"'
+} > "$HOME/weekly-sites.md"
+```
+
+### 5. Export your pinned tabs as Markdown links
+
+```bash
+#!/bin/sh
+arko pinned --json | jq -r '.[] | "- [\(.title)](\(.url)) (\(.profile))"' > pinned.md
+```
+
+### 6. Scrape a product list into a CSV file
+
+```bash
+#!/bin/sh
+arko browse open https://shop.example.com/c/lamps
+arko browse script --out lamps.csv <<'EOF'
+const rows = [];
+for (const url of await page.links('/p/')) {
+  await page.goto(url);
+  rows.push({ name: await page.text('h1'), price: await page.text('.price'), url });
+}
+return rows;
+EOF
+arko browse close
+```
+
+The pages load in a background tab with your logins, so this works on sites you're signed in to.
+
+### 7. Screenshot a list of pages
+
+```bash
+#!/bin/sh
+mkdir -p shots
+while read -r url; do
+  name=$(printf '%s' "$url" | tr -c 'A-Za-z0-9' '_')
+  arko browse open "$url" --no-changes && arko browse screenshot --full "shots/$name.png"
+done < urls.txt
+arko browse close
+```
+
+### 8. Watch a page and tell me when it changes
+
+```bash
+#!/bin/sh
+url=https://status.example.com
+arko browse open "$url" --no-changes
+old=""
+while :; do
+  arko browse reload >/dev/null
+  new=$(arko browse get text main --no-content-boundaries)
+  if [ -n "$old" ] && [ "$new" != "$old" ]; then
+    osascript -e 'display notification "The status page changed" with title "Arko"'
+  fi
+  old=$new
+  sleep 300
+done
+```
+
+The page stays open in a background tab of the script's own session. `osascript` is macOS only; use `notify-send` on Linux.
+
+### 9. Log every page you visit to a file
+
+```bash
+arko on tab.navigated --full-urls -- /bin/sh -c 'printf "%s\t%s\n" "$(date +%FT%T)" "$ARKO_URL" >> "$HOME/visits.tsv"'
+```
+
+To keep it running across restarts, move it into `hooks.json` and run `arko hooks install`. See [Events and hooks](/cli/events).
+
+### 10. Switch a setting from a keyboard shortcut
+
+```bash
+#!/bin/sh
+arko run toggleSidebar
+arko config set tabLayout top
+```
+
+`arko run` runs any command from `arko commands`. `arko config set` writes `config.json`, which Arko applies at once; see [Config and themes](/config).

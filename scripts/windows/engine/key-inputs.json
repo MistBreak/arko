@@ -1,0 +1,59 @@
+{
+  "series": "engine/patches/series",
+  "series_win": "scripts/windows/engine/series-win",
+  "win_patches": "scripts/windows/engine/patches",
+  "series_tags": ["all", "win"],
+  "trees": [
+    "engine/chromium/src",
+    "engine/arkocore-desktop/src",
+    "engine/patches/build",
+    "apps/browser/assets/offline-game",
+    "apps/browser/assets/offline-game-pipeline",
+    "scripts/windows/engine"
+  ],
+  "files": [
+    "engine/patches/series.py",
+    "scripts/windows/engine/inputs/EngineApi.h",
+    "engine/arkocore/src/arko/core/ac_hooks.h",
+    "engine/arkocore/src/arko/core/ac_content_hooks.h",
+    "engine/arkocore/src/arko/core/ac_host_visibility.h",
+    "engine/arkocore/src/arko/core/arko_page_snapshot.h",
+    "engine/arkocore/src/arko/core/ac_launch_switches.cc",
+    "engine/arkocore/src/arko/core/ac_launch_switches.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_document_reducer.cc",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_document_reducer.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_document_schema.cc",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_document_service.cc",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_document_service.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_documents.cc",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_documents.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_extension_service.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_extension_views.cc",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_extension_views.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_extensions.cc",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_extensions.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_find.cc",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_find.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_page_evaluation.cc",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_page_evaluation.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_page_operations.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_popup_geometry.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_session.cc",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_session.h",
+    "engine/arkocore-linux/src/arko/linux/bootstrap.js",
+    "engine/arkocore-linux/src/arko/linux/generate_bootstrap.py",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_close_hooks.cc",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_close_hooks.h",
+    "engine/arkocore-linux/src/arko/linux/ac_linux_content_hooks.h"
+  ],
+  "resource_lists": [
+    "engine/patches/build/arko_resources.txt",
+    "scripts/windows/engine/arko_resources_win.txt"
+  ],
+  "excluded": [
+    "engine/patches/build/tests",
+    "scripts/windows/engine/check_inputs.py",
+    "scripts/windows/engine/prebuilt.json"
+  ],
+  "excluded_patterns": ["scripts/windows/engine/*_test.py"]
+}

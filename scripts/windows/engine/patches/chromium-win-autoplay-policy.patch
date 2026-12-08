@@ -1,0 +1,739 @@
+--- a/third_party/blink/public/mojom/navigation/navigation_params.mojom
++++ b/third_party/blink/public/mojom/navigation/navigation_params.mojom
+@@ -797,6 +797,10 @@
+   // network.mojom.RestrictedDeviceBoundSessionManager. Computed from facts that
+   // do not change for the document's life. Defaults to false.
+   bool can_use_device_bound_session_js_api = false;
++
++  // Arko: whether the tab's top-level site blocks autoplay, decided by the
++  // Windows host before the document runs any script.
++  bool arko_autoplay_blocked = false;
+ };
+ 
+ // Parameters used to dispatch the `pageswap` event on the old Document for
+--- a/content/browser/renderer_host/navigation_controller_impl.cc
++++ b/content/browser/renderer_host/navigation_controller_impl.cc
+@@ -4849,7 +4849,9 @@
+           params.internal_scroll_to_text_fragment,
+           /*is_secure_context_root=*/false,
+           blink::mojom::ScriptInjectionPolicy::kNone,
+-          /*can_use_device_bound_session_js_api=*/false);
++          /*can_use_device_bound_session_js_api=*/false,
++          // Arko: arko_autoplay_blocked, decided when it commits.
++          false);
+ 
+   // internal_scroll_to_text_fragment should only be set for browser-initiated
+   // navigations.
+--- a/content/browser/renderer_host/navigation_request.cc
++++ b/content/browser/renderer_host/navigation_request.cc
+@@ -257,6 +257,13 @@
+ #include "ui/android/window_android_compositor.h"
+ #endif
+ 
++// Arko: the Windows host (//arko/win) answers whether a tab whose top-level
++// document has this origin blocks autoplay.
++extern bool (*g_arko_win_autoplay_blocked)(content::WebContents* contents,
++                                            const url::Origin& top_level);
++bool (*g_arko_win_autoplay_blocked)(content::WebContents* contents,
++                                     const url::Origin& top_level) = nullptr;
++
+ namespace content {
+ 
+ namespace {
+@@ -1465,7 +1472,9 @@
+           /*internal_scroll_to_text_fragment=*/std::nullopt,
+           /*is_secure_context_root=*/false,
+           blink::mojom::ScriptInjectionPolicy::kNone,
+-          /*can_use_device_bound_session_js_api=*/false);
++          /*can_use_device_bound_session_js_api=*/false,
++          // Arko: arko_autoplay_blocked, decided when it commits.
++          false);
+ #if !BUILDFLAG(IS_ANDROID)
+   CHECK(!GetContentClient()->browser()->IsInitialWebUIURL(common_params->url));
+ #endif
+@@ -1640,7 +1649,9 @@
+           /*internal_scroll_to_text_fragment=*/std::nullopt,
+           /*is_secure_context_root=*/false,
+           blink::mojom::ScriptInjectionPolicy::kNone,
+-          /*can_use_device_bound_session_js_api=*/false);
++          /*can_use_device_bound_session_js_api=*/false,
++          // Arko: arko_autoplay_blocked, decided when it commits.
++          false);
+   blink::mojom::BeginNavigationParamsPtr begin_params =
+       blink::mojom::BeginNavigationParams::New();
+   std::unique_ptr<NavigationRequest> navigation_request(new NavigationRequest(
+@@ -7758,6 +7769,19 @@
+   // cross-site-ness, therefore just sanitize unilaterally.
+   SanitizeRedirectsForCommit(common_params, commit_params);
+ 
++  // Arko: the new document learns from the tab's top-level site, the one
++  // this navigation commits for an outermost main frame, whether autoplay is
++  // blocked.
++  if (g_arko_win_autoplay_blocked) {
++    RenderFrameHostImpl* top =
++        frame_tree_node_->IsOutermostMainFrame()
++            ? nullptr
++            : GetParentFrameOrOuterDocument()->GetOutermostMainFrame();
++    commit_params->arko_autoplay_blocked = g_arko_win_autoplay_blocked(
++        GetWebContents(), top ? top->GetLastCommittedOrigin()
++                              : commit_params->origin_to_commit);
++  }
++
+   GetRenderFrameHost()->CommitNavigation(
+       this, std::move(common_params), std::move(commit_params),
+       std::move(response_head), std::move(response_body_),
+--- a/content/browser/renderer_host/navigation_entry_impl.cc
++++ b/content/browser/renderer_host/navigation_entry_impl.cc
+@@ -1111,7 +1111,9 @@
+           /*internal_scroll_to_text_fragment=*/std::nullopt,
+           /*is_secure_context_root=*/false,
+           blink::mojom::ScriptInjectionPolicy::kNone,
+-          /*can_use_device_bound_session_js_api=*/false);
++          /*can_use_device_bound_session_js_api=*/false,
++          // Arko: arko_autoplay_blocked, decided when it commits.
++          false);
+ #if BUILDFLAG(IS_ANDROID)
+   // `data_url_as_string` is saved in NavigationEntry but should only be used by
+   // main frames, because loadData* navigations can only happen on the main
+--- a/third_party/blink/public/mojom/autoplay/autoplay.mojom
++++ b/third_party/blink/public/mojom/autoplay/autoplay.mojom
+@@ -21,4 +21,12 @@
+ interface AutoplayConfigurationClient {
+   // The browser tells the renderer that an origin has specific autoplay flags.
+   AddAutoplayFlags(url.mojom.Origin origin, int32 flags);
++
++  // Arko: the Windows host sets whether this frame's tab blocks autoplay,
++  // and blocking pauses what the document's user did not ask to play.
++  SetArkoAutoplayBlocked(bool blocked);
++
++  // Arko: runs Arko's media control script in an isolated world; a play
++  // it starts counts as the user's ask in that media's document.
++  RunArkoMediaCommand(int32 world_id, string script);
+ };
+--- a/third_party/blink/public/mojom/frame/frame.mojom
++++ b/third_party/blink/public/mojom/frame/frame.mojom
+@@ -469,6 +469,10 @@
+   UpdateUserActivationState(UserActivationUpdateType update_type,
+                             UserActivationNotificationType notification_type);
+ 
++  // Arko: a play was refused because the tab blocks autoplay and the
++  // document's user did not ask for it; the Windows host counts these.
++  ArkoAutoplayRefused();
++
+   // Called when a history navigation action that could potentially be used to
+   // back-trap a user is invoked. Keeps HistoryUserActivationState in sync
+   // between renderer and browser.
+--- a/content/browser/renderer_host/render_frame_host_impl.h
++++ b/content/browser/renderer_host/render_frame_host_impl.h
+@@ -2414,6 +2414,7 @@
+       blink::mojom::UserActivationUpdateType update_type,
+       blink::mojom::UserActivationNotificationType notification_type) override;
+   void DidConsumeHistoryUserActivation() override;
++  void ArkoAutoplayRefused() override;
+   void HandleAccessibilityFindInPageResult(
+       blink::mojom::FindInPageResultAXParamsPtr params) override;
+   void HandleAccessibilityFindInPageTermination() override;
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -410,6 +410,12 @@
+              base::FEATURE_ENABLED_BY_DEFAULT);
+ }  // namespace features
+ 
++// Arko: the Windows host (//arko/win) counts the plays Blink refused on a
++// tab that blocks autoplay.
++extern void (*g_arko_win_autoplay_refused)(content::RenderFrameHost* frame);
++void (*g_arko_win_autoplay_refused)(content::RenderFrameHost* frame) =
++    nullptr;
++
+ namespace content {
+ 
+ class RenderFrameHostOrProxy {
+@@ -10103,6 +10109,12 @@
+   }
+ }
+ 
++void RenderFrameHostImpl::ArkoAutoplayRefused() {
++  if (g_arko_win_autoplay_refused) {
++    g_arko_win_autoplay_refused(this);
++  }
++}
++
+ void RenderFrameHostImpl::UpdateUserActivationState(
+     blink::mojom::UserActivationUpdateType update_type,
+     blink::mojom::UserActivationNotificationType notification_type) {
+--- a/content/renderer/render_frame_impl.h
++++ b/content/renderer/render_frame_impl.h
+@@ -390,6 +390,9 @@
+   // blink::mojom::AutoplayConfigurationClient implementation:
+   void AddAutoplayFlags(const url::Origin& origin,
+                         const int32_t flags) override;
++  void SetArkoAutoplayBlocked(bool blocked) override;
++  void RunArkoMediaCommand(int32_t world_id,
++                            const std::string& script) override;
+ 
+   // blink::mojom::ResourceLoadInfoNotifier implementation:
+ #if BUILDFLAG(IS_ANDROID)
+--- a/content/renderer/render_frame_impl.cc
++++ b/content/renderer/render_frame_impl.cc
+@@ -1052,6 +1052,9 @@
+   navigation_params->should_have_sticky_user_activation =
+       commit_params.should_have_sticky_user_activation;
+ 
++  navigation_params->arko_autoplay_blocked =
++      commit_params.arko_autoplay_blocked;
++
+   navigation_params->script_injection_policy =
+       commit_params.script_injection_policy;
+ 
+@@ -2523,6 +2526,15 @@
+   }
+ }
+ 
++void RenderFrameImpl::SetArkoAutoplayBlocked(bool blocked) {
++  frame_->SetArkoAutoplayBlocked(blocked);
++}
++
++void RenderFrameImpl::RunArkoMediaCommand(int32_t world_id,
++                                           const std::string& script) {
++  frame_->RunArkoMediaCommand(world_id, blink::WebString::FromUtf8(script));
++}
++
+ // blink::mojom::ResourceLoadInfoNotifier implementation
+ // --------------------------
+ 
+--- a/third_party/blink/public/web/web_navigation_params.h
++++ b/third_party/blink/public/web/web_navigation_params.h
+@@ -539,6 +539,11 @@
+   // the previously committed document did, and the navigation was same-site.
+   bool should_have_sticky_user_activation = false;
+ 
++  // Arko: whether the tab's top-level site blocks autoplay, when the
++  // browser decided it for this commit; commits made in the renderer leave
++  // it unset and keep the frame's.
++  std::optional<bool> arko_autoplay_blocked;
++
+   // Blink's copy of the policy container containing security policies to be
+   // enforced on the document created by this navigation.
+   std::unique_ptr<WebPolicyContainer> policy_container;
+--- a/third_party/blink/public/web/web_local_frame.h
++++ b/third_party/blink/public/web/web_local_frame.h
+@@ -947,6 +947,14 @@
+   // See |blink::Frame::HasTransientUserActivation()|.
+   virtual bool HasTransientUserActivation() = 0;
+ 
++  // Arko: see |blink::AutoplayPolicy::ArkoSetFrameBlocked()|.
++  virtual void SetArkoAutoplayBlocked(bool blocked) = 0;
++
++  // Arko: runs Arko's media control script in the isolated world
++  // |world_id|; a play it starts counts as the user's ask.
++  virtual void RunArkoMediaCommand(int32_t world_id,
++                                    const WebString& script) = 0;
++
+   // See |blink::LocalFrame::ConsumeTransientUserActivation()|.
+   virtual bool ConsumeTransientUserActivation(
+       UserActivationUpdateScope update_scope =
+--- a/third_party/blink/renderer/core/frame/web_local_frame_impl.h
++++ b/third_party/blink/renderer/core/frame/web_local_frame_impl.h
+@@ -372,6 +372,9 @@
+   void SetAllowsCrossBrowsingInstanceFrameLookup() override;
+   void NotifyUserActivation(
+       mojom::blink::UserActivationNotificationType notification_type) override;
++  void SetArkoAutoplayBlocked(bool blocked) override;
++  void RunArkoMediaCommand(int32_t world_id,
++                            const WebString& script) override;
+   bool HasStickyUserActivation() override;
+   bool HasTransientUserActivation() override;
+   bool ConsumeTransientUserActivation(UserActivationUpdateScope) override;
+--- a/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
++++ b/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
+@@ -215,6 +215,7 @@
+ #include "third_party/blink/renderer/core/frame/web_frame_widget_impl.h"
+ #include "third_party/blink/renderer/core/frame/web_remote_frame_impl.h"
+ #include "third_party/blink/renderer/core/html/anchor_element_utils.h"
++#include "third_party/blink/renderer/core/html/media/autoplay_policy.h"
+ #include "third_party/blink/renderer/core/html/forms/html_form_control_element.h"
+ #include "third_party/blink/renderer/core/html/forms/html_form_element.h"
+ #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
+@@ -747,6 +748,17 @@
+   LocalFrame::NotifyUserActivation(GetFrame(), notification_type);
+ }
+ 
++void WebLocalFrameImpl::SetArkoAutoplayBlocked(bool blocked) {
++  AutoplayPolicy::ArkoSetFrameBlocked(*GetFrame(), blocked, true);
++}
++
++void WebLocalFrameImpl::RunArkoMediaCommand(int32_t world_id,
++                                             const WebString& script) {
++  AutoplayPolicy::ArkoMediaCommandScope scope;
++  ExecuteScriptInIsolatedWorld(world_id, WebScriptSource(script),
++                               BackForwardCacheAware::kAllow);
++}
++
+ bool WebLocalFrameImpl::HasStickyUserActivation() {
+   return GetFrame()->HasStickyUserActivation();
+ }
+@@ -2522,6 +2534,12 @@
+ 
+   Frame* opener_frame = opener ? ToCoreFrame(*opener) : nullptr;
+ 
++  // Arko: a new frame copies its maker's autoplay decision now, so a later
++  // opener = null or removal from its parent changes nothing.
++  AutoplayPolicy::ArkoInheritFrameBlocked(
++      *frame_, parent_frame ? DynamicTo<LocalFrame>(parent_frame)
++                            : DynamicTo<LocalFrame>(opener_frame));
++
+   // We must call init() after frame_ is assigned because it is referenced
+   // during init().
+   frame_->Init(opener_frame, document_token, initiator_state_token,
+--- a/third_party/blink/renderer/core/loader/document_loader.h
++++ b/third_party/blink/renderer/core/loader/document_loader.h
+@@ -880,6 +880,9 @@
+   // the previously committed document did, and the navigation was same-site.
+   bool should_have_sticky_user_activation_ = false;
+ 
++  // Arko: see WebNavigationParams::arko_autoplay_blocked.
++  std::optional<bool> arko_autoplay_blocked_;
++
+   std::vector<WebHistoryItem> navigation_api_back_entries_
+       ALLOW_DISCOURAGED_TYPE("Matches WebNavigationParams");
+   std::vector<WebHistoryItem> navigation_api_forward_entries_
+--- a/third_party/blink/renderer/core/loader/document_loader.cc
++++ b/third_party/blink/renderer/core/loader/document_loader.cc
+@@ -107,6 +107,7 @@
+ #include "third_party/blink/renderer/core/frame/intervention.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/core/html/media/autoplay_policy.h"
+ #include "third_party/blink/renderer/core/frame/local_frame_client.h"
+ #include "third_party/blink/renderer/core/frame/navigator.h"
+ #include "third_party/blink/renderer/core/frame/settings.h"
+@@ -623,6 +624,7 @@
+           params_->is_cross_site_cross_browsing_context_group),
+       should_have_sticky_user_activation_(
+           params_->should_have_sticky_user_activation),
++      arko_autoplay_blocked_(params_->arko_autoplay_blocked),
+       navigation_api_back_entries_(params_->navigation_api_back_entries),
+       navigation_api_forward_entries_(params_->navigation_api_forward_entries),
+       navigation_api_previous_entry_(params_->navigation_api_previous_entry),
+@@ -3241,6 +3243,13 @@
+     frame_->SetStickyUserActivationState();
+   }
+ 
++  // Arko: the browser's decision for this commit; a commit made in the
++  // renderer keeps the frame's.
++  if (arko_autoplay_blocked_.has_value()) {
++    AutoplayPolicy::ArkoSetFrameBlocked(*frame_, *arko_autoplay_blocked_,
++                                         false);
++  }
++
+   // The DocumentLoader was flagged as activated if it needs to notify the frame
+   // that it was activated before navigation. Update the frame state based on
+   // the new value.
+--- a/third_party/blink/renderer/core/html/media/autoplay_policy.h
++++ b/third_party/blink/renderer/core/html/media/autoplay_policy.h
+@@ -18,6 +18,7 @@
+ class AutoplayUmaHelper;
+ class Document;
+ class HTMLMediaElement;
++class LocalFrame;
+ class IntersectionObserver;
+ class IntersectionObserverEntry;
+ 
+@@ -59,6 +60,31 @@
+   // Returns true if the given |document| is capturing user media.
+   static bool DocumentIsCapturingUserMedia(const Document&);
+ 
++  // Arko: autoplay blocking for the Windows host. Sets whether |frame|'s
++  // tab blocks autoplay; with |pause_unasked|, blocking pauses the playing
++  // media of a document whose user did not ask to play.
++  static void ArkoSetFrameBlocked(LocalFrame& frame,
++                                   bool blocked,
++                                   bool pause_unasked);
++
++  // Arko: a frame the renderer makes takes its decision from |creator|, its
++  // local parent or a new main frame's local opener, once, at creation.
++  static void ArkoInheritFrameBlocked(LocalFrame& frame, LocalFrame* creator);
++
++  // Arko: trusted input reached |frame|'s document, which then counts as
++  // asked, as the Mac's page script counts it.
++  static void ArkoNoteUsedHere(LocalFrame* frame);
++
++  // Arko: while one is alive, a play counts as the user's ask in its
++  // document (Arko's own media controls).
++  class CORE_EXPORT ArkoMediaCommandScope {
++   public:
++    ArkoMediaCommandScope();
++    ArkoMediaCommandScope(const ArkoMediaCommandScope&) = delete;
++    ArkoMediaCommandScope& operator=(const ArkoMediaCommandScope&) = delete;
++    ~ArkoMediaCommandScope();
++  };
++
+   explicit AutoplayPolicy(HTMLMediaElement*);
+   AutoplayPolicy(const AutoplayPolicy&) = delete;
+   AutoplayPolicy& operator=(const AutoplayPolicy&) = delete;
+@@ -68,6 +94,10 @@
+   // Called when the media element is moved to a new document.
+   void DidMoveToNewDocument(Document& old_document);
+ 
++  // Arko: true, and counted, when the element's tab blocks autoplay and
++  // its document's user did not ask to play.
++  bool ArkoRefusesPlay();
++
+   // Stop autoplaying the video element whenever its visible.
+   // TODO(mlamouri): hide these methods from HTMLMediaElement.
+   void StopAutoplayMutedWhenVisible();
+--- a/third_party/blink/renderer/core/html/media/autoplay_policy.cc
++++ b/third_party/blink/renderer/core/html/media/autoplay_policy.cc
+@@ -24,6 +24,9 @@
+ #include "third_party/blink/renderer/core/intersection_observer/intersection_observer.h"
+ #include "third_party/blink/renderer/core/intersection_observer/intersection_observer_entry.h"
+ #include "third_party/blink/renderer/core/page/page.h"
++#include "third_party/blink/public/mojom/frame/frame.mojom-blink.h"
++#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
++#include "third_party/blink/renderer/platform/supplementable.h"
+ #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+ #include "third_party/blink/renderer/platform/network/network_state_notifier.h"
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+@@ -42,6 +45,114 @@
+ const char kErrorAutoplayFuncMobile[] =
+     "play() can only be initiated by a user gesture.";
+ 
++// Arko: Windows' autoplay blocking. A frame keeps the browser's word on
++// whether its tab blocks autoplay, copied at creation from the frame that
++// made it when the renderer makes it; a frame nothing decided for does not
++// block. A document is asked once trusted input reached it (the Mac's
++// usedHere), or, in a subframe, while the frame has transient activation.
++int g_arko_media_commands = 0;
++constexpr int kArkoMostReportedRefusals = 20;
++
++class ArkoFrameAutoplay final : public GarbageCollected<ArkoFrameAutoplay>,
++                                 public Supplement<LocalFrame> {
++ public:
++  static const char kSupplementName[];
++
++  explicit ArkoFrameAutoplay(LocalFrame& frame)
++      : Supplement<LocalFrame>(frame) {}
++
++  static ArkoFrameAutoplay& From(LocalFrame& frame) {
++    ArkoFrameAutoplay* state =
++        Supplement<LocalFrame>::From<ArkoFrameAutoplay>(frame);
++    if (!state) {
++      state = MakeGarbageCollected<ArkoFrameAutoplay>(frame);
++      ProvideTo(frame, state);
++    }
++    return *state;
++  }
++
++  static ArkoFrameAutoplay* Find(LocalFrame& frame) {
++    return Supplement<LocalFrame>::From<ArkoFrameAutoplay>(frame);
++  }
++
++  void Trace(Visitor* visitor) const override {
++    Supplement<LocalFrame>::Trace(visitor);
++  }
++
++  std::optional<bool> blocked;
++};
++
++const char ArkoFrameAutoplay::kSupplementName[] = "ArkoFrameAutoplay";
++
++class ArkoDocumentAutoplay final
++    : public GarbageCollected<ArkoDocumentAutoplay>,
++      public Supplement<Document> {
++ public:
++  static const char kSupplementName[];
++
++  explicit ArkoDocumentAutoplay(Document& document)
++      : Supplement<Document>(document) {}
++
++  static ArkoDocumentAutoplay& From(Document& document) {
++    ArkoDocumentAutoplay* state =
++        Supplement<Document>::From<ArkoDocumentAutoplay>(document);
++    if (!state) {
++      state = MakeGarbageCollected<ArkoDocumentAutoplay>(document);
++      ProvideTo(document, state);
++    }
++    return *state;
++  }
++
++  static ArkoDocumentAutoplay* Find(const Document& document) {
++    return Supplement<Document>::From<ArkoDocumentAutoplay>(document);
++  }
++
++  void Trace(Visitor* visitor) const override {
++    visitor->Trace(media);
++    Supplement<Document>::Trace(visitor);
++  }
++
++  bool used_here = false;
++  int reported_refusals = 0;
++  HeapHashSet<WeakMember<HTMLMediaElement>> media;
++};
++
++const char ArkoDocumentAutoplay::kSupplementName[] = "ArkoDocumentAutoplay";
++
++bool ArkoFrameBlocked(LocalFrame* frame) {
++  ArkoFrameAutoplay* state = frame ? ArkoFrameAutoplay::Find(*frame) : nullptr;
++  return state && state->blocked.value_or(false);
++}
++
++void ArkoNoteMediaCommand(Document& document) {
++  ArkoDocumentAutoplay::From(document).used_here = true;
++  if (LocalFrame* frame = document.GetFrame()) {
++    LocalFrame::NotifyUserActivation(
++        frame, mojom::blink::UserActivationNotificationType::kInteraction);
++  }
++}
++
++bool ArkoDocumentAsked(const Document& document) {
++  if (ArkoDocumentAutoplay* state = ArkoDocumentAutoplay::Find(document);
++      state && state->used_here) {
++    return true;
++  }
++  LocalFrame* frame = document.GetFrame();
++  return frame && !frame->IsMainFrame() &&
++         LocalFrame::HasTransientUserActivation(frame);
++}
++
++void ArkoReportRefusal(Document& document) {
++  ArkoDocumentAutoplay& state = ArkoDocumentAutoplay::From(document);
++  if (state.reported_refusals >= kArkoMostReportedRefusals) {
++    return;
++  }
++  ++state.reported_refusals;
++  if (LocalFrame* frame = document.GetFrame()) {
++    frame->GetLocalFrameHostRemote().ArkoAutoplayRefused();
++  }
++}
++
+ // Return true if and only if the document settings specifies media playback
+ // requires user gesture on the element.
+ bool ComputeLockPendingUserGestureRequired(const Document& document) {
+@@ -162,6 +273,69 @@
+       autoplay_uma_helper_(MakeGarbageCollected<AutoplayUmaHelper>(element)) {
+   locked_pending_user_gesture_ =
+       ComputeLockPendingUserGestureRequired(element->GetDocument());
++  ArkoDocumentAutoplay::From(element->GetDocument()).media.insert(element);
++}
++
++void AutoplayPolicy::ArkoSetFrameBlocked(LocalFrame& frame,
++                                          bool blocked,
++                                          bool pause_unasked) {
++  ArkoFrameAutoplay::From(frame).blocked = blocked;
++  Document* document = frame.GetDocument();
++  if (!blocked || !pause_unasked || !document ||
++      ArkoDocumentAsked(*document)) {
++    return;
++  }
++  ArkoDocumentAutoplay* state = ArkoDocumentAutoplay::Find(*document);
++  if (!state) {
++    return;
++  }
++  HeapVector<Member<HTMLMediaElement>> playing;
++  for (HTMLMediaElement* media : state->media) {
++    if (media && !media->paused() && &media->GetDocument() == document) {
++      playing.push_back(media);
++    }
++  }
++  for (HTMLMediaElement* media : playing) {
++    media->pause();
++    ArkoReportRefusal(*document);
++  }
++}
++
++void AutoplayPolicy::ArkoInheritFrameBlocked(LocalFrame& frame,
++                                              LocalFrame* creator) {
++  if (creator) {
++    ArkoFrameAutoplay::From(frame).blocked = ArkoFrameBlocked(creator);
++  }
++}
++
++void AutoplayPolicy::ArkoNoteUsedHere(LocalFrame* frame) {
++  if (frame && frame->GetDocument()) {
++    ArkoDocumentAutoplay::From(*frame->GetDocument()).used_here = true;
++  }
++}
++
++AutoplayPolicy::ArkoMediaCommandScope::ArkoMediaCommandScope() {
++  ++g_arko_media_commands;
++}
++
++AutoplayPolicy::ArkoMediaCommandScope::~ArkoMediaCommandScope() {
++  --g_arko_media_commands;
++}
++
++bool AutoplayPolicy::ArkoRefusesPlay() {
++  Document& document = element_->GetDocument();
++  if (g_arko_media_commands > 0) {
++    ArkoDocumentAutoplay::From(document).used_here = true;
++    return false;
++  }
++  if (!document.GetFrame() || !ArkoFrameBlocked(document.GetFrame())) {
++    return false;
++  }
++  if (ArkoDocumentAsked(document)) {
++    return false;
++  }
++  ArkoReportRefusal(document);
++  return true;
+ }
+ 
+ void AutoplayPolicy::VideoWillBeDrawnToCanvas() const {
+@@ -179,6 +353,7 @@
+     locked_pending_user_gesture_ = true;
+ 
+   autoplay_uma_helper_->DidMoveToNewDocument(old_document);
++  ArkoDocumentAutoplay::From(element_->GetDocument()).media.insert(element_);
+ }
+ 
+ bool AutoplayPolicy::IsEligibleForAutoplayMuted() const {
+@@ -248,6 +423,12 @@
+   if (!ShouldAutoplay())
+     return false;
+ 
++  // Arko: a blocked tab's autoplay attribute waits for the user's ask,
++  // ahead of every exemption and of muted autoplay.
++  if (ArkoRefusesPlay()) {
++    return false;
++  }
++
+   autoplay_uma_helper_->OnAutoplayInitiated(AutoplaySource::kAttribute);
+ 
+   if (IsGestureNeededForPlayback())
+@@ -287,6 +468,17 @@
+ }
+ 
+ std::optional<DOMExceptionCode> AutoplayPolicy::RequestPlay() {
++  // Arko: a play from Arko's own media control is the user's ask in that
++  // media's document and gives that frame user activation, as the Mac's
++  // control does. Otherwise a blocked tab refuses a play() the user did not
++  // ask for, ahead of every exemption and of muted autoplay, as the Mac's
++  // page script does; an element already playing keeps Chrome's answer.
++  if (g_arko_media_commands > 0) {
++    ArkoNoteMediaCommand(element_->GetDocument());
++  } else if (element_->paused() && ArkoRefusesPlay()) {
++    return DOMExceptionCode::kNotAllowedError;
++  }
++
+   // Block autoplay only if the media element's visibility state is known.
+   if (!element_->CanPlayWhileHidden() && element_->IsFrameHidden()) {
+     return DOMExceptionCode::kNotAllowedError;
+@@ -397,7 +589,7 @@
+     if (!self)
+       return;
+ 
+-    if (self->ShouldAutoplay()) {
++    if (self->ShouldAutoplay() && !self->ArkoRefusesPlay()) {
+       self->element_->paused_ = false;
+       self->element_->SetShowPosterFlag(false);
+       self->element_->ScheduleNamedEvent(event_type_names::kPlay);
+--- a/third_party/blink/renderer/core/html/media/html_media_element.cc
++++ b/third_party/blink/renderer/core/html/media/html_media_element.cc
+@@ -3200,6 +3200,12 @@
+ void HTMLMediaElement::PlayInternal() {
+   DVLOG(3) << "playInternal(" << *this << ")";
+ 
++  // Arko: starts that skip play(), a document move or a system resume,
++  // are refused on a blocked tab as play() is.
++  if (paused_ && autoplay_policy_->ArkoRefusesPlay()) {
++    return;
++  }
++
+   if (web_media_player_) {
+     web_media_player_->SetWasPlayedWithUserActivationAndHighMediaEngagement(
+         LocalFrame::HasTransientUserActivation(GetDocument().GetFrame()) &&
+@@ -5360,6 +5366,7 @@
+     if (frame) {
+       LocalFrame::NotifyUserActivation(
+           frame, mojom::blink::UserActivationNotificationType::kInteraction);
++      AutoplayPolicy::ArkoNoteUsedHere(frame);
+     }
+   }
+   autoplay_policy_->EnsureAutoplayInitiatedSet();
+--- a/third_party/blink/renderer/core/input/keyboard_event_manager.cc
++++ b/third_party/blink/renderer/core/input/keyboard_event_manager.cc
+@@ -22,6 +22,7 @@
+ #include "third_party/blink/renderer/core/events/keyboard_event.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/core/html/media/autoplay_policy.h"
+ #include "third_party/blink/renderer/core/frame/settings.h"
+ #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
+ #include "third_party/blink/renderer/core/html/html_dialog_element.h"
+@@ -257,6 +258,14 @@
+        initial_key_event.GetType() == WebInputEvent::Type::kRawKeyDown)) {
+     LocalFrame::NotifyUserActivation(
+         frame_, mojom::blink::UserActivationNotificationType::kInteraction);
++    // Arko: the Mac's page script leaves out Escape and Command chords; on
++    // Windows the shortcut chords are Ctrl's (Ctrl with Alt is AltGr).
++    const int modifiers = initial_key_event.GetModifiers();
++    if (!(modifiers & WebInputEvent::kMetaKey) &&
++        (!(modifiers & WebInputEvent::kControlKey) ||
++         (modifiers & WebInputEvent::kAltKey))) {
++      AutoplayPolicy::ArkoNoteUsedHere(frame_);
++    }
+   }
+ 
+   // Don't expose key events to pages while browsing on the drive-by web. This
+--- a/third_party/blink/renderer/core/input/event_handler.cc
++++ b/third_party/blink/renderer/core/input/event_handler.cc
+@@ -63,6 +63,7 @@
+ #include "third_party/blink/renderer/core/events/touch_event.h"
+ #include "third_party/blink/renderer/core/frame/event_handler_registry.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/core/html/media/autoplay_policy.h"
+ #include "third_party/blink/renderer/core/frame/local_frame_client.h"
+ #include "third_party/blink/renderer/core/frame/local_frame_view.h"
+ #include "third_party/blink/renderer/core/frame/settings.h"
+@@ -928,6 +929,7 @@
+ 
+   LocalFrame::NotifyUserActivation(
+       frame_, mojom::blink::UserActivationNotificationType::kInteraction);
++  AutoplayPolicy::ArkoNoteUsedHere(frame_);
+ 
+   if (RuntimeEnabledFeatures::MiddleClickAutoscrollEnabled()) {
+     // We store whether middle click autoscroll is in progress before calling
+--- a/third_party/blink/renderer/core/input/pointer_event_manager.cc
++++ b/third_party/blink/renderer/core/input/pointer_event_manager.cc
+@@ -15,6 +15,7 @@
+ #include "third_party/blink/renderer/core/frame/event_handler_registry.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/core/html/media/autoplay_policy.h"
+ #include "third_party/blink/renderer/core/frame/local_frame_view.h"
+ #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
+ #include "third_party/blink/renderer/core/html/html_dialog_element.h"
+@@ -223,6 +224,13 @@
+       !check_for_listener || target->HasEventListeners(event_type);
+ 
+   if (!should_filter || listeners_exist) {
++    // Arko: the Mac's page script counts a trusted pointerdown, touch and
++    // pen too, as it reaches the document and before the page's handlers.
++    if (event_type == event_type_names::kPointerdown &&
++        pointer_event->pointerType() != "mouse" && target->ToNode()) {
++      AutoplayPolicy::ArkoNoteUsedHere(
++          target->ToNode()->GetDocument().GetFrame());
++    }
+     DispatchEventResult dispatch_result = target->DispatchEvent(*pointer_event);
+     return event_handling_util::ToWebInputEventResult(dispatch_result);
+   }
+--- a/third_party/blink/renderer/modules/mediasession/media_session.cc
++++ b/third_party/blink/renderer/modules/mediasession/media_session.cc
+@@ -19,6 +19,7 @@
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_media_session_seek_to_action_details.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+ #include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/core/html/media/autoplay_policy.h"
+ #include "third_party/blink/renderer/core/frame/navigator.h"
+ #include "third_party/blink/renderer/core/frame/picture_in_picture_controller.h"
+ #include "third_party/blink/renderer/core/frame/web_feature.h"
+@@ -456,6 +457,9 @@
+     LocalFrame::NotifyUserActivation(
+         window->GetFrame(),
+         mojom::blink::UserActivationNotificationType::kInteraction);
++    // Arko: a Media Session action from the user is the user's ask in the
++    // session's document, for every action Chrome grants activation for.
++    AutoplayPolicy::ArkoNoteUsedHere(window->GetFrame());
+   }
+ 
+   auto v8_action = MojomActionToActionEnum(action);

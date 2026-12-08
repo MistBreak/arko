@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ideas
+    url: https://github.com/MistBreak/arko/discussions/categories/ideas
+    about: Not sure what you want yet? Talk it through in Discussions first.

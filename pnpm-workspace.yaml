@@ -1,0 +1,11 @@
+packages:
+  - packages/core
+  - packages/plugin-sdk
+  - packages/sync
+
+nodeLinker: hoisted
+
+autoInstallPeers: false
+
+allowBuilds:
+  esbuild: false
