@@ -504,7 +504,7 @@ async function handleMcpJsonRpcMessage(msg, allowAutoLaunch) {
         capabilities: { tools: {} },
         serverInfo: {
           name: 'arko-browser',
-          version: (live && live.status && live.status.version) || '0.5.0'
+          version: (live && live.status && live.status.version) || '0.6.1'
         }
       }
     }

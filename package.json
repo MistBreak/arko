@@ -1,7 +1,7 @@
 {
   "name": "arko",
   "productName": "Arko",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Open-source Arc browser alternative with Dia-style AI — Native Swift 6 + Adaptive WebKit/CEF Chromium Dual-Engine on macOS, and Chromium (Electron) on Windows & Linux.",
   "license": "SEE LICENSE IN LICENSE",
   "main": "./out/main/index.js",
