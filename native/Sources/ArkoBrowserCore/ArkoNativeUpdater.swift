@@ -26,7 +26,7 @@ public struct ArkoUpdateState: Sendable, Equatable {
 
     public init(
         status: Status = .idle,
-        currentVersion: String = "0.5.0"
+        currentVersion: String = "0.6.1"
     ) {
         self.status = status
         self.currentVersion = currentVersion

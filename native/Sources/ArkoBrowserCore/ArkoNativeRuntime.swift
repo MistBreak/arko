@@ -366,7 +366,8 @@ public final class ArkoNativeRuntime: @unchecked Sendable {
         if lower.hasPrefix("chrome://") ||
             lower.hasPrefix("chrome-extension://") ||
             lower.contains("chromewebstore.google.com") ||
-            lower.contains("chrome.google.com/webstore") {
+            lower.contains("chrome.google.com/webstore") ||
+            lower.contains("accounts.google.com") {
             return .embeddedCEF
         }
 
@@ -553,10 +554,7 @@ public final class ArkoNativeRuntime: @unchecked Sendable {
         return false
     }
 
-    /// Local on-device PII & secret redactor applied before transmitting untrusted webpage text to remote LLM providers.
-    public static func redactSensitivePII(_ text: String) -> String {
-        guard !text.isEmpty else { return text }
-        var output = text
+    private static let compiledPIIRedactionRules: [(NSRegularExpression, String)] = {
         let patterns: [(String, String)] = [
             // Bearer / API keys (`sk-...`, `ghp_...`, `AKIA...`)
             (#"\b(sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{24,}|AKIA[0-9A-Z]{16})\b"#, "[REDACTED_API_KEY]"),
@@ -565,11 +563,19 @@ public final class ArkoNativeRuntime: @unchecked Sendable {
             // US SSN pattern
             (#"\b\d{3}-\d{2}-\d{4}\b"#, "[REDACTED_SSN]")
         ]
-        for (pattern, replacement) in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern) {
-                let range = NSRange(output.startIndex..<output.endIndex, in: output)
-                output = regex.stringByReplacingMatches(in: output, options: [], range: range, withTemplate: replacement)
-            }
+        return patterns.compactMap { pattern, replacement in
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+            return (regex, replacement)
+        }
+    }()
+
+    /// Local on-device PII & secret redactor applied before transmitting untrusted webpage text to remote LLM providers.
+    public static func redactSensitivePII(_ text: String) -> String {
+        guard !text.isEmpty else { return text }
+        var output = text
+        for (regex, replacement) in compiledPIIRedactionRules {
+            let range = NSRange(output.startIndex..<output.endIndex, in: output)
+            output = regex.stringByReplacingMatches(in: output, options: [], range: range, withTemplate: replacement)
         }
         return output
     }

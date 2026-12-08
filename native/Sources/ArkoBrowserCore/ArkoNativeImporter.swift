@@ -436,18 +436,32 @@ public enum ArkoNativeImporter {
     }
 
     private static func sanitizeDisplayText(_ raw: String?) -> String {
-        guard let raw else { return "" }
-        let stripped = raw.unicodeScalars.filter { scalar in
+        guard let raw, !raw.isEmpty else { return "" }
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(raw.utf8.count)
+        var inWhitespace = true // trims leading whitespace in one pass without ICU regex compilation!
+        for scalar in raw.unicodeScalars {
             switch scalar.value {
             case 0x200B...0x200F, 0x202A...0x202E, 0x2066...0x2069, 0xFEFF:
-                return false
+                continue
             default:
-                return true
+                break
+            }
+            if scalar.properties.isWhitespace {
+                if !inWhitespace {
+                    out.append(" ")
+                    inWhitespace = true
+                }
+            } else {
+                out.append(scalar)
+                inWhitespace = false
             }
         }
-        return String(String.UnicodeScalarView(stripped))
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var result = String(out)
+        if result.hasSuffix(" ") {
+            result.removeLast()
+        }
+        return result
     }
 
     private static func slugify(_ raw: String) -> String {
@@ -1548,6 +1562,7 @@ public enum ArkoNativeImporter {
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let roots = json["roots"] as? [String: Any] {
             var seenBookmarkURLs = Set<String>()
+            var batchBookmarks: [ArkoBookmarkRecord] = []
             func walkNode(_ node: Any) {
                 guard let dict = node as? [String: Any] else { return }
                 if let type = dict["type"] as? String, type == "url",
@@ -1556,7 +1571,7 @@ public enum ArkoNativeImporter {
                     let cleanURL = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
                     if seenBookmarkURLs.insert(cleanURL).inserted {
                         let name = sanitizeDisplayText(dict["name"] as? String).nilIfEmpty ?? cleanURL
-                        store.upsertBookmark(ArkoBookmarkRecord(url: cleanURL, title: name))
+                        batchBookmarks.append(ArkoBookmarkRecord(url: cleanURL, title: name))
                         summary.importedBookmarks += 1
                     }
                 }
@@ -1566,6 +1581,9 @@ public enum ArkoNativeImporter {
             }
             for (_, rootVal) in roots {
                 walkNode(rootVal)
+            }
+            if !batchBookmarks.isEmpty {
+                store.upsertBookmarksTransaction(batchBookmarks)
             }
         }
 
@@ -1582,6 +1600,7 @@ public enum ArkoNativeImporter {
                 ORDER BY last_visit_time DESC
                 LIMIT 500;
                 """
+                var batchVisits: [(url: String, title: String, visitCount: Int)] = []
                 if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
                     while sqlite3_step(stmt) == SQLITE_ROW {
                         let url = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
@@ -1589,12 +1608,15 @@ public enum ArkoNativeImporter {
                         let visits = Int(sqlite3_column_int(stmt, 2))
                         if isImportableWebURL(url) {
                             let cleanTitle = sanitizeDisplayText(rawTitle).nilIfEmpty ?? url
-                            store.recordHistoryVisit(url: url, title: cleanTitle, explicitVisitCount: max(1, visits))
+                            batchVisits.append((url: url, title: cleanTitle, visitCount: max(1, visits)))
                             summary.importedHistoryItems += 1
                         }
                     }
                 }
                 sqlite3_finalize(stmt)
+                if !batchVisits.isEmpty {
+                    store.recordHistoryVisitsTransaction(batchVisits)
+                }
             }
             if let db { sqlite3_close(db) }
         }
@@ -1615,6 +1637,7 @@ public enum ArkoNativeImporter {
         }
 
         var seenURLs = Set<String>()
+        var batchBookmarks: [ArkoBookmarkRecord] = []
         func walkSafari(_ dict: [String: Any]) {
             // Skip Safari's internal Reading List / History proxy folders if empty or non-http
             if let rawURL = dict["URLString"] as? String, isImportableWebURL(rawURL) {
@@ -1622,7 +1645,7 @@ public enum ArkoNativeImporter {
                 if seenURLs.insert(cleanURL).inserted {
                     let uriDict = dict["URIDictionary"] as? [String: Any]
                     let title = sanitizeDisplayText((uriDict?["title"] as? String) ?? (dict["Title"] as? String)).nilIfEmpty ?? cleanURL
-                    store.upsertBookmark(ArkoBookmarkRecord(url: cleanURL, title: title))
+                    batchBookmarks.append(ArkoBookmarkRecord(url: cleanURL, title: title))
                     summary.importedBookmarks += 1
                 }
             }
@@ -1631,6 +1654,9 @@ public enum ArkoNativeImporter {
             }
         }
         walkSafari(plist)
+        if !batchBookmarks.isEmpty {
+            store.upsertBookmarksTransaction(batchBookmarks)
+        }
         return summary
     }
 

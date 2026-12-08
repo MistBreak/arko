@@ -803,6 +803,8 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     private var lastHlcPhysicalMs: Int64 = 0
     private var lastHlcLogicalCounter: UInt32 = 0
     private var opLogInsertCountSinceCompact: Int = 0
+    private var archivedInsertCountSincePrune: Int = 0
+    private var statementCache: [String: OpaquePointer] = [:]
 
     public init(databaseURL: URL? = nil, legacyStoreDirectory: URL? = nil, useSystemKeychain: Bool = true) throws {
         self.useSystemKeychain = useSystemKeychain
@@ -821,11 +823,16 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
         var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
+        // `self.lock` strictly serializes every operation on `db`, so `SQLITE_OPEN_NOMUTEX`
+        // eliminates ~30-60 redundant internal pthread_mutex lock/unlock calls per SQLite query.
+        let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX
         if sqlite3_open_v2(self.databaseURL.path, &handle, flags, nil) != SQLITE_OK {
             let msg = handle.flatMap { String(cString: sqlite3_errmsg($0)) } ?? "sqlite3_open_v2 failed"
             if let handle { sqlite3_close(handle) }
             throw NSError(domain: "ArkoSQLiteStore", code: 1, userInfo: [NSLocalizedDescriptionKey: msg])
+        }
+        if let handle {
+            sqlite3_busy_timeout(handle, 5000)
         }
         self.db = handle
 
@@ -848,8 +855,55 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     }
 
     deinit {
+        lock.lock()
+        for (_, stmt) in statementCache {
+            sqlite3_finalize(stmt)
+        }
+        statementCache.removeAll()
         if let db {
             sqlite3_close_v2(db)
+        }
+        lock.unlock()
+    }
+
+    private func cachedStatementUnlocked(_ sql: String) -> OpaquePointer? {
+        guard let db else { return nil }
+        if let existing = statementCache[sql] {
+            sqlite3_reset(existing)
+            sqlite3_clear_bindings(existing)
+            return existing
+        }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let compiled = stmt else {
+            sqlite3_finalize(stmt)
+            return nil
+        }
+        if statementCache.count >= 64 {
+            for (_, old) in statementCache {
+                sqlite3_finalize(old)
+            }
+            statementCache.removeAll(keepingCapacity: true)
+        }
+        statementCache[sql] = compiled
+        return compiled
+    }
+
+    private func resetStatementUnlocked(_ stmt: OpaquePointer?) {
+        guard let stmt else { return }
+        sqlite3_reset(stmt)
+        sqlite3_clear_bindings(stmt)
+    }
+
+    @inline(__always)
+    private func withTransactionUnlocked(_ body: () -> Void) {
+        guard let db else { return }
+        let startTx = sqlite3_get_autocommit(db) != 0
+        if startTx {
+            _ = sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil)
+        }
+        body()
+        if startTx {
+            _ = sqlite3_exec(db, "COMMIT;", nil, nil, nil)
         }
     }
 
@@ -859,6 +913,9 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         PRAGMA synchronous = NORMAL;
         PRAGMA temp_store = MEMORY;
         PRAGMA foreign_keys = ON;
+        PRAGMA cache_size = -16384;
+        PRAGMA mmap_size = 67108864;
+        PRAGMA journal_size_limit = 33554432;
 
         CREATE TABLE IF NOT EXISTS kv_meta (
             key TEXT PRIMARY KEY,
@@ -923,6 +980,9 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             sort_order INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX IF NOT EXISTS idx_tabs_space_tier ON tabs(space_id, tier, sort_order);
+        CREATE INDEX IF NOT EXISTS idx_tabs_sort_active ON tabs(sort_order ASC, last_active_ms ASC);
+        CREATE INDEX IF NOT EXISTS idx_tabs_folder ON tabs(folder_id) WHERE folder_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_tab_folders_space_sort ON tab_folders(space_id, sort_order ASC);
 
         CREATE TABLE IF NOT EXISTS split_views (
             space_id TEXT PRIMARY KEY,
@@ -949,6 +1009,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             last_visit_ms INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_history_last_visit ON history(last_visit_ms DESC);
+        CREATE INDEX IF NOT EXISTS idx_history_visits_ts ON history(visit_count DESC, last_visit_ms DESC);
 
         CREATE VIRTUAL TABLE IF NOT EXISTS history_fts USING fts5(
             url,
@@ -963,6 +1024,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             enabled INTEGER NOT NULL DEFAULT 1,
             created_at_ms INTEGER NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS idx_memories_enabled_cat_ts ON memories(enabled, category, created_at_ms DESC);
 
         CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
             id UNINDEXED,
@@ -1022,6 +1084,30 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         ensureColumnExists(table: "tab_folders", column: "keep_empty", definition: "INTEGER NOT NULL DEFAULT 1")
         rebuildHistoryFTSIfNeeded()
         rebuildMemoriesFTSIfNeeded()
+        alignFTSRowIdsOnceIfNeeded()
+    }
+
+    private func alignFTSRowIdsOnceIfNeeded() {
+        guard getMeta("fts_rowid_aligned_v2") != "1" else { return }
+        lock.lock()
+        if let db {
+            _ = sqlite3_exec(
+                db,
+                """
+                BEGIN IMMEDIATE TRANSACTION;
+                DELETE FROM history_fts;
+                INSERT INTO history_fts(rowid, url, title) SELECT rowid, url, title FROM history;
+                DELETE FROM memories_fts;
+                INSERT INTO memories_fts(rowid, id, content, category) SELECT rowid, id, content, category FROM memories WHERE enabled = 1;
+                COMMIT;
+                """,
+                nil,
+                nil,
+                nil
+            )
+        }
+        lock.unlock()
+        setMeta("fts_rowid_aligned_v2", value: "1")
     }
 
     private func rebuildMemoriesFTSIfNeeded() {
@@ -1048,7 +1134,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         if ftsCount == 0 {
             _ = sqlite3_exec(
                 db,
-                "INSERT INTO memories_fts(id, content, category) SELECT id, content, category FROM memories WHERE enabled = 1;",
+                "INSERT INTO memories_fts(rowid, id, content, category) SELECT rowid, id, content, category FROM memories WHERE enabled = 1;",
                 nil,
                 nil,
                 nil
@@ -1484,10 +1570,23 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     // MARK: - Preferences
 
     public func loadPreferences() -> ArkoNativePreferences {
-        guard let jsonStr = getMeta("preferences"),
-              let data = jsonStr.data(using: .utf8),
-              var decoded = try? JSONDecoder().decode(ArkoNativePreferences.self, from: data)
-        else {
+        let decodedOpt: ArkoNativePreferences? = {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let stmt = cachedStatementUnlocked("SELECT value FROM kv_meta WHERE key = ? LIMIT 1;") else {
+                return nil
+            }
+            defer { resetStatementUnlocked(stmt) }
+            sqlite3_bind_text(stmt, 1, "preferences", 11, nil)
+            guard sqlite3_step(stmt) == SQLITE_ROW,
+                  let ptr = sqlite3_column_blob(stmt, 0)
+            else { return nil }
+            let len = Int(sqlite3_column_bytes(stmt, 0))
+            guard len > 0 else { return nil }
+            let view = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr), count: len, deallocator: .none)
+            return try? JSONDecoder().decode(ArkoNativePreferences.self, from: view)
+        }()
+        guard var decoded = decodedOpt else {
             return ArkoNativePreferences()
         }
         // Seamless auto-upgrade: if user still had the unconfigured old OpenAI placeholder (no API key),
@@ -1506,21 +1605,28 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     }
 
     public func savePreferences(_ prefs: ArkoNativePreferences) {
-        guard let data = try? JSONEncoder().encode(prefs),
-              let str = String(data: data, encoding: .utf8)
-        else { return }
-        setMeta("preferences", value: str)
+        guard let data = try? JSONEncoder().encode(prefs) else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let stmt = cachedStatementUnlocked(
+            "INSERT INTO kv_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
+        ) else { return }
+        defer { resetStatementUnlocked(stmt) }
+        sqlite3_bind_text(stmt, 1, "preferences", 11, nil)
+        data.withUnsafeBytes { raw in
+            let ptr = raw.baseAddress?.assumingMemoryBound(to: CChar.self)
+            sqlite3_bind_text(stmt, 2, ptr, Int32(raw.count), nil)
+            _ = sqlite3_step(stmt)
+        }
     }
 
     private func getMeta(_ key: String) -> String? {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return nil }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, "SELECT value FROM kv_meta WHERE key = ? LIMIT 1;", -1, &stmt, nil) == SQLITE_OK else {
+        guard let stmt = cachedStatementUnlocked("SELECT value FROM kv_meta WHERE key = ? LIMIT 1;") else {
             return nil
         }
+        defer { resetStatementUnlocked(stmt) }
         sqlite3_bind_text(stmt, 1, key, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         if sqlite3_step(stmt) == SQLITE_ROW, let cStr = sqlite3_column_text(stmt, 0) {
             return String(cString: cStr)
@@ -1531,16 +1637,10 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     private func setMeta(_ key: String, value: String) {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(
-            db,
-            "INSERT INTO kv_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;",
-            -1,
-            &stmt,
-            nil
-        ) == SQLITE_OK else { return }
+        guard let stmt = cachedStatementUnlocked(
+            "INSERT INTO kv_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value;"
+        ) else { return }
+        defer { resetStatementUnlocked(stmt) }
         sqlite3_bind_text(stmt, 1, key, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         sqlite3_bind_text(stmt, 2, value, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         _ = sqlite3_step(stmt)
@@ -1658,11 +1758,9 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     }
 
     public func upsertSpace(_ space: ArcSpaceModel, sortOrder: Int) {
+        let encodedJson = (try? JSONEncoder().encode(space)).flatMap { String(data: $0, encoding: .utf8) }
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
         let sql = """
         INSERT INTO spaces(id, name, icon_emoji, theme_hex, profile_id, profile_dir, profile_uuid, incognito, preferred_engine, sort_order)
         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1676,61 +1774,64 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             preferred_engine = excluded.preferred_engine,
             sort_order = excluded.sort_order;
         """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        sqlite3_bind_text(stmt, 1, space.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 2, space.name, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 3, space.iconEmoji, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 4, space.themeHex, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 5, space.profileId, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 6, space.profileDirectory, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 7, space.profileUUID.uuidString, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_int(stmt, 8, space.incognito ? 1 : 0)
-        sqlite3_bind_text(stmt, 9, space.preferredEngine.rawValue, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_int(stmt, 10, Int32(sortOrder))
-        _ = sqlite3_step(stmt)
-        if let encoded = try? JSONEncoder().encode(space),
-           let json = String(data: encoded, encoding: .utf8) {
-            appendOpLogUnlocked(entityKind: "space", entityId: space.id, opKind: "upsert", payloadJSON: json)
+        withTransactionUnlocked {
+            if let stmt = cachedStatementUnlocked(sql) {
+                sqlite3_bind_text(stmt, 1, space.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(stmt, 2, space.name, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(stmt, 3, space.iconEmoji, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(stmt, 4, space.themeHex, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(stmt, 5, space.profileId, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(stmt, 6, space.profileDirectory, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(stmt, 7, space.profileUUID.uuidString, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_int(stmt, 8, space.incognito ? 1 : 0)
+                sqlite3_bind_text(stmt, 9, space.preferredEngine.rawValue, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_int(stmt, 10, Int32(sortOrder))
+                _ = sqlite3_step(stmt)
+                resetStatementUnlocked(stmt)
+            }
+            if let json = encodedJson {
+                appendOpLogUnlocked(entityKind: "space", entityId: space.id, opKind: "upsert", payloadJSON: json)
+            }
         }
     }
 
     public func clearSpaceTabsAndFolders(spaceId: String) {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        for sql in [
-            "DELETE FROM tabs WHERE space_id = ?;",
-            "DELETE FROM tab_folders WHERE space_id = ?;",
-            "DELETE FROM split_views WHERE space_id = ?;"
-        ] {
-            var stmt: OpaquePointer?
-            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
-                sqlite3_bind_text(stmt, 1, spaceId, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-                _ = sqlite3_step(stmt)
+        withTransactionUnlocked {
+            for sql in [
+                "DELETE FROM tabs WHERE space_id = ?;",
+                "DELETE FROM tab_folders WHERE space_id = ?;",
+                "DELETE FROM split_views WHERE space_id = ?;"
+            ] {
+                if let stmt = cachedStatementUnlocked(sql) {
+                    sqlite3_bind_text(stmt, 1, spaceId, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                    _ = sqlite3_step(stmt)
+                    resetStatementUnlocked(stmt)
+                }
             }
-            sqlite3_finalize(stmt)
+            appendOpLogUnlocked(entityKind: "space", entityId: spaceId, opKind: "clear_children", payloadJSON: "{}")
         }
-        appendOpLogUnlocked(entityKind: "space", entityId: spaceId, opKind: "clear_children", payloadJSON: "{}")
     }
 
     public func deleteSpace(id: String) {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        for sql in [
-            "DELETE FROM tabs WHERE space_id = ?;",
-            "DELETE FROM tab_folders WHERE space_id = ?;",
-            "DELETE FROM split_views WHERE space_id = ?;",
-            "DELETE FROM spaces WHERE id = ?;"
-        ] {
-            var stmt: OpaquePointer?
-            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
-                sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-                _ = sqlite3_step(stmt)
+        withTransactionUnlocked {
+            for sql in [
+                "DELETE FROM tabs WHERE space_id = ?;",
+                "DELETE FROM tab_folders WHERE space_id = ?;",
+                "DELETE FROM split_views WHERE space_id = ?;",
+                "DELETE FROM spaces WHERE id = ?;"
+            ] {
+                if let stmt = cachedStatementUnlocked(sql) {
+                    sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                    _ = sqlite3_step(stmt)
+                    resetStatementUnlocked(stmt)
+                }
             }
-            sqlite3_finalize(stmt)
+            appendOpLogUnlocked(entityKind: "space", entityId: id, opKind: "delete", payloadJSON: "{}")
         }
-        appendOpLogUnlocked(entityKind: "space", entityId: id, opKind: "delete", payloadJSON: "{}")
     }
 
     // MARK: - Tabs & Folders
@@ -1770,75 +1871,29 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         return out
     }
 
-    public func upsertTab(_ tab: ArkoTabRecord) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        let sql = """
-        INSERT INTO tabs(id, space_id, tier, folder_id, url, pinned_url, title, favicon_url, theme_hex, is_audio_muted, last_active_ms, sort_order)
-        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-            space_id = excluded.space_id,
-            tier = excluded.tier,
-            folder_id = excluded.folder_id,
-            url = excluded.url,
-            pinned_url = excluded.pinned_url,
-            title = excluded.title,
-            favicon_url = excluded.favicon_url,
-            theme_hex = excluded.theme_hex,
-            is_audio_muted = excluded.is_audio_muted,
-            last_active_ms = excluded.last_active_ms,
-            sort_order = excluded.sort_order;
-        """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        sqlite3_bind_text(stmt, 1, tab.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 2, tab.spaceId, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 3, tab.tier.rawValue, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        bindNullableText(stmt, 4, tab.folderId)
-        sqlite3_bind_text(stmt, 5, tab.url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        bindNullableText(stmt, 6, tab.pinnedUrl)
-        sqlite3_bind_text(stmt, 7, tab.title, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        bindNullableText(stmt, 8, tab.faviconURL)
-        bindNullableText(stmt, 9, tab.themeHex)
-        sqlite3_bind_int(stmt, 10, tab.isAudioMuted ? 1 : 0)
-        sqlite3_bind_int64(stmt, 11, tab.lastActiveEpochMs)
-        sqlite3_bind_int(stmt, 12, Int32(tab.sortOrder))
-        _ = sqlite3_step(stmt)
-        if let encoded = try? JSONEncoder().encode(tab),
-           let json = String(data: encoded, encoding: .utf8) {
-            appendOpLogUnlocked(entityKind: "tab", entityId: tab.id, opKind: "upsert", payloadJSON: json)
-        }
-    }
+    private static let upsertTabSQL = """
+    INSERT INTO tabs(id, space_id, tier, folder_id, url, pinned_url, title, favicon_url, theme_hex, is_audio_muted, last_active_ms, sort_order)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+        space_id = excluded.space_id,
+        tier = excluded.tier,
+        folder_id = excluded.folder_id,
+        url = excluded.url,
+        pinned_url = excluded.pinned_url,
+        title = excluded.title,
+        favicon_url = excluded.favicon_url,
+        theme_hex = excluded.theme_hex,
+        is_audio_muted = excluded.is_audio_muted,
+        last_active_ms = excluded.last_active_ms,
+        sort_order = excluded.sort_order;
+    """
 
-    public func upsertTabsTransaction(_ tabs: [ArkoTabRecord]) {
-        guard !tabs.isEmpty else { return }
+    public func upsertTab(_ tab: ArkoTabRecord) {
+        let encodedJson = (try? JSONEncoder().encode(tab)).flatMap { String(data: $0, encoding: .utf8) }
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        _ = sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil)
-        let sql = """
-        INSERT INTO tabs(id, space_id, tier, folder_id, url, pinned_url, title, favicon_url, theme_hex, is_audio_muted, last_active_ms, sort_order)
-        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-            space_id = excluded.space_id,
-            tier = excluded.tier,
-            folder_id = excluded.folder_id,
-            url = excluded.url,
-            pinned_url = excluded.pinned_url,
-            title = excluded.title,
-            favicon_url = excluded.favicon_url,
-            theme_hex = excluded.theme_hex,
-            is_audio_muted = excluded.is_audio_muted,
-            last_active_ms = excluded.last_active_ms,
-            sort_order = excluded.sort_order;
-        """
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
-            for tab in tabs {
-                sqlite3_reset(stmt)
-                sqlite3_clear_bindings(stmt)
+        withTransactionUnlocked {
+            if let stmt = cachedStatementUnlocked(Self.upsertTabSQL) {
                 sqlite3_bind_text(stmt, 1, tab.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
                 sqlite3_bind_text(stmt, 2, tab.spaceId, -1, SQLITE_TRANSIENT_DESTRUCTOR)
                 sqlite3_bind_text(stmt, 3, tab.tier.rawValue, -1, SQLITE_TRANSIENT_DESTRUCTOR)
@@ -1852,50 +1907,109 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
                 sqlite3_bind_int64(stmt, 11, tab.lastActiveEpochMs)
                 sqlite3_bind_int(stmt, 12, Int32(tab.sortOrder))
                 _ = sqlite3_step(stmt)
+                resetStatementUnlocked(stmt)
             }
-        }
-        sqlite3_finalize(stmt)
-        let enc = JSONEncoder()
-        for tab in tabs {
-            if let data = try? enc.encode(tab), let json = String(data: data, encoding: .utf8) {
+            if let json = encodedJson {
                 appendOpLogUnlocked(entityKind: "tab", entityId: tab.id, opKind: "upsert", payloadJSON: json)
             }
         }
-        _ = sqlite3_exec(db, "COMMIT;", nil, nil, nil)
+    }
+
+    /// Lightweight MRU timestamp update that avoids 12-column rewrites, JSON encoding, and `workspace_oplog` churn on tab clicks.
+    public func touchTabLastActive(id: String, epochMs: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let stmt = cachedStatementUnlocked("UPDATE tabs SET last_active_ms = ? WHERE id = ?;") else { return }
+        defer { resetStatementUnlocked(stmt) }
+        sqlite3_bind_int64(stmt, 1, epochMs)
+        sqlite3_bind_text(stmt, 2, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+        _ = sqlite3_step(stmt)
+    }
+
+    public func touchTabsLastActiveTransaction(_ updates: [(id: String, epochMs: Int64)]) {
+        guard !updates.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        withTransactionUnlocked {
+            guard let stmt = cachedStatementUnlocked("UPDATE tabs SET last_active_ms = ? WHERE id = ?;") else { return }
+            defer { resetStatementUnlocked(stmt) }
+            for item in updates {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                sqlite3_bind_int64(stmt, 1, item.epochMs)
+                sqlite3_bind_text(stmt, 2, item.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                _ = sqlite3_step(stmt)
+            }
+        }
+    }
+
+    public func upsertTabsTransaction(_ tabs: [ArkoTabRecord]) {
+        guard !tabs.isEmpty else { return }
+        let enc = JSONEncoder()
+        let encodedPayloads: [(String, String)] = tabs.compactMap { tab in
+            guard let data = try? enc.encode(tab), let json = String(data: data, encoding: .utf8) else { return nil }
+            return (tab.id, json)
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        withTransactionUnlocked {
+            if let stmt = cachedStatementUnlocked(Self.upsertTabSQL) {
+                for tab in tabs {
+                    sqlite3_reset(stmt)
+                    sqlite3_clear_bindings(stmt)
+                    sqlite3_bind_text(stmt, 1, tab.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                    sqlite3_bind_text(stmt, 2, tab.spaceId, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                    sqlite3_bind_text(stmt, 3, tab.tier.rawValue, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                    bindNullableText(stmt, 4, tab.folderId)
+                    sqlite3_bind_text(stmt, 5, tab.url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                    bindNullableText(stmt, 6, tab.pinnedUrl)
+                    sqlite3_bind_text(stmt, 7, tab.title, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                    bindNullableText(stmt, 8, tab.faviconURL)
+                    bindNullableText(stmt, 9, tab.themeHex)
+                    sqlite3_bind_int(stmt, 10, tab.isAudioMuted ? 1 : 0)
+                    sqlite3_bind_int64(stmt, 11, tab.lastActiveEpochMs)
+                    sqlite3_bind_int(stmt, 12, Int32(tab.sortOrder))
+                    _ = sqlite3_step(stmt)
+                }
+                resetStatementUnlocked(stmt)
+            }
+            for (tabId, json) in encodedPayloads {
+                appendOpLogUnlocked(entityKind: "tab", entityId: tabId, opKind: "upsert", payloadJSON: json)
+            }
+        }
     }
 
     public func deleteTab(id: String) {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, "DELETE FROM tabs WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else { return }
-        sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        _ = sqlite3_step(stmt)
-        appendOpLogUnlocked(entityKind: "tab", entityId: id, opKind: "delete", payloadJSON: "{}")
+        withTransactionUnlocked {
+            if let stmt = cachedStatementUnlocked("DELETE FROM tabs WHERE id = ?;") {
+                sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                _ = sqlite3_step(stmt)
+                resetStatementUnlocked(stmt)
+            }
+            appendOpLogUnlocked(entityKind: "tab", entityId: id, opKind: "delete", payloadJSON: "{}")
+        }
     }
 
     public func deleteTabsTransaction(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        _ = sqlite3_exec(db, "BEGIN IMMEDIATE TRANSACTION;", nil, nil, nil)
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "DELETE FROM tabs WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK {
+        withTransactionUnlocked {
+            if let stmt = cachedStatementUnlocked("DELETE FROM tabs WHERE id = ?;") {
+                for id in ids {
+                    sqlite3_reset(stmt)
+                    sqlite3_clear_bindings(stmt)
+                    sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                    _ = sqlite3_step(stmt)
+                }
+                resetStatementUnlocked(stmt)
+            }
             for id in ids {
-                sqlite3_reset(stmt)
-                sqlite3_clear_bindings(stmt)
-                sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-                _ = sqlite3_step(stmt)
+                appendOpLogUnlocked(entityKind: "tab", entityId: id, opKind: "delete", payloadJSON: "{}")
             }
         }
-        sqlite3_finalize(stmt)
-        for id in ids {
-            appendOpLogUnlocked(entityKind: "tab", entityId: id, opKind: "delete", payloadJSON: "{}")
-        }
-        _ = sqlite3_exec(db, "COMMIT;", nil, nil, nil)
     }
 
     public func loadTabFolders() -> [ArkoTabFolderRecord] {
@@ -2006,20 +2120,18 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     public func deleteTabFolder(id: String) {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        var clearStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "UPDATE tabs SET folder_id = NULL WHERE folder_id = ?;", -1, &clearStmt, nil) == SQLITE_OK {
-            sqlite3_bind_text(clearStmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-            _ = sqlite3_step(clearStmt)
+        withTransactionUnlocked {
+            if let clearStmt = cachedStatementUnlocked("UPDATE tabs SET folder_id = NULL WHERE folder_id = ?;") {
+                sqlite3_bind_text(clearStmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                _ = sqlite3_step(clearStmt)
+                resetStatementUnlocked(clearStmt)
+            }
+            if let delStmt = cachedStatementUnlocked("DELETE FROM tab_folders WHERE id = ?;") {
+                sqlite3_bind_text(delStmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                _ = sqlite3_step(delStmt)
+                resetStatementUnlocked(delStmt)
+            }
         }
-        sqlite3_finalize(clearStmt)
-
-        var delStmt: OpaquePointer?
-        if sqlite3_prepare_v2(db, "DELETE FROM tab_folders WHERE id = ?;", -1, &delStmt, nil) == SQLITE_OK {
-            sqlite3_bind_text(delStmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-            _ = sqlite3_step(delStmt)
-        }
-        sqlite3_finalize(delStmt)
     }
 
     // MARK: - Split Views
@@ -2108,26 +2220,45 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         return out
     }
 
+    private static let upsertBookmarkSQL = """
+    INSERT INTO bookmarks(id, url, title, favicon_url, created_at_ms)
+    VALUES(?, ?, ?, ?, ?)
+    ON CONFLICT(url) DO UPDATE SET
+        title = excluded.title,
+        favicon_url = COALESCE(excluded.favicon_url, bookmarks.favicon_url);
+    """
+
     public func upsertBookmark(_ bm: ArkoBookmarkRecord) {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        let sql = """
-        INSERT INTO bookmarks(id, url, title, favicon_url, created_at_ms)
-        VALUES(?, ?, ?, ?, ?)
-        ON CONFLICT(url) DO UPDATE SET
-            title = excluded.title,
-            favicon_url = COALESCE(excluded.favicon_url, bookmarks.favicon_url);
-        """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        guard let stmt = cachedStatementUnlocked(Self.upsertBookmarkSQL) else { return }
+        defer { resetStatementUnlocked(stmt) }
         sqlite3_bind_text(stmt, 1, bm.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         sqlite3_bind_text(stmt, 2, bm.url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         sqlite3_bind_text(stmt, 3, bm.title, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         bindNullableText(stmt, 4, bm.faviconURL)
         sqlite3_bind_int64(stmt, 5, bm.createdAtMs)
         _ = sqlite3_step(stmt)
+    }
+
+    public func upsertBookmarksTransaction(_ bookmarks: [ArkoBookmarkRecord]) {
+        guard !bookmarks.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        withTransactionUnlocked {
+            guard let stmt = cachedStatementUnlocked(Self.upsertBookmarkSQL) else { return }
+            defer { resetStatementUnlocked(stmt) }
+            for bm in bookmarks {
+                sqlite3_reset(stmt)
+                sqlite3_clear_bindings(stmt)
+                sqlite3_bind_text(stmt, 1, bm.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(stmt, 2, bm.url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(stmt, 3, bm.title, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                bindNullableText(stmt, 4, bm.faviconURL)
+                sqlite3_bind_int64(stmt, 5, bm.createdAtMs)
+                _ = sqlite3_step(stmt)
+            }
+        }
     }
 
     public func removeBookmark(url: String) {
@@ -2159,39 +2290,32 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         _ = sqlite3_exec(db, "DELETE FROM history; DELETE FROM history_fts;", nil, nil, nil)
     }
 
-    public func recordHistoryVisit(
+    private static let upsertHistoryExplicitSQL = """
+    INSERT INTO history(url, title, visit_count, last_visit_ms)
+    VALUES(?, ?, ?, ?)
+    ON CONFLICT(url) DO UPDATE SET
+        title = excluded.title,
+        visit_count = MAX(history.visit_count, excluded.visit_count),
+        last_visit_ms = MAX(history.last_visit_ms, excluded.last_visit_ms);
+    """
+
+    private static let upsertHistoryIncrementSQL = """
+    INSERT INTO history(url, title, visit_count, last_visit_ms)
+    VALUES(?, ?, 1, ?)
+    ON CONFLICT(url) DO UPDATE SET
+        title = excluded.title,
+        visit_count = history.visit_count + 1,
+        last_visit_ms = excluded.last_visit_ms;
+    """
+
+    private func recordHistoryVisitUnlocked(
         url: String,
         title: String,
-        explicitVisitCount: Int? = nil,
-        timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+        explicitVisitCount: Int?,
+        timestampMs: Int64
     ) {
-        guard url.hasPrefix("http://") || url.hasPrefix("https://") else { return }
-        lock.lock()
-        defer { lock.unlock() }
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        let sql: String
-        if explicitVisitCount != nil {
-            sql = """
-            INSERT INTO history(url, title, visit_count, last_visit_ms)
-            VALUES(?, ?, ?, ?)
-            ON CONFLICT(url) DO UPDATE SET
-                title = excluded.title,
-                visit_count = MAX(history.visit_count, excluded.visit_count),
-                last_visit_ms = MAX(history.last_visit_ms, excluded.last_visit_ms);
-            """
-        } else {
-            sql = """
-            INSERT INTO history(url, title, visit_count, last_visit_ms)
-            VALUES(?, ?, 1, ?)
-            ON CONFLICT(url) DO UPDATE SET
-                title = excluded.title,
-                visit_count = history.visit_count + 1,
-                last_visit_ms = excluded.last_visit_ms;
-            """
-        }
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        let sql = (explicitVisitCount != nil) ? Self.upsertHistoryExplicitSQL : Self.upsertHistoryIncrementSQL
+        guard let stmt = cachedStatementUnlocked(sql) else { return }
         let cleanTitle = title.isEmpty ? url : title
         sqlite3_bind_text(stmt, 1, url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         sqlite3_bind_text(stmt, 2, cleanTitle, -1, SQLITE_TRANSIENT_DESTRUCTOR)
@@ -2202,22 +2326,69 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             sqlite3_bind_int64(stmt, 3, timestampMs)
         }
         _ = sqlite3_step(stmt)
+        resetStatementUnlocked(stmt)
 
-        // Keep FTS5 index synchronized for instant `@History` BM25 semantic lookup
-        var delFts: OpaquePointer?
-        if sqlite3_prepare_v2(db, "DELETE FROM history_fts WHERE url = ?;", -1, &delFts, nil) == SQLITE_OK {
-            sqlite3_bind_text(delFts, 1, url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+        // Lookup integer `rowid` via PK index so FTS5 delete/insert operates in O(log N) integer key time!
+        var rowId: Int64 = 0
+        if let ridStmt = cachedStatementUnlocked("SELECT rowid FROM history WHERE url = ? LIMIT 1;") {
+            sqlite3_bind_text(ridStmt, 1, url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            if sqlite3_step(ridStmt) == SQLITE_ROW {
+                rowId = sqlite3_column_int64(ridStmt, 0)
+            }
+            resetStatementUnlocked(ridStmt)
+        }
+        guard rowId > 0 else { return }
+
+        if let delFts = cachedStatementUnlocked("DELETE FROM history_fts WHERE rowid = ?;") {
+            sqlite3_bind_int64(delFts, 1, rowId)
             _ = sqlite3_step(delFts)
+            resetStatementUnlocked(delFts)
         }
-        sqlite3_finalize(delFts)
-
-        var insFts: OpaquePointer?
-        if sqlite3_prepare_v2(db, "INSERT INTO history_fts(url, title) VALUES(?, ?);", -1, &insFts, nil) == SQLITE_OK {
-            sqlite3_bind_text(insFts, 1, url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-            sqlite3_bind_text(insFts, 2, cleanTitle, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+        if let insFts = cachedStatementUnlocked("INSERT INTO history_fts(rowid, url, title) VALUES(?, ?, ?);") {
+            sqlite3_bind_int64(insFts, 1, rowId)
+            sqlite3_bind_text(insFts, 2, url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            sqlite3_bind_text(insFts, 3, cleanTitle, -1, SQLITE_TRANSIENT_DESTRUCTOR)
             _ = sqlite3_step(insFts)
+            resetStatementUnlocked(insFts)
         }
-        sqlite3_finalize(insFts)
+    }
+
+    public func recordHistoryVisit(
+        url: String,
+        title: String,
+        explicitVisitCount: Int? = nil,
+        timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        guard url.hasPrefix("http://") || url.hasPrefix("https://") else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        withTransactionUnlocked {
+            recordHistoryVisitUnlocked(
+                url: url,
+                title: title,
+                explicitVisitCount: explicitVisitCount,
+                timestampMs: timestampMs
+            )
+        }
+    }
+
+    public func recordHistoryVisitsTransaction(
+        _ visits: [(url: String, title: String, visitCount: Int)],
+        timestampMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        guard !visits.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        withTransactionUnlocked {
+            for v in visits where v.url.hasPrefix("http://") || v.url.hasPrefix("https://") {
+                recordHistoryVisitUnlocked(
+                    url: v.url,
+                    title: v.title,
+                    explicitVisitCount: max(1, v.visitCount),
+                    timestampMs: timestampMs
+                )
+            }
+        }
     }
 
     private static func buildFTS5MatchExpression(_ rawQuery: String) -> String? {
@@ -2229,23 +2400,30 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         return tokens.prefix(8).map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"*" }.joined(separator: " ")
     }
 
+    private static let recentHistorySQL =
+        "SELECT url, title, visit_count, last_visit_ms FROM history ORDER BY last_visit_ms DESC LIMIT ?;"
+
+    private static let ftsHistorySearchSQL = """
+    SELECT h.url, h.title, h.visit_count, h.last_visit_ms
+    FROM history_fts
+    JOIN history h ON h.rowid = history_fts.rowid
+    WHERE history_fts MATCH ?
+    ORDER BY bm25(history_fts, 1.5, 3.0) ASC, h.visit_count DESC, h.last_visit_ms DESC
+    LIMIT ?;
+    """
+
+    private static let likeHistorySearchSQL =
+        "SELECT url, title, visit_count, last_visit_ms FROM history WHERE url LIKE ? OR title LIKE ? ORDER BY visit_count DESC, last_visit_ms DESC LIMIT ?;"
+
     public func searchHistory(query: String = "", limit: Int = 20) -> [ArkoHistoryRecord] {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let clampedLimit = Int32(max(1, limit))
 
         if trimmed.isEmpty {
-            var stmt: OpaquePointer?
-            defer { sqlite3_finalize(stmt) }
-            guard sqlite3_prepare_v2(
-                db,
-                "SELECT url, title, visit_count, last_visit_ms FROM history ORDER BY last_visit_ms DESC LIMIT ?;",
-                -1,
-                &stmt,
-                nil
-            ) == SQLITE_OK else { return [] }
+            guard let stmt = cachedStatementUnlocked(Self.recentHistorySQL) else { return [] }
+            defer { resetStatementUnlocked(stmt) }
             sqlite3_bind_int(stmt, 1, clampedLimit)
             var out: [ArkoHistoryRecord] = []
             while sqlite3_step(stmt) == SQLITE_ROW {
@@ -2261,51 +2439,32 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             return out
         }
 
-        // 1. Primary: SQLite FTS5 BM25 full-text prefix ranking blended with visit recency/frequency
-        if let ftsExpr = Self.buildFTS5MatchExpression(trimmed) {
-            var ftsStmt: OpaquePointer?
-            let ftsSQL = """
-            SELECT h.url, h.title, h.visit_count, h.last_visit_ms
-            FROM history_fts
-            JOIN history h ON h.url = history_fts.url
-            WHERE history_fts MATCH ?
-            ORDER BY bm25(history_fts, 1.5, 3.0) ASC, h.visit_count DESC, h.last_visit_ms DESC
-            LIMIT ?;
-            """
-            if sqlite3_prepare_v2(db, ftsSQL, -1, &ftsStmt, nil) == SQLITE_OK {
-                sqlite3_bind_text(ftsStmt, 1, ftsExpr, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-                sqlite3_bind_int(ftsStmt, 2, clampedLimit)
-                var ftsResults: [ArkoHistoryRecord] = []
-                while sqlite3_step(ftsStmt) == SQLITE_ROW {
-                    ftsResults.append(
-                        ArkoHistoryRecord(
-                            url: colString(ftsStmt, 0),
-                            title: colString(ftsStmt, 1),
-                            visitCount: Int(sqlite3_column_int(ftsStmt, 2)),
-                            lastVisitMs: sqlite3_column_int64(ftsStmt, 3)
-                        )
+        // 1. Primary: SQLite FTS5 BM25 full-text prefix ranking joined by integer `rowid` PK!
+        if let ftsExpr = Self.buildFTS5MatchExpression(trimmed),
+           let ftsStmt = cachedStatementUnlocked(Self.ftsHistorySearchSQL) {
+            sqlite3_bind_text(ftsStmt, 1, ftsExpr, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            sqlite3_bind_int(ftsStmt, 2, clampedLimit)
+            var ftsResults: [ArkoHistoryRecord] = []
+            while sqlite3_step(ftsStmt) == SQLITE_ROW {
+                ftsResults.append(
+                    ArkoHistoryRecord(
+                        url: colString(ftsStmt, 0),
+                        title: colString(ftsStmt, 1),
+                        visitCount: Int(sqlite3_column_int(ftsStmt, 2)),
+                        lastVisitMs: sqlite3_column_int64(ftsStmt, 3)
                     )
-                }
-                sqlite3_finalize(ftsStmt)
-                if !ftsResults.isEmpty {
-                    return ftsResults
-                }
-            } else {
-                sqlite3_finalize(ftsStmt)
+                )
+            }
+            resetStatementUnlocked(ftsStmt)
+            if !ftsResults.isEmpty {
+                return ftsResults
             }
         }
 
         // 2. Fallback: substring LIKE for punctuation/URL path fragments (e.g. `:43915` or `/pr/12`)
-        var likeStmt: OpaquePointer?
-        defer { sqlite3_finalize(likeStmt) }
         let pattern = "%\(trimmed)%"
-        guard sqlite3_prepare_v2(
-            db,
-            "SELECT url, title, visit_count, last_visit_ms FROM history WHERE url LIKE ? OR title LIKE ? ORDER BY visit_count DESC, last_visit_ms DESC LIMIT ?;",
-            -1,
-            &likeStmt,
-            nil
-        ) == SQLITE_OK else { return [] }
+        guard let likeStmt = cachedStatementUnlocked(Self.likeHistorySearchSQL) else { return [] }
+        defer { resetStatementUnlocked(likeStmt) }
         sqlite3_bind_text(likeStmt, 1, pattern, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         sqlite3_bind_text(likeStmt, 2, pattern, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         sqlite3_bind_int(likeStmt, 3, clampedLimit)
@@ -2357,9 +2516,6 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     public func upsertMemory(_ mem: DiaMemoryRecord) {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
         let sql = """
         INSERT INTO memories(id, content, category, enabled, created_at_ms)
         VALUES(?, ?, ?, ?, ?)
@@ -2368,49 +2524,69 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             category = excluded.category,
             enabled = excluded.enabled;
         """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        sqlite3_bind_text(stmt, 1, mem.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 2, mem.content, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 3, mem.category, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_int(stmt, 4, mem.enabled ? 1 : 0)
-        sqlite3_bind_int64(stmt, 5, mem.createdAtMs)
-        _ = sqlite3_step(stmt)
-
-        var delFts: OpaquePointer?
-        if sqlite3_prepare_v2(db, "DELETE FROM memories_fts WHERE id = ?;", -1, &delFts, nil) == SQLITE_OK {
-            sqlite3_bind_text(delFts, 1, mem.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-            _ = sqlite3_step(delFts)
-        }
-        sqlite3_finalize(delFts)
-
-        if mem.enabled {
-            var insFts: OpaquePointer?
-            if sqlite3_prepare_v2(db, "INSERT INTO memories_fts(id, content, category) VALUES(?, ?, ?);", -1, &insFts, nil) == SQLITE_OK {
-                sqlite3_bind_text(insFts, 1, mem.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-                sqlite3_bind_text(insFts, 2, mem.content, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-                sqlite3_bind_text(insFts, 3, mem.category, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-                _ = sqlite3_step(insFts)
+        withTransactionUnlocked {
+            if let stmt = cachedStatementUnlocked(sql) {
+                sqlite3_bind_text(stmt, 1, mem.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(stmt, 2, mem.content, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(stmt, 3, mem.category, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_int(stmt, 4, mem.enabled ? 1 : 0)
+                sqlite3_bind_int64(stmt, 5, mem.createdAtMs)
+                _ = sqlite3_step(stmt)
+                resetStatementUnlocked(stmt)
             }
-            sqlite3_finalize(insFts)
+
+            var rowId: Int64 = 0
+            if let ridStmt = cachedStatementUnlocked("SELECT rowid FROM memories WHERE id = ? LIMIT 1;") {
+                sqlite3_bind_text(ridStmt, 1, mem.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                if sqlite3_step(ridStmt) == SQLITE_ROW {
+                    rowId = sqlite3_column_int64(ridStmt, 0)
+                }
+                resetStatementUnlocked(ridStmt)
+            }
+            guard rowId > 0 else { return }
+
+            // Delete by integer `rowid` instead of `UNINDEXED` `id` column (fixes O(N) full-table scan!)
+            if let delFts = cachedStatementUnlocked("DELETE FROM memories_fts WHERE rowid = ?;") {
+                sqlite3_bind_int64(delFts, 1, rowId)
+                _ = sqlite3_step(delFts)
+                resetStatementUnlocked(delFts)
+            }
+
+            if mem.enabled,
+               let insFts = cachedStatementUnlocked("INSERT INTO memories_fts(rowid, id, content, category) VALUES(?, ?, ?, ?);") {
+                sqlite3_bind_int64(insFts, 1, rowId)
+                sqlite3_bind_text(insFts, 2, mem.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(insFts, 3, mem.content, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                sqlite3_bind_text(insFts, 4, mem.category, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                _ = sqlite3_step(insFts)
+                resetStatementUnlocked(insFts)
+            }
         }
     }
 
     public func deleteMemory(id: String) {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(db, "DELETE FROM memories WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else { return }
-        sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        _ = sqlite3_step(stmt)
-
-        var delFts: OpaquePointer?
-        if sqlite3_prepare_v2(db, "DELETE FROM memories_fts WHERE id = ?;", -1, &delFts, nil) == SQLITE_OK {
-            sqlite3_bind_text(delFts, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-            _ = sqlite3_step(delFts)
+        withTransactionUnlocked {
+            var rowId: Int64 = 0
+            if let ridStmt = cachedStatementUnlocked("SELECT rowid FROM memories WHERE id = ? LIMIT 1;") {
+                sqlite3_bind_text(ridStmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                if sqlite3_step(ridStmt) == SQLITE_ROW {
+                    rowId = sqlite3_column_int64(ridStmt, 0)
+                }
+                resetStatementUnlocked(ridStmt)
+            }
+            if rowId > 0, let delFts = cachedStatementUnlocked("DELETE FROM memories_fts WHERE rowid = ?;") {
+                sqlite3_bind_int64(delFts, 1, rowId)
+                _ = sqlite3_step(delFts)
+                resetStatementUnlocked(delFts)
+            }
+            if let stmt = cachedStatementUnlocked("DELETE FROM memories WHERE id = ?;") {
+                sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+                _ = sqlite3_step(stmt)
+                resetStatementUnlocked(stmt)
+            }
         }
-        sqlite3_finalize(delFts)
     }
 
     private static func buildFTS5AnyTokenMatchExpression(_ rawQuery: String) -> String? {
@@ -2460,7 +2636,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             let sql = """
             SELECT m.id, m.content, m.category, m.enabled, m.created_at_ms
             FROM memories_fts
-            JOIN memories m ON m.id = memories_fts.id
+            JOIN memories m ON m.rowid = memories_fts.rowid
             WHERE memories_fts MATCH ? AND m.enabled = 1
             ORDER BY bm25(memories_fts, 0.0, 3.0, 1.0) ASC, m.created_at_ms DESC
             LIMIT ?;
@@ -2550,8 +2726,6 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard let db else { return }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
         let sql = """
         INSERT INTO archived_tabs(id, space_id, url, title, favicon_url, archived_at_ms, reason)
         VALUES(?, ?, ?, ?, ?, ?, ?)
@@ -2559,24 +2733,30 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             archived_at_ms = excluded.archived_at_ms,
             reason = excluded.reason;
         """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
-        sqlite3_bind_text(stmt, 1, item.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 2, item.spaceId, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 3, item.url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        sqlite3_bind_text(stmt, 4, item.title, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        bindNullableText(stmt, 5, item.faviconURL)
-        sqlite3_bind_int64(stmt, 6, item.archivedAtMs)
-        sqlite3_bind_text(stmt, 7, item.reason, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        _ = sqlite3_step(stmt)
+        if let stmt = cachedStatementUnlocked(sql) {
+            sqlite3_bind_text(stmt, 1, item.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            sqlite3_bind_text(stmt, 2, item.spaceId, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            sqlite3_bind_text(stmt, 3, item.url, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            sqlite3_bind_text(stmt, 4, item.title, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            bindNullableText(stmt, 5, item.faviconURL)
+            sqlite3_bind_int64(stmt, 6, item.archivedAtMs)
+            sqlite3_bind_text(stmt, 7, item.reason, -1, SQLITE_TRANSIENT_DESTRUCTOR)
+            _ = sqlite3_step(stmt)
+            resetStatementUnlocked(stmt)
+        }
 
-        // Cap archive table at 500 entries automatically
-        _ = sqlite3_exec(
-            db,
-            "DELETE FROM archived_tabs WHERE id NOT IN (SELECT id FROM archived_tabs ORDER BY archived_at_ms DESC LIMIT 500);",
-            nil,
-            nil,
-            nil
-        )
+        // Cap archive table at 500 entries automatically (throttled every 32 inserts)
+        archivedInsertCountSincePrune += 1
+        if archivedInsertCountSincePrune >= 32 {
+            archivedInsertCountSincePrune = 0
+            _ = sqlite3_exec(
+                db,
+                "DELETE FROM archived_tabs WHERE id NOT IN (SELECT id FROM archived_tabs ORDER BY archived_at_ms DESC LIMIT 500);",
+                nil,
+                nil,
+                nil
+            )
+        }
     }
 
     public func deleteArchivedTab(id: String) {
@@ -2733,16 +2913,10 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     public func loadChatThreads() -> [DiaChatThreadRecord] {
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return [] }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
-        guard sqlite3_prepare_v2(
-            db,
-            "SELECT id, space_id, anchor_tab_id, is_pinned, title, updated_at_ms, messages_json FROM chat_threads ORDER BY updated_at_ms DESC;",
-            -1,
-            &stmt,
-            nil
-        ) == SQLITE_OK else { return [] }
+        guard let stmt = cachedStatementUnlocked(
+            "SELECT id, space_id, anchor_tab_id, is_pinned, title, updated_at_ms, messages_json FROM chat_threads ORDER BY updated_at_ms DESC;"
+        ) else { return [] }
+        defer { resetStatementUnlocked(stmt) }
         var out: [DiaChatThreadRecord] = []
         let decoder = JSONDecoder()
         while sqlite3_step(stmt) == SQLITE_ROW {
@@ -2752,10 +2926,14 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             let isPinned = sqlite3_column_int(stmt, 3) != 0
             let title = colString(stmt, 4)
             let updatedAt = sqlite3_column_int64(stmt, 5)
-            let msgsJson = colString(stmt, 6)
-            let msgs = (msgsJson.data(using: .utf8)).flatMap {
-                try? decoder.decode([DiaThreadMessageRecord].self, from: $0)
-            } ?? []
+            var msgs: [DiaThreadMessageRecord] = []
+            if let ptr = sqlite3_column_blob(stmt, 6) {
+                let len = Int(sqlite3_column_bytes(stmt, 6))
+                if len > 0 {
+                    let view = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr), count: len, deallocator: .none)
+                    msgs = (try? decoder.decode([DiaThreadMessageRecord].self, from: view)) ?? []
+                }
+            }
             out.append(
                 DiaChatThreadRecord(
                     id: id,
@@ -2772,14 +2950,9 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     }
 
     public func upsertChatThread(_ thread: DiaChatThreadRecord) {
-        guard let data = try? JSONEncoder().encode(thread.messages),
-              let msgsJson = String(data: data, encoding: .utf8)
-        else { return }
+        guard let data = try? JSONEncoder().encode(thread.messages) else { return }
         lock.lock()
         defer { lock.unlock() }
-        guard let db else { return }
-        var stmt: OpaquePointer?
-        defer { sqlite3_finalize(stmt) }
         let sql = """
         INSERT INTO chat_threads(id, space_id, anchor_tab_id, is_pinned, title, updated_at_ms, messages_json)
         VALUES(?, ?, ?, ?, ?, ?, ?)
@@ -2791,15 +2964,19 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             updated_at_ms = excluded.updated_at_ms,
             messages_json = excluded.messages_json;
         """
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+        guard let stmt = cachedStatementUnlocked(sql) else { return }
+        defer { resetStatementUnlocked(stmt) }
         sqlite3_bind_text(stmt, 1, thread.id, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         bindNullableText(stmt, 2, thread.spaceId)
         bindNullableText(stmt, 3, thread.anchorTabId)
         sqlite3_bind_int(stmt, 4, thread.isPinned ? 1 : 0)
         sqlite3_bind_text(stmt, 5, thread.title, -1, SQLITE_TRANSIENT_DESTRUCTOR)
         sqlite3_bind_int64(stmt, 6, thread.updatedAtMs)
-        sqlite3_bind_text(stmt, 7, msgsJson, -1, SQLITE_TRANSIENT_DESTRUCTOR)
-        _ = sqlite3_step(stmt)
+        data.withUnsafeBytes { raw in
+            let ptr = raw.baseAddress?.assumingMemoryBound(to: CChar.self)
+            sqlite3_bind_text(stmt, 7, ptr, Int32(raw.count), nil)
+            _ = sqlite3_step(stmt)
+        }
     }
 
     public func deleteChatThread(id: String) {
@@ -2827,6 +3004,9 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         return (hlc, lastHlcPhysicalMs)
     }
 
+    private static let insertOpLogSQL =
+        "INSERT INTO workspace_oplog(hlc_ts, actor_id, entity_kind, entity_id, op_kind, payload_json, created_ms) VALUES(?, ?, ?, ?, ?, ?, ?);"
+
     private func appendOpLogUnlocked(
         entityKind: String,
         entityId: String,
@@ -2835,14 +3015,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     ) {
         guard let db else { return }
         let clock = nextHybridLogicalClockUnlocked()
-        var stmt: OpaquePointer?
-        if sqlite3_prepare_v2(
-            db,
-            "INSERT INTO workspace_oplog(hlc_ts, actor_id, entity_kind, entity_id, op_kind, payload_json, created_ms) VALUES(?, ?, ?, ?, ?, ?, ?);",
-            -1,
-            &stmt,
-            nil
-        ) == SQLITE_OK {
+        if let stmt = cachedStatementUnlocked(Self.insertOpLogSQL) {
             sqlite3_bind_text(stmt, 1, clock.hlc, -1, SQLITE_TRANSIENT_DESTRUCTOR)
             sqlite3_bind_text(stmt, 2, localActorId, -1, SQLITE_TRANSIENT_DESTRUCTOR)
             sqlite3_bind_text(stmt, 3, entityKind, -1, SQLITE_TRANSIENT_DESTRUCTOR)
@@ -2851,8 +3024,8 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             sqlite3_bind_text(stmt, 6, payloadJSON, -1, SQLITE_TRANSIENT_DESTRUCTOR)
             sqlite3_bind_int64(stmt, 7, clock.physicalMs)
             _ = sqlite3_step(stmt)
+            resetStatementUnlocked(stmt)
         }
-        sqlite3_finalize(stmt)
 
         opLogInsertCountSinceCompact += 1
         if opLogInsertCountSinceCompact >= 512 {

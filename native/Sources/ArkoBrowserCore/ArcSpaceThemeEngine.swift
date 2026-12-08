@@ -81,16 +81,35 @@ public struct DiaCustomSlashSkill: Identifiable, Codable, Sendable, Equatable {
     }
 
     public static func normalizeCommand(_ raw: String) -> String {
-        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        while cleaned.hasPrefix("/") {
-            cleaned.removeFirst()
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(trimmed.utf8.count)
+        var started = false
+        var pendingHyphen = false
+        for s in trimmed.unicodeScalars {
+            if !started && s == "/" {
+                continue
+            }
+            started = true
+            if s.properties.isWhitespace {
+                if !out.isEmpty { pendingHyphen = true }
+                continue
+            }
+            let v = s.value
+            let allowed = (v >= 0x61 && v <= 0x7A)
+                || (v >= 0x30 && v <= 0x39)
+                || v == 0x5F
+                || v == 0x2D
+                || (v >= 0x4E00 && v <= 0x9FA5)
+            if allowed {
+                if pendingHyphen {
+                    out.append("-")
+                    pendingHyphen = false
+                }
+                out.append(s)
+            }
         }
-        cleaned = cleaned.replacingOccurrences(of: "\\s+", with: "-", options: .regularExpression)
-        cleaned = cleaned.replacingOccurrences(
-            of: "[^a-z0-9_\\-\\u4e00-\\u9fa5]",
-            with: "",
-            options: .regularExpression
-        )
+        let cleaned = String(out)
         return cleaned.isEmpty ? "" : "/\(cleaned)"
     }
 }
@@ -189,31 +208,64 @@ public enum ArcSpaceThemeEngine {
         "📝", "💡", "🔒", "☕️", "🌟", "🧪", "📦", "🔥"
     ]
 
+    private static let themeCacheLock = NSLock()
+    nonisolated(unsafe) private static var themeCache: [String: ArcSpaceThemeTokens] = [:]
+
+    @inline(__always)
+    private static func hexNibble(_ b: UInt8) -> Int? {
+        if b >= 0x30 && b <= 0x39 { return Int(b - 0x30) }
+        if b >= 0x41 && b <= 0x46 { return Int(b - 0x41 + 10) }
+        if b >= 0x61 && b <= 0x66 { return Int(b - 0x61 + 10) }
+        return nil
+    }
+
+    @inline(__always)
+    private static func hexUpperChar(_ nibble: Int) -> UInt8 {
+        nibble < 10 ? UInt8(0x30 + nibble) : UInt8(0x41 + nibble - 10)
+    }
+
+    private static func parseAndNormalizeHexBytes(_ raw: String?) -> (hex: String, rgb: (Int, Int, Int))? {
+        guard let raw else { return nil }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(7)
+        for b in raw.utf8 {
+            if b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D { continue }
+            bytes.append(b)
+            if bytes.count > 8 { return nil }
+        }
+        guard bytes.first == 0x23 else { return nil }
+        if bytes.count == 7 {
+            guard let n0 = hexNibble(bytes[1]), let n1 = hexNibble(bytes[2]),
+                  let n2 = hexNibble(bytes[3]), let n3 = hexNibble(bytes[4]),
+                  let n4 = hexNibble(bytes[5]), let n5 = hexNibble(bytes[6])
+            else { return nil }
+            let out: [UInt8] = [
+                0x23,
+                hexUpperChar(n0), hexUpperChar(n1),
+                hexUpperChar(n2), hexUpperChar(n3),
+                hexUpperChar(n4), hexUpperChar(n5)
+            ]
+            return (String(decoding: out, as: UTF8.self), ((n0 << 4) | n1, (n2 << 4) | n3, (n4 << 4) | n5))
+        } else if bytes.count == 4 {
+            guard let n0 = hexNibble(bytes[1]),
+                  let n1 = hexNibble(bytes[2]),
+                  let n2 = hexNibble(bytes[3])
+            else { return nil }
+            let c0 = hexUpperChar(n0)
+            let c1 = hexUpperChar(n1)
+            let c2 = hexUpperChar(n2)
+            let out: [UInt8] = [0x23, c0, c0, c1, c1, c2, c2]
+            return (String(decoding: out, as: UTF8.self), ((n0 << 4) | n0, (n1 << 4) | n1, (n2 << 4) | n2))
+        }
+        return nil
+    }
+
     public static func normalizeSpaceHex(_ raw: String?, fallback: String = fallbackHex) -> String {
-        guard let raw else { return fallback }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("#") else { return fallback }
-        let hex = String(trimmed.dropFirst())
-        if hex.count == 6, UInt64(hex, radix: 16) != nil {
-            return "#\(hex.uppercased())"
-        }
-        if hex.count == 3, UInt64(hex, radix: 16) != nil {
-            let chars = Array(hex)
-            let expanded = "\(chars[0])\(chars[0])\(chars[1])\(chars[1])\(chars[2])\(chars[2])"
-            return "#\(expanded.uppercased())"
-        }
-        return fallback
+        parseAndNormalizeHexBytes(raw)?.hex ?? fallback
     }
 
     public static func parseHexRGB(_ hex: String?) -> (Int, Int, Int) {
-        let norm = normalizeSpaceHex(hex)
-        let body = String(norm.dropFirst())
-        guard let val = UInt64(body, radix: 16) else { return (79, 70, 229) }
-        return (
-            Int((val >> 16) & 0xFF),
-            Int((val >> 8) & 0xFF),
-            Int(val & 0xFF)
-        )
+        parseAndNormalizeHexBytes(hex)?.rgb ?? (79, 70, 229)
     }
 
     public static func rgbToHex(_ r: Double, _ g: Double, _ b: Double) -> String {
@@ -273,8 +325,32 @@ public enum ArcSpaceThemeEngine {
     }
 
     public static func computeTheme(accentHex: String?, isDark: Bool) -> ArcSpaceThemeTokens {
-        let norm = normalizeSpaceHex(accentHex)
-        let rgb = parseHexRGB(norm)
+        let parsed = parseAndNormalizeHexBytes(accentHex) ?? (fallbackHex, (79, 70, 229))
+        let norm = parsed.hex
+        let cacheKey = isDark ? "D:\(norm)" : "L:\(norm)"
+        themeCacheLock.lock()
+        if let cached = themeCache[cacheKey] {
+            themeCacheLock.unlock()
+            return cached
+        }
+        themeCacheLock.unlock()
+
+        let computed = computeThemeUncached(norm: norm, rgb: parsed.rgb, isDark: isDark)
+
+        themeCacheLock.lock()
+        if themeCache.count >= 128 {
+            themeCache.removeAll(keepingCapacity: true)
+        }
+        themeCache[cacheKey] = computed
+        themeCacheLock.unlock()
+        return computed
+    }
+
+    private static func computeThemeUncached(
+        norm: String,
+        rgb: (Int, Int, Int),
+        isDark: Bool
+    ) -> ArcSpaceThemeTokens {
         let (r, g, b) = rgb
         let accent = ArkoRGBA(r255: r, g255: g, b255: b, alpha: 1.0)
         let isNeutral = (max(r, max(g, b)) - min(r, min(g, b))) < 24
@@ -331,8 +407,8 @@ public enum ArcSpaceThemeEngine {
                 hudBorder: isNeutral
                     ? ArkoRGBA(r: 1, g: 1, b: 1, a: 0.14)
                     : mixRGBA(base: (255, 255, 255), tint: softDarkTint, weight: 0.40, alpha: 0.22),
-                activeTabBg: ArkoRGBA(r: 1, g: 1, b: 1, a: 0.12),
-                activeTabBorder: ArkoRGBA(r: 1, g: 1, b: 1, a: 0.08),
+                activeTabBg: ArkoRGBA(r: 1, g: 1, b: 1, a: 0.14),
+                activeTabBorder: ArkoRGBA(r: 1, g: 1, b: 1, a: 0.10),
                 favIdleTop: ArkoRGBA(r: 1, g: 1, b: 1, a: 0.09),
                 favIdleBot: ArkoRGBA(r: 1, g: 1, b: 1, a: 0.08),
                 favActiveTop: ArkoRGBA(r: 1, g: 1, b: 1, a: 0.18),

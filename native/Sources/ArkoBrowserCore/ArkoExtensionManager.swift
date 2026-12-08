@@ -245,7 +245,7 @@ public final class ArkoExtensionManager: @unchecked Sendable {
             }
         }
 
-        if let regex = try? NSRegularExpression(pattern: "(?<![a-z0-9])([a-p]{32})(?![a-z0-9])", options: [.caseInsensitive]) {
+        if let regex = Self.webStoreIdRegex {
             let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
             if let match = regex.firstMatch(in: trimmed, options: [], range: nsRange),
                let r = Range(match.range(at: 1), in: trimmed) {
@@ -256,6 +256,20 @@ public final class ArkoExtensionManager: @unchecked Sendable {
             }
         }
         return nil
+    }
+
+    private static let webStoreIdRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: "(?<![a-z0-9])([a-p]{32})(?![a-z0-9])",
+        options: [.caseInsensitive]
+    )
+
+    private static func deterministicFNV1aHex(_ text: String) -> String {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for b in text.utf8 {
+            hash ^= UInt64(b)
+            hash &*= 1_099_511_628_211
+        }
+        return String(hash, radix: 16)
     }
 
     public static func chromeWebStoreCRXDownloadURL(extensionId: String, chromiumVersion: String = "156.0.8078.129") -> URL? {
@@ -696,9 +710,10 @@ public final class ArkoExtensionManager: @unchecked Sendable {
                        !cssText.isEmpty,
                        let jsonStrData = try? JSONSerialization.data(withJSONObject: [cssText]),
                        let jsonArr = String(data: jsonStrData, encoding: .utf8) {
+                        let cssHash = Self.deterministicFNV1aHex(cssRel)
                         ruleSnippets.append("""
                         (() => {
-                          const marker = "arko-ext-css-\(ext.id)-\(cssRel.hashValue)";
+                          const marker = "arko-ext-css-\(ext.id)-\(cssHash)";
                           if (document.getElementById(marker)) return;
                           const s = document.createElement("style");
                           s.id = marker;
@@ -711,9 +726,10 @@ public final class ArkoExtensionManager: @unchecked Sendable {
                 for jsRel in rule.jsFiles {
                     let jsURL = baseDir.appendingPathComponent(jsRel)
                     if let jsText = try? String(contentsOf: jsURL, encoding: .utf8), !jsText.isEmpty {
+                        let jsHash = Self.deterministicFNV1aHex(jsRel)
                         ruleSnippets.append("""
                         (() => {
-                          const guardKey = "$arkoExtRan_\(ext.id)_\(abs(jsRel.hashValue))";
+                          const guardKey = "$arkoExtRan_\(ext.id)_\(jsHash)";
                           if (globalThis[guardKey]) return;
                           globalThis[guardKey] = true;
                           try {

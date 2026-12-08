@@ -460,17 +460,35 @@ public struct DiaAIService: Sendable {
         return (systemPrompt, compiled)
     }
 
-    private static func stripTrailingPartialTag(_ text: String, tag: String) -> String {
-        let maxLen = min(text.count, tag.count - 1)
-        guard maxLen >= 1 else { return text }
-        for len in stride(from: maxLen, through: 1, by: -1) {
-            let suffix = text.suffix(len).lowercased()
-            let prefix = tag.prefix(len).lowercased()
-            if suffix == prefix {
-                return String(text.dropLast(len))
+    private static let partialActionTagBytes = Array("<arko-agent-action>".utf8)
+    private static let partialFollowupsTagBytes = Array("<arko-followups>".utf8)
+
+    /// O(1) trailing ASCII tag-prefix stripper: inspects at most `lowerTagUTF8.count - 1` (<=18) trailing UTF-8 bytes
+    /// instead of scanning `text.count` full-string extended grapheme clusters on every 28ms SSE streaming frame!
+    private static func stripTrailingPartialASCII(_ text: String, lowerTagUTF8: [UInt8]) -> Substring {
+        let utf8 = text.utf8
+        let maxCheck = min(utf8.count, lowerTagUTF8.count - 1)
+        guard maxCheck >= 1 else { return text[...] }
+        for len in stride(from: maxCheck, through: 1, by: -1) {
+            let startIdx = utf8.index(utf8.endIndex, offsetBy: -len)
+            var matched = true
+            var i = 0
+            var cur = startIdx
+            while cur < utf8.endIndex {
+                let b = utf8[cur]
+                let lowerB = (b >= 65 && b <= 90) ? (b + 32) : b
+                if lowerB != lowerTagUTF8[i] {
+                    matched = false
+                    break
+                }
+                utf8.formIndex(after: &cur)
+                i &+= 1
+            }
+            if matched {
+                return text[..<startIdx]
             }
         }
-        return text
+        return text[...]
     }
 
     /// Strips `<arko-agent-action>` and `<arko-followups>` blocks (fallback for local Ollama models without native tools)
@@ -517,10 +535,10 @@ public struct DiaAIService: Sendable {
             }
         }
 
-        working = stripTrailingPartialTag(working, tag: "<arko-agent-action>")
-        working = stripTrailingPartialTag(working, tag: "<arko-followups>")
+        let stripped1 = stripTrailingPartialASCII(working, lowerTagUTF8: partialActionTagBytes)
+        let stripped2 = stripTrailingPartialASCII(String(stripped1), lowerTagUTF8: partialFollowupsTagBytes)
         return (
-            working.trimmingCharacters(in: .whitespacesAndNewlines),
+            stripped2.trimmingCharacters(in: .whitespacesAndNewlines),
             parsedFollowUps,
             parsedAction
         )
@@ -1170,43 +1188,31 @@ public struct DiaAIService: Sendable {
             )
         }
 
-        return await Task.detached(priority: .utility) {
-            let versionRaw = runQuickCommand(executable: cliURL, arguments: ["--version"], timeoutSeconds: 3.0)
-            let versionLine = versionRaw.output
-                .components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .first(where: { !$0.isEmpty })
+        let versionRaw = await runQuickCommand(executable: cliURL, arguments: ["--version"], timeoutSeconds: 3.0)
+        let versionLine = versionRaw.output
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first(where: { !$0.isEmpty })
 
-            switch provider {
-            case .claudeLocal:
-                let authRes = runQuickCommand(executable: cliURL, arguments: ["auth", "status"], timeoutSeconds: 4.0)
-                if let jsonStart = authRes.output.firstIndex(of: "{"),
-                   let jsonEnd = authRes.output.lastIndex(of: "}"),
-                   jsonStart <= jsonEnd,
-                   let data = String(authRes.output[jsonStart...jsonEnd]).data(using: .utf8),
-                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    let loggedIn = (obj["loggedIn"] as? Bool) ?? false
-                    let subType = (obj["subscriptionType"] as? String)?.capitalized ?? ""
-                    let email = (obj["email"] as? String) ?? ""
-                    let detail: String
-                    if loggedIn {
-                        let parts = [subType, email].filter { !$0.isEmpty }
-                        detail = parts.isEmpty
-                            ? (isZh ? "已连接本地订阅" : "Subscription connected")
-                            : parts.joined(separator: " · ")
-                    } else {
-                        detail = isZh ? "未登录（需执行 claude auth login）" : "Not signed in"
-                    }
-                    return DiaLocalAppStatus(
-                        provider: provider,
-                        isInstalled: true,
-                        binaryPath: cliURL.path,
-                        desktopAppPath: desktopApp,
-                        version: versionLine,
-                        isAuthenticated: loggedIn,
-                        accountDetail: detail,
-                        loginCommand: loginCmd
-                    )
+        switch provider {
+        case .claudeLocal:
+            let authRes = await runQuickCommand(executable: cliURL, arguments: ["auth", "status"], timeoutSeconds: 4.0)
+            if let jsonStart = authRes.output.firstIndex(of: "{"),
+               let jsonEnd = authRes.output.lastIndex(of: "}"),
+               jsonStart <= jsonEnd,
+               let data = String(authRes.output[jsonStart...jsonEnd]).data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let loggedIn = (obj["loggedIn"] as? Bool) ?? false
+                let subType = (obj["subscriptionType"] as? String)?.capitalized ?? ""
+                let email = (obj["email"] as? String) ?? ""
+                let detail: String
+                if loggedIn {
+                    let parts = [subType, email].filter { !$0.isEmpty }
+                    detail = parts.isEmpty
+                        ? (isZh ? "已连接本地订阅" : "Subscription connected")
+                        : parts.joined(separator: " · ")
+                } else {
+                    detail = isZh ? "未登录（需执行 claude auth login）" : "Not signed in"
                 }
                 return DiaLocalAppStatus(
                     provider: provider,
@@ -1214,71 +1220,81 @@ public struct DiaAIService: Sendable {
                     binaryPath: cliURL.path,
                     desktopAppPath: desktopApp,
                     version: versionLine,
-                    isAuthenticated: authRes.exitCode == 0,
-                    accountDetail: isZh ? "已检测到 Claude CLI" : "Claude CLI detected",
-                    loginCommand: loginCmd
-                )
-
-            case .codexLocal:
-                let statusRes = runQuickCommand(executable: cliURL, arguments: ["login", "status"], timeoutSeconds: 4.0)
-                let combined = statusRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                let lower = combined.lowercased()
-                let authed = statusRes.exitCode == 0 && (lower.contains("logged in") || lower.contains("authenticated")) && !lower.contains("not logged in")
-                let firstLine = combined.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let detail = authed
-                    ? (firstLine.isEmpty ? (isZh ? "已连接 ChatGPT 订阅" : "Logged in via ChatGPT") : firstLine)
-                    : (isZh ? "未登录（需执行 codex login）" : "Not signed in")
-                return DiaLocalAppStatus(
-                    provider: provider,
-                    isInstalled: true,
-                    binaryPath: cliURL.path,
-                    desktopAppPath: desktopApp,
-                    version: versionLine,
-                    isAuthenticated: authed,
+                    isAuthenticated: loggedIn,
                     accountDetail: detail,
-                    loginCommand: loginCmd
-                )
-
-            case .grokLocal:
-                let modelsRes = runQuickCommand(executable: cliURL, arguments: ["models"], timeoutSeconds: 4.0)
-                let combined = modelsRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                let lower = combined.lowercased()
-                let notAuthed = lower.contains("not authenticated") || lower.contains("not logged in") || lower.contains("unauthorized")
-                let authed = !notAuthed && modelsRes.exitCode == 0
-                let detail = authed
-                    ? (isZh ? "已连接本地 Grok 订阅" : "Grok subscription active")
-                    : (isZh ? "未登录（需执行 grok login）" : "Not authenticated (run grok login)")
-                return DiaLocalAppStatus(
-                    provider: provider,
-                    isInstalled: true,
-                    binaryPath: cliURL.path,
-                    desktopAppPath: desktopApp,
-                    version: versionLine,
-                    isAuthenticated: authed,
-                    accountDetail: detail,
-                    loginCommand: loginCmd
-                )
-
-            default:
-                return DiaLocalAppStatus(
-                    provider: provider,
-                    isInstalled: true,
-                    binaryPath: cliURL.path,
-                    desktopAppPath: desktopApp,
-                    version: versionLine,
-                    isAuthenticated: true,
-                    accountDetail: cliURL.path,
                     loginCommand: loginCmd
                 )
             }
-        }.value
+            return DiaLocalAppStatus(
+                provider: provider,
+                isInstalled: true,
+                binaryPath: cliURL.path,
+                desktopAppPath: desktopApp,
+                version: versionLine,
+                isAuthenticated: authRes.exitCode == 0,
+                accountDetail: isZh ? "已检测到 Claude CLI" : "Claude CLI detected",
+                loginCommand: loginCmd
+            )
+
+        case .codexLocal:
+            let statusRes = await runQuickCommand(executable: cliURL, arguments: ["login", "status"], timeoutSeconds: 4.0)
+            let combined = statusRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = combined.lowercased()
+            let authed = statusRes.exitCode == 0 && (lower.contains("logged in") || lower.contains("authenticated")) && !lower.contains("not logged in")
+            let firstLine = combined.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let detail = authed
+                ? (firstLine.isEmpty ? (isZh ? "已连接 ChatGPT 订阅" : "Logged in via ChatGPT") : firstLine)
+                : (isZh ? "未登录（需执行 codex login）" : "Not signed in")
+            return DiaLocalAppStatus(
+                provider: provider,
+                isInstalled: true,
+                binaryPath: cliURL.path,
+                desktopAppPath: desktopApp,
+                version: versionLine,
+                isAuthenticated: authed,
+                accountDetail: detail,
+                loginCommand: loginCmd
+            )
+
+        case .grokLocal:
+            let modelsRes = await runQuickCommand(executable: cliURL, arguments: ["models"], timeoutSeconds: 4.0)
+            let combined = modelsRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = combined.lowercased()
+            let notAuthed = lower.contains("not authenticated") || lower.contains("not logged in") || lower.contains("unauthorized")
+            let authed = !notAuthed && modelsRes.exitCode == 0
+            let detail = authed
+                ? (isZh ? "已连接本地 Grok 订阅" : "Grok subscription active")
+                : (isZh ? "未登录（需执行 grok login）" : "Not authenticated (run grok login)")
+            return DiaLocalAppStatus(
+                provider: provider,
+                isInstalled: true,
+                binaryPath: cliURL.path,
+                desktopAppPath: desktopApp,
+                version: versionLine,
+                isAuthenticated: authed,
+                accountDetail: detail,
+                loginCommand: loginCmd
+            )
+
+        default:
+            return DiaLocalAppStatus(
+                provider: provider,
+                isInstalled: true,
+                binaryPath: cliURL.path,
+                desktopAppPath: desktopApp,
+                version: versionLine,
+                isAuthenticated: true,
+                accountDetail: cliURL.path,
+                loginCommand: loginCmd
+            )
+        }
     }
 
     private static func runQuickCommand(
         executable: URL,
         arguments: [String],
         timeoutSeconds: TimeInterval
-    ) -> (exitCode: Int32, output: String) {
+    ) async -> (exitCode: Int32, output: String) {
         let proc = Process()
         proc.executableURL = executable
         proc.arguments = arguments
@@ -1291,30 +1307,114 @@ public struct DiaAIService: Sendable {
         proc.standardInput = inPipe
         try? inPipe.fileHandleForWriting.close()
 
-        do {
-            try proc.run()
-        } catch {
-            return (-1, error.localizedDescription)
+        // Non-blocking pipe collector prevents both Swift Concurrency cooperative thread-pool starvation
+        // (`Thread.sleep`) and >64KB OS pipe buffer deadlocks.
+        final class QuickCmdCollector: @unchecked Sendable {
+            let lock = NSLock()
+            var stdoutData = Data()
+            var stderrData = Data()
+            var resumed = false
+            var timedOut = false
+
+            func markTimedOutIfPending() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                guard !resumed else { return false }
+                timedOut = true
+                return true
+            }
+        }
+        let state = QuickCmdCollector()
+        let outRead = outPipe.fileHandleForReading
+        let errRead = errPipe.fileHandleForReading
+
+        outRead.readabilityHandler = { fh in
+            let chunk = fh.availableData
+            if chunk.isEmpty {
+                fh.readabilityHandler = nil
+            } else {
+                state.lock.lock()
+                if state.stdoutData.count < 262_144 {
+                    state.stdoutData.append(chunk)
+                }
+                state.lock.unlock()
+            }
+        }
+        errRead.readabilityHandler = { fh in
+            let chunk = fh.availableData
+            if chunk.isEmpty {
+                fh.readabilityHandler = nil
+            } else {
+                state.lock.lock()
+                if state.stderrData.count < 262_144 {
+                    state.stderrData.append(chunk)
+                }
+                state.lock.unlock()
+            }
         }
 
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while proc.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.03)
-        }
-        if proc.isRunning {
-            proc.terminate()
-            return (-2, "Timed out")
-        }
+        return await withCheckedContinuation { continuation in
+            let timeoutTask = Task {
+                let ns = UInt64(max(0.2, timeoutSeconds) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: ns)
+                guard !Task.isCancelled else { return }
+                if state.markTimedOutIfPending() && proc.isRunning {
+                    proc.terminate()
+                }
+            }
 
-        let outData = (try? outPipe.fileHandleForReading.readToEnd()) ?? Data()
-        let errData = (try? errPipe.fileHandleForReading.readToEnd()) ?? Data()
-        let stdoutStr = String(data: outData, encoding: .utf8) ?? ""
-        let stderrStr = String(data: errData, encoding: .utf8) ?? ""
-        let merged = [stdoutStr, stderrStr]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .joined(separator: "\n")
-        return (proc.terminationStatus, merged)
+            proc.terminationHandler = { finishedProc in
+                timeoutTask.cancel()
+                outRead.readabilityHandler = nil
+                errRead.readabilityHandler = nil
+                let tailOut = (try? outRead.readToEnd()) ?? Data()
+                let tailErr = (try? errRead.readToEnd()) ?? Data()
+
+                state.lock.lock()
+                guard !state.resumed else {
+                    state.lock.unlock()
+                    return
+                }
+                state.resumed = true
+                if !tailOut.isEmpty && state.stdoutData.count < 262_144 {
+                    state.stdoutData.append(tailOut)
+                }
+                if !tailErr.isEmpty && state.stderrData.count < 262_144 {
+                    state.stderrData.append(tailErr)
+                }
+                let wasTimeout = state.timedOut
+                let outBytes = state.stdoutData
+                let errBytes = state.stderrData
+                state.lock.unlock()
+
+                if wasTimeout {
+                    continuation.resume(returning: (-2, "Timed out"))
+                    return
+                }
+                let stdoutStr = String(data: outBytes, encoding: .utf8) ?? ""
+                let stderrStr = String(data: errBytes, encoding: .utf8) ?? ""
+                let merged = [stdoutStr, stderrStr]
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                continuation.resume(returning: (finishedProc.terminationStatus, merged))
+            }
+
+            do {
+                try proc.run()
+            } catch {
+                timeoutTask.cancel()
+                outRead.readabilityHandler = nil
+                errRead.readabilityHandler = nil
+                state.lock.lock()
+                let canResume = !state.resumed
+                state.resumed = true
+                state.lock.unlock()
+                if canResume {
+                    continuation.resume(returning: (-1, error.localizedDescription))
+                }
+            }
+        }
     }
 
     public static func normalizedLocalModelArg(_ rawModel: String, for provider: DiaAIProviderKind) -> String? {

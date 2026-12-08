@@ -1239,6 +1239,10 @@ final class ArkoBrowserCoreTests: XCTestCase {
             .embeddedCEF
         )
         XCTAssertEqual(
+            ArkoNativeRuntime.resolveEngine(preference: .webkitLowPower, url: "https://accounts.google.com/v3/signin/identifier", cefAvailable: true),
+            .embeddedCEF
+        )
+        XCTAssertEqual(
             ArkoNativeRuntime.resolveEngine(preference: .chromiumFull, url: "https://github.com", cefAvailable: true),
             .embeddedCEF
         )
@@ -2551,5 +2555,113 @@ final class ArkoBrowserCoreTests: XCTestCase {
         let workSpace = try XCTUnwrap(spaces.first(where: { $0.name == "Work" }))
         let workFavs = sqlStore.loadTabs().filter { $0.spaceId == workSpace.id && $0.tier == .favorites }
         XCTAssertEqual(workFavs.map(\.title), ["Gemini 1", "Gemini 2"])
+    }
+
+    func testLowLevelHTTPFramerRejectsMalformedNegativeAndOverflowContentLength() {
+        let negativePacket = Data("POST /v1/call HTTP/1.1\r\nContent-Length: -1\r\n\r\n{}".utf8)
+        XCTAssertNil(ArkoLocalControlServer.tryParseHTTPRequest(from: negativePacket))
+
+        let overflowPacket = Data("POST /v1/call HTTP/1.1\r\nContent-Length: 9223372036854775807\r\n\r\n{}".utf8)
+        XCTAssertNil(ArkoLocalControlServer.tryParseHTTPRequest(from: overflowPacket))
+
+        let oversizedPacket = Data("POST /v1/call HTTP/1.1\r\nContent-Length: 5000000\r\n\r\n{}".utf8)
+        XCTAssertNil(ArkoLocalControlServer.tryParseHTTPRequest(from: oversizedPacket))
+
+        let validPacket = Data("POST /v1/call?x=1 HTTP/1.1\r\nAuthorization: Bearer tok\r\nContent-Length: 15\r\n\r\n{\"name\":\"ping\"}EXTRA".utf8)
+        let parsed = ArkoLocalControlServer.tryParseHTTPRequest(from: validPacket)
+        XCTAssertEqual(parsed?.method, "POST")
+        XCTAssertEqual(parsed?.path, "/v1/call")
+        XCTAssertEqual(parsed?.headers["authorization"], "Bearer tok")
+        XCTAssertEqual(parsed?.body, "{\"name\":\"ping\"}")
+    }
+
+    func testSQLitePreparedCacheBatchTransactionsAndFTSRowIdAlignment() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("arko-sqlite-opt-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = try ArkoSQLiteStore(
+            databaseURL: tempDir.appendingPathComponent("opt.sqlite3"),
+            useSystemKeychain: false
+        )
+        store.upsertBookmarksTransaction([
+            ArkoBookmarkRecord(url: "https://swift.org", title: "Swift Language"),
+            ArkoBookmarkRecord(url: "https://webkit.org", title: "WebKit Engine")
+        ])
+        XCTAssertEqual(store.loadBookmarks().count, 2)
+
+        store.recordHistoryVisitsTransaction([
+            (url: "https://developer.apple.com/documentation/appkit", title: "AppKit Framework", visitCount: 4),
+            (url: "https://chromium.googlesource.com/chromium/src", title: "Chromium Source", visitCount: 7)
+        ])
+        let ftsHits = store.searchHistory(query: "AppKit", limit: 5)
+        XCTAssertEqual(ftsHits.first?.url, "https://developer.apple.com/documentation/appkit")
+        XCTAssertEqual(ftsHits.first?.visitCount, 4)
+
+        var mem = DiaMemoryRecord(id: "mem-rowid-1", content: "Prefer concise Swift 6 actor concurrency", category: "fact", enabled: true)
+        store.upsertMemory(mem)
+        XCTAssertTrue(store.searchRelevantMemories(query: "concurrency", limit: 6).contains(where: { $0.id == "mem-rowid-1" }))
+        mem.content = "Prefer zero-copy SQLite mmap queries"
+        store.upsertMemory(mem)
+        XCTAssertTrue(store.searchRelevantMemories(query: "SQLite", limit: 6).contains(where: { $0.id == "mem-rowid-1" }))
+        store.deleteMemory(id: "mem-rowid-1")
+        XCTAssertFalse(store.searchRelevantMemories(query: "SQLite", limit: 6).contains(where: { $0.id == "mem-rowid-1" }))
+
+        let actor = ArkoPersistenceActor(store: store)
+        let spaceId = store.loadSpaces().first?.id ?? "space-personal"
+        var tab = ArkoTabRecord(spaceId: spaceId, tier: .today, url: "https://example.com/1", title: "Initial")
+        await actor.upsertTab(tab)
+        tab.title = "Coalesced Title"
+        await actor.upsertTab(tab)
+        await actor.touchTabLastActive(id: tab.id, epochMs: 9_876_543)
+        await actor.flushPendingWrites()
+
+        let loadedTab = try XCTUnwrap(store.loadTabs().first(where: { $0.id == tab.id }))
+        XCTAssertEqual(loadedTab.title, "Coalesced Title")
+        XCTAssertEqual(loadedTab.lastActiveEpochMs, 9_876_543)
+    }
+
+    func testNetworkRingValidUtf8BoundaryTruncationAndQueryRedaction() throws {
+        guard let ring = arko_net_ring_create(8) else {
+            return XCTFail("arko_net_ring_create returned nil")
+        }
+        defer { arko_net_ring_destroy(ring) }
+
+        // 682 ASCII bytes + 3-byte CJK sequence ("中") repeated so byte 2048 lands mid-codepoint!
+        let prefix = "{\"msg\":\"" + String(repeating: "a", count: 2039)
+        let bodyCrossing2048 = prefix + "中文测试数据尾部\"}"
+        let urlWithSecrets = "https://api.example.com/v1/data?page=2&api_key=sk_live_secret123&access_token=tok_abc#frag"
+        let ok = urlWithSecrets.withCString { cUrl in
+            "GET".withCString { cMethod in
+                "application/json; charset=utf-8".withCString { cMime in
+                    bodyCrossing2048.withCString { cBody in
+                        arko_net_ring_record(ring, cUrl, cMethod, 200, cMime, cBody)
+                    }
+                }
+            }
+        }
+        XCTAssertTrue(ok)
+
+        guard let exportedPtr = arko_net_ring_export_json(ring) else {
+            return XCTFail("arko_net_ring_export_json returned nil")
+        }
+        defer { arko_cef_free_utf8(exportedPtr) }
+        let jsonStr = String(cString: exportedPtr)
+        let arr = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(jsonStr.utf8)) as? [[String: Any]])
+        XCTAssertEqual(arr.count, 1, "Multi-byte UTF-8 crossing 2048-byte cap must not drop entry")
+        let recordedURL = arr.first?["url"] as? String ?? ""
+        XCTAssertTrue(recordedURL.contains("page=2"))
+        XCTAssertFalse(recordedURL.contains("sk_live_secret123"))
+        XCTAssertFalse(recordedURL.contains("tok_abc"))
+        XCTAssertTrue(recordedURL.contains("[REDACTED]"))
+    }
+
+    func testStreamingTrailingPartialTagByteStripper() {
+        let out1 = DiaAIService.extractRichOutput(from: "底层优化完成 🚀<arko-agent-ac")
+        XCTAssertEqual(out1.cleanMarkdown, "底层优化完成 🚀")
+
+        let out2 = DiaAIService.extractRichOutput(from: "结果如下\n<ARKO-FOLLOWU")
+        XCTAssertEqual(out2.cleanMarkdown, "结果如下")
     }
 }

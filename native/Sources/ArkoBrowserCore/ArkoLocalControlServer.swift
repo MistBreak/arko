@@ -27,7 +27,7 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
         token: String = UUID().uuidString.replacingOccurrences(of: "-", with: "") + UUID().uuidString.replacingOccurrences(of: "-", with: ""),
         endpointFileURL: URL? = nil,
         socketFileURL: URL? = nil,
-        appVersion: String = "0.6.0",
+        appVersion: String = "0.6.1",
         chromiumVersion: String = ArkoNativeRuntime.embeddedCefChromiumVersion,
         commandHandler: @escaping CommandHandler
     ) {
@@ -159,10 +159,11 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
                 break
             }
 
-            // Clear inherited O_NONBLOCK from listening socket so SO_RCVTIMEO / blocking HTTP reads work reliably
+            // Keep accepted client socket non-blocking (`O_NONBLOCK`) and drive reads via GCD `DispatchSourceRead`
+            // so stalled/slow local clients never starve GCD's `.userInitiated` worker thread pool!
             let acceptedFlags = fcntl(clientFd, F_GETFL, 0)
-            if acceptedFlags >= 0 && (acceptedFlags & O_NONBLOCK) != 0 {
-                _ = fcntl(clientFd, F_SETFL, acceptedFlags & ~O_NONBLOCK)
+            if acceptedFlags >= 0 && (acceptedFlags & O_NONBLOCK) == 0 {
+                _ = fcntl(clientFd, F_SETFL, acceptedFlags | O_NONBLOCK)
             }
 
             // Kernel-verified peer credential check (`getpeereid` prevents cross-UID local privilege escalation!)
@@ -181,57 +182,214 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
         }
     }
 
-    private func handleUnixClient(fd: Int32) {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var tv = timeval(tv_sec: 15, tv_usec: 0)
-            _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-            _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    /// Single-pass O(M) incremental HTTP/1.1 request framer (parses headers at most once regardless of chunk count).
+    private final class IncrementalHTTPFramer: @unchecked Sendable {
+        static let maxPayloadBytes = 2_097_152
+        private static let headerDelimiter = Data("\r\n\r\n".utf8)
 
-            var buffer = Data()
-            var chunk = [UInt8](repeating: 0, count: 16384)
-            var parsedReq: ControlHTTPRequest? = nil
+        enum Outcome {
+            case needMoreBytes
+            case complete(ControlHTTPRequest)
+            case rejected(statusCode: Int, jsonBody: String)
+        }
 
-            while buffer.count <= 2_097_152 {
-                let n = Darwin.read(fd, &chunk, chunk.count)
-                if n > 0 {
-                    buffer.append(contentsOf: chunk[0..<n])
-                    if let req = Self.tryParseHTTPRequest(from: buffer) {
-                        parsedReq = req
-                        break
+        private var buffer = Data()
+        private var parsedHeaderMeta: (method: String, path: String, headers: [String: String], bodyStart: Int, contentLength: Int)?
+        private var searchScanOffset: Int = 0
+
+        func appendAndEvaluate(_ bytes: UnsafeRawBufferPointer) -> Outcome {
+            if bytes.count > 0, let base = bytes.baseAddress {
+                buffer.append(base.assumingMemoryBound(to: UInt8.self), count: bytes.count)
+            }
+            return evaluateCurrentBuffer()
+        }
+
+        func appendAndEvaluate(_ data: Data) -> Outcome {
+            if !data.isEmpty {
+                buffer.append(data)
+            }
+            return evaluateCurrentBuffer()
+        }
+
+        private func evaluateCurrentBuffer() -> Outcome {
+            if parsedHeaderMeta == nil {
+                let startSearch = max(0, searchScanOffset - 3)
+                guard buffer.count >= 4,
+                      let sep = buffer.range(of: Self.headerDelimiter, options: [], in: startSearch..<buffer.count)
+                else {
+                    searchScanOffset = buffer.count
+                    if buffer.count > 65_536 {
+                        return .rejected(statusCode: 431, jsonBody: #"{"ok":false,"error":"HTTP header too large"}"#)
                     }
-                } else if n < 0 && errno == EINTR {
+                    return .needMoreBytes
+                }
+
+                guard let headerText = String(data: buffer[0..<sep.lowerBound], encoding: .utf8) else {
+                    return .rejected(statusCode: 400, jsonBody: #"{"ok":false,"error":"Malformed UTF-8 HTTP header"}"#)
+                }
+                var lines = headerText.split(separator: "\r\n", omittingEmptySubsequences: false)
+                guard let requestLine = lines.first else {
+                    return .rejected(statusCode: 400, jsonBody: #"{"ok":false,"error":"Missing HTTP request line"}"#)
+                }
+                lines.removeFirst()
+                let parts = requestLine.split(separator: " ")
+                guard parts.count >= 2 else {
+                    return .rejected(statusCode: 400, jsonBody: #"{"ok":false,"error":"Malformed HTTP request line"}"#)
+                }
+                let method = String(parts[0]).uppercased()
+                let rawPath = parts[1]
+                let cleanPath = String(rawPath.split(separator: "?", maxSplits: 1).first ?? rawPath)
+
+                var headers: [String: String] = [:]
+                headers.reserveCapacity(min(lines.count, 16))
+                for line in lines where !line.isEmpty {
+                    guard let colon = line.firstIndex(of: ":") else { continue }
+                    let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                    let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                    headers[key] = val
+                }
+
+                let contentLength: Int
+                if let rawLen = headers["content-length"] {
+                    guard let parsedLen = Int(rawLen), parsedLen >= 0 else {
+                        return .rejected(statusCode: 400, jsonBody: #"{"ok":false,"error":"Invalid Content-Length"}"#)
+                    }
+                    if parsedLen > Self.maxPayloadBytes {
+                        return .rejected(statusCode: 413, jsonBody: #"{"ok":false,"error":"Payload exceeds 2MB limit"}"#)
+                    }
+                    contentLength = parsedLen
+                } else {
+                    contentLength = 0
+                }
+
+                let bodyStart = sep.upperBound
+                let (totalNeeded, overflow) = bodyStart.addingReportingOverflow(contentLength)
+                if overflow || totalNeeded > Self.maxPayloadBytes + 65_536 {
+                    return .rejected(statusCode: 413, jsonBody: #"{"ok":false,"error":"Payload exceeds 2MB limit"}"#)
+                }
+                if buffer.count < totalNeeded {
+                    buffer.reserveCapacity(totalNeeded)
+                }
+                parsedHeaderMeta = (method, cleanPath, headers, bodyStart, contentLength)
+            }
+
+            guard let meta = parsedHeaderMeta else { return .needMoreBytes }
+            let totalNeeded = meta.bodyStart + meta.contentLength
+            guard buffer.count >= totalNeeded else {
+                return .needMoreBytes
+            }
+            let bodyStr: String
+            if meta.contentLength == 0 {
+                bodyStr = ""
+            } else {
+                bodyStr = String(data: buffer[meta.bodyStart..<totalNeeded], encoding: .utf8) ?? ""
+            }
+            return .complete(ControlHTTPRequest(method: meta.method, path: meta.path, headers: meta.headers, body: bodyStr))
+        }
+    }
+
+    private static func writeResponseAndCloseUnixSocket(fd: Int32, response: ControlHTTPResponse) {
+        var tv = timeval(tv_sec: 10, tv_usec: 0)
+        var flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 && (flags & O_NONBLOCK) != 0 {
+            flags &= ~O_NONBLOCK
+            _ = fcntl(fd, F_SETFL, flags)
+        }
+        _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        let packet = serializeHTTPResponsePacket(response)
+        packet.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            var offset = 0
+            while offset < rawBuf.count {
+                let written = Darwin.write(fd, base.advanced(by: offset), rawBuf.count - offset)
+                if written > 0 {
+                    offset += written
+                } else if written < 0 && errno == EINTR {
                     continue
                 } else {
                     break
                 }
             }
+        }
+        Darwin.close(fd)
+    }
 
-            guard let self, let req = parsedReq else {
-                Darwin.close(fd)
-                return
-            }
+    private func handleUnixClient(fd: Int32) {
+        let framer = IncrementalHTTPFramer()
+        let readSource = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        var finished = false
+        var handoffToWriter = false
 
-            Task {
-                let resp = await self.routeRequest(req)
-                let packet = Self.serializeHTTPResponsePacket(resp)
-                packet.withUnsafeBytes { rawBuf in
-                    if let base = rawBuf.baseAddress {
-                        var offset = 0
-                        while offset < rawBuf.count {
-                            let written = Darwin.write(fd, base.advanced(by: offset), rawBuf.count - offset)
-                            if written > 0 {
-                                offset += written
-                            } else if written < 0 && errno == EINTR {
-                                continue
-                            } else {
-                                break
-                            }
-                        }
-                    }
-                }
+        let timeoutWork = DispatchWorkItem {
+            guard !finished else { return }
+            finished = true
+            readSource.cancel()
+        }
+        queue.asyncAfter(deadline: .now() + 15.0, execute: timeoutWork)
+
+        readSource.setCancelHandler {
+            timeoutWork.cancel()
+            if !handoffToWriter {
                 Darwin.close(fd)
             }
         }
+
+        readSource.setEventHandler { [weak self] in
+            guard !finished else { return }
+            var stackBuf = [UInt8](repeating: 0, count: 32_768)
+            while true {
+                let n = Darwin.read(fd, &stackBuf, stackBuf.count)
+                if n > 0 {
+                    let outcome = stackBuf.withUnsafeBytes { raw in
+                        framer.appendAndEvaluate(UnsafeRawBufferPointer(rebasing: raw[0..<n]))
+                    }
+                    switch outcome {
+                    case .needMoreBytes:
+                        continue
+                    case .rejected(let status, let errJson):
+                        finished = true
+                        handoffToWriter = true
+                        readSource.cancel()
+                        DispatchQueue.global(qos: .utility).async {
+                            Self.writeResponseAndCloseUnixSocket(
+                                fd: fd,
+                                response: ControlHTTPResponse(statusCode: status, jsonBody: errJson)
+                            )
+                        }
+                        return
+                    case .complete(let req):
+                        finished = true
+                        handoffToWriter = true
+                        readSource.cancel()
+                        guard let self else {
+                            Darwin.close(fd)
+                            return
+                        }
+                        Task {
+                            let resp = await self.routeRequest(req)
+                            Self.writeResponseAndCloseUnixSocket(fd: fd, response: resp)
+                        }
+                        return
+                    }
+                } else if n == 0 {
+                    finished = true
+                    readSource.cancel()
+                    return
+                } else {
+                    let err = errno
+                    if err == EINTR {
+                        continue
+                    }
+                    if err == EAGAIN || err == EWOULDBLOCK {
+                        return
+                    }
+                    finished = true
+                    readSource.cancel()
+                    return
+                }
+            }
+        }
+        readSource.resume()
     }
 
     private func startLoopbackTcpFallback(preferredPort: UInt16) throws {
@@ -310,77 +468,89 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
         try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: endpointFileURL.path)
     }
 
+    private final class SendableTimeoutToken: @unchecked Sendable {
+        private let lock = NSLock()
+        private var item: DispatchWorkItem?
+
+        init(_ item: DispatchWorkItem) {
+            self.item = item
+        }
+
+        func cancel() {
+            lock.lock()
+            let current = item
+            item = nil
+            lock.unlock()
+            current?.cancel()
+        }
+    }
+
     private func handleTcpConnection(_ conn: NWConnection) {
         conn.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + 30.0) { [weak conn] in
+        let framer = IncrementalHTTPFramer()
+        let timeoutWork = DispatchWorkItem { [weak conn] in
             if let conn, conn.state != .cancelled {
                 conn.cancel()
             }
         }
-        receiveTcpHTTPRequest(on: conn, accumulated: Data())
+        queue.asyncAfter(deadline: .now() + 30.0, execute: timeoutWork)
+        let timeoutToken = SendableTimeoutToken(timeoutWork)
+        receiveTcpHTTPRequest(on: conn, framer: framer, timeoutToken: timeoutToken)
     }
 
-    private func receiveTcpHTTPRequest(on conn: NWConnection, accumulated: Data) {
+    private func receiveTcpHTTPRequest(
+        on conn: NWConnection,
+        framer: IncrementalHTTPFramer,
+        timeoutToken: SendableTimeoutToken
+    ) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] chunk, _, isComplete, error in
             guard let self else {
+                timeoutToken.cancel()
                 conn.cancel()
                 return
             }
             if error != nil {
+                timeoutToken.cancel()
                 conn.cancel()
                 return
             }
-            var buffer = accumulated
-            if let chunk { buffer.append(chunk) }
 
-            if let parsed = Self.tryParseHTTPRequest(from: buffer) {
+            let outcome = framer.appendAndEvaluate(chunk ?? Data())
+            switch outcome {
+            case .complete(let parsed):
                 Task {
                     let resp = await self.routeRequest(parsed)
                     let packet = Self.serializeHTTPResponsePacket(resp)
                     conn.send(content: packet, completion: .contentProcessed { _ in
+                        timeoutToken.cancel()
                         conn.cancel()
                     })
                 }
-            } else if isComplete || buffer.count > 2_097_152 {
-                conn.cancel()
-            } else {
-                self.receiveTcpHTTPRequest(on: conn, accumulated: buffer)
+            case .rejected(let status, let errJson):
+                let packet = Self.serializeHTTPResponsePacket(
+                    ControlHTTPResponse(statusCode: status, jsonBody: errJson)
+                )
+                conn.send(content: packet, completion: .contentProcessed { _ in
+                    timeoutToken.cancel()
+                    conn.cancel()
+                })
+            case .needMoreBytes:
+                if isComplete {
+                    timeoutToken.cancel()
+                    conn.cancel()
+                } else {
+                    self.receiveTcpHTTPRequest(on: conn, framer: framer, timeoutToken: timeoutToken)
+                }
             }
         }
     }
 
     public static func tryParseHTTPRequest(from data: Data) -> ControlHTTPRequest? {
-        guard let separatorRange = data.range(of: Data("\r\n\r\n".utf8)) else {
-            return nil
+        let framer = IncrementalHTTPFramer()
+        if case .complete(let req) = framer.appendAndEvaluate(data) {
+            return req
         }
-        let headerData = data.subdata(in: 0..<separatorRange.lowerBound)
-        guard let headerText = String(data: headerData, encoding: .utf8) else {
-            return nil
-        }
-        let lines = headerText.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else { return nil }
-        let parts = requestLine.split(separator: " ")
-        guard parts.count >= 2 else { return nil }
-        let method = String(parts[0])
-        let rawPath = String(parts[1])
-        let cleanPath = rawPath.split(separator: "?", maxSplits: 1).first.map(String.init) ?? rawPath
-
-        var headers: [String: String] = [:]
-        for line in lines.dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()
-            let val = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
-            headers[key] = val
-        }
-
-        let contentLength = Int(headers["content-length"] ?? "0") ?? 0
-        let bodyStart = separatorRange.upperBound
-        guard data.count >= bodyStart + contentLength else {
-            return nil
-        }
-        let bodyData = data.subdata(in: bodyStart..<(bodyStart + contentLength))
-        let bodyStr = String(data: bodyData, encoding: .utf8) ?? ""
-        return ControlHTTPRequest(method: method, path: cleanPath, headers: headers, body: bodyStr)
+        return nil
     }
 
     public func routeRequest(_ req: ControlHTTPRequest) async -> ControlHTTPResponse {
@@ -415,10 +585,7 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
         }
 
         if req.method == "GET" && req.path == "/v1/tools" {
-            return jsonResponse(statusCode: 200, payload: [
-                "ok": true,
-                "tools": Self.toolDefinitions
-            ])
+            return ControlHTTPResponse(statusCode: 200, jsonBody: Self.preencodedToolsEndpointJSON)
         }
 
         if req.method == "POST" && req.path == "/v1/call" {
@@ -517,6 +684,8 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
         case 401: statusText = "Unauthorized"
         case 403: statusText = "Forbidden"
         case 404: statusText = "Not Found"
+        case 413: statusText = "Payload Too Large"
+        case 431: statusText = "Request Header Fields Too Large"
         default: statusText = "Internal Server Error"
         }
         let bodyBytes = Data(resp.jsonBody.utf8)
@@ -533,7 +702,14 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
         return packet
     }
 
-    public static var toolDefinitions: [[String: Any]] {
+    private static let preencodedToolsEndpointJSON: String = {
+        let data = (try? JSONSerialization.data(withJSONObject: ["ok": true, "tools": buildToolDefinitions()])) ?? Data("{}".utf8)
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }()
+
+    nonisolated(unsafe) public static let toolDefinitions: [[String: Any]] = buildToolDefinitions()
+
+    private static func buildToolDefinitions() -> [[String: Any]] {
         [
             [
                 "name": "list_open_tabs",

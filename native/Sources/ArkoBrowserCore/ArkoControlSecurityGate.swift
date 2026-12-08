@@ -27,34 +27,52 @@ public struct ControlHTTPResponse: Sendable, Equatable {
 /// Enforces constant-time Bearer token verification and blocks browser cross-site Origin requests.
 public struct ArkoControlSecurityGate: Sendable {
     public let bearerToken: String
+    private let expectedAuthUTF8: [UInt8]
 
     public init(bearerToken: String) {
         self.bearerToken = bearerToken
+        self.expectedAuthUTF8 = Array("Bearer \(bearerToken)".utf8)
     }
 
     public static func constantTimeEquals(_ a: String, _ b: String) -> Bool {
-        let aBytes = Array(a.utf8)
-        let bBytes = Array(b.utf8)
-        guard aBytes.count == bBytes.count else { return false }
+        let aUTF8 = a.utf8
+        let bUTF8 = b.utf8
+        guard aUTF8.count == bUTF8.count else { return false }
         var diff: UInt8 = 0
-        for idx in 0..<aBytes.count {
-            diff |= aBytes[idx] ^ bBytes[idx]
+        var aIdx = aUTF8.startIndex
+        var bIdx = bUTF8.startIndex
+        while aIdx < aUTF8.endIndex {
+            diff |= aUTF8[aIdx] ^ bUTF8[bIdx]
+            aUTF8.formIndex(after: &aIdx)
+            bUTF8.formIndex(after: &bIdx)
+        }
+        return diff == 0
+    }
+
+    private func constantTimeMatchesExpectedBearer(_ authHeader: String) -> Bool {
+        let utf8 = authHeader.utf8
+        guard utf8.count == expectedAuthUTF8.count else { return false }
+        var diff: UInt8 = 0
+        var i = 0
+        for b in utf8 {
+            diff |= b ^ expectedAuthUTF8[i]
+            i &+= 1
         }
         return diff == 0
     }
 
     public func authorize(_ req: ControlHTTPRequest) -> ControlHTTPResponse? {
         // Hard block cross-origin browser fetch/XHR attempts against localhost
-        if let origin = req.headers["origin"], !origin.trimmingCharacters(in: .whitespaces).isEmpty {
+        if let origin = req.headers["origin"],
+           origin.contains(where: { !$0.isWhitespace }) {
             return ControlHTTPResponse(
                 statusCode: 403,
                 jsonBody: #"{"ok":false,"error":"Cross-origin browser requests are forbidden"}"#
             )
         }
 
-        let authHeader = req.headers["authorization"] ?? ""
-        let expected = "Bearer \(bearerToken)"
-        guard Self.constantTimeEquals(authHeader, expected) else {
+        guard let authHeader = req.headers["authorization"],
+              constantTimeMatchesExpectedBearer(authHeader) else {
             return ControlHTTPResponse(
                 statusCode: 401,
                 jsonBody: #"{"ok":false,"error":"Unauthorized: missing or invalid Bearer token"}"#

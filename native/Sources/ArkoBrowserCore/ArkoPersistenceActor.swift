@@ -5,12 +5,68 @@ import Foundation
 public actor ArkoPersistenceActor {
     private let store: ArkoSQLiteStore
 
+    // Write-coalescing buffers for rapid navigation / tab-click / preference bursts (~120ms window)
+    private var pendingTabsById: [String: ArkoTabRecord] = [:]
+    private var pendingTabOrderedIds: [String] = []
+    private var pendingTouchTabMs: [String: Int64] = [:]
+    private var pendingPreferences: ArkoNativePreferences?
+    private var flushTask: Task<Void, Never>?
+
     public init(store: ArkoSQLiteStore) {
         self.store = store
     }
 
+    private func scheduleCoalescedFlushIfNeeded() {
+        guard flushTask == nil else { return }
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.flushPendingWrites()
+        }
+    }
+
+    /// Immediately flushes all coalesced tab, MRU timestamp, and preferences mutations in batched SQLite transactions.
+    public func flushPendingWrites() {
+        flushTask?.cancel()
+        flushTask = nil
+
+        if !pendingTabsById.isEmpty {
+            var batch: [ArkoTabRecord] = []
+            batch.reserveCapacity(pendingTabsById.count)
+            for id in pendingTabOrderedIds {
+                if let tab = pendingTabsById[id] {
+                    batch.append(tab)
+                    pendingTouchTabMs.removeValue(forKey: id)
+                }
+            }
+            pendingTabsById.removeAll(keepingCapacity: true)
+            pendingTabOrderedIds.removeAll(keepingCapacity: true)
+            if batch.count == 1 {
+                store.upsertTab(batch[0])
+            } else if !batch.isEmpty {
+                store.upsertTabsTransaction(batch)
+            }
+        }
+
+        if !pendingTouchTabMs.isEmpty {
+            let updates = pendingTouchTabMs.map { (id: $0.key, epochMs: $0.value) }
+            pendingTouchTabMs.removeAll(keepingCapacity: true)
+            if updates.count == 1 {
+                store.touchTabLastActive(id: updates[0].id, epochMs: updates[0].epochMs)
+            } else {
+                store.touchTabsLastActiveTransaction(updates)
+            }
+        }
+
+        if let prefs = pendingPreferences {
+            pendingPreferences = nil
+            store.savePreferences(prefs)
+        }
+    }
+
     public func savePreferences(_ prefs: ArkoNativePreferences) {
-        store.savePreferences(prefs)
+        pendingPreferences = prefs
+        scheduleCoalescedFlushIfNeeded()
     }
 
     public func upsertProfile(_ profile: ArcProfileModel, sortOrder: Int) {
@@ -18,6 +74,7 @@ public actor ArkoPersistenceActor {
     }
 
     public func deleteProfile(id: String) {
+        flushPendingWrites()
         store.deleteProfile(id: id)
     }
 
@@ -26,22 +83,54 @@ public actor ArkoPersistenceActor {
     }
 
     public func deleteSpace(id: String) {
+        flushPendingWrites()
         store.deleteSpace(id: id)
     }
 
     public func upsertTab(_ tab: ArkoTabRecord) {
-        store.upsertTab(tab)
+        if pendingTabsById[tab.id] == nil {
+            pendingTabOrderedIds.append(tab.id)
+        }
+        pendingTabsById[tab.id] = tab
+        pendingTouchTabMs.removeValue(forKey: tab.id)
+        if pendingTabsById.count >= 24 {
+            flushPendingWrites()
+        } else {
+            scheduleCoalescedFlushIfNeeded()
+        }
+    }
+
+    public func touchTabLastActive(id: String, epochMs: Int64) {
+        if var pending = pendingTabsById[id] {
+            pending.lastActiveEpochMs = epochMs
+            pendingTabsById[id] = pending
+        } else {
+            pendingTouchTabMs[id] = epochMs
+        }
+        scheduleCoalescedFlushIfNeeded()
     }
 
     public func upsertTabsBatch(_ tabs: [ArkoTabRecord]) {
+        for tab in tabs {
+            pendingTabsById.removeValue(forKey: tab.id)
+            pendingTouchTabMs.removeValue(forKey: tab.id)
+        }
         store.upsertTabsTransaction(tabs)
     }
 
     public func deleteTab(id: String) {
+        pendingTabsById.removeValue(forKey: id)
+        pendingTouchTabMs.removeValue(forKey: id)
+        flushPendingWrites()
         store.deleteTab(id: id)
     }
 
     public func deleteTabsBatch(ids: [String]) {
+        for id in ids {
+            pendingTabsById.removeValue(forKey: id)
+            pendingTouchTabMs.removeValue(forKey: id)
+        }
+        flushPendingWrites()
         store.deleteTabsTransaction(ids)
     }
 
@@ -134,7 +223,8 @@ public actor ArkoPersistenceActor {
     }
 
     public func loadWorkspaceOpLog(sinceSeq: Int64 = 0, limit: Int = 100) -> [ArkoWorkspaceOpRecord] {
-        store.loadWorkspaceOpLog(sinceSeq: sinceSeq, limit: limit)
+        flushPendingWrites()
+        return store.loadWorkspaceOpLog(sinceSeq: sinceSeq, limit: limit)
     }
 
     public func runBrowserImport(
@@ -148,7 +238,8 @@ public actor ArkoPersistenceActor {
         extensionManager: ArkoExtensionManager? = nil,
         isCefPartitionLoaded: (@Sendable (String) -> Bool)? = nil
     ) -> NativeBrowserImportSummary {
-        ArkoNativeImporter.importFromBrowser(
+        flushPendingWrites()
+        return ArkoNativeImporter.importFromBrowser(
             candidate,
             into: store,
             includeSafeStorageCookies: includeCookies,
