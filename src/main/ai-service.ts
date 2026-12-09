@@ -23,6 +23,7 @@ import {
   type HarnessToolExecutor
 } from './browser-harness'
 import { type AccountService, sanitizeCloudBranding } from './account-service'
+import { inspectLocalCliStatus, streamLocalCli } from './local-cli'
 
 function parseDataUrlBase64(dataUrl: string): { mediaType: string; data: string } | null {
   const m = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i)
@@ -251,9 +252,142 @@ export class AIService {
   }
 
   /**
+   * Streams a chat turn through a locally installed subscription CLI (Claude / Codex / Grok / Gemini / Cursor).
+   * No API key is involved; the CLI uses the credentials the user already signed in with.
+   */
+  private async streamLocalCliChat(params: {
+    threadId: string
+    messageId: string
+    provider: AIProviderConfig
+    modelId: string
+    systemPrompt: string
+    historyMessages: ChatMessage[]
+    referencedUrls: Array<{ title: string; url: string }>
+    onChunk: (payload: StreamChunkPayload) => void
+  }): Promise<{
+    content: string
+    reasoning: string
+    referencedUrls: Array<{ title: string; url: string }>
+    followUps?: string[]
+    error?: string
+  }> {
+    const { threadId, messageId, provider, onChunk } = params
+    const cliId = provider.localCliId!
+
+    this.abort(threadId)
+    const controller = new AbortController()
+    this.activeControllers.set(threadId, controller)
+
+    const turns = params.historyMessages.filter((m) => m.content.trim().length > 0)
+    const lastUserIdx = turns.map((m) => m.role).lastIndexOf('user')
+    const userMessage = lastUserIdx >= 0 ? turns[lastUserIdx].content : ''
+    const history = turns
+      .slice(0, Math.max(0, lastUserIdx))
+      .map((m) => ({ role: m.role, content: m.content }))
+
+    let rawContent = ''
+    let emittedLen = 0
+    const pushVisibleText = (delta: string): void => {
+      if (!delta) return
+      rawContent += delta
+      const lowerRaw = rawContent.toLowerCase()
+      const openIdx = lowerRaw.indexOf(FOLLOWUP_OPEN_TAG)
+      if (openIdx !== -1) {
+        if (openIdx > emittedLen) {
+          const safeSlice = rawContent.slice(emittedLen, openIdx)
+          emittedLen = openIdx
+          if (safeSlice) {
+            onChunk({
+              threadId,
+              messageId,
+              deltaContent: safeSlice,
+              referencedUrls: params.referencedUrls
+            })
+          }
+        }
+        return
+      }
+      const holdback = getTrailingTagPrefixLength(rawContent, FOLLOWUP_OPEN_TAG)
+      const safeEnd = rawContent.length - holdback
+      if (safeEnd > emittedLen) {
+        const safeSlice = rawContent.slice(emittedLen, safeEnd)
+        emittedLen = safeEnd
+        if (safeSlice) {
+          onChunk({
+            threadId,
+            messageId,
+            deltaContent: safeSlice,
+            referencedUrls: params.referencedUrls
+          })
+        }
+      }
+    }
+
+    try {
+      await streamLocalCli({
+        cliId,
+        modelId: params.modelId,
+        customPath: provider.customCliPath,
+        systemPrompt: params.systemPrompt,
+        history,
+        userMessage,
+        signal: controller.signal,
+        onDelta: pushVisibleText
+      })
+
+      const lowerRaw = rawContent.toLowerCase()
+      const openIdx = lowerRaw.indexOf(FOLLOWUP_OPEN_TAG)
+      let followUps: string[] | undefined
+      let visible = rawContent
+      if (openIdx !== -1) {
+        visible = rawContent.slice(0, openIdx)
+        const closeIdx = lowerRaw.indexOf(FOLLOWUP_CLOSE_TAG, openIdx)
+        const tail =
+          closeIdx > openIdx
+            ? rawContent.slice(openIdx, closeIdx + FOLLOWUP_CLOSE_TAG.length)
+            : rawContent.slice(openIdx)
+        const parsed = parseFollowUpsBlock(tail)
+        if (parsed.length > 0) followUps = parsed
+      }
+
+      onChunk({
+        threadId,
+        messageId,
+        done: true,
+        referencedUrls: params.referencedUrls,
+        followUps
+      })
+      return { content: visible, reasoning: '', referencedUrls: params.referencedUrls, followUps }
+    } catch (err: any) {
+      const message = String(err?.message || 'Local CLI error')
+      onChunk({
+        threadId,
+        messageId,
+        error: message,
+        done: true,
+        referencedUrls: params.referencedUrls
+      })
+      return {
+        content: rawContent,
+        reasoning: '',
+        referencedUrls: params.referencedUrls,
+        error: message
+      }
+    } finally {
+      this.activeControllers.delete(threadId)
+    }
+  }
+
+  /**
    * Cloud / Compatible Token Quota Query
    */
   public async queryProviderQuota(inputProvider: AIProviderConfig): Promise<TokenQuotaResult> {
+    if (inputProvider.protocol === 'local-cli') {
+      return {
+        ok: false,
+        error: 'Local CLI subscriptions are billed by the CLI itself; check its own account page.'
+      }
+    }
     if (this.isCloudChannel(inputProvider) && this.accountService) {
       return await this.accountService.queryCloudQuota()
     }
@@ -326,6 +460,9 @@ export class AIService {
   }
 
   public async fetchModels(inputProvider: AIProviderConfig): Promise<FetchModelsResult> {
+    if (inputProvider.protocol === 'local-cli') {
+      return { ok: true, models: inputProvider.models }
+    }
     if (this.isCloudChannel(inputProvider) && this.accountService) {
       const synced = await this.accountService.refreshProfile()
       if (synced.models && synced.models.length > 0) {
@@ -383,6 +520,23 @@ export class AIService {
     inputProvider: AIProviderConfig,
     modelId?: string
   ): Promise<ConnectionTestResult> {
+    if (inputProvider.protocol === 'local-cli' && inputProvider.localCliId) {
+      const status = await inspectLocalCliStatus(
+        inputProvider.localCliId,
+        inputProvider.customCliPath || ''
+      )
+      if (!status.installed) {
+        return { ok: false, error: status.name + ' CLI was not found. ' + status.detail }
+      }
+      if (!status.authenticated) {
+        return { ok: false, error: status.name + ' is not signed in. Run: ' + status.loginCommand }
+      }
+      return {
+        ok: true,
+        latencyMs: 0,
+        replyPreview: status.name + ' · ' + status.detail
+      }
+    }
     const targetModel =
       modelId || inputProvider.defaultModelId || inputProvider.models[0]?.id
     const provider = this.resolveProvider(inputProvider, targetModel)
@@ -1084,6 +1238,19 @@ export class AIService {
     const provider = this.resolveProvider(params.provider, modelId)
 
     const liveReferencedUrls = [...params.referencedUrls]
+
+    if (provider.protocol === 'local-cli' && provider.localCliId) {
+      return await this.streamLocalCliChat({
+        threadId,
+        messageId,
+        provider,
+        modelId,
+        systemPrompt,
+        historyMessages,
+        referencedUrls: liveReferencedUrls,
+        onChunk
+      })
+    }
 
     if (!provider.apiKey?.trim() && provider.id !== 'custom-ollama') {
       const errMsg = this.isCloudChannel(params.provider)

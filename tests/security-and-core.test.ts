@@ -51,8 +51,8 @@ test('sanitizeMarkdownHtml strips XSS payloads while keeping Markdown & Arko UI 
     '<a href="javascript:alert(3)" onclick="evil()">Click me</a>',
     '<a href="https://github.com/MistBreak/arko">Repo</a>',
     '<button onclick="steal()">Fake Button</button>',
-    '<div class="dia-code-wrap"><div class="dia-code-bar"><span class="dia-code-lang">ts</span><button type="button" class="dia-copy-code-btn" data-dia-copy-code="1">Copy</button></div><pre><code class="language-ts">const x = 1</code></pre></div>',
-    '<button type="button" class="dia-cite-pill" data-dia-cite="GitHub PR" title="Switch">@GitHub PR</button>'
+    '<div class="arko-code-wrap"><div class="arko-code-bar"><span class="arko-code-lang">ts</span><button type="button" class="arko-copy-code-btn" data-arko-copy-code="1">Copy</button></div><pre><code class="language-ts">const x = 1</code></pre></div>',
+    '<button type="button" class="arko-cite-pill" data-arko-cite="GitHub PR" title="Switch">@GitHub PR</button>'
   ].join('\n')
 
   const clean = sanitizeMarkdownHtml(malicious)
@@ -75,8 +75,8 @@ test('sanitizeMarkdownHtml strips XSS payloads while keeping Markdown & Arko UI 
       clean.includes('rel="noopener noreferrer"'),
     'preserves safe https links with noopener noreferrer'
   )
-  assert.ok(clean.includes('data-dia-copy-code="1"'), 'preserves Arko copy code button')
-  assert.ok(clean.includes('data-dia-cite="GitHub PR"'), 'preserves Arko citation pill')
+  assert.ok(clean.includes('data-arko-copy-code="1"'), 'preserves Arko copy code button')
+  assert.ok(clean.includes('data-arko-cite="GitHub PR"'), 'preserves Arko citation pill')
 })
 
 test('URL protocol validators reject dangerous schemes', () => {

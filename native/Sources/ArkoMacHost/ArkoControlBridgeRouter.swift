@@ -62,7 +62,7 @@ extension ArkoBrowserViewModel {
 
     func askAIWithConnectedTool(_ spec: ArkoConnectedToolSpec) {
         setAISidebarOpen(true)
-        let chip = DiaMentionChip(kind: .connectedTool, toolId: spec.id, title: spec.name, url: spec.homeURL)
+        let chip = ArkoMentionChip(kind: .connectedTool, toolId: spec.id, title: spec.name, url: spec.homeURL)
         sendChatPrompt(
             isZh ? "请结合我的 \(spec.name) 最新上下文帮我梳理待处理事项。" : "Summarize my recent items and priorities from \(spec.name).",
             includeActiveTab: true,
@@ -1137,7 +1137,7 @@ extension ArkoBrowserViewModel {
         case "page.snapshot", "inspect_page_elements":
             let target = resolveTargetTab(from: args)
             let filterKw = ((args["filter"] as? String) ?? "").lowercased()
-            let collected = await collectDiaContextsWithRefs(
+            let collected = await collectArkoContextsWithRefs(
                 includeActive: target == nil,
                 includeAll: false,
                 explicitTabIds: target.map { [$0.id] } ?? [],
@@ -1166,7 +1166,7 @@ extension ArkoBrowserViewModel {
                     let md = "# \(reader.title)\nSource: \(reader.url)\n\n\(reader.content)"
                     resultObj = ["ok": true, "title": reader.title, "url": reader.url, "output": md]
                 } else {
-                    let collected = await collectDiaContextsWithRefs(includeActive: false, includeAll: false, explicitTabIds: [tab.id], overrideQuote: "")
+                    let collected = await collectArkoContextsWithRefs(includeActive: false, includeAll: false, explicitTabIds: [tab.id], overrideQuote: "")
                     let body = collected.payloads.first?.pageExcerpt ?? ""
                     resultObj = ["ok": true, "title": tab.title, "url": tab.url, "output": "# \(tab.title)\nSource: \(tab.url)\n\n\(body)"]
                 }
@@ -1200,7 +1200,7 @@ extension ArkoBrowserViewModel {
                 resultObj = ["ok": false, "result": "", "output": ""]
                 break
             }
-            if DiaAIService.isHighRiskDomain(tab.url) {
+            if ArkoAIService.isHighRiskDomain(tab.url) {
                 resultObj = [
                     "ok": false,
                     "error": "Blocked script evaluation on sensitive financial/credential domain",
@@ -1264,7 +1264,7 @@ extension ArkoBrowserViewModel {
             let query = (args["query"] as? String) ?? ""
             if let spec = ArkoConnectedToolsService.allSpecs.first(where: { $0.id == toolId }) {
                 if let openHit = tabs.first(where: { t in spec.hostKeywords.contains(where: { t.url.lowercased().contains($0) }) }) {
-                    let collected = await collectDiaContextsWithRefs(includeActive: false, includeAll: false, explicitTabIds: [openHit.id], overrideQuote: "")
+                    let collected = await collectArkoContextsWithRefs(includeActive: false, includeAll: false, explicitTabIds: [openHit.id], overrideQuote: "")
                     let text = collected.payloads.first?.pageExcerpt ?? ""
                     resultObj = ["ok": true, "output": "# \(spec.name) (\(openHit.url))\n\n\(text)"]
                 } else {
@@ -1282,7 +1282,7 @@ extension ArkoBrowserViewModel {
             let excDom = preferences.aiHistoryExcludedDomains
             let rows = Array(
                 rawRows.filter {
-                    DiaAIService.shouldIncludeInAIHistory(
+                    ArkoAIService.shouldIncludeInAIHistory(
                         $0.url,
                         forceIncludedDomains: forceInc,
                         excludedDomains: excDom
@@ -1364,7 +1364,7 @@ extension ArkoBrowserViewModel {
                 resultObj = ["ok": false, "output": "No active webpage tab"]
                 break
             }
-            if DiaAIService.isHighRiskDomain(tab.url) && ["click", "double_click", "fill", "select", "check", "press_key"].contains(actName) {
+            if ArkoAIService.isHighRiskDomain(tab.url) && ["click", "double_click", "fill", "select", "check", "press_key"].contains(actName) {
                 resultObj = [
                     "ok": false,
                     "error": "Blocked external agent mutation on sensitive financial/credential domain",

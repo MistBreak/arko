@@ -47,7 +47,7 @@ public enum ArkoTabGroupColor: String, Codable, Sendable, CaseIterable {
 }
 
 /// User-defined or builtin slash skill aligned 1:1 with `main` branch (`SlashSkill`).
-public struct DiaCustomSlashSkill: Identifiable, Codable, Sendable, Equatable {
+public struct ArkoCustomSlashSkill: Identifiable, Codable, Sendable, Equatable {
     public var id: String
     public var command: String
     public var icon: String

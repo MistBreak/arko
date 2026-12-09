@@ -415,7 +415,7 @@ function getFavGridColsClass(cols: number): string {
 
 function hasExternalLinkDragPayload(dt: DataTransfer): boolean {
   const types = Array.from(dt.types || [])
-  if (types.includes('application/x-dia-tab-id')) return false
+  if (types.includes('application/x-arko-tab-id')) return false
   return types.includes('text/uri-list') || types.includes('text/plain')
 }
 
@@ -1680,7 +1680,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
           key={tab.id}
           draggable
           onDragStart={(e) => {
-            e.dataTransfer.setData('application/x-dia-tab-id', tab.id)
+            e.dataTransfer.setData('application/x-arko-tab-id', tab.id)
             e.dataTransfer.effectAllowed = 'move'
             const draggedId = tab.id
             window.setTimeout(() => onTabDragStateChange?.(draggedId), 0)
@@ -1713,7 +1713,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
           onDrop={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            const srcId = e.dataTransfer.getData('application/x-dia-tab-id') || draggingTabId
+            const srcId = e.dataTransfer.getData('application/x-arko-tab-id') || draggingTabId
             const droppedUrl = !srcId
               ? extractDroppedExternalUrl(e.dataTransfer) || externalDragLink?.url
               : null
@@ -1814,7 +1814,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
             </span>
           )}
 
-          <span className="dia-tab-title flex-1 min-w-0">
+          <span className="arko-tab-title flex-1 min-w-0">
             {tab.title || tr(lang, 'New Tab', '新标签页')}
           </span>
 
@@ -2264,7 +2264,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
                     e.dataTransfer.getData('application/x-arko-group-id') || draggingGroupId
                   const srcId =
                     !srcGroupId
-                      ? e.dataTransfer.getData('application/x-dia-tab-id') || draggingTabId
+                      ? e.dataTransfer.getData('application/x-arko-tab-id') || draggingTabId
                       : null
                   const droppedUrl =
                     !srcGroupId && !srcId
@@ -2314,7 +2314,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
                   />
                 )}
                 <span
-                  className={`dia-tab-title min-w-0 text-left ${zone === 'pinned' ? '' : 'flex-1'}`}
+                  className={`arko-tab-title min-w-0 text-left ${zone === 'pinned' ? '' : 'flex-1'}`}
                 >
                   {grp.title}
                 </span>
@@ -2473,7 +2473,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
           }}
           onDrop={(e) => {
             e.preventDefault()
-            const srcId = e.dataTransfer.getData('application/x-dia-tab-id') || draggingTabId
+            const srcId = e.dataTransfer.getData('application/x-arko-tab-id') || draggingTabId
             const droppedUrl = !srcId
               ? extractDroppedExternalUrl(e.dataTransfer) || externalDragLink?.url
               : null
@@ -2561,7 +2561,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
                     data-active={isActive ? 'true' : undefined}
                     draggable
                     onDragStart={(e) => {
-                      e.dataTransfer.setData('application/x-dia-tab-id', tab.id)
+                      e.dataTransfer.setData('application/x-arko-tab-id', tab.id)
                       e.dataTransfer.effectAllowed = 'move'
                       const draggedId = tab.id
                       window.setTimeout(() => onTabDragStateChange?.(draggedId), 0)
@@ -2592,7 +2592,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
                         : ''
                     }`}
                     style={isActive ? getDiaActivePinStyle(brandSample, isDark) : undefined}
-                    className={`dia-pin-tile group relative h-[40px] rounded-[11px] flex items-center justify-center cursor-pointer ${
+                    className={`arko-pin-tile group relative h-[40px] rounded-[11px] flex items-center justify-center cursor-pointer ${
                       isActive
                         ? ''
                         : inSplit
@@ -2667,7 +2667,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
               onDrop={(e) => {
                 e.preventDefault()
                 const srcId =
-                  e.dataTransfer.getData('application/x-dia-tab-id') || draggingTabId
+                  e.dataTransfer.getData('application/x-arko-tab-id') || draggingTabId
                 const droppedUrl = !srcId
                   ? extractDroppedExternalUrl(e.dataTransfer) || externalDragLink?.url
                   : null
@@ -2741,7 +2741,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
             onDrop={(e) => {
               e.preventDefault()
               const srcId =
-                e.dataTransfer.getData('application/x-dia-tab-id') || draggingTabId
+                e.dataTransfer.getData('application/x-arko-tab-id') || draggingTabId
               const droppedUrl = !srcId
                 ? extractDroppedExternalUrl(e.dataTransfer) || externalDragLink?.url
                 : null
@@ -2800,7 +2800,7 @@ const VerticalSidebarInner: React.FC<Props> = ({
                   size={14}
                   className={isNewTabRowActive ? 'opacity-95 shrink-0' : 'opacity-75 shrink-0'}
                 />
-                <span className="dia-tab-title flex-1 min-w-0">
+                <span className="arko-tab-title flex-1 min-w-0">
                   {tr(lang, 'New Tab', '新建标签页')}
                 </span>
               </span>

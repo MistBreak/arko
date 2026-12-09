@@ -35,7 +35,7 @@ struct ArkoOnboardingWizardView: View {
 
     // Step 2: AI Copilot State
     @State private var aiTab: AIModeTab = .localCLI
-    @State private var localApps: [DiaLocalAppStatus] = []
+    @State private var localApps: [ArkoLocalAppStatus] = []
     @State private var isInspectingAI: Bool = true
     @State private var apiKeyDraft: String = ""
 
@@ -453,7 +453,7 @@ struct ArkoOnboardingWizardView: View {
                 } label: {
                     HStack(spacing: 6) {
                         if isBusy {
-                            DiaMinimalSpinner(size: 12.5, lineWidth: 1.7, color: .white)
+                            ArkoMinimalSpinner(size: 12.5, lineWidth: 1.7, color: .white)
                         } else {
                             Image(systemName: "square.and.arrow.down")
                                 .font(.system(size: 11.5, weight: .semibold))
@@ -1342,7 +1342,7 @@ struct ArkoOnboardingWizardView: View {
 
                 // Badge ONLY when actively importing or genuinely imported (never on mere selection!)
                 if isImporting {
-                    DiaMinimalSpinner(size: 12, lineWidth: 1.6, color: accent)
+                    ArkoMinimalSpinner(size: 12, lineWidth: 1.6, color: accent)
                         .padding(7)
                 } else if isImported {
                     Image(systemName: "checkmark.circle.fill")
@@ -1615,7 +1615,7 @@ struct ArkoOnboardingWizardView: View {
                     } label: {
                         HStack(spacing: 6) {
                             if isImporting && !importAndAdvanceInFlight {
-                                DiaMinimalSpinner(
+                                ArkoMinimalSpinner(
                                     size: 11.5,
                                     lineWidth: 1.6,
                                     color: isStandaloneModal ? .white : accent
@@ -1848,7 +1848,7 @@ struct ArkoOnboardingWizardView: View {
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(.green)
                 } else if isActive {
-                    DiaMinimalSpinner(size: 12.5, lineWidth: 1.7, color: accent)
+                    ArkoMinimalSpinner(size: 12.5, lineWidth: 1.7, color: accent)
                 } else {
                     Circle()
                         .strokeBorder(Color.secondary.opacity(0.32), lineWidth: 1.3)
@@ -1987,7 +1987,7 @@ struct ArkoOnboardingWizardView: View {
                     } label: {
                         HStack(spacing: 4.5) {
                             if isInspectingAI {
-                                DiaMinimalSpinner(size: 10.5, lineWidth: 1.5, color: .secondary)
+                                ArkoMinimalSpinner(size: 10.5, lineWidth: 1.5, color: .secondary)
                             } else {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 10.5, weight: .semibold))
@@ -2025,7 +2025,7 @@ struct ArkoOnboardingWizardView: View {
     private var localCLISubscriptionsList: some View {
         if localApps.isEmpty && isInspectingAI {
             HStack(spacing: 10) {
-                DiaMinimalSpinner(size: 15, lineWidth: 1.8, color: accent)
+                ArkoMinimalSpinner(size: 15, lineWidth: 1.8, color: accent)
                 Text(vm.isZh ? "正在扫描本机已安装的 AI 命令行工具…" : "Scanning local AI subscription CLIs…")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -2084,7 +2084,7 @@ struct ArkoOnboardingWizardView: View {
     }
 
     @ViewBuilder
-    private func localCLIProviderRow(_ app: DiaLocalAppStatus) -> some View {
+    private func localCLIProviderRow(_ app: ArkoLocalAppStatus) -> some View {
         let isActive = (vm.preferences.aiProvider == app.provider)
         let statusColor: Color = app.isInstalled
             ? (app.isAuthenticated ? .green : .orange)
@@ -2207,7 +2207,7 @@ struct ArkoOnboardingWizardView: View {
 
     @ViewBuilder
     private var byokAndOllamaConfigurationCard: some View {
-        let providers: [DiaAIProviderKind] = [.ollama, .openaiCompatible, .anthropic, .gemini]
+        let providers: [ArkoAIProviderKind] = [.ollama, .openaiCompatible, .anthropic, .gemini]
         let activeByok = providers.contains(vm.preferences.aiProvider) ? vm.preferences.aiProvider : .ollama
 
         VStack(alignment: .leading, spacing: 11) {
@@ -2328,7 +2328,7 @@ struct ArkoOnboardingWizardView: View {
         }
     }
 
-    private func selectAIProvider(_ provider: DiaAIProviderKind) {
+    private func selectAIProvider(_ provider: ArkoAIProviderKind) {
         withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
             vm.preferences.aiProvider = provider
             vm.preferences.aiModel = provider.defaultModelId
@@ -2470,7 +2470,7 @@ struct ArkoOnboardingWizardView: View {
                 shortcutFeatureCard(
                     keys: ["⌘", "E"],
                     icon: "sparkles",
-                    title: vm.isZh ? "Dia AI 伴读副驾" : "Dia AI Copilot",
+                    title: vm.isZh ? "Arko AI 伴读副驾" : "Arko AI Copilot",
                     detail: vm.isZh ? "跨多标签对比总结、/skills 快捷技能与划词润色" : "Multi-tab synthesis, /skills & inline writing"
                 )
                 shortcutFeatureCard(
@@ -2597,7 +2597,7 @@ struct ArkoOnboardingWizardView: View {
         let custom = vm.preferences.localCLIPaths
         let zh = vm.isZh
         Task { @MainActor in
-            let detected = await DiaAIService.inspectAllLocalApps(customPaths: custom, isZh: zh)
+            let detected = await ArkoAIService.inspectAllLocalApps(customPaths: custom, isZh: zh)
             localApps = detected
             isInspectingAI = false
             if autoSelectFirstAuthenticated, vm.preferences.aiProvider.isLocalSubscriptionApp {
@@ -2684,11 +2684,13 @@ struct ArkoOnboardingWizardView: View {
             : "Configured: \(layoutLabel) · \(currentAccentPresetName) · \(aiLabel) · \(searchLabel)"
     }
 
-    private func shortProviderName(_ provider: DiaAIProviderKind) -> String {
+    private func shortProviderName(_ provider: ArkoAIProviderKind) -> String {
         switch provider {
         case .claudeLocal: return "Claude Code"
         case .codexLocal: return "Codex CLI"
         case .grokLocal: return "Grok CLI"
+        case .geminiLocal: return "Gemini CLI"
+        case .cursorLocal: return "Cursor Agent"
         case .ollama: return "Ollama"
         case .openaiCompatible: return "OpenAI"
         case .anthropic: return "Anthropic"
@@ -2696,11 +2698,13 @@ struct ArkoOnboardingWizardView: View {
         }
     }
 
-    private func providerSymbol(for provider: DiaAIProviderKind) -> String {
+    private func providerSymbol(for provider: ArkoAIProviderKind) -> String {
         switch provider {
         case .claudeLocal: return "sparkles"
         case .codexLocal: return "chevron.left.forwardslash.chevron.right"
         case .grokLocal: return "bolt.fill"
+        case .geminiLocal: return "aqi.medium"
+        case .cursorLocal: return "cursorarrow.rays"
         case .ollama: return "desktopcomputer"
         case .openaiCompatible: return "cpu"
         case .anthropic: return "wand.and.rays"
@@ -2859,7 +2863,7 @@ struct ArkoTwoColumnSettingsModalView: View {
     let onClose: () -> Void
 
     @State private var apiKeyInput: String = ""
-    @State private var localAppStatuses: [DiaLocalAppStatus] = []
+    @State private var localAppStatuses: [ArkoLocalAppStatus] = []
     @State private var isRefreshingLocalApps: Bool = false
 
     // Custom Slash Skill Editor State
@@ -3278,7 +3282,7 @@ struct ArkoTwoColumnSettingsModalView: View {
 
         settingsCard(title: vm.isZh ? "模型参数与可选自有 API Key / Ollama" : "Active Model & Optional BYOK / Ollama") {
             Picker(vm.isZh ? "AI 提供方" : "AI Provider", selection: $vm.preferences.aiProvider) {
-                ForEach(DiaAIProviderKind.allCases, id: \.self) { p in
+                ForEach(ArkoAIProviderKind.allCases, id: \.self) { p in
                     Text(p.displayTitle(isZh: vm.isZh)).tag(p)
                 }
             }
@@ -3325,7 +3329,7 @@ struct ArkoTwoColumnSettingsModalView: View {
                     let exists = vm.preferences.customSlashSkills.contains(where: { $0.command == st.cmd })
                     Button {
                         guard !exists else { return }
-                        let skill = DiaCustomSlashSkill(
+                        let skill = ArkoCustomSlashSkill(
                             command: st.cmd,
                             icon: st.icon,
                             label: st.label,
@@ -3376,9 +3380,9 @@ struct ArkoTwoColumnSettingsModalView: View {
             HStack {
                 Spacer()
                 Button(vm.isZh ? "保存自定义技能" : "Add Skill") {
-                    let cmd = DiaCustomSlashSkill.normalizeCommand(skillCommandInput)
+                    let cmd = ArkoCustomSlashSkill.normalizeCommand(skillCommandInput)
                     guard !cmd.isEmpty, !skillTemplateInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                    let created = DiaCustomSlashSkill(
+                    let created = ArkoCustomSlashSkill(
                         command: cmd,
                         icon: skillIconInput,
                         label: skillLabelInput.isEmpty ? cmd : skillLabelInput,
@@ -3580,7 +3584,7 @@ struct ArkoTwoColumnSettingsModalView: View {
                 Button(vm.isZh ? "添加" : "Add") {
                     let clean = newMemoryText.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !clean.isEmpty else { return }
-                    let rec = DiaMemoryRecord(content: clean, category: newMemoryCategory, enabled: true)
+                    let rec = ArkoMemoryRecord(content: clean, category: newMemoryCategory, enabled: true)
                     vm.memories.insert(rec, at: 0)
                     vm.store.upsertMemory(rec)
                     newMemoryText = ""
@@ -3647,7 +3651,7 @@ struct ArkoTwoColumnSettingsModalView: View {
             ("⇧⌘L", "一键切换 Arko 垂直侧边栏 ↔ Chrome 经典水平顶栏", "Switch Vertical Sidebar ↔ Chrome Horizontal Tabs"),
             ("⇧⌘B", "展开 / 收起紧凑单层顶栏", "Toggle Compact Top Bar"),
             ("⌘S", "收起 / 展开左侧空间侧边栏", "Collapse / Expand Sidebar"),
-            ("⌘E", "打开 / 收起右侧 Dia AI 伴读侧栏", "Toggle Dia AI Copilot Sidebar"),
+            ("⌘E", "打开 / 收起右侧 Arko AI 伴读侧栏", "Toggle Arko AI Copilot Sidebar"),
             ("⌘J", "在网页输入框光标旁唤起无遮罩内联帮写", "Inline Write at Webpage Cursor"),
             ("⌃⇧\\", "开启 / 退出左右并排分屏视图", "Toggle Side-by-Side Split View"),
             ("⇧⌘R", "进入沉浸式纯净阅读视图", "Toggle Calm Reader View"),
@@ -3997,7 +4001,7 @@ struct ArkoTwoColumnSettingsModalView: View {
         let custom = vm.preferences.localCLIPaths
         let zh = vm.isZh
         Task { @MainActor in
-            localAppStatuses = await DiaAIService.inspectAllLocalApps(customPaths: custom, isZh: zh)
+            localAppStatuses = await ArkoAIService.inspectAllLocalApps(customPaths: custom, isZh: zh)
             isRefreshingLocalApps = false
         }
     }

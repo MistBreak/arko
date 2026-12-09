@@ -119,7 +119,7 @@ struct NativeTopOverlaysContainerView: View {
                             }
 
                         let pos = computeSiteControlsMenuOrigin(windowSize: geo.size)
-                        DiaSiteControlsMenuOverlayView(
+                        ArkoSiteControlsMenuOverlayView(
                             vm: vm,
                             menuOrigin: pos,
                             windowSize: geo.size
@@ -647,7 +647,7 @@ struct QuickSelectionInsightCardView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 8)
                     } else {
-                        DiaEditorialMarkdownView(
+                        ArkoEditorialMarkdownView(
                             markdown: hud.resultMarkdown,
                             isDark: vm.effectiveIsDark,
                             isZh: vm.isZh,
@@ -1611,7 +1611,7 @@ struct ArkoSiteBoostEditorCard: View {
 
 // MARK: - 10. Dia URL Bar Site Controls Menu (`1:1` Dia Page Controls & Privacy Dropdown)
 
-private struct DiaSiteControlsMenuOverlayView: View {
+private struct ArkoSiteControlsMenuOverlayView: View {
     @Bindable var vm: ArkoBrowserViewModel
     let menuOrigin: CGPoint
     let windowSize: CGSize
@@ -1687,7 +1687,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
     private var mainMenuCard: some View {
         VStack(alignment: .leading, spacing: 2) {
             // 1. Share > & Copy Link
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "分享" : "Share",
                 checked: nil,
                 showsSubmenuChevron: true,
@@ -1706,7 +1706,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                 }
             }
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "复制链接" : "Copy Link",
                 checked: nil,
                 isDark: isDark,
@@ -1726,7 +1726,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
             menuDivider
 
             // 2. Block Ads & Trackers / Automatic Picture-In-Picture
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "拦截广告与追踪器" : "Block Ads & Trackers",
                 checked: vm.isAdBlockEnabledForCurrentSite,
                 isDark: isDark,
@@ -1738,7 +1738,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                 vm.toggleAdBlockForCurrentSite()
             }
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "自动画中画 (Picture-In-Picture)" : "Automatic Picture-In-Picture",
                 checked: vm.isAutoPiPEnabledForCurrentSite,
                 isDark: isDark,
@@ -1767,7 +1767,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                 .padding(.top, 5)
                 .padding(.bottom, 2)
 
-                DiaSiteMenuRow(
+                ArkoSiteMenuRow(
                     title: vm.isZh ? "仍然纳入 AI 历史搜索" : "Include in AI history search anyway",
                     checked: vm.isCurrentSiteIncludedInAIHistory ? true : nil,
                     isDark: isDark,
@@ -1793,7 +1793,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                     .padding(.bottom, 2)
                 }
 
-                DiaSiteMenuRow(
+                ArkoSiteMenuRow(
                     title: vm.isZh ? "允许纳入 AI 历史搜索" : "Include in AI history search",
                     checked: vm.isCurrentSiteIncludedInAIHistory,
                     isDark: isDark,
@@ -1809,7 +1809,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
             menuDivider
 
             // 4. Site Settings >
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "网站设置" : "Site Settings",
                 checked: nil,
                 showsSubmenuChevron: true,
@@ -1864,7 +1864,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
 
     private var shareSubmenuCard: some View {
         VStack(alignment: .leading, spacing: 2) {
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "系统分享菜单…" : "System Share…",
                 leadingSymbol: "square.and.arrow.up",
                 isDark: isDark,
@@ -1876,7 +1876,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                 }
             }
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "复制 Markdown 链接" : "Copy Markdown Link",
                 leadingSymbol: "curlybraces",
                 isDark: isDark,
@@ -1892,7 +1892,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                 vm.siteControlsMenuOpen = false
             }
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "在 Little Arko 快查窗打开" : "Open in Little Arko",
                 leadingSymbol: "pip.exit",
                 isDark: isDark,
@@ -1906,7 +1906,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
 
             menuDivider
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "打印 / 导出 PDF…" : "Print / Save as PDF…",
                 leadingSymbol: "printer",
                 isDark: isDark,
@@ -1972,7 +1972,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
 
             menuDivider
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "沉浸阅读模式" : "Reader View",
                 leadingSymbol: "book",
                 isDark: isDark,
@@ -1982,7 +1982,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                 vm.toggleReaderView()
             }
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "光标内联帮写" : "Inline Write",
                 leadingSymbol: "pencil.line",
                 isDark: isDark,
@@ -1992,7 +1992,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                 vm.triggerInlineWriteHUD()
             }
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "定制网站外观 (Site Boost)…" : "Customize Site Appearance…",
                 leadingSymbol: "paintbrush.pointed",
                 isDark: isDark,
@@ -2002,7 +2002,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                 vm.siteBoostPopoverOpen = true
             }
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "管理扩展插件…" : "Manage Extensions…",
                 leadingSymbol: "puzzlepiece.extension",
                 isDark: isDark,
@@ -2012,7 +2012,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                 vm.extensionsPopoverOpen = true
             }
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "开发者检查器 (Inspect)" : "Inspect Element",
                 leadingSymbol: "chevron.left.forwardslash.chevron.right",
                 isDark: isDark,
@@ -2024,7 +2024,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
 
             menuDivider
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "清除此站点 Cookie 与缓存" : "Clear Cookies & Site Data",
                 leadingSymbol: "trash",
                 isDestructive: true,
@@ -2035,7 +2035,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
                 vm.clearSiteDataForCurrentDomain()
             }
 
-            DiaSiteMenuRow(
+            ArkoSiteMenuRow(
                 title: vm.isZh ? "更多浏览器与隐私设置…" : "All Browser & Privacy Settings…",
                 leadingSymbol: "gearshape",
                 isDark: isDark,
@@ -2091,7 +2091,7 @@ private struct DiaSiteControlsMenuOverlayView: View {
     }
 }
 
-private struct DiaSiteMenuRow: View {
+private struct ArkoSiteMenuRow: View {
     let title: String
     var checked: Bool? = nil
     var leadingSymbol: String? = nil

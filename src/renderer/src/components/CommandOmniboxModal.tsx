@@ -1033,7 +1033,7 @@ export const CommandOmniboxModal: React.FC<Props> = ({
           transformOrigin: 'top center'
         }}
         className={`fixed rounded-[16px] border select-none overflow-hidden ${
-          isClosing ? 'dia-smartbar-exit' : 'dia-smartbar-enter'
+          isClosing ? 'arko-smartbar-exit' : 'arko-smartbar-enter'
         } ${
           isDark
             ? 'bg-[#252528] border-white/[0.13] text-zinc-100 shadow-[0_22px_58px_-8px_rgba(0,0,0,0.68),0_0_0_0.5px_rgba(255,255,255,0.06)]'

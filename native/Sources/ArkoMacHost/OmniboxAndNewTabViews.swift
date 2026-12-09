@@ -33,7 +33,7 @@ struct ResolvedSlashSkillItem: Identifiable, Equatable {
     let executionKind: String // "ai" | "local-markdown" | "local-screenshot" | "organize-tabs"
     let isBuiltin: Bool
 
-    static func allSkills(custom: [DiaCustomSlashSkill], isZh: Bool) -> [ResolvedSlashSkillItem] {
+    static func allSkills(custom: [ArkoCustomSlashSkill], isZh: Bool) -> [ResolvedSlashSkillItem] {
         var result: [ResolvedSlashSkillItem] = custom.map {
             ResolvedSlashSkillItem(
                 id: $0.id,
@@ -177,7 +177,7 @@ struct ResolvedSlashSkillItem: Identifiable, Equatable {
 
 // MARK: - 1. Dia Calm New Tab Surface + Split View Tab Picker (1:1 Port of `main:NewTabView.tsx`)
 
-struct DiaNewTabSurfaceView: View {
+struct ArkoNewTabSurfaceView: View {
     @Bindable var vm: ArkoBrowserViewModel
     var isSplitPane: Bool = false
     var splitPaneSide: String = "right"
@@ -185,7 +185,7 @@ struct DiaNewTabSurfaceView: View {
 
     @State private var input: String = ""
     @State private var forcedIntent: String? = nil // "ai" | "web" | nil
-    @State private var mentions: [DiaMentionChip] = []
+    @State private var mentions: [ArkoMentionChip] = []
     @State private var attachedFiles: [AttachedPromptFile] = []
     @State private var contextPickerOpen: Bool = false
     @State private var showSkillMenu: Bool = false
@@ -589,14 +589,14 @@ struct DiaNewTabSurfaceView: View {
                 .padding(.bottom, 2)
 
             Button {
-                appendMention(DiaMentionChip(kind: .allTabs, title: vm.isZh ? "全部打开标签页" : "All Open Tabs"))
+                appendMention(ArkoMentionChip(kind: .allTabs, title: vm.isZh ? "全部打开标签页" : "All Open Tabs"))
             } label: {
                 contextRowLabel(icon: "square.stack.3d.up", title: vm.isZh ? "全部打开标签页" : "All Open Tabs", badge: "\(vm.activeSpaceTabs.count)")
             }
             .buttonStyle(.plain)
 
             Button {
-                appendMention(DiaMentionChip(kind: .history, title: vm.isZh ? "浏览历史检索" : "Browsing History"))
+                appendMention(ArkoMentionChip(kind: .history, title: vm.isZh ? "浏览历史检索" : "Browsing History"))
             } label: {
                 contextRowLabel(icon: "clock.arrow.circlepath", title: vm.isZh ? "检索浏览历史 (@History)" : "Search Browsing History (@History)", badge: "FTS5")
             }
@@ -604,7 +604,7 @@ struct DiaNewTabSurfaceView: View {
 
             ForEach(vm.activeSpaceTabs.filter { !ArkoBrowserViewModel.isInternalURL($0.url) }.prefix(5)) { tab in
                 Button {
-                    appendMention(DiaMentionChip(
+                    appendMention(ArkoMentionChip(
                         kind: .tab,
                         tabId: tab.id,
                         title: tab.title.isEmpty ? ArkoBrowserViewModel.displayDomain(for: tab.url) : tab.title,
@@ -666,7 +666,7 @@ struct DiaNewTabSurfaceView: View {
         .contentShape(Rectangle())
     }
 
-    private func appendMention(_ chip: DiaMentionChip) {
+    private func appendMention(_ chip: ArkoMentionChip) {
         if input.hasSuffix("@") {
             input.removeLast()
         }
@@ -817,7 +817,7 @@ struct DiaNewTabSurfaceView: View {
             var finalMentions = mentions
             if (resolved.contextScope == "all-tabs" || raw.lowercased().hasPrefix("/compare"))
                 && !finalMentions.contains(where: { $0.kind == .allTabs }) {
-                finalMentions.append(DiaMentionChip(kind: .allTabs, title: vm.isZh ? "全部打开标签页" : "All Open Tabs"))
+                finalMentions.append(ArkoMentionChip(kind: .allTabs, title: vm.isZh ? "全部打开标签页" : "All Open Tabs"))
             }
             let includeActive = (resolved.contextScope != "none")
             input = ""
@@ -844,7 +844,7 @@ struct ArcCommandPaletteCard: View {
     var isAnchoredTopBar: Bool = false
 
     @State private var forcedMode: String? = nil // "ai" | "web"
-    @State private var mentions: [DiaMentionChip] = []
+    @State private var mentions: [ArkoMentionChip] = []
     @State private var attachedFiles: [AttachedPromptFile] = []
     @State private var contextPickerOpen: Bool = false
     @State private var copiedURLFeedback: Bool = false
@@ -1381,7 +1381,7 @@ struct ArcCommandPaletteCard: View {
             Image(systemName: "star")
                 .font(.system(size: 11.5, weight: .regular))
                 .foregroundStyle(fg.opacity(selected ? 0.62 : 0.36))
-        case .askDiaAI, .slashSkill:
+        case .askArkoAI, .slashSkill:
             Image(systemName: item.iconSystemName)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(accent)
@@ -1415,7 +1415,7 @@ struct ArcCommandPaletteCard: View {
     private var omniboxContextPicker: some View {
         VStack(alignment: .leading, spacing: 2) {
             Button {
-                addOmniboxMention(DiaMentionChip(kind: .allTabs, title: vm.isZh ? "全部打开标签页" : "All Open Tabs"))
+                addOmniboxMention(ArkoMentionChip(kind: .allTabs, title: vm.isZh ? "全部打开标签页" : "All Open Tabs"))
             } label: {
                 HStack {
                     Image(systemName: "square.stack.3d.up").foregroundStyle(accent)
@@ -1427,7 +1427,7 @@ struct ArcCommandPaletteCard: View {
             .buttonStyle(.plain)
 
             Button {
-                addOmniboxMention(DiaMentionChip(kind: .bookmarks, title: vm.isZh ? "收藏书签" : "Bookmarks"))
+                addOmniboxMention(ArkoMentionChip(kind: .bookmarks, title: vm.isZh ? "收藏书签" : "Bookmarks"))
             } label: {
                 HStack {
                     Image(systemName: "star.fill").foregroundStyle(.yellow)
@@ -1439,7 +1439,7 @@ struct ArcCommandPaletteCard: View {
             .buttonStyle(.plain)
 
             Button {
-                addOmniboxMention(DiaMentionChip(kind: .history, title: vm.isZh ? "浏览历史" : "History"))
+                addOmniboxMention(ArkoMentionChip(kind: .history, title: vm.isZh ? "浏览历史" : "History"))
             } label: {
                 HStack {
                     Image(systemName: "clock.arrow.circlepath").foregroundStyle(accent)
@@ -1452,7 +1452,7 @@ struct ArcCommandPaletteCard: View {
 
             ForEach(vm.spaces) { sp in
                 Button {
-                    addOmniboxMention(DiaMentionChip(
+                    addOmniboxMention(ArkoMentionChip(
                         kind: .space,
                         spaceId: sp.id,
                         title: "\(sp.iconEmoji) \(sp.name)"
@@ -1470,7 +1470,7 @@ struct ArcCommandPaletteCard: View {
 
             ForEach(vm.tabs.filter { !ArkoBrowserViewModel.isInternalURL($0.url) }.prefix(8)) { t in
                 Button {
-                    addOmniboxMention(DiaMentionChip(
+                    addOmniboxMention(ArkoMentionChip(
                         kind: .tab,
                         tabId: t.id,
                         title: t.title.isEmpty ? ArkoBrowserViewModel.displayDomain(for: t.url) : t.title,
@@ -1513,7 +1513,7 @@ struct ArcCommandPaletteCard: View {
         .padding(6)
     }
 
-    private func addOmniboxMention(_ chip: DiaMentionChip) {
+    private func addOmniboxMention(_ chip: ArkoMentionChip) {
         if vm.isCommandBarUnchangedInitialURL {
             vm.commandBarHasEdited = true
             vm.commandBarQuery = ""
@@ -1550,7 +1550,7 @@ struct ArcCommandPaletteCard: View {
             }
             var finalMentions = mentions
             if resolved.contextScope == "all-tabs" && !finalMentions.contains(where: { $0.kind == .allTabs }) {
-                finalMentions.append(DiaMentionChip(kind: .allTabs, title: vm.isZh ? "全部打开标签页" : "All Open Tabs"))
+                finalMentions.append(ArkoMentionChip(kind: .allTabs, title: vm.isZh ? "全部打开标签页" : "All Open Tabs"))
             }
             let includeActive = (resolved.contextScope != "none") && finalMentions.filter({ $0.kind == .tab }).isEmpty
 

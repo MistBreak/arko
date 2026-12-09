@@ -148,12 +148,12 @@ final class ArkoBrowserCoreTests: XCTestCase {
         XCTAssertEqual(hits.first?.title, "Swift Apple Developer")
     }
 
-    func testDiaFollowUpExtractionAndLocalControlServerMCPRouting() async throws {
+    func testArkoFollowUpExtractionAndLocalControlServerMCPRouting() async throws {
         let rawReply = """
         Here is the concise summary.
         <arko-followups>["Compare with Safari", "Extract performance metrics"]</arko-followups>
         """
-        let parsed = DiaAIService.extractFollowUps(from: rawReply)
+        let parsed = ArkoAIService.extractFollowUps(from: rawReply)
         XCTAssertEqual(parsed.cleanMarkdown, "Here is the concise summary.")
         XCTAssertEqual(parsed.followUps, ["Compare with Safari", "Extract performance metrics"])
 
@@ -193,14 +193,14 @@ final class ArkoBrowserCoreTests: XCTestCase {
             useSystemKeychain: false
         )
 
-        let msg = DiaThreadMessageRecord(
+        let msg = ArkoThreadMessageRecord(
             role: "assistant",
             content: "Summary citing [@Launch brief].",
-            referencedTabs: [DiaReferencedTab(tabId: "tab-1", title: "Launch brief", url: "https://notes.harbor.dev")],
-            traceSteps: [DiaTraceStep(label: "Read 1 tab snapshot", status: .done)],
+            referencedTabs: [ArkoReferencedTab(tabId: "tab-1", title: "Launch brief", url: "https://notes.harbor.dev")],
+            traceSteps: [ArkoTraceStep(label: "Read 1 tab snapshot", status: .done)],
             mode: .ask
         )
-        let companion = DiaChatThreadRecord(
+        let companion = ArkoChatThreadRecord(
             id: "th-companion-1",
             spaceId: "space-work",
             anchorTabId: "tab-1",
@@ -219,21 +219,21 @@ final class ArkoBrowserCoreTests: XCTestCase {
         XCTAssertEqual(loaded.first?.messages.first?.traceSteps.count, 1)
 
         // Verify Ask vs Agent prompt separation
-        let askExpanded = DiaAIService.expandPrompt(userPrompt: "Summarize", contexts: [], mode: .ask)
-        let agentExpanded = DiaAIService.expandPrompt(userPrompt: "Click submit", contexts: [], mode: .agent)
+        let askExpanded = ArkoAIService.expandPrompt(userPrompt: "Summarize", contexts: [], mode: .ask)
+        let agentExpanded = ArkoAIService.expandPrompt(userPrompt: "Click submit", contexts: [], mode: .agent)
         XCTAssertFalse(askExpanded.systemPrompt.contains("<arko-agent-action>"))
         XCTAssertTrue(agentExpanded.systemPrompt.contains("<arko-agent-action>"))
 
         // Verify rich extraction of Agent action + approval gate + streaming partial tag stripping
         let streamingPartial = "Preparing to click submit button... <arko-agent-ac"
-        XCTAssertEqual(DiaAIService.extractRichOutput(from: streamingPartial).cleanMarkdown, "Preparing to click submit button...")
+        XCTAssertEqual(ArkoAIService.extractRichOutput(from: streamingPartial).cleanMarkdown, "Preparing to click submit button...")
 
         let fullAgentReply = """
         I found the submit button on [@Launch brief] and prepared the click action.
         <arko-agent-action>{"action":"click","ref":"e12","summary":"Click Submit Launch Brief"}</arko-agent-action>
         <arko-followups>["Verify submission status"]</arko-followups>
         """
-        let rich = DiaAIService.extractRichOutput(from: fullAgentReply)
+        let rich = ArkoAIService.extractRichOutput(from: fullAgentReply)
         XCTAssertEqual(rich.cleanMarkdown, "I found the submit button on [@Launch brief] and prepared the click action.")
         XCTAssertEqual(rich.followUps, ["Verify submission status"])
         XCTAssertEqual(rich.proposedAction?.action, "click")
@@ -264,11 +264,11 @@ final class ArkoBrowserCoreTests: XCTestCase {
         XCTAssertNotNil(key)
         XCTAssertEqual(key?.count, 16)
 
-        // Verify DiaAIService native tool schema & sensitive-field PermissionGate blocking
-        XCTAssertEqual(DiaAIService.openAIToolDefinition["type"] as? String, "function")
-        XCTAssertEqual(DiaAIService.anthropicToolDefinition["name"] as? String, DiaAIService.agentToolName)
+        // Verify ArkoAIService native tool schema & sensitive-field PermissionGate blocking
+        XCTAssertEqual(ArkoAIService.openAIToolDefinition["type"] as? String, "function")
+        XCTAssertEqual(ArkoAIService.anthropicToolDefinition["name"] as? String, ArkoAIService.agentToolName)
 
-        let pwNode = DiaInteractiveElement(
+        let pwNode = ArkoInteractiveElement(
             refTag: "[e3]",
             axNodeId: 3,
             role: "password",
@@ -276,7 +276,7 @@ final class ArkoBrowserCoreTests: XCTestCase {
             value: "",
             isEditable: true
         )
-        let ctx = DiaTabContextPayload(
+        let ctx = ArkoTabContextPayload(
             tabKey: "tab-1",
             spaceId: "work",
             url: "https://login.example.com",
@@ -287,21 +287,21 @@ final class ArkoBrowserCoreTests: XCTestCase {
         )
 
         // Filling into a password node must be hard-blocked (`nil`)
-        let blockedFill = DiaAIService.evaluateToolPermissionGate(
+        let blockedFill = ArkoAIService.evaluateToolPermissionGate(
             rawArgumentsJSON: #"{"action":"fill","ref":3,"value":"secret123","summary":"Fill password"}"#,
             contexts: [ctx]
         )
         XCTAssertNil(blockedFill)
 
         // Navigating on a bank domain forces user approval even for scroll/open_tab
-        let bankCtx = DiaTabContextPayload(
+        let bankCtx = ArkoTabContextPayload(
             tabKey: "tab-2",
             spaceId: "work",
             url: "https://my.chase-bank.example.com/transfer",
             title: "Bank Transfer",
             selectedText: ""
         )
-        let gatedScroll = DiaAIService.evaluateToolPermissionGate(
+        let gatedScroll = ArkoAIService.evaluateToolPermissionGate(
             rawArgumentsJSON: #"{"action":"scroll","value":"down","summary":"Scroll transfer form"}"#,
             contexts: [bankCtx]
         )
@@ -610,24 +610,24 @@ final class ArkoBrowserCoreTests: XCTestCase {
         // 3. Deterministic JSONL parsers for Claude, Codex, and Grok
         let claudeDeltaLine = #"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"你好，本地 Claude 订阅"}}}"#
         XCTAssertEqual(
-            DiaAIService.parseClaudeStreamLine(claudeDeltaLine, emittedDeltaSoFar: false),
+            ArkoAIService.parseClaudeStreamLine(claudeDeltaLine, emittedDeltaSoFar: false),
             .delta("你好，本地 Claude 订阅", marksPartialStream: true)
         )
         let claudeAuthErrLine = #"{"type":"assistant","is_api_error_message":true,"error":"authentication_failed","message":{"content":[{"type":"text","text":"OAuth session expired"}]}}"#
         XCTAssertEqual(
-            DiaAIService.parseClaudeStreamLine(claudeAuthErrLine, emittedDeltaSoFar: false),
+            ArkoAIService.parseClaudeStreamLine(claudeAuthErrLine, emittedDeltaSoFar: false),
             .error("OAuth session expired")
         )
 
         let codexCompletedLine = #"{"type":"item.completed","item":{"type":"agent_message","text":"Codex 本地订阅回复正常"}}"#
         XCTAssertEqual(
-            DiaAIService.parseCodexStreamLine(codexCompletedLine, emittedDeltaSoFar: false),
+            ArkoAIService.parseCodexStreamLine(codexCompletedLine, emittedDeltaSoFar: false),
             .delta("Codex 本地订阅回复正常", marksPartialStream: false)
         )
 
         let grokUnauthLine = "You are not authenticated."
         XCTAssertEqual(
-            DiaAIService.parseGrokStreamLine(grokUnauthLine, emittedDeltaSoFar: false),
+            ArkoAIService.parseGrokStreamLine(grokUnauthLine, emittedDeltaSoFar: false),
             .error("You are not authenticated.")
         )
 
@@ -645,8 +645,8 @@ final class ArkoBrowserCoreTests: XCTestCase {
         try Data(script.utf8).write(to: mockCLI)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockCLI.path)
 
-        let service = DiaAIService()
-        let settings = DiaAISettings(
+        let service = ArkoAIService()
+        let settings = ArkoAISettings(
             provider: .claudeLocal,
             model: "sonnet",
             customCLIPath: mockCLI.path,
@@ -654,7 +654,7 @@ final class ArkoBrowserCoreTests: XCTestCase {
         )
         var rawCollected = ""
         var finalFollowUps: [String] = []
-        var finalAction: DiaProposedAgentAction?
+        var finalAction: ArkoProposedAgentAction?
 
         for try await ev in service.streamReply(
             userPrompt: "帮我总结并点击提交",
@@ -669,7 +669,7 @@ final class ArkoBrowserCoreTests: XCTestCase {
             }
         }
 
-        let cleaned = DiaAIService.extractRichOutput(from: rawCollected).cleanMarkdown
+        let cleaned = ArkoAIService.extractRichOutput(from: rawCollected).cleanMarkdown
         XCTAssertEqual(cleaned, "已通过本地订阅读取网页：核心结论清晰 🚀")
         XCTAssertEqual(finalFollowUps, ["继续对比分屏页"])
         XCTAssertEqual(finalAction?.action, "click")
@@ -695,7 +695,7 @@ final class ArkoBrowserCoreTests: XCTestCase {
         XCTAssertLessThanOrEqual(lightTokens.sidebarTopMix.a, 0.76)
 
         // 2. Custom Slash Skill command normalization
-        XCTAssertEqual(DiaCustomSlashSkill.normalizeCommand("  ///Code Review!! "), "/code-review")
+        XCTAssertEqual(ArkoCustomSlashSkill.normalizeCommand("  ///Code Review!! "), "/code-review")
 
         // 3. Semantic version comparison for GitHub Releases updater
         XCTAssertTrue(ArkoNativeUpdater.isNewerVersion("v0.5.1", than: "0.5.0"))
@@ -716,7 +716,7 @@ final class ArkoBrowserCoreTests: XCTestCase {
         prefs.compactTopBar = true
         prefs.onboardingCompleted = true
         prefs.customSlashSkills = [
-            DiaCustomSlashSkill(command: "eli5", icon: "💡", label: "ELI5", promptTemplate: "Explain: {{input}}")
+            ArkoCustomSlashSkill(command: "eli5", icon: "💡", label: "ELI5", promptTemplate: "Explain: {{input}}")
         ]
         sqlStore.savePreferences(prefs)
 
@@ -813,10 +813,10 @@ final class ArkoBrowserCoreTests: XCTestCase {
 
         // 5. Memories FTS5 BM25 + Writing Voice (`style` / `preference`) priority retrieval
         for i in 1...16 {
-            sqlStore.upsertMemory(DiaMemoryRecord(content: "Unrelated historical note number \(i)", category: "fact"))
+            sqlStore.upsertMemory(ArkoMemoryRecord(content: "Unrelated historical note number \(i)", category: "fact"))
         }
-        sqlStore.upsertMemory(DiaMemoryRecord(content: "Always write concise, direct prose without filler.", category: "style"))
-        sqlStore.upsertMemory(DiaMemoryRecord(content: "Preferred Rust async runtime is Tokio with Axum.", category: "fact"))
+        sqlStore.upsertMemory(ArkoMemoryRecord(content: "Always write concise, direct prose without filler.", category: "style"))
+        sqlStore.upsertMemory(ArkoMemoryRecord(content: "Preferred Rust async runtime is Tokio with Axum.", category: "fact"))
 
         let retrieved = sqlStore.searchRelevantMemories(query: "Draft an Axum Tokio handler", limit: 8)
         XCTAssertTrue(retrieved.contains(where: { $0.category == "style" && $0.content.contains("concise, direct prose") }))
@@ -825,13 +825,13 @@ final class ArkoBrowserCoreTests: XCTestCase {
         // 6. Expanded C++20 NL imperative classifier & prior-turn Agent outcome rendering
         XCTAssertEqual(ArkoNativeRuntime.classifyOmnibox("extract pricing tiers into a markdown table").intent, .diaAiPrompt)
         XCTAssertEqual(ArkoNativeRuntime.classifyOmnibox("@bookmarks rust crates").intent, .diaAiPrompt)
-        XCTAssertTrue(DiaAIService.isHighRiskDomain("https://dashboard.stripe.com/payouts"))
-        XCTAssertFalse(DiaAIService.isHighRiskDomain("https://developer.apple.com/documentation"))
+        XCTAssertTrue(ArkoAIService.isHighRiskDomain("https://dashboard.stripe.com/payouts"))
+        XCTAssertFalse(ArkoAIService.isHighRiskDomain("https://developer.apple.com/documentation"))
 
-        let executedTurn = DiaThreadMessageRecord(
+        let executedTurn = ArkoThreadMessageRecord(
             role: "assistant",
             content: "Clicking continue button.",
-            pendingAction: DiaProposedAgentAction(
+            pendingAction: ArkoProposedAgentAction(
                 action: "click",
                 refId: 7,
                 summary: "Click Continue",
@@ -840,7 +840,7 @@ final class ArkoBrowserCoreTests: XCTestCase {
             ),
             mode: .agent
         )
-        XCTAssertTrue(DiaAIService.renderPriorTurnText(executedTurn).contains("EXECUTED: click [e7]"))
+        XCTAssertTrue(ArkoAIService.renderPriorTurnText(executedTurn).contains("EXECUTED: click [e7]"))
 
         // 7. MCP 2024-11-05 `tools/list` schema validation (20 Route-A tools including Shadow Agent,
         // Network APIs, OpLog, and the external-agent permission policy + audit trail)
@@ -1584,15 +1584,15 @@ final class ArkoBrowserCoreTests: XCTestCase {
         XCTAssertTrue(responseText.contains("route_a_dual"))
     }
 
-    func testDiaSiteControlsSensitiveAIHistoryFilterAndPreferencesRoundTrip() throws {
+    func testArkoSiteControlsSensitiveAIHistoryFilterAndPreferencesRoundTrip() throws {
         // 1. Auth/login, financial, and health sites are automatically excluded from AI history search
-        XCTAssertTrue(DiaAIService.isSensitiveForAIHistory("https://wexplore.world/auth/login"))
-        XCTAssertTrue(DiaAIService.isSensitiveForAIHistory("https://accounts.google.com/signin"))
-        XCTAssertTrue(DiaAIService.isSensitiveForAIHistory("https://stripe.com/payments"))
-        XCTAssertFalse(DiaAIService.isSensitiveForAIHistory("https://developer.apple.com/documentation/swiftui"))
+        XCTAssertTrue(ArkoAIService.isSensitiveForAIHistory("https://wexplore.world/auth/login"))
+        XCTAssertTrue(ArkoAIService.isSensitiveForAIHistory("https://accounts.google.com/signin"))
+        XCTAssertTrue(ArkoAIService.isSensitiveForAIHistory("https://stripe.com/payments"))
+        XCTAssertFalse(ArkoAIService.isSensitiveForAIHistory("https://developer.apple.com/documentation/swiftui"))
 
         XCTAssertFalse(
-            DiaAIService.shouldIncludeInAIHistory(
+            ArkoAIService.shouldIncludeInAIHistory(
                 "https://wexplore.world/auth/login",
                 forceIncludedDomains: [],
                 excludedDomains: []
@@ -1600,7 +1600,7 @@ final class ArkoBrowserCoreTests: XCTestCase {
         )
         // Clicking "Include in AI history search anyway" opts the domain in
         XCTAssertTrue(
-            DiaAIService.shouldIncludeInAIHistory(
+            ArkoAIService.shouldIncludeInAIHistory(
                 "https://wexplore.world/auth/login",
                 forceIncludedDomains: ["wexplore.world"],
                 excludedDomains: []
@@ -1608,14 +1608,14 @@ final class ArkoBrowserCoreTests: XCTestCase {
         )
         // Normal sites are included unless explicitly excluded
         XCTAssertTrue(
-            DiaAIService.shouldIncludeInAIHistory(
+            ArkoAIService.shouldIncludeInAIHistory(
                 "https://developer.apple.com/documentation/swiftui",
                 forceIncludedDomains: [],
                 excludedDomains: []
             )
         )
         XCTAssertFalse(
-            DiaAIService.shouldIncludeInAIHistory(
+            ArkoAIService.shouldIncludeInAIHistory(
                 "https://developer.apple.com/documentation/swiftui",
                 forceIncludedDomains: [],
                 excludedDomains: ["apple.com"]
@@ -2603,7 +2603,7 @@ final class ArkoBrowserCoreTests: XCTestCase {
         XCTAssertEqual(ftsHits.first?.url, "https://developer.apple.com/documentation/appkit")
         XCTAssertEqual(ftsHits.first?.visitCount, 4)
 
-        var mem = DiaMemoryRecord(id: "mem-rowid-1", content: "Prefer concise Swift 6 actor concurrency", category: "fact", enabled: true)
+        var mem = ArkoMemoryRecord(id: "mem-rowid-1", content: "Prefer concise Swift 6 actor concurrency", category: "fact", enabled: true)
         store.upsertMemory(mem)
         XCTAssertTrue(store.searchRelevantMemories(query: "concurrency", limit: 6).contains(where: { $0.id == "mem-rowid-1" }))
         mem.content = "Prefer zero-copy SQLite mmap queries"
@@ -2662,10 +2662,10 @@ final class ArkoBrowserCoreTests: XCTestCase {
     }
 
     func testStreamingTrailingPartialTagByteStripper() {
-        let out1 = DiaAIService.extractRichOutput(from: "底层优化完成 🚀<arko-agent-ac")
+        let out1 = ArkoAIService.extractRichOutput(from: "底层优化完成 🚀<arko-agent-ac")
         XCTAssertEqual(out1.cleanMarkdown, "底层优化完成 🚀")
 
-        let out2 = DiaAIService.extractRichOutput(from: "结果如下\n<ARKO-FOLLOWU")
+        let out2 = ArkoAIService.extractRichOutput(from: "结果如下\n<ARKO-FOLLOWU")
         XCTAssertEqual(out2.cleanMarkdown, "结果如下")
     }
 
@@ -2857,5 +2857,78 @@ final class ArkoBrowserCoreTests: XCTestCase {
             "https://www.github.com/MistBreak/arko/",
             "https://github.com/MistBreak/arko"
         ))
+    }
+
+    func testGeminiAndCursorLocalSubscriptionCLIs() throws {
+        // Provider metadata: both new local CLIs are keyless subscription providers
+        XCTAssertTrue(ArkoAIProviderKind.geminiLocal.isLocalSubscriptionApp)
+        XCTAssertTrue(ArkoAIProviderKind.cursorLocal.isLocalSubscriptionApp)
+        XCTAssertFalse(ArkoAIProviderKind.geminiLocal.requiresAPIKey)
+        XCTAssertFalse(ArkoAIProviderKind.cursorLocal.requiresAPIKey)
+        XCTAssertEqual(ArkoAIProviderKind.geminiLocal.cliExecutableName, "gemini")
+        XCTAssertEqual(ArkoAIProviderKind.cursorLocal.cliExecutableName, "cursor-agent")
+        XCTAssertEqual(ArkoAIProviderKind.geminiLocal.defaultModelId, "gemini-default")
+        XCTAssertEqual(ArkoAIProviderKind.cursorLocal.defaultModelId, "cursor-default")
+        XCTAssertTrue(ArkoAIService.localSubscriptionProviders.contains(.geminiLocal))
+        XCTAssertTrue(ArkoAIService.localSubscriptionProviders.contains(.cursorLocal))
+
+        // Alias decoding must not fall back to the BYOK Gemini API provider
+        XCTAssertEqual(try JSONDecoder().decode(ArkoAIProviderKind.self, from: Data(#""gemini-cli""#.utf8)), .geminiLocal)
+        XCTAssertEqual(try JSONDecoder().decode(ArkoAIProviderKind.self, from: Data(#""cursor-agent""#.utf8)), .cursorLocal)
+        XCTAssertEqual(try JSONDecoder().decode(ArkoAIProviderKind.self, from: Data(#""gemini""#.utf8)), .gemini)
+
+        // Placeholder model ids must not be forwarded as explicit `-m` / `--model` arguments
+        XCTAssertNil(ArkoAIService.normalizedLocalModelArg("gemini-default", for: .geminiLocal))
+        XCTAssertNil(ArkoAIService.normalizedLocalModelArg("cursor-default", for: .cursorLocal))
+        XCTAssertEqual(ArkoAIService.normalizedLocalModelArg("gemini-2.5-pro", for: .geminiLocal), "gemini-2.5-pro")
+
+        // Gemini headless mode prints plain text; sign-in failures must surface as errors
+        XCTAssertEqual(
+            ArkoAIService.parseGeminiStreamLine("你好，这是 Gemini 本地订阅的回答", emittedDeltaSoFar: false),
+            .delta("你好，这是 Gemini 本地订阅的回答\n", marksPartialStream: true)
+        )
+        let geminiAuthLine = "Please set an Auth method in your /Users/test/.gemini/settings.json OR specify GEMINI_API_KEY env variable file before running"
+        XCTAssertEqual(
+            ArkoAIService.parseGeminiStreamLine(geminiAuthLine, emittedDeltaSoFar: false),
+            .error(geminiAuthLine)
+        )
+
+        // Cursor Agent NDJSON: only events with `timestamp_ms` and without `model_call_id` carry new text
+        let cursorDelta = #"{"type":"assistant","timestamp_ms":1730000000000,"message":{"role":"assistant","content":[{"type":"text","text":"增量"}]}}"#
+        XCTAssertEqual(
+            ArkoAIService.parseCursorStreamLine(cursorDelta, emittedDeltaSoFar: false),
+            .delta("增量", marksPartialStream: true)
+        )
+        let cursorFlush = #"{"type":"assistant","model_call_id":"call_1","message":{"role":"assistant","content":[{"type":"text","text":"增量"}]}}"#
+        XCTAssertEqual(
+            ArkoAIService.parseCursorStreamLine(cursorFlush, emittedDeltaSoFar: true),
+            .ignore
+        )
+        let cursorFull = #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"完整回答"}]}}"#
+        XCTAssertEqual(
+            ArkoAIService.parseCursorStreamLine(cursorFull, emittedDeltaSoFar: false),
+            .delta("完整回答", marksPartialStream: false)
+        )
+        let cursorResult = #"{"type":"result","subtype":"success","is_error":false,"result":"最终答案"}"#
+        XCTAssertEqual(
+            ArkoAIService.parseCursorStreamLine(cursorResult, emittedDeltaSoFar: true),
+            .ignore
+        )
+        XCTAssertEqual(
+            ArkoAIService.parseCursorStreamLine(cursorResult, emittedDeltaSoFar: false),
+            .delta("最终答案", marksPartialStream: false)
+        )
+        let cursorError = #"{"type":"result","subtype":"error","is_error":true,"result":"Authentication required"}"#
+        XCTAssertEqual(
+            ArkoAIService.parseCursorStreamLine(cursorError, emittedDeltaSoFar: false),
+            .error("Authentication required")
+        )
+        XCTAssertEqual(
+            ArkoAIService.parseCursorStreamLine(
+                "Error: Authentication required. Please run 'agent login' first.",
+                emittedDeltaSoFar: false
+            ),
+            .error("Error: Authentication required. Please run 'agent login' first.")
+        )
     }
 }

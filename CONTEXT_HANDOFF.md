@@ -3,7 +3,7 @@
 > 本文件供后续开发会话快速接手使用，记录 Route-A 颠覆性重构后的核心架构、模块拓扑与验证门禁。
 
 ## 1. 核心架构基线（Route-A 自适应双擎 + 纯 Chrome Runtime + 离屏影子 Agent + 事件溯源 SQLite + UDS 安全桥）
-- **产品名称**：**Arko** (`Arko Browser` v0.6.1) — 应用 ID `com.mistbreak.arko`，内置协议 `arko://newtab`、`arko://chat/<threadId>`。
+- **产品名称**：**Arko** (`Arko Browser` v0.7.0) — 应用 ID `com.mistbreak.arko`，内置协议 `arko://newtab`、`arko://chat/<threadId>`。
 - **自适应双引擎与跨引擎登录态热同步 (`WebSurfaceBackend.swift` + `CEFWebSurfaceBackend.swift`)**：
   - **真双擎智能路由 (`ArkoNativeRuntime.resolveEngine`)**：阅读/文档/PDF/内置页面默认自动路由至 **120Hz 低功耗原生 `WKWebView`（含每 Profile 独立 `WKWebExtensionController`）**；复杂 WebApp、开发调试、`chrome://*` 与 Chrome Web Store 自动路由至 **100% 纯 `CEF_RUNTIME_STYLE_CHROME` 多进程 Chromium M156**（已彻底废除 `CEF_RUNTIME_STYLE_ALLOY`、OSR 纹理拷贝与伪 Fork 脚手架）。
   - **跨引擎 Cookie 双向热同步 (`CompositeWebSurfaceBackend.syncCookiesBetweenEngines`)**：空间切换渲染引擎时自动双向同步 `WKHTTPCookieStore` ↔ `CefCookieManager`，保持登录态零丢失。

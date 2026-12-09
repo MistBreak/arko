@@ -951,7 +951,7 @@ private struct HorizontalPinnedFloatingCloneView: View {
     }
 }
 
-struct DiaHorizontalChromeBarView: View {
+struct ArkoHorizontalChromeBarView: View {
     @Bindable var vm: ArkoBrowserViewModel
 
     @State private var pinDrag = HorizontalPinnedStripDragController()
@@ -969,7 +969,7 @@ struct DiaHorizontalChromeBarView: View {
         Color(arkoHex: vm.effectiveSpaceHex)
     }
 
-    /// Matches `DiaAdaptiveTopBarView` Row 2 surface so the connected Chrome active tab merges seamlessly into Row 2.
+    /// Matches `ArkoAdaptiveTopBarView` Row 2 surface so the connected Chrome active tab merges seamlessly into Row 2.
     private var activeToolbarMatchedSurface: Color {
         if let tab = vm.activeTab,
            !ArkoBrowserViewModel.isInternalURL(tab.url),
@@ -1001,7 +1001,7 @@ struct DiaHorizontalChromeBarView: View {
 
             // ROW 2: Classic Address & Toolbar Row (Hidden smoothly when `compactTopBar` single-row mode is active)
             if !vm.preferences.compactTopBar {
-                DiaAdaptiveTopBarView(vm: vm, isEmbeddedUnderHorizontalTabs: true)
+                ArkoAdaptiveTopBarView(vm: vm, isEmbeddedUnderHorizontalTabs: true)
             }
         }
         .ignoresSafeArea()
@@ -1106,7 +1106,7 @@ struct DiaHorizontalChromeBarView: View {
 
                 let isEditingCompactBar = vm.commandBarOpen && !vm.commandBarCreatesNewTab
                 let compactProbeSignature = "\(vm.preferences.layoutMode.rawValue)-\(vm.preferences.compactTopBar)-\(vm.activeSpace.id)-\(vm.isAISidebarDocked)"
-                let compactParts = DiaAdaptiveTopBarView.formatURLDomainAndPath(curActiveURL ?? "")
+                let compactParts = ArkoAdaptiveTopBarView.formatURLDomainAndPath(curActiveURL ?? "")
                 let isCompactPlaceholder = curActiveURL == nil || curActiveURL == "arko://newtab" || (curActiveURL?.isEmpty ?? true)
 
                 HStack(spacing: 3) {
@@ -1152,7 +1152,7 @@ struct DiaHorizontalChromeBarView: View {
                                 vm.siteControlsMenuOpen.toggle()
                             }
                         } label: {
-                            DiaSiteControlsSlidersIcon(
+                            ArkoSiteControlsSlidersIcon(
                                 color: Color.primary.opacity(vm.siteControlsMenuOpen ? 0.92 : 0.62),
                                 size: 12
                             )
@@ -1185,7 +1185,7 @@ struct DiaHorizontalChromeBarView: View {
                                     ? Color.clear
                                     : (vm.effectiveIsDark ? Color.white.opacity(0.085) : Color(red: 0.945, green: 0.949, blue: 0.957))
                             )
-                        DiaFluorescentAddressProgressOverlay(
+                        ArkoFluorescentAddressProgressOverlay(
                             tabId: curActiveId,
                             isLoading: isCompactLoading,
                             rawProgress: compactRawProgress,
@@ -1420,7 +1420,7 @@ struct DiaHorizontalChromeBarView: View {
                         let isOpen = vm.preferences.aiSidebarOpen
                         let blueHex = vm.effectiveIsDark ? "#0A84FF" : "#0088FF"
                         HStack(spacing: 5) {
-                            DiaChatBubbleShape()
+                            ArkoChatBubbleShape()
                                 .fill(Color(arkoHex: blueHex))
                                 .frame(width: 12.5, height: 12.5)
                             Text("Chat")
@@ -1453,7 +1453,7 @@ struct DiaHorizontalChromeBarView: View {
     private var compactAddressSummary: String {
         guard let tab = vm.activeTab else { return "Arko" }
         if tab.url == "arko://newtab" {
-            return vm.isZh ? "搜索或向 Dia 提问…" : "Search or ask Dia…"
+            return vm.isZh ? "搜索或向 Arko 提问…" : "Search or ask Arko…"
         }
         let dom = ArkoBrowserViewModel.displayDomain(for: tab.url)
         if tab.title.isEmpty || tab.title == dom { return dom }

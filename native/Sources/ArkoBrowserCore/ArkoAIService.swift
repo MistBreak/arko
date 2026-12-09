@@ -1,6 +1,6 @@
 import Foundation
 
-public struct DiaSlashSkill: Identifiable, Sendable, Equatable {
+public struct ArkoSlashSkill: Identifiable, Sendable, Equatable {
     public let id: String
     public let command: String
     public let titleZh: String
@@ -8,17 +8,17 @@ public struct DiaSlashSkill: Identifiable, Sendable, Equatable {
     public let instructionTemplate: String
 }
 
-public struct DiaStreamEvent: Sendable, Equatable {
+public struct ArkoStreamEvent: Sendable, Equatable {
     public let deltaText: String
     public let isDone: Bool
     public let followUps: [String]
-    public let proposedAction: DiaProposedAgentAction?
+    public let proposedAction: ArkoProposedAgentAction?
 
     public init(
         deltaText: String = "",
         isDone: Bool = false,
         followUps: [String] = [],
-        proposedAction: DiaProposedAgentAction? = nil
+        proposedAction: ArkoProposedAgentAction? = nil
     ) {
         self.deltaText = deltaText
         self.isDone = isDone
@@ -27,9 +27,9 @@ public struct DiaStreamEvent: Sendable, Equatable {
     }
 }
 
-public struct DiaLocalAppStatus: Identifiable, Sendable, Equatable {
+public struct ArkoLocalAppStatus: Identifiable, Sendable, Equatable {
     public var id: String { provider.rawValue }
-    public let provider: DiaAIProviderKind
+    public let provider: ArkoAIProviderKind
     public let isInstalled: Bool
     public let binaryPath: String?
     public let desktopAppPath: String?
@@ -39,7 +39,7 @@ public struct DiaLocalAppStatus: Identifiable, Sendable, Equatable {
     public let loginCommand: String
 
     public init(
-        provider: DiaAIProviderKind,
+        provider: ArkoAIProviderKind,
         isInstalled: Bool,
         binaryPath: String? = nil,
         desktopAppPath: String? = nil,
@@ -59,7 +59,7 @@ public struct DiaLocalAppStatus: Identifiable, Sendable, Equatable {
     }
 }
 
-public enum DiaCLIStreamLineOutcome: Sendable, Equatable {
+public enum ArkoCLIStreamLineOutcome: Sendable, Equatable {
     case ignore
     case delta(String, marksPartialStream: Bool)
     case error(String)
@@ -82,51 +82,51 @@ private final class LockedProcessBox: @unchecked Sendable {
     }
 }
 
-/// Dia-aligned Browser AI Service:
+/// Arko Browser AI Service:
 /// - Streams directly through local subscription apps (`claude`, `codex`, `grok` CLIs) with zero API keys
 /// - Compiles multi-tab semantic snapshots inside untrusted `<untrusted_webpage_data>` boundaries to prevent prompt injection
 /// - Supports optional BYOK native structured Tool Calling (`tools` / `tool_use` / `functionDeclarations`) and local `Ollama`
 /// - Enforces a domain & sensitive-element `PermissionGate` on proposed Agent tool calls
-public struct DiaAIService: Sendable {
+public struct ArkoAIService: Sendable {
     public static let agentToolName = "arko_browser_action"
 
-    public static let builtinSkills: [DiaSlashSkill] = [
-        DiaSlashSkill(
+    public static let builtinSkills: [ArkoSlashSkill] = [
+        ArkoSlashSkill(
             id: "summarize",
             command: "/summarize",
             titleZh: "总结当前页",
             titleEn: "Summarize Page",
             instructionTemplate: "请提炼当前标签页的核心论点、关键数据与可执行结论（使用结构化要点）："
         ),
-        DiaSlashSkill(
+        ArkoSlashSkill(
             id: "translate",
             command: "/translate",
             titleZh: "双语精译",
             titleEn: "Translate",
             instructionTemplate: "请将当前选中内容或页面摘要准确翻译为中文，并保留关键专业术语原文："
         ),
-        DiaSlashSkill(
+        ArkoSlashSkill(
             id: "extract",
             command: "/extract",
             titleZh: "提取结构化信息",
             titleEn: "Extract Data",
             instructionTemplate: "请从当前页面的语义节点与正文中提取关键字段，输出清晰的 Markdown 表格："
         ),
-        DiaSlashSkill(
+        ArkoSlashSkill(
             id: "compare",
             command: "/compare",
             titleZh: "分屏多页对比",
             titleEn: "Compare Tabs",
             instructionTemplate: "请横向对比上下文中所有打开标签页（含分屏页）的异同、优缺点与核心指标："
         ),
-        DiaSlashSkill(
+        ArkoSlashSkill(
             id: "explain",
             command: "/explain",
             titleZh: "通俗解释",
             titleEn: "Explain Simply",
             instructionTemplate: "请用通俗清晰的第一性原理解释当前页面的核心技术或概念："
         ),
-        DiaSlashSkill(
+        ArkoSlashSkill(
             id: "fact-check",
             command: "/fact-check",
             titleZh: "事实核查",
@@ -315,8 +315,8 @@ public struct DiaAIService: Sendable {
 
     public static func evaluateToolPermissionGate(
         rawArgumentsJSON: String,
-        contexts: [DiaTabContextPayload] = []
-    ) -> DiaProposedAgentAction? {
+        contexts: [ArkoTabContextPayload] = []
+    ) -> ArkoProposedAgentAction? {
         guard let parsed = parseProposedActionJSON(rawArgumentsJSON) else { return nil }
 
         let activeURLs = contexts.map { $0.url.lowercased() }
@@ -356,11 +356,11 @@ public struct DiaAIService: Sendable {
 
     public static func expandPrompt(
         userPrompt: String,
-        contexts: [DiaTabContextPayload],
-        memories: [DiaMemoryRecord] = [],
+        contexts: [ArkoTabContextPayload],
+        memories: [ArkoMemoryRecord] = [],
         historyItems: [ArkoHistoryRecord] = [],
         bookmarkItems: [ArkoBookmarkRecord] = [],
-        mode: DiaAssistantIntentMode = .ask,
+        mode: ArkoAssistantIntentMode = .ask,
         preferXMLAgentTag: Bool = false
     ) -> (systemPrompt: String, compiledUserMessage: String) {
         let trimmed = userPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -496,10 +496,10 @@ public struct DiaAIService: Sendable {
     public static func extractRichOutput(from rawContent: String) -> (
         cleanMarkdown: String,
         followUps: [String],
-        proposedAction: DiaProposedAgentAction?
+        proposedAction: ArkoProposedAgentAction?
     ) {
         var working = rawContent
-        var parsedAction: DiaProposedAgentAction?
+        var parsedAction: ArkoProposedAgentAction?
 
         if let actStart = working.range(of: "<arko-agent-action>") {
             if let actEnd = working.range(of: "</arko-agent-action>", range: actStart.upperBound..<working.endIndex) {
@@ -544,7 +544,7 @@ public struct DiaAIService: Sendable {
         )
     }
 
-    public static func parseProposedActionJSON(_ jsonSlice: String) -> DiaProposedAgentAction? {
+    public static func parseProposedActionJSON(_ jsonSlice: String) -> ArkoProposedAgentAction? {
         guard let data = jsonSlice.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let action = (obj["action"] as? String)?.lowercased(),
@@ -568,7 +568,7 @@ public struct DiaAIService: Sendable {
             return nil
         }
         let safeReadOrNav = ["scroll", "open_tab", "split_view", "navigate", "wait", "go_back", "hover"].contains(action) && !pressEnter
-        return DiaProposedAgentAction(
+        return ArkoProposedAgentAction(
             action: action,
             refId: refId,
             value: val,
@@ -586,9 +586,9 @@ public struct DiaAIService: Sendable {
 
     public func generateReply(
         userPrompt: String,
-        contexts: [DiaTabContextPayload],
-        settings: DiaAISettings,
-        memories: [DiaMemoryRecord] = []
+        contexts: [ArkoTabContextPayload],
+        settings: ArkoAISettings,
+        memories: [ArkoMemoryRecord] = []
     ) async throws -> String {
         var collected = ""
         for try await event in streamReply(
@@ -602,7 +602,7 @@ public struct DiaAIService: Sendable {
         return Self.extractFollowUps(from: collected).cleanMarkdown
     }
 
-    public static func renderPriorTurnText(_ turn: DiaThreadMessageRecord) -> String {
+    public static func renderPriorTurnText(_ turn: ArkoThreadMessageRecord) -> String {
         var out = turn.content.trimmingCharacters(in: .whitespacesAndNewlines)
         if let act = turn.pendingAction, act.resolution != "pending" {
             let refTag = act.refId.map { " [e\($0)]" } ?? ""
@@ -616,14 +616,14 @@ public struct DiaAIService: Sendable {
     /// Streams real-time SSE tokens & native structured tool calls via `URLSession.bytes`.
     public func streamReply(
         userPrompt: String,
-        contexts: [DiaTabContextPayload],
-        settings: DiaAISettings,
-        memories: [DiaMemoryRecord] = [],
+        contexts: [ArkoTabContextPayload],
+        settings: ArkoAISettings,
+        memories: [ArkoMemoryRecord] = [],
         historyItems: [ArkoHistoryRecord] = [],
         bookmarkItems: [ArkoBookmarkRecord] = [],
-        mode: DiaAssistantIntentMode = .ask,
-        priorTurns: [DiaThreadMessageRecord] = []
-    ) -> AsyncThrowingStream<DiaStreamEvent, Error> {
+        mode: ArkoAssistantIntentMode = .ask,
+        priorTurns: [ArkoThreadMessageRecord] = []
+    ) -> AsyncThrowingStream<ArkoStreamEvent, Error> {
         let (systemPrompt, compiledUser) = Self.expandPrompt(
             userPrompt: userPrompt,
             contexts: contexts,
@@ -646,8 +646,8 @@ public struct DiaAIService: Sendable {
                             language: settings.language,
                             mode: mode
                         )
-                        let demoAction: DiaProposedAgentAction? = (mode == .agent && !contexts.isEmpty)
-                            ? DiaProposedAgentAction(
+                        let demoAction: ArkoProposedAgentAction? = (mode == .agent && !contexts.isEmpty)
+                            ? ArkoProposedAgentAction(
                                 action: "scroll",
                                 value: "down",
                                 summary: settings.language == "en" ? "Scroll page viewport down" : "向下平滑滚动当前页面视口",
@@ -655,8 +655,8 @@ public struct DiaAIService: Sendable {
                                 resolution: "pending"
                             )
                             : nil
-                        continuation.yield(DiaStreamEvent(deltaText: preview, isDone: false))
-                        continuation.yield(DiaStreamEvent(
+                        continuation.yield(ArkoStreamEvent(deltaText: preview, isDone: false))
+                        continuation.yield(ArkoStreamEvent(
                             deltaText: "",
                             isDone: true,
                             followUps: settings.language == "en"
@@ -697,7 +697,7 @@ public struct DiaAIService: Sendable {
                             enableTools: mode == .agent,
                             continuation: continuation
                         )
-                    case .claudeLocal, .codexLocal, .grokLocal:
+                    case .claudeLocal, .codexLocal, .grokLocal, .geminiLocal, .cursorLocal:
                         streamResult = try await streamLocalSubscriptionCLI(
                             systemPrompt: systemPrompt,
                             userMessage: compiledUser,
@@ -710,7 +710,7 @@ public struct DiaAIService: Sendable {
                     }
 
                     let rich = Self.extractRichOutput(from: streamResult.text)
-                    var resolvedAction: DiaProposedAgentAction?
+                    var resolvedAction: ArkoProposedAgentAction?
                     if let toolJSON = streamResult.nativeToolArgsJSON, !toolJSON.isEmpty {
                         resolvedAction = Self.evaluateToolPermissionGate(rawArgumentsJSON: toolJSON, contexts: contexts)
                     } else if let fallbackAction = rich.proposedAction {
@@ -727,7 +727,7 @@ public struct DiaAIService: Sendable {
                         }
                     }
 
-                    continuation.yield(DiaStreamEvent(
+                    continuation.yield(ArkoStreamEvent(
                         deltaText: "",
                         isDone: true,
                         followUps: rich.followUps,
@@ -750,14 +750,14 @@ public struct DiaAIService: Sendable {
 
     private static func buildLocalSemanticPreview(
         userPrompt: String,
-        contexts: [DiaTabContextPayload],
-        provider: DiaAIProviderKind,
+        contexts: [ArkoTabContextPayload],
+        provider: ArkoAIProviderKind,
         language: String,
-        mode: DiaAssistantIntentMode = .ask
+        mode: ArkoAssistantIntentMode = .ask
     ) -> String {
         let isEn = language == "en"
         var lines: [String] = [
-            isEn ? "### ⚡️ Dia Native AI (Local Semantic Preview)" : "### ⚡️ Dia Native AI（本地语义预览模式）",
+            isEn ? "### ⚡️ Arko Native AI (Local Semantic Preview)" : "### ⚡️ Arko Native AI（本地语义预览模式）",
             isEn
                 ? "Mounted **\(contexts.count)** live Chromium tab semantic snapshot(s):"
                 : "当前已挂载 **\(contexts.count)** 个 Chromium 实时标签页语义快照："
@@ -775,13 +775,13 @@ public struct DiaAIService: Sendable {
             lines.append(
                 isEn
                     ? "> Local `\(cliName)` CLI was not found. Install it or set its path in **Settings (⌘,)** → **AI Engine** to stream via your local subscription."
-                    : "> 未检测到本地 `\(cliName)` 应用命令。安装对应 CLI 或在 **设置 (⌘,)** → **AI 引擎** 中切换已安装的本地订阅应用（Claude / Codex / Grok）即可免密钥流式对话。"
+                    : "> 未检测到本地 `\(cliName)` 应用命令。安装对应 CLI 或在 **设置 (⌘,)** → **AI 引擎** 中切换已安装的本地订阅应用（Claude / Codex / Grok / Gemini / Cursor）即可免密钥流式对话。"
             )
         } else {
             lines.append(
                 isEn
-                    ? "> Open **Settings (⌘,)** → **AI Engine** to switch to a local subscription app (**Claude / Codex / Grok**), enter an API Key, or use local `Ollama`."
-                    : "> 打开 **设置 (⌘,)** → **AI 引擎** 可直接切换至本地订阅应用（**Claude / Codex / Grok**），或填入自定义 API Key / 使用本地 `Ollama`。"
+                    ? "> Open **Settings (⌘,)** → **AI Engine** to switch to a local subscription app (**Claude / Codex / Grok / Gemini / Cursor**), enter an API Key, or use local `Ollama`."
+                    : "> 打开 **设置 (⌘,)** → **AI 引擎** 可直接切换至本地订阅应用（**Claude / Codex / Grok / Gemini / Cursor**），或填入自定义 API Key / 使用本地 `Ollama`。"
             )
         }
         return lines.joined(separator: "\n")
@@ -792,10 +792,10 @@ public struct DiaAIService: Sendable {
     private func streamOpenAICompatible(
         systemPrompt: String,
         userMessage: String,
-        priorTurns: [DiaThreadMessageRecord],
-        settings: DiaAISettings,
+        priorTurns: [ArkoThreadMessageRecord],
+        settings: ArkoAISettings,
         enableTools: Bool,
-        continuation: AsyncThrowingStream<DiaStreamEvent, Error>.Continuation
+        continuation: AsyncThrowingStream<ArkoStreamEvent, Error>.Continuation
     ) async throws -> (text: String, nativeToolArgsJSON: String?) {
         let base = settings.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         let endpointBase = base.isEmpty
@@ -837,7 +837,7 @@ public struct DiaAIService: Sendable {
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             var errBody = ""
             for try await line in bytes.lines { errBody += line }
-            throw NSError(domain: "DiaAIService", code: 1, userInfo: [NSLocalizedDescriptionKey: errBody.isEmpty ? "HTTP Error" : errBody])
+            throw NSError(domain: "ArkoAIService", code: 1, userInfo: [NSLocalizedDescriptionKey: errBody.isEmpty ? "HTTP Error" : errBody])
         }
 
         var acc = ""
@@ -855,7 +855,7 @@ public struct DiaAIService: Sendable {
             if let delta = choices.first?["delta"] as? [String: Any] {
                 if let content = delta["content"] as? String, !content.isEmpty {
                     acc += content
-                    continuation.yield(DiaStreamEvent(deltaText: content, isDone: false))
+                    continuation.yield(ArkoStreamEvent(deltaText: content, isDone: false))
                 }
                 if let toolCalls = delta["tool_calls"] as? [[String: Any]],
                    let firstCall = toolCalls.first,
@@ -867,7 +867,7 @@ public struct DiaAIService: Sendable {
             } else if let msg = choices.first?["message"] as? [String: Any] {
                 if let content = msg["content"] as? String, !content.isEmpty {
                     acc += content
-                    continuation.yield(DiaStreamEvent(deltaText: content, isDone: false))
+                    continuation.yield(ArkoStreamEvent(deltaText: content, isDone: false))
                 }
                 if let toolCalls = msg["tool_calls"] as? [[String: Any]],
                    let firstCall = toolCalls.first,
@@ -885,10 +885,10 @@ public struct DiaAIService: Sendable {
     private func streamAnthropic(
         systemPrompt: String,
         userMessage: String,
-        priorTurns: [DiaThreadMessageRecord],
-        settings: DiaAISettings,
+        priorTurns: [ArkoThreadMessageRecord],
+        settings: ArkoAISettings,
         enableTools: Bool,
-        continuation: AsyncThrowingStream<DiaStreamEvent, Error>.Continuation
+        continuation: AsyncThrowingStream<ArkoStreamEvent, Error>.Continuation
     ) async throws -> (text: String, nativeToolArgsJSON: String?) {
         let base = settings.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         let endpointBase = base.isEmpty ? "https://api.anthropic.com/v1" : base
@@ -927,7 +927,7 @@ public struct DiaAIService: Sendable {
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             var errBody = ""
             for try await line in bytes.lines { errBody += line }
-            throw NSError(domain: "DiaAIService", code: 2, userInfo: [NSLocalizedDescriptionKey: errBody.isEmpty ? "HTTP Error" : errBody])
+            throw NSError(domain: "ArkoAIService", code: 2, userInfo: [NSLocalizedDescriptionKey: errBody.isEmpty ? "HTTP Error" : errBody])
         }
 
         var acc = ""
@@ -952,7 +952,7 @@ public struct DiaAIService: Sendable {
             if let delta = obj["delta"] as? [String: Any] {
                 if let text = delta["text"] as? String, !text.isEmpty {
                     acc += text
-                    continuation.yield(DiaStreamEvent(deltaText: text, isDone: false))
+                    continuation.yield(ArkoStreamEvent(deltaText: text, isDone: false))
                 }
                 if let partialJson = delta["partial_json"] as? String {
                     toolArgsAccumulator += partialJson
@@ -967,10 +967,10 @@ public struct DiaAIService: Sendable {
     private func streamGemini(
         systemPrompt: String,
         userMessage: String,
-        priorTurns: [DiaThreadMessageRecord],
-        settings: DiaAISettings,
+        priorTurns: [ArkoThreadMessageRecord],
+        settings: ArkoAISettings,
         enableTools: Bool,
-        continuation: AsyncThrowingStream<DiaStreamEvent, Error>.Continuation
+        continuation: AsyncThrowingStream<ArkoStreamEvent, Error>.Continuation
     ) async throws -> (text: String, nativeToolArgsJSON: String?) {
         let model = settings.model.isEmpty ? "gemini-2.5-pro" : settings.model
         let base = settings.baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
@@ -1008,7 +1008,7 @@ public struct DiaAIService: Sendable {
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             var errBody = ""
             for try await line in bytes.lines { errBody += line }
-            throw NSError(domain: "DiaAIService", code: 3, userInfo: [NSLocalizedDescriptionKey: errBody.isEmpty ? "HTTP Error" : errBody])
+            throw NSError(domain: "ArkoAIService", code: 3, userInfo: [NSLocalizedDescriptionKey: errBody.isEmpty ? "HTTP Error" : errBody])
         }
 
         var acc = ""
@@ -1026,7 +1026,7 @@ public struct DiaAIService: Sendable {
             for p in parts {
                 if let text = p["text"] as? String, !text.isEmpty {
                     acc += text
-                    continuation.yield(DiaStreamEvent(deltaText: text, isDone: false))
+                    continuation.yield(ArkoStreamEvent(deltaText: text, isDone: false))
                 }
                 if let fnCall = p["functionCall"] as? [String: Any],
                    let argsDict = fnCall["args"] as? [String: Any],
@@ -1041,11 +1041,11 @@ public struct DiaAIService: Sendable {
 
     // MARK: - Local Subscription Apps Discovery, Status & Streaming (`claude`, `codex`, `grok`)
 
-    public static let localSubscriptionProviders: [DiaAIProviderKind] = [
-        .claudeLocal, .codexLocal, .grokLocal
+    public static let localSubscriptionProviders: [ArkoAIProviderKind] = [
+        .claudeLocal, .codexLocal, .grokLocal, .geminiLocal, .cursorLocal
     ]
 
-    public static func preferredInstalledLocalProvider(customPaths: [String: String] = [:]) -> DiaAIProviderKind {
+    public static func preferredInstalledLocalProvider(customPaths: [String: String] = [:]) -> ArkoAIProviderKind {
         for candidate in localSubscriptionProviders {
             let custom = customPaths[candidate.rawValue] ?? ""
             if resolveLocalCLIExecutable(for: candidate, customPath: custom) != nil {
@@ -1061,6 +1061,7 @@ public struct DiaAIService: Sendable {
             "\(home)/.local/bin",
             "\(home)/.grok/bin",
             "\(home)/.codex/bin",
+            "\(home)/.gemini/bin",
             "/opt/homebrew/bin",
             "/usr/local/bin",
             "\(home)/.npm-global/bin",
@@ -1088,7 +1089,7 @@ public struct DiaAIService: Sendable {
         return env
     }
 
-    public static func resolveLocalCLIExecutable(for provider: DiaAIProviderKind, customPath: String = "") -> URL? {
+    public static func resolveLocalCLIExecutable(for provider: ArkoAIProviderKind, customPath: String = "") -> URL? {
         let trimmed = (customPath as NSString).expandingTildeInPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let fm = FileManager.default
         if !trimmed.isEmpty, fm.isExecutableFile(atPath: trimmed) {
@@ -1104,7 +1105,7 @@ public struct DiaAIService: Sendable {
         return nil
     }
 
-    public static func resolveDesktopAppPath(for provider: DiaAIProviderKind) -> String? {
+    public static func resolveDesktopAppPath(for provider: ArkoAIProviderKind) -> String? {
         let appNames: [String]
         switch provider {
         case .claudeLocal:
@@ -1113,6 +1114,10 @@ public struct DiaAIService: Sendable {
             appNames = ["Codex.app", "ChatGPT.app"]
         case .grokLocal:
             appNames = ["Grok.app"]
+        case .cursorLocal:
+            appNames = ["Cursor.app"]
+        case .geminiLocal:
+            appNames = ["Gemini.app"]
         default:
             return nil
         }
@@ -1129,7 +1134,7 @@ public struct DiaAIService: Sendable {
         return nil
     }
 
-    public static func loginShellCommand(for provider: DiaAIProviderKind, customPath: String = "") -> String {
+    public static func loginShellCommand(for provider: ArkoAIProviderKind, customPath: String = "") -> String {
         let exe = resolveLocalCLIExecutable(for: provider, customPath: customPath)?.path
             ?? (provider.cliExecutableName ?? "claude")
         let quotedExe = exe.contains(" ") ? "\"\(exe)\"" : exe
@@ -1140,6 +1145,11 @@ public struct DiaAIService: Sendable {
             return "\(quotedExe) login"
         case .grokLocal:
             return "\(quotedExe) login"
+        case .cursorLocal:
+            return "\(quotedExe) login"
+        case .geminiLocal:
+            // Gemini CLI signs in through its interactive `/auth` flow; launching it is the entry point.
+            return quotedExe
         default:
             return quotedExe
         }
@@ -1148,35 +1158,45 @@ public struct DiaAIService: Sendable {
     public static func inspectAllLocalApps(
         customPaths: [String: String] = [:],
         isZh: Bool = true
-    ) async -> [DiaLocalAppStatus] {
+    ) async -> [ArkoLocalAppStatus] {
         async let claude = inspectLocalAppStatus(
             for: .claudeLocal,
-            customPath: customPaths[DiaAIProviderKind.claudeLocal.rawValue] ?? "",
+            customPath: customPaths[ArkoAIProviderKind.claudeLocal.rawValue] ?? "",
             isZh: isZh
         )
         async let codex = inspectLocalAppStatus(
             for: .codexLocal,
-            customPath: customPaths[DiaAIProviderKind.codexLocal.rawValue] ?? "",
+            customPath: customPaths[ArkoAIProviderKind.codexLocal.rawValue] ?? "",
             isZh: isZh
         )
         async let grok = inspectLocalAppStatus(
             for: .grokLocal,
-            customPath: customPaths[DiaAIProviderKind.grokLocal.rawValue] ?? "",
+            customPath: customPaths[ArkoAIProviderKind.grokLocal.rawValue] ?? "",
             isZh: isZh
         )
-        return await [claude, codex, grok]
+        async let gemini = inspectLocalAppStatus(
+            for: .geminiLocal,
+            customPath: customPaths[ArkoAIProviderKind.geminiLocal.rawValue] ?? "",
+            isZh: isZh
+        )
+        async let cursor = inspectLocalAppStatus(
+            for: .cursorLocal,
+            customPath: customPaths[ArkoAIProviderKind.cursorLocal.rawValue] ?? "",
+            isZh: isZh
+        )
+        return await [claude, codex, grok, gemini, cursor]
     }
 
     public static func inspectLocalAppStatus(
-        for provider: DiaAIProviderKind,
+        for provider: ArkoAIProviderKind,
         customPath: String = "",
         isZh: Bool = true
-    ) async -> DiaLocalAppStatus {
+    ) async -> ArkoLocalAppStatus {
         let loginCmd = loginShellCommand(for: provider, customPath: customPath)
         let desktopApp = resolveDesktopAppPath(for: provider)
         guard let cliURL = resolveLocalCLIExecutable(for: provider, customPath: customPath) else {
             let notInstalledMsg = isZh ? "未检测到 CLI 命令" : "CLI not installed"
-            return DiaLocalAppStatus(
+            return ArkoLocalAppStatus(
                 provider: provider,
                 isInstalled: false,
                 binaryPath: nil,
@@ -1214,7 +1234,7 @@ public struct DiaAIService: Sendable {
                 } else {
                     detail = isZh ? "未登录（需执行 claude auth login）" : "Not signed in"
                 }
-                return DiaLocalAppStatus(
+                return ArkoLocalAppStatus(
                     provider: provider,
                     isInstalled: true,
                     binaryPath: cliURL.path,
@@ -1225,7 +1245,7 @@ public struct DiaAIService: Sendable {
                     loginCommand: loginCmd
                 )
             }
-            return DiaLocalAppStatus(
+            return ArkoLocalAppStatus(
                 provider: provider,
                 isInstalled: true,
                 binaryPath: cliURL.path,
@@ -1245,7 +1265,7 @@ public struct DiaAIService: Sendable {
             let detail = authed
                 ? (firstLine.isEmpty ? (isZh ? "已连接 ChatGPT 订阅" : "Logged in via ChatGPT") : firstLine)
                 : (isZh ? "未登录（需执行 codex login）" : "Not signed in")
-            return DiaLocalAppStatus(
+            return ArkoLocalAppStatus(
                 provider: provider,
                 isInstalled: true,
                 binaryPath: cliURL.path,
@@ -1265,7 +1285,63 @@ public struct DiaAIService: Sendable {
             let detail = authed
                 ? (isZh ? "已连接本地 Grok 订阅" : "Grok subscription active")
                 : (isZh ? "未登录（需执行 grok login）" : "Not authenticated (run grok login)")
-            return DiaLocalAppStatus(
+            return ArkoLocalAppStatus(
+                provider: provider,
+                isInstalled: true,
+                binaryPath: cliURL.path,
+                desktopAppPath: desktopApp,
+                version: versionLine,
+                isAuthenticated: authed,
+                accountDetail: detail,
+                loginCommand: loginCmd
+            )
+
+        case .geminiLocal:
+            let env = ProcessInfo.processInfo.environment
+            let hasKey = !(env["GEMINI_API_KEY"] ?? "").isEmpty || !(env["GOOGLE_API_KEY"] ?? "").isEmpty
+            let credsPath = (NSHomeDirectory() as NSString).appendingPathComponent(".gemini/oauth_creds.json")
+            let hasCreds = FileManager.default.fileExists(atPath: credsPath)
+            let authed = hasKey || hasCreds
+            let detail: String
+            if hasKey {
+                detail = isZh ? "已通过 GEMINI_API_KEY 连接" : "Connected via GEMINI_API_KEY"
+            } else if hasCreds {
+                detail = isZh ? "已检测到 Google 账号凭据" : "Google account credentials detected"
+            } else {
+                detail = isZh ? "未登录（需在终端运行 gemini 完成登录）" : "Not signed in (run gemini once to sign in)"
+            }
+            return ArkoLocalAppStatus(
+                provider: provider,
+                isInstalled: true,
+                binaryPath: cliURL.path,
+                desktopAppPath: desktopApp,
+                version: versionLine,
+                isAuthenticated: authed,
+                accountDetail: detail,
+                loginCommand: loginCmd
+            )
+
+        case .cursorLocal:
+            let env = ProcessInfo.processInfo.environment
+            let hasKey = !(env["CURSOR_API_KEY"] ?? "").isEmpty
+            let statusRes = await runQuickCommand(executable: cliURL, arguments: ["status"], timeoutSeconds: 5.0)
+            let combined = statusRes.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = combined.lowercased()
+            let notAuthed = lower.contains("not logged in")
+                || lower.contains("authentication required")
+                || lower.contains("unauthorized")
+            let authed = hasKey || (statusRes.exitCode == 0 && !notAuthed)
+            let firstLine = combined.components(separatedBy: .newlines).first?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let detail: String
+            if authed {
+                detail = firstLine.isEmpty
+                    ? (isZh ? "已连接本地 Cursor 订阅" : "Cursor subscription active")
+                    : firstLine
+            } else {
+                detail = isZh ? "未登录（需执行 cursor-agent login）" : "Not signed in (run cursor-agent login)"
+            }
+            return ArkoLocalAppStatus(
                 provider: provider,
                 isInstalled: true,
                 binaryPath: cliURL.path,
@@ -1277,7 +1353,7 @@ public struct DiaAIService: Sendable {
             )
 
         default:
-            return DiaLocalAppStatus(
+            return ArkoLocalAppStatus(
                 provider: provider,
                 isInstalled: true,
                 binaryPath: cliURL.path,
@@ -1417,11 +1493,12 @@ public struct DiaAIService: Sendable {
         }
     }
 
-    public static func normalizedLocalModelArg(_ rawModel: String, for provider: DiaAIProviderKind) -> String? {
+    public static func normalizedLocalModelArg(_ rawModel: String, for provider: ArkoAIProviderKind) -> String? {
         let trimmed = rawModel.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let defaultPlaceholders: Set<String> = [
-            "default", "auto", "claude-default", "codex-default", "grok-default"
+            "default", "auto", "claude-default", "codex-default", "grok-default",
+            "gemini-default", "cursor-default"
         ]
         if defaultPlaceholders.contains(trimmed.lowercased()) {
             return nil
@@ -1431,7 +1508,7 @@ public struct DiaAIService: Sendable {
 
     // MARK: - Deterministic JSONL Line Parsers for `claude`, `codex`, and `grok`
 
-    public static func parseClaudeStreamLine(_ rawLine: String, emittedDeltaSoFar: Bool) -> DiaCLIStreamLineOutcome {
+    public static func parseClaudeStreamLine(_ rawLine: String, emittedDeltaSoFar: Bool) -> ArkoCLIStreamLineOutcome {
         let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("{"),
               let data = trimmed.data(using: .utf8),
@@ -1487,7 +1564,7 @@ public struct DiaAIService: Sendable {
         return .ignore
     }
 
-    public static func parseCodexStreamLine(_ rawLine: String, emittedDeltaSoFar: Bool) -> DiaCLIStreamLineOutcome {
+    public static func parseCodexStreamLine(_ rawLine: String, emittedDeltaSoFar: Bool) -> ArkoCLIStreamLineOutcome {
         let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.hasPrefix("{"),
               let data = trimmed.data(using: .utf8),
@@ -1539,7 +1616,7 @@ public struct DiaAIService: Sendable {
         return .ignore
     }
 
-    public static func parseGrokStreamLine(_ rawLine: String, emittedDeltaSoFar: Bool) -> DiaCLIStreamLineOutcome {
+    public static func parseGrokStreamLine(_ rawLine: String, emittedDeltaSoFar: Bool) -> ArkoCLIStreamLineOutcome {
         let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return .ignore }
 
@@ -1601,9 +1678,84 @@ public struct DiaAIService: Sendable {
         return .delta(rawLine + "\n", marksPartialStream: true)
     }
 
+    /// Gemini CLI headless mode (`gemini -p`) writes the answer as plain text on stdout on builds without
+    /// `--output-format`, so each line is streamed as a delta and sign-in failures surface as errors.
+    public static func parseGeminiStreamLine(_ rawLine: String, emittedDeltaSoFar: Bool) -> ArkoCLIStreamLineOutcome {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return .ignore }
+        let lower = trimmed.lowercased()
+        if lower.contains("please set an auth method")
+            || lower.contains("gemini_api_key")
+            || lower.contains("not authenticated")
+            || lower.contains("not logged in")
+            || (lower.contains("please run") && lower.contains("login")) {
+            return .error(trimmed)
+        }
+        return .delta(rawLine + "\n", marksPartialStream: true)
+    }
+
+    /// Cursor Agent NDJSON parser (`cursor-agent -p --output-format stream-json --stream-partial-output`).
+    ///
+    /// With partial output enabled only assistant events that carry `timestamp_ms` **and** no `model_call_id`
+    /// contain new text; every other assistant event is a duplicate flush and must be skipped, otherwise the
+    /// answer is emitted twice.
+    public static func parseCursorStreamLine(_ rawLine: String, emittedDeltaSoFar: Bool) -> ArkoCLIStreamLineOutcome {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("{"),
+              let data = trimmed.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else {
+            let lower = trimmed.lowercased()
+            if lower.contains("authentication required") || lower.contains("not logged in") {
+                return .error(trimmed)
+            }
+            return .ignore
+        }
+
+        let type = (obj["type"] as? String) ?? ""
+
+        if type == "error" {
+            let msg = (obj["message"] as? String) ?? (obj["error"] as? String) ?? "Cursor Agent error"
+            return .error(msg)
+        }
+
+        if type == "assistant",
+           let message = obj["message"] as? [String: Any],
+           let contentArr = message["content"] as? [[String: Any]] {
+            let joined = contentArr
+                .filter { ($0["type"] as? String) == "text" }
+                .compactMap { $0["text"] as? String }
+                .joined()
+            guard !joined.isEmpty else { return .ignore }
+            let hasTimestamp = obj["timestamp_ms"] != nil
+            let hasModelCallId = obj["model_call_id"] != nil
+            if hasTimestamp && !hasModelCallId {
+                return .delta(joined, marksPartialStream: true)
+            }
+            if !emittedDeltaSoFar {
+                return .delta(joined, marksPartialStream: false)
+            }
+            return .ignore
+        }
+
+        if type == "result" {
+            let isError = (obj["is_error"] as? Bool) ?? false
+            let resultText = (obj["result"] as? String) ?? ""
+            if isError {
+                return .error(resultText.isEmpty ? "Cursor Agent execution failed" : resultText)
+            }
+            if !emittedDeltaSoFar, !resultText.isEmpty {
+                return .delta(resultText, marksPartialStream: false)
+            }
+            return .ignore
+        }
+
+        return .ignore
+    }
+
     private static func formatLocalCLIError(
         rawMessage: String,
-        provider: DiaAIProviderKind,
+        provider: ArkoAIProviderKind,
         customPath: String,
         language: String
     ) -> String {
@@ -1617,6 +1769,9 @@ public struct DiaAIService: Sendable {
             || lower.contains("oauth session expired")
             || lower.contains("not logged in")
             || (lower.contains("please run") && lower.contains("login"))
+            || lower.contains("authentication required")
+            || lower.contains("please set an auth method")
+            || lower.contains("gemini_api_key")
             || lower.contains("401") {
             if isZh {
                 return """
@@ -1646,11 +1801,11 @@ public struct DiaAIService: Sendable {
     private func streamLocalSubscriptionCLI(
         systemPrompt: String,
         userMessage: String,
-        priorTurns: [DiaThreadMessageRecord],
-        settings: DiaAISettings,
-        contexts: [DiaTabContextPayload],
-        mode: DiaAssistantIntentMode,
-        continuation: AsyncThrowingStream<DiaStreamEvent, Error>.Continuation
+        priorTurns: [ArkoThreadMessageRecord],
+        settings: ArkoAISettings,
+        contexts: [ArkoTabContextPayload],
+        mode: ArkoAssistantIntentMode,
+        continuation: AsyncThrowingStream<ArkoStreamEvent, Error>.Continuation
     ) async throws -> (text: String, nativeToolArgsJSON: String?) {
         guard let cliURL = Self.resolveLocalCLIExecutable(for: settings.provider, customPath: settings.customCLIPath) else {
             let fallback = Self.buildLocalSemanticPreview(
@@ -1660,7 +1815,7 @@ public struct DiaAIService: Sendable {
                 language: settings.language,
                 mode: mode
             )
-            continuation.yield(DiaStreamEvent(deltaText: fallback, isDone: false))
+            continuation.yield(ArkoStreamEvent(deltaText: fallback, isDone: false))
             return (fallback, nil)
         }
 
@@ -1688,9 +1843,11 @@ public struct DiaAIService: Sendable {
 
         let codexLastMessageURL = sandboxDir.appendingPathComponent("codex-last-\(UUID().uuidString).txt")
         let grokPromptFileURL = sandboxDir.appendingPathComponent("grok-prompt-\(UUID().uuidString).txt")
+        let cursorPromptFileURL = sandboxDir.appendingPathComponent("cursor-prompt-\(UUID().uuidString).txt")
         defer {
             try? fm.removeItem(at: codexLastMessageURL)
             try? fm.removeItem(at: grokPromptFileURL)
+            try? fm.removeItem(at: cursorPromptFileURL)
         }
 
         let args: [String]
@@ -1749,6 +1906,41 @@ public struct DiaAIService: Sendable {
             args = a
             stdinPayload = nil
 
+        case .geminiLocal:
+            // Gemini CLI headless mode: the payload is piped on stdin and `-p` forces non-interactive mode.
+            // Older builds (e.g. 0.1.x) have no `--output-format`, so plain stdout text is expected.
+            var a = ["-p", "Follow the request provided on standard input and answer it directly."]
+            if let explicitModel = Self.normalizedLocalModelArg(settings.model, for: .geminiLocal) {
+                a += ["-m", explicitModel]
+            }
+            args = a
+            let combined = "[System Instructions]\n\(systemPrompt)\n\n\(userPayloadWithHistory)"
+            stdinPayload = Data(combined.utf8)
+
+        case .cursorLocal:
+            // `--mode ask` keeps Cursor Agent read-only: print mode otherwise exposes write and shell tools.
+            var a = [
+                "-p",
+                "--output-format", "stream-json",
+                "--stream-partial-output",
+                "--mode", "ask",
+                "--trust"
+            ]
+            if let explicitModel = Self.normalizedLocalModelArg(settings.model, for: .cursorLocal) {
+                a += ["--model", explicitModel]
+            }
+            let combined = "[System Instructions]\n\(systemPrompt)\n\n\(userPayloadWithHistory)"
+            // cursor-agent takes the prompt as a positional argument; fall back to a file reference when the
+            // payload is too large for argv limits (multi-tab snapshots can exceed MAX_ARG_STRLEN).
+            if combined.utf8.count <= 96_000 {
+                a.append(combined)
+            } else {
+                try Data(combined.utf8).write(to: cursorPromptFileURL, options: .atomic)
+                a.append("Read the full request from \(cursorPromptFileURL.path) and answer it directly.")
+            }
+            args = a
+            stdinPayload = nil
+
         default:
             args = []
             stdinPayload = Data(userPayloadWithHistory.utf8)
@@ -1794,7 +1986,7 @@ public struct DiaAIService: Sendable {
 
             for try await line in outPipe.fileHandleForReading.bytes.lines {
                 if Task.isCancelled { break }
-                let outcome: DiaCLIStreamLineOutcome
+                let outcome: ArkoCLIStreamLineOutcome
                 switch settings.provider {
                 case .claudeLocal:
                     outcome = Self.parseClaudeStreamLine(line, emittedDeltaSoFar: emittedPartialDelta || !acc.isEmpty)
@@ -1802,6 +1994,10 @@ public struct DiaAIService: Sendable {
                     outcome = Self.parseCodexStreamLine(line, emittedDeltaSoFar: emittedPartialDelta || !acc.isEmpty)
                 case .grokLocal:
                     outcome = Self.parseGrokStreamLine(line, emittedDeltaSoFar: emittedPartialDelta || !acc.isEmpty)
+                case .geminiLocal:
+                    outcome = Self.parseGeminiStreamLine(line, emittedDeltaSoFar: emittedPartialDelta || !acc.isEmpty)
+                case .cursorLocal:
+                    outcome = Self.parseCursorStreamLine(line, emittedDeltaSoFar: emittedPartialDelta || !acc.isEmpty)
                 default:
                     outcome = .delta(line + "\n", marksPartialStream: true)
                 }
@@ -1814,7 +2010,7 @@ public struct DiaAIService: Sendable {
                         emittedPartialDelta = true
                     }
                     acc += chunk
-                    continuation.yield(DiaStreamEvent(deltaText: chunk, isDone: false))
+                    continuation.yield(ArkoStreamEvent(deltaText: chunk, isDone: false))
                 case let .error(errMsg):
                     structuredError = errMsg
                 }
@@ -1831,7 +2027,7 @@ public struct DiaAIService: Sendable {
                 .trimmingCharacters(in: .whitespacesAndNewlines),
                !fallbackStr.isEmpty {
                 acc = fallbackStr
-                continuation.yield(DiaStreamEvent(deltaText: fallbackStr, isDone: false))
+                continuation.yield(ArkoStreamEvent(deltaText: fallbackStr, isDone: false))
             }
 
             if acc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1843,7 +2039,7 @@ public struct DiaAIService: Sendable {
                         language: settings.language
                     )
                     throw NSError(
-                        domain: "DiaAIService.LocalCLI",
+                        domain: "ArkoAIService.LocalCLI",
                         code: Int(proc.terminationStatus),
                         userInfo: [NSLocalizedDescriptionKey: friendly]
                     )
@@ -1857,7 +2053,7 @@ public struct DiaAIService: Sendable {
                         language: settings.language
                     )
                     throw NSError(
-                        domain: "DiaAIService.LocalCLI",
+                        domain: "ArkoAIService.LocalCLI",
                         code: Int(proc.terminationStatus),
                         userInfo: [NSLocalizedDescriptionKey: friendly]
                     )

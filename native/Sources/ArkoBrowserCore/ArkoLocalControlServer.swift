@@ -27,7 +27,7 @@ public final class ArkoLocalControlServer: @unchecked Sendable {
         token: String = UUID().uuidString.replacingOccurrences(of: "-", with: "") + UUID().uuidString.replacingOccurrences(of: "-", with: ""),
         endpointFileURL: URL? = nil,
         socketFileURL: URL? = nil,
-        appVersion: String = "0.6.1",
+        appVersion: String = "0.7.0",
         chromiumVersion: String = ArkoNativeRuntime.embeddedCefChromiumVersion,
         commandHandler: @escaping CommandHandler
     ) {

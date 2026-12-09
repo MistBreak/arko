@@ -3,7 +3,7 @@ import Foundation
 import QuartzCore
 import ArkoBrowserCore
 
-// MARK: - Dia Native AI Streaming, Closed-Loop ReAct Agent, Selection Insight & `⌘J` Inline Write Controller
+// MARK: - Arko Native AI Streaming, Closed-Loop ReAct Agent, Selection Insight & `⌘J` Inline Write Controller
 
 @MainActor
 extension ArkoBrowserViewModel {
@@ -61,7 +61,7 @@ extension ArkoBrowserViewModel {
     }
 
     func popOutThreadToTab(_ threadId: String? = nil) {
-        let resolved: DiaChatThreadRecord
+        let resolved: ArkoChatThreadRecord
         if let tid = threadId ?? currentSidebarThread?.id,
            let hit = chatThreads.first(where: { $0.id == tid }) {
             resolved = hit
@@ -93,7 +93,7 @@ extension ArkoBrowserViewModel {
         setAISidebarOpen(true)
     }
 
-    func exportThreadMarkdown(_ thread: DiaChatThreadRecord) {
+    func exportThreadMarkdown(_ thread: ArkoChatThreadRecord) {
         guard !thread.messages.isEmpty else { return }
         var lines: [String] = [
             "# \(thread.title)",
@@ -180,7 +180,7 @@ extension ArkoBrowserViewModel {
         initialPrompt: String? = nil,
         anchorTabId: String? = nil,
         isPinned: Bool = false
-    ) -> DiaChatThreadRecord {
+    ) -> ArkoChatThreadRecord {
         let title = initialPrompt.map { String($0.prefix(34)) } ?? (isZh ? "新对话" : "New Chat")
         let resolvedAnchor: String?
         if let anchorTabId {
@@ -190,7 +190,7 @@ extension ArkoBrowserViewModel {
         } else {
             resolvedAnchor = nil
         }
-        let thread = DiaChatThreadRecord(
+        let thread = ArkoChatThreadRecord(
             spaceId: activeSpace.id,
             anchorTabId: resolvedAnchor,
             isPinned: isPinned,
@@ -238,8 +238,8 @@ extension ArkoBrowserViewModel {
         threadId explicitThreadId: String? = nil,
         includeActiveTab: Bool = true,
         includeAllTabs: Bool = false,
-        mentions: [DiaMentionChip] = [],
-        mode explicitMode: DiaAssistantIntentMode? = nil
+        mentions: [ArkoMentionChip] = [],
+        mode explicitMode: ArkoAssistantIntentMode? = nil
     ) {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let capturedQuote = quotedSelectionText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -263,7 +263,7 @@ extension ArkoBrowserViewModel {
             }
         }
         if includeAllTabs && !resolvedMentions.contains(where: { $0.kind == .allTabs }) {
-            resolvedMentions.append(DiaMentionChip(kind: .allTabs, title: isZh ? "全部打开标签" : "All Open Tabs"))
+            resolvedMentions.append(ArkoMentionChip(kind: .allTabs, title: isZh ? "全部打开标签" : "All Open Tabs"))
         }
 
         if effectivePrompt.lowercased().hasPrefix("/remember ") || effectivePrompt.hasPrefix("记住：") || effectivePrompt.hasPrefix("记住:") {
@@ -288,7 +288,7 @@ extension ArkoBrowserViewModel {
             targetThreadId = existing.id
         } else {
             let anchorId = (!hasCrossTabMentions && activeTab.map({ !Self.isInternalURL($0.url) }) == true) ? activeTab?.id : nil
-            let created = DiaChatThreadRecord(
+            let created = ArkoChatThreadRecord(
                 spaceId: activeSpace.id,
                 anchorTabId: anchorId,
                 isPinned: hasCrossTabMentions,
@@ -314,7 +314,7 @@ extension ArkoBrowserViewModel {
         quotedSelectionText = ""
         quotedTabTitle = ""
 
-        let userMsg = DiaThreadMessageRecord(
+        let userMsg = ArkoThreadMessageRecord(
             role: "user",
             content: effectivePrompt,
             quotedText: capturedQuote.isEmpty ? nil : capturedQuote,
@@ -322,11 +322,11 @@ extension ArkoBrowserViewModel {
             mode: resolvedMode
         )
         let assistantMsgId = "msg-\(UUID().uuidString.lowercased())"
-        let initialTrace = DiaTraceStep(
+        let initialTrace = ArkoTraceStep(
             label: isZh ? "正在读取内核级 AXTree 语义快照…" : "Reading kernel AXTree semantic context…",
             status: .running
         )
-        let assistantPlaceholder = DiaThreadMessageRecord(
+        let assistantPlaceholder = ArkoThreadMessageRecord(
             id: assistantMsgId,
             role: "assistant",
             content: "",
@@ -399,8 +399,8 @@ extension ArkoBrowserViewModel {
         effectivePrompt: String,
         targetThreadId: String,
         assistantMsgId: String,
-        aiSettings: DiaAISettings,
-        resolvedMode: DiaAssistantIntentMode,
+        aiSettings: ArkoAISettings,
+        resolvedMode: ArkoAssistantIntentMode,
         includeActive: Bool,
         wantAllTabs: Bool,
         explicitTabIds: [String],
@@ -408,9 +408,9 @@ extension ArkoBrowserViewModel {
         capturedQuote: String,
         includeHist: Bool,
         includeBookmarks: Bool,
-        initialPriorTurns: [DiaThreadMessageRecord],
+        initialPriorTurns: [ArkoThreadMessageRecord],
         startingStepIndex: Int,
-        existingTraceSteps: [DiaTraceStep]
+        existingTraceSteps: [ArkoTraceStep]
     ) async {
         let maxAgentSteps = 6
         var currentStep = max(1, startingStepIndex)
@@ -425,7 +425,7 @@ extension ArkoBrowserViewModel {
         let excDom = preferences.aiHistoryExcludedDomains
         let historyItems = Array(
             rawHistoryItems.filter {
-                DiaAIService.shouldIncludeInAIHistory(
+                ArkoAIService.shouldIncludeInAIHistory(
                     $0.url,
                     forceIncludedDomains: forceInc,
                     excludedDomains: excDom
@@ -440,7 +440,7 @@ extension ArkoBrowserViewModel {
         }
 
         while currentStep <= maxAgentSteps && !Task.isCancelled {
-            let collected = await collectDiaContextsWithRefs(
+            let collected = await collectArkoContextsWithRefs(
                 includeActive: (currentStep == 1) ? includeActive : true,
                 includeAll: (currentStep == 1) ? wantAllTabs : false,
                 explicitTabIds: (currentStep == 1) ? explicitTabIds : [],
@@ -455,7 +455,7 @@ extension ArkoBrowserViewModel {
             if currentStep == 1 && steps.isEmpty {
                 if !refTabs.isEmpty {
                     let pageSummary = refTabs.map(\.title).prefix(2).joined(separator: " · ")
-                    steps.append(DiaTraceStep(
+                    steps.append(ArkoTraceStep(
                         label: isZh
                             ? "已感知 \(refTabs.count) 个标签页上下文"
                             : "Read \(refTabs.count) tab snapshot\(refTabs.count == 1 ? "" : "s")",
@@ -464,7 +464,7 @@ extension ArkoBrowserViewModel {
                     ))
                 }
                 if !historyItems.isEmpty {
-                    steps.append(DiaTraceStep(
+                    steps.append(ArkoTraceStep(
                         label: isZh ? "已检索 \(historyItems.count) 条浏览历史" : "Searched \(historyItems.count) history items",
                         status: .done
                     ))
@@ -488,7 +488,7 @@ extension ArkoBrowserViewModel {
                     : "Step \(currentStep - 1) completed and AXTree re-captured. Verify whether the goal is complete: if done, provide the final answer; otherwise emit the next single browser action. Original goal: \(effectivePrompt)")
 
             var stepRawReply = ""
-            var proposedForThisStep: DiaProposedAgentAction?
+            var proposedForThisStep: ArkoProposedAgentAction?
             var stepFollowUps: [String] = []
 
             do {
@@ -509,7 +509,7 @@ extension ArkoBrowserViewModel {
                         let now = CACurrentMediaTime()
                         if event.isDone || lastFlushedAt == 0 || (now - lastFlushedAt) >= 0.028 {
                             lastFlushedAt = now
-                            let rich = DiaAIService.extractRichOutput(from: stepRawReply)
+                            let rich = ArkoAIService.extractRichOutput(from: stepRawReply)
                             let combinedText = accumulatedMarkdown.isEmpty
                                 ? rich.cleanMarkdown
                                 : (rich.cleanMarkdown.isEmpty ? accumulatedMarkdown : "\(accumulatedMarkdown)\n\n\(rich.cleanMarkdown)")
@@ -525,7 +525,7 @@ extension ArkoBrowserViewModel {
                         }
                     }
                     if event.isDone {
-                        let rich = DiaAIService.extractRichOutput(from: stepRawReply)
+                        let rich = ArkoAIService.extractRichOutput(from: stepRawReply)
                         accumulatedMarkdown = accumulatedMarkdown.isEmpty
                             ? rich.cleanMarkdown
                             : (rich.cleanMarkdown.isEmpty ? accumulatedMarkdown : "\(accumulatedMarkdown)\n\n\(rich.cleanMarkdown)")
@@ -567,7 +567,7 @@ extension ArkoBrowserViewModel {
 
             let sig = "\(act.action)|\(act.refId ?? -1)|\(act.value ?? "")|\(act.targetTabId ?? "")"
             if !seenActionSignatures.insert(sig).inserted {
-                steps.append(DiaTraceStep(
+                steps.append(ArkoTraceStep(
                     label: isZh ? "检测到重复动作循环，已安全终止自动执行" : "Stopped repeated action cycle safely",
                     status: .done
                 ))
@@ -585,7 +585,7 @@ extension ArkoBrowserViewModel {
             }
 
             if act.requiresApproval {
-                steps.append(DiaTraceStep(
+                steps.append(ArkoTraceStep(
                     label: isZh ? "第 \(currentStep) 步等待确认：\(act.summary)" : "Step \(currentStep) awaiting approval: \(act.summary)",
                     detail: act.refId.map { "[e\($0)]" },
                     status: .awaitingApproval
@@ -606,14 +606,14 @@ extension ArkoBrowserViewModel {
 
             let ok = await performBrowserAgentAction(act)
             act.resolution = ok ? "executed" : "failed"
-            steps.append(DiaTraceStep(
+            steps.append(ArkoTraceStep(
                 label: "[\(currentStep)/\(maxAgentSteps)] \(act.summary)",
                 detail: act.action.uppercased(),
                 status: ok ? .done : .error
             ))
-            workingTurns.append(DiaThreadMessageRecord(
+            workingTurns.append(ArkoThreadMessageRecord(
                 role: "assistant",
-                content: DiaAIService.extractRichOutput(from: stepRawReply).cleanMarkdown,
+                content: ArkoAIService.extractRichOutput(from: stepRawReply).cleanMarkdown,
                 pendingAction: act,
                 mode: .agent
             ))
@@ -711,7 +711,7 @@ extension ArkoBrowserViewModel {
         Task { await persistence.upsertChatThread(savedThread) }
     }
 
-    func performBrowserAgentAction(_ act: DiaProposedAgentAction) async -> Bool {
+    func performBrowserAgentAction(_ act: ArkoProposedAgentAction) async -> Bool {
         switch act.action {
         case "open_tab":
             guard let q = act.value, !q.isEmpty else { return false }
@@ -761,7 +761,7 @@ extension ArkoBrowserViewModel {
         }
     }
 
-    func syncOpenChatTabTitle(for thread: DiaChatThreadRecord) {
+    func syncOpenChatTabTitle(for thread: ArkoChatThreadRecord) {
         let chatURL = "arko://chat/\(thread.id)"
         for i in tabs.indices where tabs[i].url == chatURL && tabs[i].title != thread.title {
             tabs[i].title = thread.title
@@ -783,9 +783,9 @@ extension ArkoBrowserViewModel {
         content: String,
         followUps: [String],
         referencedUrls: [String],
-        referencedTabs: [DiaReferencedTab] = [],
-        traceSteps: [DiaTraceStep]? = nil,
-        pendingAction: DiaProposedAgentAction? = nil,
+        referencedTabs: [ArkoReferencedTab] = [],
+        traceSteps: [ArkoTraceStep]? = nil,
+        pendingAction: ArkoProposedAgentAction? = nil,
         persist: Bool = false
     ) {
         guard let tIdx = chatThreads.firstIndex(where: { $0.id == threadId }),
@@ -810,13 +810,13 @@ extension ArkoBrowserViewModel {
         }
     }
 
-    func collectDiaContextsWithRefs(
+    func collectArkoContextsWithRefs(
         includeActive: Bool,
         includeAll: Bool,
         explicitTabIds: [String] = [],
         tablessToolURLs: [(title: String, url: String)] = [],
         overrideQuote: String
-    ) async -> (payloads: [DiaTabContextPayload], referencedTabs: [DiaReferencedTab]) {
+    ) async -> (payloads: [ArkoTabContextPayload], referencedTabs: [ArkoReferencedTab]) {
         var targetTabs: [ArkoTabRecord] = []
         var seen = Set<String>()
         let appendUnique: (ArkoTabRecord) -> Void = { tab in
@@ -842,8 +842,8 @@ extension ArkoBrowserViewModel {
             }
         }
 
-        var payloads: [DiaTabContextPayload] = []
-        var refs: [DiaReferencedTab] = []
+        var payloads: [ArkoTabContextPayload] = []
+        var refs: [ArkoReferencedTab] = []
         for tab in targetTabs.prefix(8) {
             var excerpt = ""
             var selected = overrideQuote
@@ -858,7 +858,7 @@ extension ArkoBrowserViewModel {
             } else {
                 excerpt = await Self.fetchLightweightPageExcerpt(url: tab.url)
             }
-            let ctx = DiaTabContextPayload.build(
+            let ctx = ArkoTabContextPayload.build(
                 tabKey: tab.id,
                 spaceId: tab.spaceId,
                 url: tab.url,
@@ -869,7 +869,7 @@ extension ArkoBrowserViewModel {
                 networkAPIs: netAPIs
             )
             payloads.append(ctx)
-            refs.append(DiaReferencedTab(
+            refs.append(ArkoReferencedTab(
                 tabId: tab.id,
                 title: tab.title.isEmpty ? Self.displayDomain(for: tab.url) : tab.title,
                 url: tab.url
@@ -879,7 +879,7 @@ extension ArkoBrowserViewModel {
         for toolItem in tablessToolURLs.prefix(2) {
             let fetched = await Self.fetchLightweightPageExcerpt(url: toolItem.url)
             payloads.append(
-                DiaTabContextPayload(
+                ArkoTabContextPayload(
                     tabKey: "tool-ref",
                     spaceId: activeSpace.id,
                     url: toolItem.url,
@@ -889,7 +889,7 @@ extension ArkoBrowserViewModel {
                     elements: []
                 )
             )
-            refs.append(DiaReferencedTab(tabId: nil, title: toolItem.title, url: toolItem.url))
+            refs.append(ArkoReferencedTab(tabId: nil, title: toolItem.title, url: toolItem.url))
         }
         return (payloads, refs)
     }
@@ -917,12 +917,12 @@ extension ArkoBrowserViewModel {
         return String(stripped.prefix(6000))
     }
 
-    func collectDiaContexts(
+    func collectArkoContexts(
         includeActive: Bool,
         includeAll: Bool,
         overrideQuote: String
-    ) async -> [DiaTabContextPayload] {
-        await collectDiaContextsWithRefs(
+    ) async -> [ArkoTabContextPayload] {
+        await collectArkoContextsWithRefs(
             includeActive: includeActive,
             includeAll: includeAll,
             overrideQuote: overrideQuote
@@ -987,7 +987,7 @@ extension ArkoBrowserViewModel {
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let collected = await self.collectDiaContextsWithRefs(
+            let collected = await self.collectArkoContextsWithRefs(
                 includeActive: false,
                 includeAll: false,
                 explicitTabIds: [hud.tabId],
@@ -1010,7 +1010,7 @@ extension ArkoBrowserViewModel {
                     let now = CACurrentMediaTime()
                     if ev.isDone || lastFlushedAt == 0 || (now - lastFlushedAt) >= 0.028 {
                         lastFlushedAt = now
-                        self.inlineWriteHUD?.generatedPreview = DiaAIService.extractFollowUps(from: draft).cleanMarkdown
+                        self.inlineWriteHUD?.generatedPreview = ArkoAIService.extractFollowUps(from: draft).cleanMarkdown
                     }
                 }
             } catch {
@@ -1092,7 +1092,7 @@ extension ArkoBrowserViewModel {
 
         quickSelectionTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let collected = await self.collectDiaContextsWithRefs(
+            let collected = await self.collectArkoContextsWithRefs(
                 includeActive: false,
                 includeAll: false,
                 explicitTabIds: [tabId],
@@ -1114,11 +1114,11 @@ extension ArkoBrowserViewModel {
                         let now = CACurrentMediaTime()
                         if ev.isDone || lastFlushedAt == 0 || (now - lastFlushedAt) >= 0.028 {
                             lastFlushedAt = now
-                            self.quickSelectionHUD?.resultMarkdown = DiaAIService.extractRichOutput(from: raw).cleanMarkdown
+                            self.quickSelectionHUD?.resultMarkdown = ArkoAIService.extractRichOutput(from: raw).cleanMarkdown
                         }
                     }
                     if ev.isDone {
-                        self.quickSelectionHUD?.resultMarkdown = DiaAIService.extractRichOutput(from: raw).cleanMarkdown
+                        self.quickSelectionHUD?.resultMarkdown = ArkoAIService.extractRichOutput(from: raw).cleanMarkdown
                         self.quickSelectionHUD?.isStreaming = false
                     }
                 }
@@ -1153,7 +1153,7 @@ extension ArkoBrowserViewModel {
         if let existing = activeSpaceChatThreads.first(where: { $0.anchorTabId == hud.tabId }) {
             targetThreadId = existing.id
         } else {
-            let created = DiaChatThreadRecord(
+            let created = ArkoChatThreadRecord(
                 spaceId: activeSpace.id,
                 anchorTabId: hud.tabId,
                 isPinned: false,
@@ -1164,17 +1164,17 @@ extension ArkoBrowserViewModel {
         }
 
         if let tIdx = chatThreads.firstIndex(where: { $0.id == targetThreadId }) {
-            let uMsg = DiaThreadMessageRecord(
+            let uMsg = ArkoThreadMessageRecord(
                 role: "user",
                 content: actionTitle,
                 quotedText: hud.selectionText,
                 mode: .ask
             )
-            let aMsg = DiaThreadMessageRecord(
+            let aMsg = ArkoThreadMessageRecord(
                 role: "assistant",
                 content: hud.resultMarkdown,
                 referencedUrls: hud.tabURL.isEmpty ? [] : [hud.tabURL],
-                referencedTabs: hud.tabURL.isEmpty ? [] : [DiaReferencedTab(tabId: hud.tabId, title: hud.tabTitle, url: hud.tabURL)],
+                referencedTabs: hud.tabURL.isEmpty ? [] : [ArkoReferencedTab(tabId: hud.tabId, title: hud.tabTitle, url: hud.tabURL)],
                 modelLabel: preferences.aiModel,
                 mode: .ask
             )
@@ -1192,7 +1192,7 @@ extension ArkoBrowserViewModel {
     func saveMemoryQuick(_ content: String) {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let rec = DiaMemoryRecord(content: String(trimmed.prefix(400)), category: "fact")
+        let rec = ArkoMemoryRecord(content: String(trimmed.prefix(400)), category: "fact")
         memories.insert(rec, at: 0)
         Task { await persistence.upsertMemory(rec) }
         showToast(isZh ? "📌 已存入个人记忆库" : "📌 Saved to Personal Memory")
@@ -1200,8 +1200,8 @@ extension ArkoBrowserViewModel {
 
     // MARK: - Local Subscription AI Helpers
 
-    func makeCurrentAISettings() -> DiaAISettings {
-        DiaAISettings(
+    func makeCurrentAISettings() -> ArkoAISettings {
+        ArkoAISettings(
             provider: preferences.aiProvider,
             baseURL: preferences.aiBaseURL,
             apiKey: store.apiKey(for: preferences.aiProvider),
@@ -1217,32 +1217,42 @@ extension ArkoBrowserViewModel {
         let rawModel = preferences.aiModel.trimmingCharacters(in: .whitespacesAndNewlines)
         switch p {
         case .claudeLocal:
-            if let explicit = DiaAIService.normalizedLocalModelArg(rawModel, for: .claudeLocal) {
+            if let explicit = ArkoAIService.normalizedLocalModelArg(rawModel, for: .claudeLocal) {
                 return "Claude · \(explicit)"
             }
             return isZh ? "Claude · 本地订阅" : "Claude · Local"
         case .codexLocal:
-            if let explicit = DiaAIService.normalizedLocalModelArg(rawModel, for: .codexLocal) {
+            if let explicit = ArkoAIService.normalizedLocalModelArg(rawModel, for: .codexLocal) {
                 return "Codex · \(explicit)"
             }
             return isZh ? "Codex · 本地订阅" : "Codex · Local"
         case .grokLocal:
-            if let explicit = DiaAIService.normalizedLocalModelArg(rawModel, for: .grokLocal) {
+            if let explicit = ArkoAIService.normalizedLocalModelArg(rawModel, for: .grokLocal) {
                 return "Grok · \(explicit)"
             }
             return isZh ? "Grok · 本地订阅" : "Grok · Local"
+        case .geminiLocal:
+            if let explicit = ArkoAIService.normalizedLocalModelArg(rawModel, for: .geminiLocal) {
+                return "Gemini · \(explicit)"
+            }
+            return isZh ? "Gemini · 本地订阅" : "Gemini · Local"
+        case .cursorLocal:
+            if let explicit = ArkoAIService.normalizedLocalModelArg(rawModel, for: .cursorLocal) {
+                return "Cursor · \(explicit)"
+            }
+            return isZh ? "Cursor · 本地订阅" : "Cursor · Local"
         case .openaiCompatible, .anthropic, .gemini, .ollama:
             return rawModel.isEmpty ? p.defaultModelId : rawModel
         }
     }
 
-    func launchTerminalLogin(for provider: DiaAIProviderKind) {
+    func launchTerminalLogin(for provider: ArkoAIProviderKind) {
         let customPath = preferences.localCLIPaths[provider.rawValue] ?? ""
-        let loginCmd = DiaAIService.loginShellCommand(for: provider, customPath: customPath)
+        let loginCmd = ArkoAIService.loginShellCommand(for: provider, customPath: customPath)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(loginCmd, forType: .string)
 
-        let pathHeader = DiaAIService.localCLISearchDirectories().joined(separator: ":")
+        let pathHeader = ArkoAIService.localCLISearchDirectories().joined(separator: ":")
         let script = """
         #!/bin/zsh
         export PATH="\(pathHeader):$PATH"
@@ -1268,8 +1278,8 @@ extension ArkoBrowserViewModel {
         }
     }
 
-    func openLocalDesktopApp(_ provider: DiaAIProviderKind) {
-        guard let appPath = DiaAIService.resolveDesktopAppPath(for: provider) else { return }
+    func openLocalDesktopApp(_ provider: ArkoAIProviderKind) {
+        guard let appPath = ArkoAIService.resolveDesktopAppPath(for: provider) else { return }
         NSWorkspace.shared.open(URL(fileURLWithPath: appPath))
     }
 }

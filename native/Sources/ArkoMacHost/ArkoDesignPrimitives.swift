@@ -50,7 +50,7 @@ struct ArcPressableButtonStyle: ButtonStyle {
 }
 
 /// Crisp Retina 2-Track Page Controls Sliders Glyph (`1:1` Dia URL Bar Site Controls Icon).
-struct DiaSiteControlsSlidersIcon: View {
+struct ArkoSiteControlsSlidersIcon: View {
     var color: Color
     var size: CGFloat = 13.5
 
@@ -95,7 +95,7 @@ struct DiaSiteControlsSlidersIcon: View {
     }
 }
 
-struct DiaHoverIconButton: View {
+struct ArkoHoverIconButton: View {
     let systemName: String
     var size: CGFloat = 13.5
     var boxSize: CGFloat = 28
@@ -166,7 +166,7 @@ struct DiaHoverIconButton: View {
 }
 
 /// Sleek Dia-style minimal circular arc loading spinner (replaces clunky 8-spoke AppKit gear ProgressView).
-struct DiaMinimalSpinner: View {
+struct ArkoMinimalSpinner: View {
     var size: CGFloat = 13.5
     var lineWidth: CGFloat = 1.6
     var color: Color = .secondary.opacity(0.72)
@@ -194,7 +194,7 @@ struct DiaMinimalSpinner: View {
 
 // MARK: - 3. Signature Dia Blue Bubble Glyph & Arko Architectural "A" Vector Mark (`AppIcon.tsx` 1:1)
 
-struct DiaChatBubbleShape: Shape {
+struct ArkoChatBubbleShape: Shape {
     func path(in rect: CGRect) -> Path {
         let sx = rect.width / 16.0
         let sy = rect.height / 16.0
@@ -1936,10 +1936,10 @@ struct OmniboxNativeTextField: NSViewRepresentable {
 
 // MARK: - 10. Dia Fluorescent Sweep Address Bar Progress Loader (120Hz Canvas + Critically-Damped Physics)
 
-/// Pure frame-delta physics driver for `DiaFluorescentAddressProgressOverlay`.
+/// Pure frame-delta physics driver for `ArkoFluorescentAddressProgressOverlay`.
 /// Kept non-`@Observable` so 120Hz `Canvas` frame stepping never triggers SwiftUI view-tree diffing.
 @MainActor
-private final class DiaFluorescentSweepPhysics {
+private final class ArkoFluorescentSweepPhysics {
     var activeTabId: String? = nil
     var isRunning: Bool = false
     var isFinishing: Bool = false
@@ -2081,7 +2081,7 @@ private final class DiaFluorescentSweepPhysics {
 
 /// Renders Dia's low-slung cyan/aqua fluorescent sweep progress beam along the bottom rim of the address bar.
 /// Uses a single full-width GPU `Canvas` so traveling shimmer waves glide across 100% of the bar with zero mid-bar clipping.
-struct DiaFluorescentAddressProgressOverlay: View {
+struct ArkoFluorescentAddressProgressOverlay: View {
     let tabId: String?
     let isLoading: Bool
     let rawProgress: Double
@@ -2090,7 +2090,7 @@ struct DiaFluorescentAddressProgressOverlay: View {
 
     @State private var isAnimating: Bool = false
     @State private var mountedOnce: Bool = false
-    @State private var physics = DiaFluorescentSweepPhysics()
+    @State private var physics = ArkoFluorescentSweepPhysics()
 
     var body: some View {
         ZStack {

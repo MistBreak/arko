@@ -176,6 +176,83 @@ export const LEGACY_DEPRECATED_MODEL_IDS = new Set<string>([
   'llama3.3:latest'
 ])
 
+/**
+ * Local subscription CLIs Arko can stream through with zero API keys.
+ * `localCliId` selects the executable and parser in `src/main/local-cli.ts`.
+ */
+export const LOCAL_CLI_PROVIDERS: AIProviderConfig[] = [
+  {
+    id: 'local-claude',
+    name: 'Claude (Local Subscription)',
+    protocol: 'local-cli',
+    localCliId: 'claude',
+    baseUrl: '',
+    apiKey: '',
+    defaultModelId: 'claude-default',
+    models: [
+      { id: 'claude-default', label: 'Claude Subscription Default' },
+      { id: 'sonnet', label: 'Claude Sonnet' },
+      { id: 'opus', label: 'Claude Opus' }
+    ]
+  },
+  {
+    id: 'local-codex',
+    name: 'Codex · ChatGPT (Local Subscription)',
+    protocol: 'local-cli',
+    localCliId: 'codex',
+    baseUrl: '',
+    apiKey: '',
+    defaultModelId: 'codex-default',
+    models: [
+      { id: 'codex-default', label: 'Codex Subscription Default' },
+      { id: 'gpt-5-codex', label: 'GPT-5 Codex' },
+      { id: 'o4-mini', label: 'Codex o4-mini' }
+    ]
+  },
+  {
+    id: 'local-grok',
+    name: 'Grok (Local Subscription)',
+    protocol: 'local-cli',
+    localCliId: 'grok',
+    baseUrl: '',
+    apiKey: '',
+    defaultModelId: 'grok-default',
+    models: [
+      { id: 'grok-default', label: 'Grok Subscription Default' },
+      { id: 'grok-build', label: 'Grok Build' },
+      { id: 'grok-4', label: 'Grok 4' }
+    ]
+  },
+  {
+    id: 'local-gemini',
+    name: 'Gemini (Local Subscription)',
+    protocol: 'local-cli',
+    localCliId: 'gemini',
+    baseUrl: '',
+    apiKey: '',
+    defaultModelId: 'gemini-default',
+    models: [
+      { id: 'gemini-default', label: 'Gemini Subscription Default' },
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' }
+    ]
+  },
+  {
+    id: 'local-cursor',
+    name: 'Cursor (Local Subscription)',
+    protocol: 'local-cli',
+    localCliId: 'cursor',
+    baseUrl: '',
+    apiKey: '',
+    defaultModelId: 'cursor-default',
+    models: [
+      { id: 'cursor-default', label: 'Cursor Subscription Default' },
+      { id: 'gpt-5', label: 'GPT-5' },
+      { id: 'sonnet-4-thinking', label: 'Sonnet 4 Thinking' }
+    ]
+  }
+]
+
 export const DEFAULT_PROVIDERS: AIProviderConfig[] = [
   {
     id: ARKO_CLOUD_PROVIDER_ID,
@@ -230,7 +307,8 @@ export const DEFAULT_PROVIDERS: AIProviderConfig[] = [
     models: PRESET_OLLAMA_MODELS,
     websiteUrl: 'https://ollama.com',
     apiKeyUrl: 'https://ollama.com/library'
-  }
+  },
+  ...LOCAL_CLI_PROVIDERS
 ]
 
 export const PROFILE_ACCENT_PRESETS: Array<{ hex: string; label: string; labelEn: string }> = [

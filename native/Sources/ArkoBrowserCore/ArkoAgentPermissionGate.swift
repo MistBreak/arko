@@ -3,7 +3,7 @@ import Foundation
 /// Permission model for **external** agents (Claude Code, Codex, `arko` CLI, MCP clients)
 /// that drive Arko through the local control bridge.
 ///
-/// The built-in Dia Copilot already has a human-in-the-loop approval card; external agents
+/// The built-in Arko Copilot already has a human-in-the-loop approval card; external agents
 /// previously executed every mutation immediately. This gate classifies each incoming tool
 /// call and decides whether it may run, must be confirmed by the user in the browser UI,
 /// or is refused outright.
@@ -189,7 +189,7 @@ public enum ArkoAgentPermissionGate {
 
         // Hard floor: never mutate a banking / credential domain, in any mode.
         if !d.targetURL.isEmpty,
-           DiaAIService.isHighRiskDomain(d.targetURL),
+           ArkoAIService.isHighRiskDomain(d.targetURL),
            base == .mutating || base == .highRisk {
             return .deny(reason: "Blocked: mutation on a sensitive financial/credential page")
         }

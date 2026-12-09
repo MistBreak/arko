@@ -2368,7 +2368,7 @@ export const App: React.FC = () => {
                   </button>
                 </div>
 
-                {activeTab?.isLoading && <div className="dia-loading-bar" />}
+                {activeTab?.isLoading && <div className="arko-loading-bar" />}
               </div>
             )}
 
@@ -2720,8 +2720,8 @@ export const App: React.FC = () => {
                   className={`w-full h-full ${
                     spaceSwitchHud
                       ? spaceSwitchHud.dir === 'right'
-                        ? 'dia-space-slide-right'
-                        : 'dia-space-slide-left'
+                        ? 'arko-space-slide-right'
+                        : 'arko-space-slide-left'
                       : ''
                   }`}
                 >
@@ -2832,7 +2832,7 @@ export const App: React.FC = () => {
             boxShadow: `0 14px 36px -6px rgba(0, 0, 0, ${isDark ? 0.6 : 0.16})`
           }}
           className={`${
-            spaceHudLeaving ? 'dia-space-hud-out' : 'dia-space-hud'
+            spaceHudLeaving ? 'arko-space-hud-out' : 'arko-space-hud'
           } fixed bottom-6 left-1/2 z-40 px-3.5 py-1.5 rounded-full border backdrop-blur-xl flex items-center gap-2 text-xs font-medium pointer-events-none ${
             isDark ? 'text-zinc-100' : 'text-zinc-800'
           }`}
@@ -2959,7 +2959,7 @@ export const App: React.FC = () => {
                 onDrop={(e) => {
                   e.preventDefault()
                   const srcId =
-                    e.dataTransfer.getData('application/x-dia-tab-id') || draggingTabId
+                    e.dataTransfer.getData('application/x-arko-tab-id') || draggingTabId
                   setSplitDropHover(false)
                   setDraggingTabId(null)
                   if (srcId && srcId !== activeTab?.id) {

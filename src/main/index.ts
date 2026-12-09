@@ -3,6 +3,7 @@ import { existsSync } from 'fs'
 import { join } from 'path'
 import { PersistenceStore } from './store'
 import { AIService } from './ai-service'
+import { inspectAllLocalClis } from './local-cli'
 import { AccountService } from './account-service'
 import { BrowserManager } from './browser-manager'
 import { ExternalControlServer } from './control-server'
@@ -1187,6 +1188,11 @@ function registerIpcHandlers(
 
   ipcMain.handle('arko:query-provider-quota', async (_e, provider: AIProviderConfig) => {
     return await aiService.queryProviderQuota(provider)
+  })
+
+  // Local subscription CLIs (Claude / Codex / Grok / Gemini / Cursor): install + sign-in status
+  ipcMain.handle('arko:get-local-cli-statuses', async () => {
+    return await inspectAllLocalClis()
   })
 
   ipcMain.handle('arko:extract-page-context', async (_e, tabId?: string) => {

@@ -25,7 +25,7 @@ Now, **Arc is sunsetting — the desktop app stops working on December 22, 2026*
 
 **That is why Arko exists.** **Arko** (*"Arc"* in Esperanto) brings **Arc's spatial Chromium experience** and **Dia-inspired native AI** together into an **open-source, local-first browser that works everywhere**:
 
-- **Local Subscription Apps First · Zero Region Locks**: Directly reuse your signed-in local **Claude (`claude`)**, **Codex · ChatGPT (`codex`)**, and **Grok (`grok`)** subscriptions in-browser with zero API keys — plus optional **Local Ollama** and BYOK API fallbacks (**OpenAI**, **Anthropic**, **Gemini**).
+- **Local Subscription Apps First · Zero Region Locks**: Directly reuse your signed-in local **Claude (`claude`)**, **Codex · ChatGPT (`codex`)**, **Grok (`grok`)**, **Gemini (`gemini`)**, and **Cursor (`cursor-agent`)** subscriptions in-browser with zero API keys — plus optional **Local Ollama** and BYOK API fallbacks (**OpenAI**, **Anthropic**, **Gemini**).
 - **1-Click Migration Before Arc Sunsets**: Losslessly import your **Arc Spaces (`StorableSidebar.json`)**, Favorites grid, Pinned tabs & folders, plus **Chrome**, **Brave**, and **Edge** profiles, Bookmarks, History, and Safe Storage cookies on first launch.
 - **True Native Swift 6 + Embedded Chromium Engine**: Built on native AppKit/SwiftUI 120Hz `CATransaction` compositing + multi-process Embedded Chromium (`CEF`) with kernel-level C++ CDP `Accessibility.getFullAXTree` and Chrome MV3 extensions.
 - **Arc Spatial Workflow × Dia-Style AI**: M:N **Profiles & Spaces**, adaptive `Favorites` grid, `Pinned` tabs with origin restore, **Today Auto-Archive & Archive Drawer**, **Air Traffic Control** URL routing, **Site Boosts**, **Little Arc** & **Peek**, **`⌃Tab` MRU Switcher**, and **Split View** — paired with `@` multi-tab/space context, `arko://chat/` tabs, `⌘J` personal-voice inline writing, and a closed-loop ReAct browser agent.
@@ -81,7 +81,7 @@ Arc's desktop app stops working on **December 22, 2026**. Move to Arko while Arc
 2. In the first-run **Import** dialog, pick **Arc Browser**. Arko reads Arc's `StorableSidebar.json` and keeps your sidebar order: Spaces, Favorites, Pinned tabs and folders.
 3. Profiles, signed-in sessions, extensions, bookmarks, and history come along. Arc can stay open while you import.
 4. Coming from **Dia**, **Chrome**, **Edge**, or **Brave** instead? Pick it in the same dialog.
-5. Select your signed-in local **Claude / Codex / Grok** subscription in `Settings → AI Engine` (or add an optional BYOK key / local Ollama) to turn on Chat, `@` tab context, and `⌘J` writing.
+5. Select your signed-in local **Claude / Codex / Grok / Gemini / Cursor** subscription in `Settings → AI Engine` (or add an optional BYOK key / local Ollama) to turn on Chat, `@` tab context, and `⌘J` writing.
 
 ---
 

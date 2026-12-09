@@ -2,16 +2,16 @@ import AppKit
 import SwiftUI
 import ArkoBrowserCore
 
-// MARK: - 5. Right Dia Native AI Sidebar & Unified Editorial Conversation Surface
+// MARK: - 5. Right Arko Native AI Sidebar & Unified Editorial Conversation Surface
 
-struct DiaAISidebarView: View {
+struct ArkoAISidebarView: View {
     @Bindable var vm: ArkoBrowserViewModel
 
     var body: some View {
         let isFloating = !vm.preferences.aiSidebarPinned
         let radius: CGFloat = isFloating ? 13 : 10
 
-        DiaConversationPanel(vm: vm, explicitThreadId: nil, isFullTab: false)
+        ArkoConversationPanel(vm: vm, explicitThreadId: nil, isFullTab: false)
             .ignoresSafeArea()
             .background {
                 if isFloating {
@@ -46,14 +46,14 @@ struct DiaAISidebarView: View {
     }
 }
 
-struct DiaConversationPanel: View {
+struct ArkoConversationPanel: View {
     @Bindable var vm: ArkoBrowserViewModel
     let explicitThreadId: String?
     let isFullTab: Bool
 
     @State private var draftPrompt: String = ""
     @State private var includeActivePage: Bool = true
-    @State private var mentions: [DiaMentionChip] = []
+    @State private var mentions: [ArkoMentionChip] = []
     @State private var showThreadPopover: Bool = false
     @State private var showMentionPopover: Bool = false
     @State private var showModelPopover: Bool = false
@@ -62,7 +62,7 @@ struct DiaConversationPanel: View {
     @State private var rememberedMsgId: String?
     @FocusState private var composerFocused: Bool
 
-    private var currentThread: DiaChatThreadRecord? {
+    private var currentThread: ArkoChatThreadRecord? {
         if let explicitThreadId {
             return vm.chatThreads.first(where: { $0.id == explicitThreadId })
         }
@@ -173,7 +173,7 @@ struct DiaConversationPanel: View {
             }
             .buttonStyle(.plain)
             .popover(isPresented: $showThreadPopover, arrowEdge: .bottom) {
-                DiaThreadHistoryPopover(
+                ArkoThreadHistoryPopover(
                     vm: vm,
                     currentThreadId: currentThread?.id,
                     searchQuery: $threadSearchQuery,
@@ -356,7 +356,7 @@ struct DiaConversationPanel: View {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     let messages = currentThread?.messages ?? []
                     if messages.isEmpty {
-                        DiaCompanionEmptyStateView(
+                        ArkoCompanionEmptyStateView(
                             vm: vm,
                             accent: accent,
                             hasDualSplit: hasDualSplitWebPages,
@@ -368,7 +368,7 @@ struct DiaConversationPanel: View {
                     } else {
                         ForEach(Array(messages.enumerated()), id: \.element.id) { idx, msg in
                             let isLastAssistant = msg.role == "assistant" && idx == messages.count - 1
-                            DiaConversationTurnView(
+                            ArkoConversationTurnView(
                                 vm: vm,
                                 threadId: currentThread?.id ?? "",
                                 msg: msg,
@@ -437,7 +437,7 @@ struct DiaConversationPanel: View {
 
         VStack(spacing: 6) {
             if !matchingSlashSkills.isEmpty {
-                DiaSlashSkillPopupView(
+                ArkoSlashSkillPopupView(
                     vm: vm,
                     skills: matchingSlashSkills,
                     accent: accent,
@@ -572,7 +572,7 @@ struct DiaConversationPanel: View {
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showMentionPopover, arrowEdge: .top) {
-                    DiaMentionPickerPopover(
+                    ArkoMentionPickerPopover(
                         vm: vm,
                         webTabs: webTabsInSpace,
                         selectedMentions: $mentions,
@@ -702,7 +702,7 @@ struct DiaConversationPanel: View {
             }
             .buttonStyle(.plain)
             .popover(isPresented: $showModelPopover, arrowEdge: .top) {
-                DiaModelPickerPopover(vm: vm, onDismiss: { showModelPopover = false })
+                ArkoModelPickerPopover(vm: vm, onDismiss: { showModelPopover = false })
             }
 
             Spacer(minLength: 4)
@@ -856,7 +856,7 @@ struct DiaConversationPanel: View {
     }
 
     @ViewBuilder
-    private func intentSegmentButton(mode: DiaAssistantIntentMode, title: String, icon: String) -> some View {
+    private func intentSegmentButton(mode: ArkoAssistantIntentMode, title: String, icon: String) -> some View {
         let selected = vm.sidebarIntentMode == mode
         Button {
             withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
@@ -912,7 +912,7 @@ struct DiaConversationPanel: View {
         var chosenMentions = mentions
         if (resolved.contextScope == "all-tabs" || q.lowercased().hasPrefix("/compare"))
             && !chosenMentions.contains(where: { $0.kind == .allTabs }) {
-            chosenMentions.append(DiaMentionChip(kind: .allTabs, title: vm.isZh ? "全部打开标签页" : "All Open Tabs"))
+            chosenMentions.append(ArkoMentionChip(kind: .allTabs, title: vm.isZh ? "全部打开标签页" : "All Open Tabs"))
         }
         let expanded = resolved.expandedPrompt
         let shouldIncludeActive: Bool
@@ -939,7 +939,7 @@ struct DiaConversationPanel: View {
 
 // MARK: - Calm Empty State, Turn View, Unified Trace Timeline & Native Markdown Renderer
 
-private struct DiaCompanionEmptyStateView: View {
+private struct ArkoCompanionEmptyStateView: View {
     let vm: ArkoBrowserViewModel
     let accent: Color
     let hasDualSplit: Bool
@@ -989,7 +989,7 @@ private struct DiaCompanionEmptyStateView: View {
 
             // Crisp Wrapping Quick Skills
             VStack(spacing: 6) {
-                let skills = Array(DiaAIService.builtinSkills.prefix(4))
+                let skills = Array(ArkoAIService.builtinSkills.prefix(4))
                 HStack(spacing: 6) {
                     ForEach(skills.prefix(2)) { s in
                         quickPill(s)
@@ -1007,7 +1007,7 @@ private struct DiaCompanionEmptyStateView: View {
         .padding(.horizontal, 8)
     }
 
-    private func quickPill(_ skill: DiaSlashSkill) -> some View {
+    private func quickPill(_ skill: ArkoSlashSkill) -> some View {
         Button {
             onRunSkill(skill.command)
         } label: {
@@ -1029,10 +1029,10 @@ private struct DiaCompanionEmptyStateView: View {
     }
 }
 
-private struct DiaConversationTurnView: View {
+private struct ArkoConversationTurnView: View {
     let vm: ArkoBrowserViewModel
     let threadId: String
-    let msg: DiaThreadMessageRecord
+    let msg: ArkoThreadMessageRecord
     let accent: Color
     let isLastAssistant: Bool
     let isCopied: Bool
@@ -1150,7 +1150,7 @@ private struct DiaConversationTurnView: View {
 
                 // Unified Collapsible Trace Timeline Pill
                 if !msg.traceSteps.isEmpty {
-                    DiaUnifiedTraceTimelineView(steps: msg.traceSteps, isZh: vm.isZh, accent: accent)
+                    ArkoUnifiedTraceTimelineView(steps: msg.traceSteps, isZh: vm.isZh, accent: accent)
                 }
 
                 // Editorial Markdown Content
@@ -1164,7 +1164,7 @@ private struct DiaConversationTurnView: View {
                     }
                     .padding(.vertical, 4)
                 } else {
-                    DiaEditorialMarkdownView(
+                    ArkoEditorialMarkdownView(
                         markdown: msg.content,
                         isDark: vm.effectiveIsDark,
                         isZh: vm.isZh,
@@ -1181,7 +1181,7 @@ private struct DiaConversationTurnView: View {
 
                 // Human-in-the-Loop Agent Approval Card
                 if let act = msg.pendingAction {
-                    DiaAgentApprovalCardView(
+                    ArkoCopilotAgentApprovalCardView(
                         action: act,
                         isZh: vm.isZh,
                         accent: accent,
@@ -1294,8 +1294,8 @@ private struct DiaConversationTurnView: View {
     }
 }
 
-private struct DiaUnifiedTraceTimelineView: View {
-    let steps: [DiaTraceStep]
+private struct ArkoUnifiedTraceTimelineView: View {
+    let steps: [ArkoTraceStep]
     let isZh: Bool
     let accent: Color
     @State private var expanded: Bool = false
@@ -1378,7 +1378,7 @@ private struct DiaUnifiedTraceTimelineView: View {
         }
     }
 
-    private func statusColor(_ status: DiaTraceStep.Status) -> Color {
+    private func statusColor(_ status: ArkoTraceStep.Status) -> Color {
         switch status {
         case .running: return accent
         case .done: return .green
@@ -1389,8 +1389,8 @@ private struct DiaUnifiedTraceTimelineView: View {
     }
 }
 
-private struct DiaAgentApprovalCardView: View {
-    let action: DiaProposedAgentAction
+private struct ArkoCopilotAgentApprovalCardView: View {
+    let action: ArkoProposedAgentAction
     let isZh: Bool
     let accent: Color
     let onApprove: () -> Void
@@ -1468,11 +1468,11 @@ private struct DiaAgentApprovalCardView: View {
 }
 
 @MainActor
-private enum DiaMarkdownBlockCache {
-    static var entries: [String: [DiaEditorialMarkdownView.Block]] = [:]
+private enum ArkoMarkdownBlockCache {
+    static var entries: [String: [ArkoEditorialMarkdownView.Block]] = [:]
     static var order: [String] = []
 
-    static func blocks(for raw: String, builder: (String) -> [DiaEditorialMarkdownView.Block]) -> [DiaEditorialMarkdownView.Block] {
+    static func blocks(for raw: String, builder: (String) -> [ArkoEditorialMarkdownView.Block]) -> [ArkoEditorialMarkdownView.Block] {
         if let hit = entries[raw] {
             return hit
         }
@@ -1491,7 +1491,7 @@ private enum DiaMarkdownBlockCache {
 
 /// Editorial structured Markdown renderer with headings, bullet/numbered lists, blockquotes,
 /// syntax-fenced code blocks with one-click Copy, and interactive `[@Page Title]` citations.
-struct DiaEditorialMarkdownView: View {
+struct ArkoEditorialMarkdownView: View {
     let markdown: String
     let isDark: Bool
     let isZh: Bool
@@ -1524,7 +1524,7 @@ struct DiaEditorialMarkdownView: View {
     }
 
     private var blocks: [Block] {
-        DiaMarkdownBlockCache.blocks(for: markdown, builder: Self.parseBlocks)
+        ArkoMarkdownBlockCache.blocks(for: markdown, builder: Self.parseBlocks)
     }
 
     var body: some View {
@@ -1764,7 +1764,7 @@ struct DiaEditorialMarkdownView: View {
 
 // MARK: - Popovers: Thread History, @Mention Picker, Slash Skills & Model Picker
 
-private struct DiaThreadHistoryPopover: View {
+private struct ArkoThreadHistoryPopover: View {
     @Bindable var vm: ArkoBrowserViewModel
     let currentThreadId: String?
     @Binding var searchQuery: String
@@ -1774,7 +1774,7 @@ private struct DiaThreadHistoryPopover: View {
         Color(arkoHex: vm.activeSpace.themeHex)
     }
 
-    private var filteredThreads: [DiaChatThreadRecord] {
+    private var filteredThreads: [ArkoChatThreadRecord] {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let base = vm.activeSpaceChatThreads
         guard !q.isEmpty else { return base }
@@ -1900,15 +1900,15 @@ private struct DiaThreadHistoryPopover: View {
     }
 }
 
-private struct DiaMentionPickerPopover: View {
+private struct ArkoMentionPickerPopover: View {
     let vm: ArkoBrowserViewModel
     let webTabs: [ArkoTabRecord]
-    @Binding var selectedMentions: [DiaMentionChip]
+    @Binding var selectedMentions: [ArkoMentionChip]
     let onDismiss: () -> Void
 
     @State private var filterText: String = ""
 
-    private func toggleOrAdd(_ chip: DiaMentionChip) {
+    private func toggleOrAdd(_ chip: ArkoMentionChip) {
         if let idx = selectedMentions.firstIndex(where: {
             $0.kind == chip.kind && $0.tabId == chip.tabId && $0.spaceId == chip.spaceId && $0.toolId == chip.toolId
         }) {
@@ -1937,24 +1937,24 @@ private struct DiaMentionPickerPopover: View {
                 mentionRow(
                     icon: "square.stack.3d.up",
                     title: vm.isZh ? "全部打开标签页 (\(webTabs.count))" : "All Open Tabs (\(webTabs.count))",
-                    chip: DiaMentionChip(kind: .allTabs, title: vm.isZh ? "全部标签" : "All Tabs")
+                    chip: ArkoMentionChip(kind: .allTabs, title: vm.isZh ? "全部标签" : "All Tabs")
                 )
                 mentionRow(
                     icon: "star.fill",
                     title: vm.isZh ? "收藏书签 (\(vm.bookmarks.count))" : "Bookmarks (\(vm.bookmarks.count))",
-                    chip: DiaMentionChip(kind: .bookmarks, title: vm.isZh ? "收藏书签" : "Bookmarks")
+                    chip: ArkoMentionChip(kind: .bookmarks, title: vm.isZh ? "收藏书签" : "Bookmarks")
                 )
                 mentionRow(
                     icon: "clock.arrow.circlepath",
                     title: vm.isZh ? "浏览历史语义检索" : "Browsing History",
-                    chip: DiaMentionChip(kind: .history, title: vm.isZh ? "浏览历史" : "History")
+                    chip: ArkoMentionChip(kind: .history, title: vm.isZh ? "浏览历史" : "History")
                 )
 
                 ForEach(vm.spaces) { sp in
                     mentionRow(
                         icon: "rectangle.3.group",
                         title: "\(sp.iconEmoji) @\(sp.name) (\(vm.isZh ? "空间" : "Space"))",
-                        chip: DiaMentionChip(kind: .space, spaceId: sp.id, title: "\(sp.iconEmoji) \(sp.name)")
+                        chip: ArkoMentionChip(kind: .space, spaceId: sp.id, title: "\(sp.iconEmoji) \(sp.name)")
                     )
                 }
 
@@ -1964,7 +1964,7 @@ private struct DiaMentionPickerPopover: View {
                         mentionRow(
                             icon: tool.spec.symbolName,
                             title: "\(tool.spec.name) (\(vm.isZh ? "已连接" : "Connected"))",
-                            chip: DiaMentionChip(
+                            chip: ArkoMentionChip(
                                 kind: .connectedTool,
                                 toolId: tool.id,
                                 title: tool.spec.name,
@@ -1983,7 +1983,7 @@ private struct DiaMentionPickerPopover: View {
                             mentionRow(
                                 icon: "globe",
                                 title: tab.title.isEmpty ? ArkoBrowserViewModel.displayDomain(for: tab.url) : tab.title,
-                                chip: DiaMentionChip(
+                                chip: ArkoMentionChip(
                                     kind: .tab,
                                     tabId: tab.id,
                                     title: String((tab.title.isEmpty ? ArkoBrowserViewModel.displayDomain(for: tab.url) : tab.title).prefix(20)),
@@ -2000,7 +2000,7 @@ private struct DiaMentionPickerPopover: View {
         .frame(width: 268)
     }
 
-    private func mentionRow(icon: String, title: String, chip: DiaMentionChip) -> some View {
+    private func mentionRow(icon: String, title: String, chip: ArkoMentionChip) -> some View {
         let active = selectedMentions.contains(where: {
             $0.kind == chip.kind && $0.tabId == chip.tabId && $0.spaceId == chip.spaceId && $0.toolId == chip.toolId
         })
@@ -2030,7 +2030,7 @@ private struct DiaMentionPickerPopover: View {
     }
 }
 
-private struct DiaSlashSkillPopupView: View {
+private struct ArkoSlashSkillPopupView: View {
     let vm: ArkoBrowserViewModel
     let skills: [ResolvedSlashSkillItem]
     let accent: Color
@@ -2110,12 +2110,12 @@ private struct DiaSlashSkillPopupView: View {
     }
 }
 
-private struct DiaModelPickerPopover: View {
+private struct ArkoModelPickerPopover: View {
     @Bindable var vm: ArkoBrowserViewModel
     let onDismiss: () -> Void
     @State private var showBYOKSection: Bool = false
 
-    private var localPresets: [(provider: DiaAIProviderKind, models: [(id: String, labelZh: String, labelEn: String, badge: String)])] {
+    private var localPresets: [(provider: ArkoAIProviderKind, models: [(id: String, labelZh: String, labelEn: String, badge: String)])] {
         [
             (.claudeLocal, [
                 ("claude-default", "Claude 默认订阅", "Claude Subscription Default", "⚡️ Auto"),
@@ -2131,11 +2131,21 @@ private struct DiaModelPickerPopover: View {
                 ("grok-default", "Grok 默认订阅", "Grok Subscription Default", "⚡️ Auto"),
                 ("grok-build", "Grok Build", "Grok Build", "🚀 Build"),
                 ("grok-4", "Grok 4", "Grok 4", "🧠 Deep")
+            ]),
+            (.geminiLocal, [
+                ("gemini-default", "Gemini 默认订阅", "Gemini Subscription Default", "⚡️ Auto"),
+                ("gemini-2.5-pro", "Gemini 2.5 Pro", "Gemini 2.5 Pro", "🧠 Deep"),
+                ("gemini-2.5-flash", "Gemini 2.5 Flash", "Gemini 2.5 Flash", "💨 Fast")
+            ]),
+            (.cursorLocal, [
+                ("cursor-default", "Cursor 默认订阅", "Cursor Subscription Default", "⚡️ Auto"),
+                ("gpt-5", "GPT-5", "GPT-5", "💻 Code"),
+                ("sonnet-4-thinking", "Sonnet 4 Thinking", "Sonnet 4 Thinking", "🧠 Deep")
             ])
         ]
     }
 
-    private var byokPresets: [(provider: DiaAIProviderKind, base: String, models: [(id: String, badge: String)])] {
+    private var byokPresets: [(provider: ArkoAIProviderKind, base: String, models: [(id: String, badge: String)])] {
         [
             (.ollama, "http://127.0.0.1:11434/v1", [
                 ("qwen3:latest", "🏠 Local"),
@@ -2156,9 +2166,9 @@ private struct DiaModelPickerPopover: View {
         ]
     }
 
-    private func isCLIInstalled(_ provider: DiaAIProviderKind) -> Bool {
+    private func isCLIInstalled(_ provider: ArkoAIProviderKind) -> Bool {
         let custom = vm.preferences.localCLIPaths[provider.rawValue] ?? ""
-        return DiaAIService.resolveLocalCLIExecutable(for: provider, customPath: custom) != nil
+        return ArkoAIService.resolveLocalCLIExecutable(for: provider, customPath: custom) != nil
     }
 
     var body: some View {
@@ -2309,11 +2319,13 @@ private struct DiaModelPickerPopover: View {
         }
     }
 
-    private func providerTitle(_ p: DiaAIProviderKind) -> String {
+    private func providerTitle(_ p: ArkoAIProviderKind) -> String {
         switch p {
         case .claudeLocal: return "CLAUDE CODE"
         case .codexLocal: return "CODEX · CHATGPT"
         case .grokLocal: return "GROK"
+        case .geminiLocal: return "GEMINI CLI"
+        case .cursorLocal: return "CURSOR AGENT"
         case .openaiCompatible: return "OPENAI / COMPATIBLE"
         case .anthropic: return "ANTHROPIC API"
         case .gemini: return "GOOGLE GEMINI API"

@@ -41,7 +41,7 @@ function enhanceArkoMarkdownHtml(rawHtml: string, lang?: AppLanguage): string {
   let enhanced = rawHtml.replace(/<pre><code([^>]*)>/gi, (_match, attrs: string) => {
     const langMatch = attrs.match(/language-([a-z0-9_+-]+)/i)
     const langLabel = langMatch ? langMatch[1] : 'code'
-    return `<div class="dia-code-wrap"><div class="dia-code-bar"><span class="dia-code-lang">${escapeHtmlAttr(langLabel)}</span><button type="button" class="dia-copy-code-btn" data-dia-copy-code="1">${escapeHtmlAttr(copyLabel)}</button></div><pre><code${attrs}>`
+    return `<div class="arko-code-wrap"><div class="arko-code-bar"><span class="arko-code-lang">${escapeHtmlAttr(langLabel)}</span><button type="button" class="arko-copy-code-btn" data-arko-copy-code="1">${escapeHtmlAttr(copyLabel)}</button></div><pre><code${attrs}>`
   })
   enhanced = enhanced.replace(/<\/code><\/pre>/gi, '</code></pre></div>')
 
@@ -49,7 +49,7 @@ function enhanceArkoMarkdownHtml(rawHtml: string, lang?: AppLanguage): string {
     /(?:<code>)?\[@([^\]<\n]{1,64})\](?:<\/code>)?/g,
     (_m, citeTitle: string) => {
       const clean = citeTitle.trim()
-      return `<button type="button" class="dia-cite-pill" data-dia-cite="${escapeHtmlAttr(clean)}" title="${escapeHtmlAttr(jumpHintPrefix + clean)}">@${escapeHtmlAttr(clean.slice(0, 26))}</button>`
+      return `<button type="button" class="arko-cite-pill" data-arko-cite="${escapeHtmlAttr(clean)}" title="${escapeHtmlAttr(jumpHintPrefix + clean)}">@${escapeHtmlAttr(clean.slice(0, 26))}</button>`
     }
   )
 
@@ -277,10 +277,10 @@ export const ChatMarkdown: React.FC<MarkdownProps> = React.memo(
       if (!target) return
 
       // 1) Handle Code Copy button
-      const copyBtn = target.closest('[data-dia-copy-code]') as HTMLButtonElement | null
+      const copyBtn = target.closest('[data-arko-copy-code]') as HTMLButtonElement | null
       if (copyBtn) {
         e.preventDefault()
-        const wrap = copyBtn.closest('.dia-code-wrap')
+        const wrap = copyBtn.closest('.arko-code-wrap')
         const codeEl = wrap?.querySelector('pre code')
         const rawCode = codeEl?.textContent || ''
         if (rawCode) {
@@ -295,10 +295,10 @@ export const ChatMarkdown: React.FC<MarkdownProps> = React.memo(
       }
 
       // 2) Handle [@Citation] pill click
-      const citeBtn = target.closest('[data-dia-cite]') as HTMLButtonElement | null
+      const citeBtn = target.closest('[data-arko-cite]') as HTMLButtonElement | null
       if (citeBtn) {
         e.preventDefault()
-        const citeTitle = citeBtn.getAttribute('data-dia-cite') || ''
+        const citeTitle = citeBtn.getAttribute('data-arko-cite') || ''
         if (citeTitle && onClickCitation) {
           onClickCitation(citeTitle)
         }
@@ -324,7 +324,7 @@ export const ChatMarkdown: React.FC<MarkdownProps> = React.memo(
     return (
       <div
         onClick={handleContainerClick}
-        className={`dia-prose ${className}`}
+        className={`arko-prose ${className}`}
         dangerouslySetInnerHTML={innerHtmlObj}
       />
     )

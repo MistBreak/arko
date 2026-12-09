@@ -60,7 +60,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
     let store: ArkoSQLiteStore
     let persistence: ArkoPersistenceActor
     let extensionManager: ArkoExtensionManager
-    let aiService = DiaAIService()
+    let aiService = ArkoAIService()
     let surfaceBackend: WebSurfaceBackend
     @ObservationIgnored lazy var shadowAgentPool = ArkoShadowAgentPool(workspace: self)
     private var controlServer: ArkoLocalControlServer?
@@ -101,11 +101,11 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
             bookmarksIndexDirty = true
         }
     }
-    var memories: [DiaMemoryRecord] = []
+    var memories: [ArkoMemoryRecord] = []
     var archivedTabs: [ArkoArchivedTabRecord] = []
     var airTrafficRules: [ArkoAirTrafficRuleRecord] = []
     var siteBoosts: [ArkoSiteBoostRecord] = []
-    var chatThreads: [DiaChatThreadRecord] = []
+    var chatThreads: [ArkoChatThreadRecord] = []
     var installedExtensions: [ArkoExtensionRecord] = []
     var cachedRecentHistoryForTools: [ArkoHistoryRecord] = []
     private var maintenanceTask: Task<Void, Never>?
@@ -769,7 +769,7 @@ final class ArkoSharedWorkspace: WebSurfaceEventsDelegate {
             guard controlServer == nil else { return }
             let liveChromium = CEFWebSurfaceBackend.liveChromiumVersionFallback(runtime.chromiumBaselineVersion)
             let server = ArkoLocalControlServer(
-                appVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.1",
+                appVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.7.0",
                 chromiumVersion: liveChromium
             ) { [weak self] name, argsJson in
                 guard let self else { return "{}" }

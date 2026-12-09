@@ -139,8 +139,8 @@ function filterAllowedAttributes(
   const clean = new Map<string, string>()
 
   if (tag === 'button') {
-    const isCopyBtn = rawAttrs.get('data-dia-copy-code') === '1'
-    const citeVal = rawAttrs.get('data-dia-cite')
+    const isCopyBtn = rawAttrs.get('data-arko-copy-code') === '1'
+    const citeVal = rawAttrs.get('data-arko-cite')
     // Only allow internal Arko Markdown UI buttons (copy code & citation pills)
     if (!isCopyBtn && !citeVal) {
       return null
@@ -148,8 +148,8 @@ function filterAllowedAttributes(
     clean.set('type', 'button')
     const cls = sanitizeClassAttr(rawAttrs.get('class') || '')
     if (cls) clean.set('class', cls)
-    if (isCopyBtn) clean.set('data-dia-copy-code', '1')
-    if (citeVal) clean.set('data-dia-cite', citeVal.slice(0, 128))
+    if (isCopyBtn) clean.set('data-arko-copy-code', '1')
+    if (citeVal) clean.set('data-arko-cite', citeVal.slice(0, 128))
     const title = rawAttrs.get('title')
     if (title) clean.set('title', title.slice(0, 200))
     return clean

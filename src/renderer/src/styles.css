@@ -31,7 +31,7 @@
   scrollbar-width: none;
 }
 
-/* Subtle custom scrollbars matching Dia Calm UI */
+/* Subtle custom scrollbars matching Arko Calm UI */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -48,6 +48,24 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(120, 120, 130, 0.4);
+}
+
+/* Keyboard focus ring: consistent across sidebar rows, pills, buttons and inputs */
+:focus-visible {
+  outline: 2px solid rgba(99, 102, 241, 0.55);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Respect the system reduced-motion setting for spring transitions and shimmer bars */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 :root {
@@ -210,22 +228,22 @@
   }
 }
 
-.dia-space-slide-right {
+.arko-space-slide-right {
   will-change: transform, opacity;
   animation: diaSlideInFromRight 210ms var(--arc-spring) both;
 }
 
-.dia-space-slide-left {
+.arko-space-slide-left {
   will-change: transform, opacity;
   animation: diaSlideInFromLeft 210ms var(--arc-spring) both;
 }
 
-.dia-space-hud {
+.arko-space-hud {
   will-change: transform, opacity;
   animation: diaSpaceHudPop 195ms var(--arc-spring) both;
 }
 
-.dia-space-hud-out {
+.arko-space-hud-out {
   will-change: transform, opacity;
   animation: diaSpaceHudOut 145ms var(--arc-exit) both;
 }
@@ -272,12 +290,12 @@
   }
 }
 
-.dia-smartbar-enter {
+.arko-smartbar-enter {
   will-change: transform, opacity;
   animation: diaSmartBarIn 145ms var(--arc-spring) both;
 }
 
-.dia-smartbar-exit {
+.arko-smartbar-exit {
   will-change: transform, opacity;
   animation: diaSmartBarOut 105ms var(--arc-exit) both;
 }
@@ -359,7 +377,7 @@
 }
 
 /* Tactile Arc press micro-interactions */
-@property --dia-title-end-alpha {
+@property --arko-title-end-alpha {
   syntax: '<number>';
   inherits: false;
   initial-value: 1;
@@ -368,24 +386,24 @@
 @keyframes diaTabTitleFadeOnOverflow {
   from,
   to {
-    --dia-title-end-alpha: 0;
+    --arko-title-end-alpha: 0;
   }
 }
 
 /* Arc / Dia full-bleed tab title: crisp when fitting, soft right-edge fade when overflowing */
-.dia-tab-title {
+.arko-tab-title {
   overflow-x: hidden;
   white-space: nowrap;
-  --dia-title-end-alpha: 1;
+  --arko-title-end-alpha: 1;
   -webkit-mask-image: linear-gradient(
     to right,
     #000 calc(100% - 18px),
-    rgba(0, 0, 0, var(--dia-title-end-alpha)) 100%
+    rgba(0, 0, 0, var(--arko-title-end-alpha)) 100%
   );
   mask-image: linear-gradient(
     to right,
     #000 calc(100% - 18px),
-    rgba(0, 0, 0, var(--dia-title-end-alpha)) 100%
+    rgba(0, 0, 0, var(--arko-title-end-alpha)) 100%
   );
   animation: diaTabTitleFadeOnOverflow linear both;
   animation-timeline: scroll(self inline);
@@ -419,23 +437,23 @@
   transform: scale(0.95);
 }
 
-.dia-pin-tile {
+.arko-pin-tile {
   transition:
     transform 130ms var(--arc-spring),
     background-color 140ms ease,
     box-shadow 140ms ease;
 }
 
-.dia-pin-tile:active {
+.arko-pin-tile:active {
   transform: scale(0.96);
 }
 
-.dia-liquid-pill {
+.arko-liquid-pill {
   backdrop-filter: blur(16px) saturate(170%);
   -webkit-backdrop-filter: blur(16px) saturate(170%);
 }
 
-.dia-loading-bar {
+.arko-loading-bar {
   position: absolute;
   left: 0;
   right: 0;
@@ -446,7 +464,7 @@
   pointer-events: none;
 }
 
-.dia-loading-bar::after {
+.arko-loading-bar::after {
   content: "";
   display: block;
   width: 40%;
@@ -456,45 +474,45 @@
 }
 
 /* Markdown prose inside Dia AI Sidebar & Chat Tabs */
-.dia-prose {
+.arko-prose {
   font-size: 13.5px;
   line-height: 1.68;
   word-break: break-word;
   user-select: text;
 }
 
-.dia-prose p {
+.arko-prose p {
   margin: 0.55em 0;
 }
 
-.dia-prose p:first-child {
+.arko-prose p:first-child {
   margin-top: 0;
 }
 
-.dia-prose p:last-child {
+.arko-prose p:last-child {
   margin-bottom: 0;
 }
 
-.dia-prose h1, .dia-prose h2, .dia-prose h3, .dia-prose h4 {
+.arko-prose h1, .arko-prose h2, .arko-prose h3, .arko-prose h4 {
   font-weight: 600;
   margin: 0.95em 0 0.4em;
   line-height: 1.35;
 }
 
-.dia-prose h1 { font-size: 1.2em; }
-.dia-prose h2 { font-size: 1.1em; }
-.dia-prose h3 { font-size: 1.02em; }
+.arko-prose h1 { font-size: 1.2em; }
+.arko-prose h2 { font-size: 1.1em; }
+.arko-prose h3 { font-size: 1.02em; }
 
-.dia-prose ul, .dia-prose ol {
+.arko-prose ul, .arko-prose ol {
   margin: 0.5em 0;
   padding-left: 1.35em;
 }
 
-.dia-prose ul { list-style-type: disc; }
-.dia-prose ol { list-style-type: decimal; }
-.dia-prose li { margin: 0.25em 0; }
+.arko-prose ul { list-style-type: disc; }
+.arko-prose ol { list-style-type: decimal; }
+.arko-prose li { margin: 0.25em 0; }
 
-.dia-prose code {
+.arko-prose code {
   font-family: "SF Mono", "JetBrains Mono", Menlo, monospace;
   font-size: 0.88em;
   padding: 0.15em 0.4em;
@@ -502,7 +520,7 @@
   background: rgba(127, 127, 140, 0.14);
 }
 
-.dia-code-wrap {
+.arko-code-wrap {
   margin: 0.75em 0;
   border-radius: 11px;
   overflow: hidden;
@@ -510,7 +528,7 @@
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.dia-code-bar {
+.arko-code-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -522,13 +540,13 @@
   user-select: none;
 }
 
-.dia-code-lang {
+.arko-code-lang {
   font-family: "SF Mono", Menlo, monospace;
   text-transform: lowercase;
   opacity: 0.8;
 }
 
-.dia-copy-code-btn {
+.arko-copy-code-btn {
   appearance: none;
   border: 0;
   background: rgba(255, 255, 255, 0.08);
@@ -541,12 +559,12 @@
   transition: background 120ms ease;
 }
 
-.dia-copy-code-btn:hover {
+.arko-copy-code-btn:hover {
   background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
 }
 
-.dia-prose pre {
+.arko-prose pre {
   margin: 0;
   padding: 0.75em 0.9em;
   background: #18181b;
@@ -554,12 +572,12 @@
   overflow-x: auto;
 }
 
-.dia-prose > pre {
+.arko-prose > pre {
   margin: 0.7em 0;
   border-radius: 10px;
 }
 
-.dia-prose pre code {
+.arko-prose pre code {
   background: transparent;
   padding: 0;
   color: inherit;
@@ -567,7 +585,7 @@
 }
 
 /* Interactive [@Page Title] source citation badge */
-.dia-cite-pill {
+.arko-cite-pill {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -585,55 +603,55 @@
   transition: background 120ms ease, color 120ms ease;
 }
 
-.dark .dia-cite-pill {
+.dark .arko-cite-pill {
   color: #d4d4d8;
   border-color: rgba(255, 255, 255, 0.14);
   background: rgba(255, 255, 255, 0.08);
 }
 
-.dia-cite-pill:hover {
+.arko-cite-pill:hover {
   background: #27272a;
   color: #ffffff;
 }
 
-.dark .dia-cite-pill:hover {
+.dark .arko-cite-pill:hover {
   background: #e4e4e7;
   color: #18181b;
 }
 
-.dia-prose blockquote {
+.arko-prose blockquote {
   border-left: 2px solid rgba(161, 161, 170, 0.45);
   padding-left: 0.8em;
   margin: 0.6em 0;
   opacity: 0.85;
 }
 
-.dia-prose table {
+.arko-prose table {
   width: 100%;
   border-collapse: collapse;
   margin: 0.75em 0;
   font-size: 12.5px;
 }
 
-.dia-prose th, .dia-prose td {
+.arko-prose th, .arko-prose td {
   border: 1px solid rgba(127, 127, 140, 0.22);
   padding: 6px 8px;
   text-align: left;
 }
 
-.dia-prose th {
+.arko-prose th {
   background: rgba(127, 127, 140, 0.08);
   font-weight: 600;
 }
 
-.dia-prose a {
+.arko-prose a {
   color: inherit;
   text-decoration: underline;
   text-decoration-color: rgba(161, 161, 170, 0.6);
   text-underline-offset: 2.5px;
 }
 
-.dark .dia-prose a {
+.dark .arko-prose a {
   color: #f4f4f5;
 }
 

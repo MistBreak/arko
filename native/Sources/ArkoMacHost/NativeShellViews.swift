@@ -1482,7 +1482,7 @@ struct ArcVerticalSidebarView: View {
             Spacer(minLength: 2)
 
             if isFloatingPeek {
-                DiaHoverIconButton(
+                ArkoHoverIconButton(
                     systemName: "sidebar.left",
                     size: 12.5,
                     boxSize: 24,
@@ -1969,7 +1969,7 @@ struct ArcVerticalSidebarView: View {
             return vm.isZh ? "搜索或输入网址…" : "Search or enter URL…"
         }
         if tab.url == "arko://newtab" {
-            return vm.isZh ? "搜索或向 Dia 提问…" : "Search or ask anything…"
+            return vm.isZh ? "搜索或向 Arko 提问…" : "Search or ask anything…"
         }
         return ArkoBrowserViewModel.displayDomain(for: tab.url)
     }
@@ -2863,7 +2863,7 @@ private struct SidebarTabRowView: View {
         HStack(spacing: 4) {
             HStack(spacing: 9.5) {
                 if slot.isLoading {
-                    DiaMinimalSpinner(
+                    ArkoMinimalSpinner(
                         size: 14,
                         lineWidth: 1.5,
                         color: isDark ? Color.white.opacity(0.55) : Color.black.opacity(0.45)
@@ -3301,7 +3301,7 @@ private struct FavoriteGlassTileView: View {
 
             Group {
                 if slot.isLoading {
-                    DiaMinimalSpinner(
+                    ArkoMinimalSpinner(
                         size: 14,
                         lineWidth: 1.6,
                         color: isDark ? Color.white.opacity(0.55) : Color.black.opacity(0.45)
@@ -3564,7 +3564,7 @@ struct TabLeadingGlyph: View {
 
 // MARK: - 2. Dia Adaptive Top Smart Bar (Breadcrumb Bar + Quick Profile Switcher + Blue Chat Pill)
 
-struct DiaAdaptiveTopBarView: View {
+struct ArkoAdaptiveTopBarView: View {
     @Bindable var vm: ArkoBrowserViewModel
     var isEmbeddedUnderHorizontalTabs: Bool = false
 
@@ -3641,7 +3641,7 @@ struct DiaAdaptiveTopBarView: View {
                     }
 
                     if !isEmbeddedUnderHorizontalTabs {
-                        DiaHoverIconButton(
+                        ArkoHoverIconButton(
                             systemName: "sidebar.left",
                             size: 13.5,
                             boxSize: 28,
@@ -3655,7 +3655,7 @@ struct DiaAdaptiveTopBarView: View {
                         }
                     }
 
-                    DiaHoverIconButton(
+                    ArkoHoverIconButton(
                         systemName: "chevron.left",
                         size: 13.5,
                         boxSize: 28,
@@ -3668,7 +3668,7 @@ struct DiaAdaptiveTopBarView: View {
                         vm.goBack()
                     }
 
-                    DiaHoverIconButton(
+                    ArkoHoverIconButton(
                         systemName: "chevron.right",
                         size: 13.5,
                         boxSize: 28,
@@ -3683,7 +3683,7 @@ struct DiaAdaptiveTopBarView: View {
 
                     let isReloading = vm.activeTab.map { vm.tabSlot(for: $0.id).isLoading } ?? false
                     let canReloadOrStop = isReloading || (vm.activeTab.map { !ArkoBrowserViewModel.isInternalURL($0.url) } ?? false)
-                    DiaHoverIconButton(
+                    ArkoHoverIconButton(
                         systemName: isReloading ? "xmark" : "arrow.clockwise",
                         size: 12.5,
                         boxSize: 28,
@@ -3703,7 +3703,7 @@ struct DiaAdaptiveTopBarView: View {
                     }
 
                     if isEmbeddedUnderHorizontalTabs {
-                        DiaHoverIconButton(
+                        ArkoHoverIconButton(
                             systemName: "arrow.down.right.and.arrow.up.left",
                             size: 11.5,
                             boxSize: 26,
@@ -4019,7 +4019,7 @@ struct DiaAdaptiveTopBarView: View {
                     } else {
                         let rawURL = vm.activeTab?.url ?? ""
                         if ArkoBrowserViewModel.isChatURL(rawURL) {
-                            DiaChatBubbleShape()
+                            ArkoChatBubbleShape()
                                 .fill(Color(arkoHex: "#0A84FF"))
                                 .frame(width: 11.5, height: 11.5)
                         } else if rawURL.lowercased().hasPrefix("http://") && !vm.isCurrentSiteLocalhost {
@@ -4132,7 +4132,7 @@ struct DiaAdaptiveTopBarView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(isEditingInPlace ? Color.clear : urlBarPillFill)
-                DiaFluorescentAddressProgressOverlay(
+                ArkoFluorescentAddressProgressOverlay(
                     tabId: activeTabId,
                     isLoading: isBarLoading,
                     rawProgress: barRawProgress,
@@ -4162,7 +4162,7 @@ struct DiaAdaptiveTopBarView: View {
                 vm.siteControlsMenuOpen.toggle()
             }
         } label: {
-            DiaSiteControlsSlidersIcon(
+            ArkoSiteControlsSlidersIcon(
                 color: isOpen ? fg.opacity(0.95) : fg.opacity(0.64),
                 size: 13.5
             )
@@ -4232,7 +4232,7 @@ struct DiaAdaptiveTopBarView: View {
             vm.toggleAISidebar()
         } label: {
             HStack(spacing: 5.5) {
-                DiaChatBubbleShape()
+                ArkoChatBubbleShape()
                     .fill(Color(arkoHex: blueHex))
                     .frame(width: 13, height: 13)
                 Text("Chat")
@@ -4348,7 +4348,7 @@ private struct InlineAddressActionButton: View {
 
 // MARK: - 3. Arc-Style Floating Find-in-Page Pill (`⌘F` · Zero Viewport Reflow)
 
-struct DiaFindBarView: View {
+struct ArkoFindBarView: View {
     @Bindable var vm: ArkoBrowserViewModel
     @FocusState private var focused: Bool
 
@@ -4438,14 +4438,14 @@ struct DiaFindBarView: View {
     }
 }
 
-// MARK: - 4. Internal Surface Host (`arko://chat/<id>`) — `DiaNewTabSurfaceView` lives in `OmniboxAndNewTabViews.swift`
+// MARK: - 4. Internal Surface Host (`arko://chat/<id>`) — `ArkoNewTabSurfaceView` lives in `OmniboxAndNewTabViews.swift`
 
-struct DiaChatSurfaceView: View {
+struct ArkoChatSurfaceView: View {
     @Bindable var vm: ArkoBrowserViewModel
     let threadId: String?
 
     var body: some View {
-        DiaConversationPanel(vm: vm, explicitThreadId: threadId, isFullTab: true)
+        ArkoConversationPanel(vm: vm, explicitThreadId: threadId, isFullTab: true)
             .background(vm.effectiveIsDark ? Color(red: 0.098, green: 0.098, blue: 0.106) : Color(red: 0.980, green: 0.980, blue: 0.984))
             .ignoresSafeArea()
     }

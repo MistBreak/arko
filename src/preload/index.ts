@@ -471,6 +471,7 @@ const arkoApi: ArkoAPI = {
     ipcRenderer.invoke('arko:test-provider-connection', provider, modelId),
   fetchProviderModels: (provider) => ipcRenderer.invoke('arko:fetch-provider-models', provider),
   queryProviderQuota: (provider) => ipcRenderer.invoke('arko:query-provider-quota', provider),
+  getLocalCliStatuses: () => ipcRenderer.invoke('arko:get-local-cli-statuses'),
 
   // Context, Skills & Chat
   extractPageContext: (tabId) => ipcRenderer.invoke('arko:extract-page-context', tabId),
@@ -550,4 +551,3 @@ const arkoApi: ArkoAPI = {
 }
 
 contextBridge.exposeInMainWorld('arko', arkoApi)
-contextBridge.exposeInMainWorld('dia', arkoApi)

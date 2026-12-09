@@ -308,9 +308,9 @@ extension ArkoBrowserViewModel {
             let thread = createNewChatThread(isPinned: true)
             let chatUrl = "arko://chat/\(thread.id)"
             let created = insertAndActivateTab(url: chatUrl, title: String(decision.displayQuery.prefix(36)), tier: tier, spaceId: spId, activate: activate)
-            var autoMentions: [DiaMentionChip] = []
+            var autoMentions: [ArkoMentionChip] = []
             if resolved.contextScope == "all-tabs" {
-                autoMentions.append(DiaMentionChip(kind: .allTabs, title: isZh ? "全部打开标签页" : "All Open Tabs"))
+                autoMentions.append(ArkoMentionChip(kind: .allTabs, title: isZh ? "全部打开标签页" : "All Open Tabs"))
             }
             sendChatPrompt(resolved.expandedPrompt, threadId: thread.id, includeActiveTab: resolved.contextScope != "none", mentions: autoMentions)
             return created
@@ -1770,7 +1770,7 @@ extension ArkoBrowserViewModel {
 
     var activeSiteDomain: String {
         guard let url = activeTab?.url, !Self.isInternalURL(url) else { return "" }
-        return DiaAIService.canonicalSiteDomain(url)
+        return ArkoAIService.canonicalSiteDomain(url)
     }
 
     var isCurrentSiteSecureHTTPS: Bool {
@@ -1785,9 +1785,9 @@ extension ArkoBrowserViewModel {
 
     func isAdBlockEnabled(forURL rawURL: String) -> Bool {
         guard preferences.blockAdsAndTrackersByDefault else { return false }
-        let dom = DiaAIService.canonicalSiteDomain(rawURL)
+        let dom = ArkoAIService.canonicalSiteDomain(rawURL)
         guard !dom.isEmpty else { return preferences.blockAdsAndTrackersByDefault }
-        return !DiaAIService.domainMatchesList(dom, list: preferences.adBlockDisabledDomains)
+        return !ArkoAIService.domainMatchesList(dom, list: preferences.adBlockDisabledDomains)
     }
 
     var isAdBlockEnabledForCurrentSite: Bool {
@@ -1800,9 +1800,9 @@ extension ArkoBrowserViewModel {
         guard !dom.isEmpty else { return }
         if !preferences.blockAdsAndTrackersByDefault {
             preferences.blockAdsAndTrackersByDefault = true
-            preferences.adBlockDisabledDomains.removeAll { DiaAIService.domainMatchesList(dom, list: [$0]) }
-        } else if DiaAIService.domainMatchesList(dom, list: preferences.adBlockDisabledDomains) {
-            preferences.adBlockDisabledDomains.removeAll { DiaAIService.domainMatchesList(dom, list: [$0]) }
+            preferences.adBlockDisabledDomains.removeAll { ArkoAIService.domainMatchesList(dom, list: [$0]) }
+        } else if ArkoAIService.domainMatchesList(dom, list: preferences.adBlockDisabledDomains) {
+            preferences.adBlockDisabledDomains.removeAll { ArkoAIService.domainMatchesList(dom, list: [$0]) }
         } else {
             preferences.adBlockDisabledDomains.append(dom)
         }
@@ -1832,9 +1832,9 @@ extension ArkoBrowserViewModel {
 
     func isAutoPiPEnabled(forURL rawURL: String) -> Bool {
         guard preferences.automaticPiPByDefault else { return false }
-        let dom = DiaAIService.canonicalSiteDomain(rawURL)
+        let dom = ArkoAIService.canonicalSiteDomain(rawURL)
         guard !dom.isEmpty else { return preferences.automaticPiPByDefault }
-        return !DiaAIService.domainMatchesList(dom, list: preferences.automaticPiPDisabledDomains)
+        return !ArkoAIService.domainMatchesList(dom, list: preferences.automaticPiPDisabledDomains)
     }
 
     var isAutoPiPEnabledForCurrentSite: Bool {
@@ -1847,9 +1847,9 @@ extension ArkoBrowserViewModel {
         guard !dom.isEmpty else { return }
         if !preferences.automaticPiPByDefault {
             preferences.automaticPiPByDefault = true
-            preferences.automaticPiPDisabledDomains.removeAll { DiaAIService.domainMatchesList(dom, list: [$0]) }
-        } else if DiaAIService.domainMatchesList(dom, list: preferences.automaticPiPDisabledDomains) {
-            preferences.automaticPiPDisabledDomains.removeAll { DiaAIService.domainMatchesList(dom, list: [$0]) }
+            preferences.automaticPiPDisabledDomains.removeAll { ArkoAIService.domainMatchesList(dom, list: [$0]) }
+        } else if ArkoAIService.domainMatchesList(dom, list: preferences.automaticPiPDisabledDomains) {
+            preferences.automaticPiPDisabledDomains.removeAll { ArkoAIService.domainMatchesList(dom, list: [$0]) }
         } else {
             preferences.automaticPiPDisabledDomains.append(dom)
         }
@@ -1859,12 +1859,12 @@ extension ArkoBrowserViewModel {
 
     var isCurrentSiteSensitiveForAIHistory: Bool {
         guard let url = activeTab?.url, !Self.isInternalURL(url) else { return false }
-        return DiaAIService.isSensitiveForAIHistory(url)
+        return ArkoAIService.isSensitiveForAIHistory(url)
     }
 
     var isCurrentSiteIncludedInAIHistory: Bool {
         guard let url = activeTab?.url, !Self.isInternalURL(url) else { return false }
-        return DiaAIService.shouldIncludeInAIHistory(
+        return ArkoAIService.shouldIncludeInAIHistory(
             url,
             forceIncludedDomains: preferences.aiHistoryForceIncludedDomains,
             excludedDomains: preferences.aiHistoryExcludedDomains
@@ -1875,20 +1875,20 @@ extension ArkoBrowserViewModel {
         let dom = activeSiteDomain
         guard !dom.isEmpty else { return }
         if isCurrentSiteSensitiveForAIHistory {
-            if DiaAIService.domainMatchesList(dom, list: preferences.aiHistoryForceIncludedDomains) {
-                preferences.aiHistoryForceIncludedDomains.removeAll { DiaAIService.domainMatchesList(dom, list: [$0]) }
+            if ArkoAIService.domainMatchesList(dom, list: preferences.aiHistoryForceIncludedDomains) {
+                preferences.aiHistoryForceIncludedDomains.removeAll { ArkoAIService.domainMatchesList(dom, list: [$0]) }
                 showToast(isZh ? "🔒 已恢复从 AI 历史搜索中排除 \(dom)" : "🔒 Excluded \(dom) from AI history search")
             } else {
-                preferences.aiHistoryExcludedDomains.removeAll { DiaAIService.domainMatchesList(dom, list: [$0]) }
+                preferences.aiHistoryExcludedDomains.removeAll { ArkoAIService.domainMatchesList(dom, list: [$0]) }
                 preferences.aiHistoryForceIncludedDomains.append(dom)
                 showToast(isZh ? "已将 \(dom) 纳入 AI 历史搜索" : "Included \(dom) in AI history search")
             }
         } else {
-            if DiaAIService.domainMatchesList(dom, list: preferences.aiHistoryExcludedDomains) {
-                preferences.aiHistoryExcludedDomains.removeAll { DiaAIService.domainMatchesList(dom, list: [$0]) }
+            if ArkoAIService.domainMatchesList(dom, list: preferences.aiHistoryExcludedDomains) {
+                preferences.aiHistoryExcludedDomains.removeAll { ArkoAIService.domainMatchesList(dom, list: [$0]) }
                 showToast(isZh ? "已允许 AI 检索 \(dom) 浏览历史" : "Included \(dom) in AI history search")
             } else {
-                preferences.aiHistoryForceIncludedDomains.removeAll { DiaAIService.domainMatchesList(dom, list: [$0]) }
+                preferences.aiHistoryForceIncludedDomains.removeAll { ArkoAIService.domainMatchesList(dom, list: [$0]) }
                 preferences.aiHistoryExcludedDomains.append(dom)
                 showToast(isZh ? "🔒 已从 AI 历史搜索中排除 \(dom)" : "🔒 Excluded \(dom) from AI history search")
             }

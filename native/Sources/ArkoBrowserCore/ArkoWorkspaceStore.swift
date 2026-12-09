@@ -167,10 +167,12 @@ public struct PersistedTabRecord: Codable, Sendable, Equatable {
     }
 }
 
-public enum DiaAIProviderKind: String, Codable, Sendable, CaseIterable {
+public enum ArkoAIProviderKind: String, Codable, Sendable, CaseIterable {
     case claudeLocal = "claude_local"
     case codexLocal = "codex_local"
     case grokLocal = "grok_local"
+    case geminiLocal = "gemini_local"
+    case cursorLocal = "cursor_local"
     case openaiCompatible = "openai"
     case anthropic = "anthropic"
     case gemini = "gemini"
@@ -186,6 +188,10 @@ public enum DiaAIProviderKind: String, Codable, Sendable, CaseIterable {
             self = .codexLocal
         case "grok_local", "grok-local", "grok":
             self = .grokLocal
+        case "gemini_local", "gemini-local", "gemini-cli", "gemini_cli":
+            self = .geminiLocal
+        case "cursor_local", "cursor-local", "cursor", "cursor-agent", "cursor_agent":
+            self = .cursorLocal
         case "openai", "openai_compatible", "openai-compatible":
             self = .openaiCompatible
         case "anthropic", "claude":
@@ -209,7 +215,7 @@ public enum DiaAIProviderKind: String, Codable, Sendable, CaseIterable {
 
     public var isLocalSubscriptionApp: Bool {
         switch self {
-        case .claudeLocal, .codexLocal, .grokLocal:
+        case .claudeLocal, .codexLocal, .grokLocal, .geminiLocal, .cursorLocal:
             return true
         case .openaiCompatible, .anthropic, .gemini, .ollama:
             return false
@@ -218,7 +224,7 @@ public enum DiaAIProviderKind: String, Codable, Sendable, CaseIterable {
 
     public var requiresAPIKey: Bool {
         switch self {
-        case .claudeLocal, .codexLocal, .grokLocal, .ollama:
+        case .claudeLocal, .codexLocal, .grokLocal, .geminiLocal, .cursorLocal, .ollama:
             return false
         case .openaiCompatible, .anthropic, .gemini:
             return true
@@ -230,6 +236,8 @@ public enum DiaAIProviderKind: String, Codable, Sendable, CaseIterable {
         case .claudeLocal: return "claude"
         case .codexLocal: return "codex"
         case .grokLocal: return "grok"
+        case .geminiLocal: return "gemini"
+        case .cursorLocal: return "cursor-agent"
         case .openaiCompatible, .anthropic, .gemini, .ollama: return nil
         }
     }
@@ -239,6 +247,8 @@ public enum DiaAIProviderKind: String, Codable, Sendable, CaseIterable {
         case .claudeLocal: return "claude-default"
         case .codexLocal: return "codex-default"
         case .grokLocal: return "grok-default"
+        case .geminiLocal: return "gemini-default"
+        case .cursorLocal: return "cursor-default"
         case .openaiCompatible: return "gpt-4.1"
         case .anthropic: return "claude-sonnet-4-5"
         case .gemini: return "gemini-2.5-pro"
@@ -254,6 +264,10 @@ public enum DiaAIProviderKind: String, Codable, Sendable, CaseIterable {
             return isZh ? "Codex · ChatGPT（本地订阅）" : "Codex · ChatGPT (Local)"
         case .grokLocal:
             return isZh ? "Grok（本地订阅）" : "Grok (Local Subscription)"
+        case .geminiLocal:
+            return isZh ? "Gemini（本地订阅）" : "Gemini (Local Subscription)"
+        case .cursorLocal:
+            return isZh ? "Cursor（本地订阅）" : "Cursor (Local Subscription)"
         case .openaiCompatible:
             return isZh ? "OpenAI / 兼容 API" : "OpenAI / Compatible API"
         case .anthropic:
@@ -266,8 +280,8 @@ public enum DiaAIProviderKind: String, Codable, Sendable, CaseIterable {
     }
 }
 
-public struct DiaAISettings: Codable, Sendable, Equatable {
-    public var provider: DiaAIProviderKind
+public struct ArkoAISettings: Codable, Sendable, Equatable {
+    public var provider: ArkoAIProviderKind
     public var baseURL: String
     public var apiKey: String
     public var model: String
@@ -276,7 +290,7 @@ public struct DiaAISettings: Codable, Sendable, Equatable {
     public var language: String
 
     public init(
-        provider: DiaAIProviderKind = .claudeLocal,
+        provider: ArkoAIProviderKind = .claudeLocal,
         baseURL: String = "",
         apiKey: String = "",
         model: String = "claude-default",
@@ -307,7 +321,7 @@ public struct DiaAISettings: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let decodedProvider = try c.decodeIfPresent(DiaAIProviderKind.self, forKey: .provider) ?? .claudeLocal
+        let decodedProvider = try c.decodeIfPresent(ArkoAIProviderKind.self, forKey: .provider) ?? .claudeLocal
         provider = decodedProvider
         baseURL = Self.sanitizeLegacyCloudURL(try c.decodeIfPresent(String.self, forKey: .baseURL) ?? "")
         apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
@@ -318,7 +332,7 @@ public struct DiaAISettings: Codable, Sendable, Equatable {
     }
 }
 
-public struct DiaChatMessage: Identifiable, Codable, Sendable, Equatable {
+public struct ArkoChatMessage: Identifiable, Codable, Sendable, Equatable {
     public var id: String
     public var role: String // "user" | "assistant"
     public var content: String
@@ -342,16 +356,16 @@ public struct ArkoWorkspaceSnapshot: Codable, Sendable, Equatable {
     public var activeSpaceId: String
     public var spaces: [ArcSpaceModel]
     public var tabs: [PersistedTabRecord]
-    public var settings: DiaAISettings
-    public var chatHistory: [DiaChatMessage]
+    public var settings: ArkoAISettings
+    public var chatHistory: [ArkoChatMessage]
 
     public init(
         schemaVersion: Int = 1,
         activeSpaceId: String,
         spaces: [ArcSpaceModel],
         tabs: [PersistedTabRecord],
-        settings: DiaAISettings = DiaAISettings(),
-        chatHistory: [DiaChatMessage] = []
+        settings: ArkoAISettings = ArkoAISettings(),
+        chatHistory: [ArkoChatMessage] = []
     ) {
         self.schemaVersion = schemaVersion
         self.activeSpaceId = activeSpaceId

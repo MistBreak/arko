@@ -2,7 +2,21 @@ export type LayoutMode = 'horizontal' | 'vertical'
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type AppLanguage = 'en' | 'zh-CN'
 export type SearchEngineId = 'google' | 'bing' | 'duckduckgo'
-export type ProviderProtocol = 'openai-chat' | 'anthropic-messages'
+export type ProviderProtocol = 'openai-chat' | 'anthropic-messages' | 'local-cli'
+
+/** Local subscription CLIs Arko can stream through with zero API keys. */
+export type LocalCliId = 'claude' | 'codex' | 'grok' | 'gemini' | 'cursor'
+
+export interface LocalCliStatus {
+  id: LocalCliId
+  name: string
+  installed: boolean
+  authenticated: boolean
+  binaryPath?: string
+  version?: string
+  detail: string
+  loginCommand: string
+}
 export type InputIntentType = 'url' | 'search' | 'ai'
 export type SplitPaneSide = 'left' | 'right'
 export type SkillContextScope = 'active' | 'all-tabs' | 'none'
@@ -223,6 +237,10 @@ export interface AIProviderConfig {
   isArkoCloud?: boolean
   websiteUrl?: string
   apiKeyUrl?: string
+  /** Set when `protocol === 'local-cli'`: which local subscription CLI to spawn. */
+  localCliId?: LocalCliId
+  /** Optional user-provided absolute path to the CLI executable. */
+  customCliPath?: string
 }
 
 export interface ArkoAccountUser {
@@ -1080,6 +1098,7 @@ export interface ArkoAPI {
   testProviderConnection: (provider: AIProviderConfig, modelId?: string) => Promise<ConnectionTestResult>
   fetchProviderModels: (provider: AIProviderConfig) => Promise<FetchModelsResult>
   queryProviderQuota: (provider: AIProviderConfig) => Promise<TokenQuotaResult>
+  getLocalCliStatuses: () => Promise<LocalCliStatus[]>
 
   // Context Extraction, Local Skills, Chat Tabs & AI Streaming Chat
   extractPageContext: (tabId?: string) => Promise<PageExtractedContext | null>
@@ -1150,4 +1169,4 @@ export interface ArkoAPI {
   }) => Promise<{ ok: boolean; appliedCount: number }>
 }
 
-export type DiaAPI = ArkoAPI
+export type ArkoBridgeAPI = ArkoAPI

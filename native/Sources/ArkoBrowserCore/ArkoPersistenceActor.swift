@@ -211,7 +211,7 @@ public actor ArkoPersistenceActor {
         store.searchHistory(query: query, limit: limit)
     }
 
-    public func upsertMemory(_ memory: DiaMemoryRecord) {
+    public func upsertMemory(_ memory: ArkoMemoryRecord) {
         store.upsertMemory(memory)
     }
 
@@ -219,7 +219,7 @@ public actor ArkoPersistenceActor {
         store.deleteMemory(id: id)
     }
 
-    public func searchRelevantMemories(query: String, limit: Int = 14) -> [DiaMemoryRecord] {
+    public func searchRelevantMemories(query: String, limit: Int = 14) -> [ArkoMemoryRecord] {
         store.searchRelevantMemories(query: query, limit: limit)
     }
 
@@ -251,7 +251,7 @@ public actor ArkoPersistenceActor {
         store.deleteSiteBoost(id: id)
     }
 
-    public func upsertChatThread(_ thread: DiaChatThreadRecord) {
+    public func upsertChatThread(_ thread: ArkoChatThreadRecord) {
         store.upsertChatThread(thread)
     }
 

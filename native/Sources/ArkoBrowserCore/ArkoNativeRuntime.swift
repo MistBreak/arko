@@ -120,7 +120,7 @@ public struct SpringStepResult: Sendable, Equatable {
     public let settled: Bool
 }
 
-public struct DiaInteractiveElement: Sendable, Equatable {
+public struct ArkoInteractiveElement: Sendable, Equatable {
     public let refTag: String
     public let axNodeId: Int32
     public let role: String
@@ -161,14 +161,14 @@ public struct CapturedNetworkAPIPayload: Sendable, Equatable, Codable {
     }
 }
 
-public struct DiaTabContextPayload: Sendable, Equatable {
+public struct ArkoTabContextPayload: Sendable, Equatable {
     public let tabKey: String
     public let spaceId: String
     public let url: String
     public let title: String
     public let selectedText: String
     public let pageExcerpt: String
-    public let elements: [DiaInteractiveElement]
+    public let elements: [ArkoInteractiveElement]
     public let networkAPIs: [CapturedNetworkAPIPayload]
 
     public init(
@@ -178,7 +178,7 @@ public struct DiaTabContextPayload: Sendable, Equatable {
         title: String,
         selectedText: String,
         pageExcerpt: String = "",
-        elements: [DiaInteractiveElement] = [],
+        elements: [ArkoInteractiveElement] = [],
         networkAPIs: [CapturedNetworkAPIPayload] = []
     ) {
         self.tabKey = tabKey
@@ -200,12 +200,12 @@ public struct DiaTabContextPayload: Sendable, Equatable {
         pageExcerpt: String,
         nodes: [(id: Int32, role: String, label: String, value: String, interactive: Bool, editable: Bool)],
         networkAPIs: [CapturedNetworkAPIPayload] = []
-    ) -> DiaTabContextPayload {
-        var interactiveElements: [DiaInteractiveElement] = []
+    ) -> ArkoTabContextPayload {
+        var interactiveElements: [ArkoInteractiveElement] = []
         var refIndex = 1
         for node in nodes where node.interactive || node.editable {
             interactiveElements.append(
-                DiaInteractiveElement(
+                ArkoInteractiveElement(
                     refTag: "[e\(refIndex)]",
                     axNodeId: node.id,
                     role: node.role,
@@ -216,7 +216,7 @@ public struct DiaTabContextPayload: Sendable, Equatable {
             )
             refIndex += 1
         }
-        return DiaTabContextPayload(
+        return ArkoTabContextPayload(
             tabKey: tabKey,
             spaceId: spaceId,
             url: url,
@@ -661,7 +661,7 @@ public final class ArkoNativeRuntime: @unchecked Sendable {
     private static let lexicalTaggerLock = NSLock()
     nonisolated(unsafe) private static let sharedLexicalTagger = NLTagger(tagSchemes: [.lexicalClass])
 
-    /// Uses explicit Dia mentions/slash commands plus Apple `NaturalLanguage` lexical tagging
+    /// Uses explicit Arko mentions/slash commands plus Apple `NaturalLanguage` lexical tagging
     /// and multi-lingual imperative/interrogative structure to separate AI instructions from search keywords.
     public static func isSemanticAiIntent(_ trimmed: String) -> Bool {
         guard !trimmed.isEmpty else { return false }

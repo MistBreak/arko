@@ -120,7 +120,7 @@ final class ArkoAppDelegate: NSObject, NSApplicationDelegate {
         addShortcut(to: viewMenu, title: "Toggle Sidebar", key: "s", mask: [.command], action: #selector(toggleSidebarAction))
         addShortcut(to: viewMenu, title: "Switch Vertical / Horizontal Tabs", key: "L", mask: [.command, .shift], action: #selector(switchLayoutModeAction))
         addShortcut(to: viewMenu, title: "Toggle Compact Top Bar", key: "B", mask: [.command, .shift], action: #selector(toggleCompactBarAction))
-        addShortcut(to: viewMenu, title: "Toggle Dia AI Copilot", key: "e", mask: [.command], action: #selector(toggleAISidebarAction))
+        addShortcut(to: viewMenu, title: "Toggle Arko AI Copilot", key: "e", mask: [.command], action: #selector(toggleAISidebarAction))
         addShortcut(to: viewMenu, title: "Inline Write at Cursor", key: "j", mask: [.command], action: #selector(inlineWriteAction))
         addShortcut(to: viewMenu, title: "Toggle Split View", key: "\\", mask: [.control, .shift], action: #selector(toggleSplitViewAction))
         addShortcut(to: viewMenu, title: "Toggle Reader View", key: "R", mask: [.command, .shift], action: #selector(toggleReaderAction))

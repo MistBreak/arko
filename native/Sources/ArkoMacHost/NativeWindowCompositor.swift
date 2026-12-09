@@ -336,19 +336,19 @@ private struct InternalPaneOverlayView: View {
         let paneTab = isSecondaryPane ? vm.rightSplitTab : (splitEnabled ? vm.leftSplitTab : vm.activeTab)
         if let tab = paneTab {
             if tab.url == "arko://newtab" {
-                DiaNewTabSurfaceView(
+                ArkoNewTabSurfaceView(
                     vm: vm,
                     isSplitPane: splitEnabled,
                     splitPaneSide: paneSide,
                     otherSplitTabId: isSecondaryPane ? vm.leftSplitTab?.id : vm.rightSplitTab?.id
                 )
             } else if ArkoBrowserViewModel.isChatURL(tab.url) {
-                DiaChatSurfaceView(vm: vm, threadId: ArkoBrowserViewModel.threadIdFromChatURL(tab.url))
+                ArkoChatSurfaceView(vm: vm, threadId: ArkoBrowserViewModel.threadIdFromChatURL(tab.url))
             } else {
                 Color.clear.allowsHitTesting(false)
             }
         } else {
-            DiaNewTabSurfaceView(
+            ArkoNewTabSurfaceView(
                 vm: vm,
                 isSplitPane: splitEnabled,
                 splitPaneSide: paneSide,
@@ -683,10 +683,10 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
     // Shadow-casting outer wrapper for the unified center browser card in Vertical single-pane mode
     private let primaryShadowView = FlippedLayerView()
     private let topBarClipView = SurfaceClipContainerView(cornerRadius: 10, isDark: true)
-    private var topBarHostingView: NSHostingView<DiaAdaptiveTopBarView>!
+    private var topBarHostingView: NSHostingView<ArkoAdaptiveTopBarView>!
     // Lazy on-demand `NSHostingView` panels (zero SwiftUI `AttributeGraph` cost until actually opened!)
-    private var horizontalChromeHostingView: NSHostingView<DiaHorizontalChromeBarView>?
-    private var findBarHostingView: NSHostingView<DiaFindBarView>?
+    private var horizontalChromeHostingView: NSHostingView<ArkoHorizontalChromeBarView>?
+    private var findBarHostingView: NSHostingView<ArkoFindBarView>?
 
     private let leftSplitHeaderBar = NativeAppKitSplitHeaderBarView()
     private let rightSplitHeaderBar = NativeAppKitSplitHeaderBarView()
@@ -701,7 +701,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
 
     private let aiSidebarShadowContainer = FlippedLayerView()
     private let aiSidebarClipView = FlippedLayerView()
-    private var aiSidebarHostingView: NSHostingView<DiaAISidebarView>?
+    private var aiSidebarHostingView: NSHostingView<ArkoAISidebarView>?
     private let aiResizeSash = InteractiveSashView()
     private var isFloatingAISidebarAnimatingOut = false
     private var aiAnimationToken: UInt64 = 0
@@ -959,7 +959,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         rootView.addSubview(secondaryClipView)
 
         // Top Dia Adaptive Bar (Vertical mode; Horizontal Chrome is mounted lazily on demand)
-        topBarHostingView = makeChromelessHostingView(rootView: DiaAdaptiveTopBarView(vm: vm))
+        topBarHostingView = makeChromelessHostingView(rootView: ArkoAdaptiveTopBarView(vm: vm))
         topBarClipView.addSubview(topBarHostingView)
         rootView.addSubview(topBarClipView)
 
@@ -999,7 +999,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         }
         rootView.addSubview(splitSashView)
 
-        // Right Dia AI Copilot Sidebar Container (`aiSidebarHostingView` mounted lazily when opened;
+        // Right Arko AI Copilot Sidebar Container (`aiSidebarHostingView` mounted lazily when opened;
         // floats inside `overlayRootView` above WebSurfaces when unpinned, or docks in `rootView` when pinned!)
         aiSidebarShadowContainer.wantsLayer = true
         aiSidebarShadowContainer.layer?.masksToBounds = false
@@ -2453,7 +2453,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
 
         if isHorizontalMode {
             if horizontalChromeHostingView == nil {
-                let hc = makeChromelessHostingView(rootView: DiaHorizontalChromeBarView(vm: vm))
+                let hc = makeChromelessHostingView(rootView: ArkoHorizontalChromeBarView(vm: vm))
                 topBarClipView.addSubview(hc)
                 horizontalChromeHostingView = hc
             }
@@ -2466,7 +2466,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         // Position floating top-right Find-in-Page pill inside topmost Hardware Overlay Window
         if vm.findBarOpen {
             if findBarHostingView == nil {
-                let fb = makeChromelessHostingView(rootView: DiaFindBarView(vm: vm))
+                let fb = makeChromelessHostingView(rootView: ArkoFindBarView(vm: vm))
                 overlayRootView.addSubview(fb, positioned: .below, relativeTo: peekBackdropView)
                 findBarHostingView = fb
             }
@@ -2548,7 +2548,7 @@ final class NativeWindowCompositor: NSObject, NSWindowDelegate {
         if aiOpen {
             isFloatingAISidebarAnimatingOut = false
             if aiSidebarHostingView == nil {
-                let aiHost = makeChromelessHostingView(rootView: DiaAISidebarView(vm: vm))
+                let aiHost = makeChromelessHostingView(rootView: ArkoAISidebarView(vm: vm))
                 aiHost.wantsLayer = true
                 aiHost.layer?.backgroundColor = NSColor.clear.cgColor
                 aiHost.autoresizingMask = [.width, .height]

@@ -53,7 +53,7 @@ struct OmniboxSuggestionItem: Identifiable, Equatable {
     enum Kind: Equatable {
         case directNavigate
         case webSearch
-        case askDiaAI
+        case askArkoAI
         case switchToTab(tabId: String)
         case slashSkill(command: String)
         case workspaceCommand(actionId: String)
@@ -80,7 +80,7 @@ final class ArkoBrowserViewModel {
     var store: ArkoSQLiteStore { workspace.store }
     var persistence: ArkoPersistenceActor { workspace.persistence }
     var extensionManager: ArkoExtensionManager { workspace.extensionManager }
-    var aiService: DiaAIService { workspace.aiService }
+    var aiService: ArkoAIService { workspace.aiService }
     var surfaceBackend: WebSurfaceBackend { workspace.surfaceBackend }
 
     var commandAuditLog: [BrowserCommandAuditEntry] {
@@ -95,11 +95,11 @@ final class ArkoBrowserViewModel {
     var folders: [ArkoTabFolderRecord] { get { workspace.folders } set { workspace.folders = newValue } }
     var splitBySpace: [String: ArkoSplitViewRecord] { get { workspace.splitBySpace } set { workspace.splitBySpace = newValue } }
     var bookmarks: [ArkoBookmarkRecord] { get { workspace.bookmarks } set { workspace.bookmarks = newValue } }
-    var memories: [DiaMemoryRecord] { get { workspace.memories } set { workspace.memories = newValue } }
+    var memories: [ArkoMemoryRecord] { get { workspace.memories } set { workspace.memories = newValue } }
     var archivedTabs: [ArkoArchivedTabRecord] { get { workspace.archivedTabs } set { workspace.archivedTabs = newValue } }
     var airTrafficRules: [ArkoAirTrafficRuleRecord] { get { workspace.airTrafficRules } set { workspace.airTrafficRules = newValue } }
     var siteBoosts: [ArkoSiteBoostRecord] { get { workspace.siteBoosts } set { workspace.siteBoosts = newValue } }
-    var chatThreads: [DiaChatThreadRecord] { get { workspace.chatThreads } set { workspace.chatThreads = newValue } }
+    var chatThreads: [ArkoChatThreadRecord] { get { workspace.chatThreads } set { workspace.chatThreads = newValue } }
     var installedExtensions: [ArkoExtensionRecord] { get { workspace.installedExtensions } set { workspace.installedExtensions = newValue } }
 
     var downloads: [DownloadStatusItem] { workspace.downloads }
@@ -214,7 +214,7 @@ final class ArkoBrowserViewModel {
         }
     }
     var updateState = ArkoUpdateState(
-        currentVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.1"
+        currentVersion: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.7.0"
     )
     var spaceEditorTargetId: String? = nil
     var spaceEditorMode: String = "menu"
@@ -251,7 +251,7 @@ final class ArkoBrowserViewModel {
     }
     var quotedSelectionText: String = ""
     var quotedTabTitle: String = ""
-    var sidebarIntentMode: DiaAssistantIntentMode = .ask
+    var sidebarIntentMode: ArkoAssistantIntentMode = .ask
     var forceBlankDraft: Bool = false
     var isStreamingChat = false
     var isAgentOperatingPage = false
@@ -781,7 +781,7 @@ final class ArkoBrowserViewModel {
         return (hit.spaceId == sp.spaceId || hit.tier == .favorites) ? hit : nil
     }
 
-    var activeSpaceChatThreads: [DiaChatThreadRecord] {
+    var activeSpaceChatThreads: [ArkoChatThreadRecord] {
         let spId = activeSpace.id
         return chatThreads.filter { $0.spaceId == nil || $0.spaceId == spId }
             .sorted {
@@ -790,7 +790,7 @@ final class ArkoBrowserViewModel {
             }
     }
 
-    var currentSidebarThread: DiaChatThreadRecord? {
+    var currentSidebarThread: ArkoChatThreadRecord? {
         if forceBlankDraft {
             return nil
         }
@@ -805,14 +805,14 @@ final class ArkoBrowserViewModel {
         return nil
     }
 
-    var activeChatThread: DiaChatThreadRecord {
+    var activeChatThread: ArkoChatThreadRecord {
         if let cur = currentSidebarThread {
             return cur
         }
         if let first = activeSpaceChatThreads.first {
             return first
         }
-        return DiaChatThreadRecord(spaceId: activeSpace.id, title: isZh ? "新对话" : "New Chat")
+        return ArkoChatThreadRecord(spaceId: activeSpace.id, title: isZh ? "新对话" : "New Chat")
     }
 
     var isCurrentTabBookmarked: Bool {

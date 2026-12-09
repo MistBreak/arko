@@ -200,9 +200,9 @@ extension ArkoBrowserViewModel {
             items.append(
                 OmniboxSuggestionItem(
                     id: "ai-\(q)",
-                    kind: .askDiaAI,
+                    kind: .askArkoAI,
                     title: q,
-                    subtitle: isZh ? "交给 Dia AI（挂载当前标签上下文）" : "Ask Dia AI with active tab context",
+                    subtitle: isZh ? "交给 Arko AI（挂载当前标签上下文）" : "Ask Arko AI with active tab context",
                     targetValue: q,
                     iconSystemName: "sparkles"
                 )
@@ -222,8 +222,8 @@ extension ArkoBrowserViewModel {
             items.append(
                 OmniboxSuggestionItem(
                     id: "ask-alt-\(q)",
-                    kind: .askDiaAI,
-                    title: isZh ? "向 AI 提问：「\(q)」" : "Ask Dia AI: \"\(q)\"",
+                    kind: .askArkoAI,
+                    title: isZh ? "向 AI 提问：「\(q)」" : "Ask Arko AI: \"\(q)\"",
                     subtitle: isZh ? "基于打开标签页即时流式回答" : "Stream answer grounded in open tabs",
                     targetValue: "? \(q)",
                     iconSystemName: "sparkles"
@@ -377,7 +377,7 @@ extension ArkoBrowserViewModel {
                     selectTab(tabId)
                 }
                 return
-            case .askDiaAI, .slashSkill:
+            case .askArkoAI, .slashSkill:
                 let cleanedTarget = chosen.targetValue.hasPrefix("?")
                     ? String(chosen.targetValue.dropFirst()).trimmingCharacters(in: .whitespaces)
                     : chosen.targetValue
@@ -385,9 +385,9 @@ extension ArkoBrowserViewModel {
                     return
                 }
                 let resolved = resolveSkillInvocation(cleanedTarget)
-                var autoMentions: [DiaMentionChip] = []
+                var autoMentions: [ArkoMentionChip] = []
                 if resolved.contextScope == "all-tabs" {
-                    autoMentions.append(DiaMentionChip(kind: .allTabs, title: isZh ? "全部打开标签页" : "All Open Tabs"))
+                    autoMentions.append(ArkoMentionChip(kind: .allTabs, title: isZh ? "全部打开标签页" : "All Open Tabs"))
                 }
                 let includeActive = (resolved.contextScope != "none")
                 if commandBarCreatesNewTab {
@@ -502,26 +502,26 @@ extension ArkoBrowserViewModel {
         return (expanded, matched.contextScope)
     }
 
-    func parseInlineMentions(from prompt: String) -> [DiaMentionChip] {
+    func parseInlineMentions(from prompt: String) -> [ArkoMentionChip] {
         guard prompt.contains("@") else { return [] }
-        var out: [DiaMentionChip] = []
+        var out: [ArkoMentionChip] = []
         let tokens = prompt.components(separatedBy: .whitespacesAndNewlines).filter { $0.hasPrefix("@") && $0.count > 1 }
         for rawTok in tokens {
             let kw = String(rawTok.dropFirst()).trimmingCharacters(in: .punctuationCharacters).lowercased()
             guard !kw.isEmpty else { continue }
             if kw == "all" || kw == "tabs" || kw == "open-tabs" {
-                out.append(DiaMentionChip(kind: .allTabs, title: isZh ? "全部标签" : "All Tabs"))
+                out.append(ArkoMentionChip(kind: .allTabs, title: isZh ? "全部标签" : "All Tabs"))
             } else if kw == "history" {
-                out.append(DiaMentionChip(kind: .history, title: isZh ? "浏览历史" : "History"))
+                out.append(ArkoMentionChip(kind: .history, title: isZh ? "浏览历史" : "History"))
             } else if kw == "bookmarks" {
-                out.append(DiaMentionChip(kind: .bookmarks, title: isZh ? "收藏书签" : "Bookmarks"))
+                out.append(ArkoMentionChip(kind: .bookmarks, title: isZh ? "收藏书签" : "Bookmarks"))
             } else if let sp = spaces.first(where: { $0.name.lowercased() == kw }) {
-                out.append(DiaMentionChip(kind: .space, spaceId: sp.id, title: "\(sp.iconEmoji) \(sp.name)"))
+                out.append(ArkoMentionChip(kind: .space, spaceId: sp.id, title: "\(sp.iconEmoji) \(sp.name)"))
             } else if let tab = tabs.first(where: {
                 !Self.isInternalURL($0.url) &&
                 ($0.title.lowercased().contains(kw) || Self.displayDomain(for: $0.url).lowercased().contains(kw))
             }) {
-                out.append(DiaMentionChip(kind: .tab, tabId: tab.id, title: tab.title, url: tab.url))
+                out.append(ArkoMentionChip(kind: .tab, tabId: tab.id, title: tab.title, url: tab.url))
             }
         }
         return out

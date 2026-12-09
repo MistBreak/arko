@@ -30,7 +30,7 @@ struct ArkoConnectToolsModalView: View {
                         .font(.system(size: 15, weight: .semibold))
                     Text(vm.isZh
                         ? "复用浏览器已登录会话，在对话中输入 @github、@gmail、@linear 即可零配置引入上下文"
-                        : "Reuse your signed-in browser sessions with @mentions in Dia Chat — zero API tokens required")
+                        : "Reuse your signed-in browser sessions with @mentions in Arko Chat — zero API tokens required")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }

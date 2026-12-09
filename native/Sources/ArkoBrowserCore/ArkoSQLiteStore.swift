@@ -323,7 +323,7 @@ public struct ArkoSiteBoostRecord: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
-public struct DiaMemoryRecord: Identifiable, Codable, Sendable, Equatable {
+public struct ArkoMemoryRecord: Identifiable, Codable, Sendable, Equatable {
     public var id: String
     public var content: String
     public var category: String
@@ -345,12 +345,12 @@ public struct DiaMemoryRecord: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
-public enum DiaAssistantIntentMode: String, Codable, Sendable, Equatable, CaseIterable {
+public enum ArkoAssistantIntentMode: String, Codable, Sendable, Equatable, CaseIterable {
     case ask
     case agent
 }
 
-public struct DiaMentionChip: Identifiable, Codable, Sendable, Equatable {
+public struct ArkoMentionChip: Identifiable, Codable, Sendable, Equatable {
     public enum Kind: String, Codable, Sendable, Equatable {
         case tab
         case allTabs
@@ -388,7 +388,7 @@ public struct DiaMentionChip: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
-public struct DiaReferencedTab: Identifiable, Codable, Sendable, Equatable {
+public struct ArkoReferencedTab: Identifiable, Codable, Sendable, Equatable {
     public var id: String { "\(tabId ?? "")|\(url)" }
     public var tabId: String?
     public var title: String
@@ -401,7 +401,7 @@ public struct DiaReferencedTab: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
-public struct DiaTraceStep: Identifiable, Codable, Sendable, Equatable {
+public struct ArkoTraceStep: Identifiable, Codable, Sendable, Equatable {
     public enum Status: String, Codable, Sendable, Equatable {
         case running
         case done
@@ -428,7 +428,7 @@ public struct DiaTraceStep: Identifiable, Codable, Sendable, Equatable {
     }
 }
 
-public struct DiaProposedAgentAction: Identifiable, Codable, Sendable, Equatable {
+public struct ArkoProposedAgentAction: Identifiable, Codable, Sendable, Equatable {
     public var id: String
     public var action: String // "click" | "double_click" | "hover" | "fill" | "select" | "check" | "press_key" | "scroll" | "navigate" | "wait" | "go_back" | "open_tab" | "split_view" | "done"
     public var refId: Int?
@@ -487,19 +487,19 @@ public struct DiaProposedAgentAction: Identifiable, Codable, Sendable, Equatable
     }
 }
 
-public struct DiaThreadMessageRecord: Identifiable, Codable, Sendable, Equatable {
+public struct ArkoThreadMessageRecord: Identifiable, Codable, Sendable, Equatable {
     public var id: String
     public var role: String // "user" | "assistant"
     public var content: String
     public var quotedText: String?
-    public var mentions: [DiaMentionChip]
+    public var mentions: [ArkoMentionChip]
     public var followUps: [String]
     public var referencedUrls: [String]
-    public var referencedTabs: [DiaReferencedTab]
-    public var traceSteps: [DiaTraceStep]
-    public var pendingAction: DiaProposedAgentAction?
+    public var referencedTabs: [ArkoReferencedTab]
+    public var traceSteps: [ArkoTraceStep]
+    public var pendingAction: ArkoProposedAgentAction?
     public var modelLabel: String?
-    public var mode: DiaAssistantIntentMode
+    public var mode: ArkoAssistantIntentMode
     public var createdAtMs: Int64
 
     public init(
@@ -507,14 +507,14 @@ public struct DiaThreadMessageRecord: Identifiable, Codable, Sendable, Equatable
         role: String,
         content: String,
         quotedText: String? = nil,
-        mentions: [DiaMentionChip] = [],
+        mentions: [ArkoMentionChip] = [],
         followUps: [String] = [],
         referencedUrls: [String] = [],
-        referencedTabs: [DiaReferencedTab] = [],
-        traceSteps: [DiaTraceStep] = [],
-        pendingAction: DiaProposedAgentAction? = nil,
+        referencedTabs: [ArkoReferencedTab] = [],
+        traceSteps: [ArkoTraceStep] = [],
+        pendingAction: ArkoProposedAgentAction? = nil,
         modelLabel: String? = nil,
-        mode: DiaAssistantIntentMode = .ask,
+        mode: ArkoAssistantIntentMode = .ask,
         createdAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
     ) {
         self.id = id
@@ -543,26 +543,26 @@ public struct DiaThreadMessageRecord: Identifiable, Codable, Sendable, Equatable
         role = try c.decode(String.self, forKey: .role)
         content = try c.decodeIfPresent(String.self, forKey: .content) ?? ""
         quotedText = try c.decodeIfPresent(String.self, forKey: .quotedText)
-        mentions = try c.decodeIfPresent([DiaMentionChip].self, forKey: .mentions) ?? []
+        mentions = try c.decodeIfPresent([ArkoMentionChip].self, forKey: .mentions) ?? []
         followUps = try c.decodeIfPresent([String].self, forKey: .followUps) ?? []
         referencedUrls = try c.decodeIfPresent([String].self, forKey: .referencedUrls) ?? []
-        referencedTabs = try c.decodeIfPresent([DiaReferencedTab].self, forKey: .referencedTabs) ?? []
-        traceSteps = try c.decodeIfPresent([DiaTraceStep].self, forKey: .traceSteps) ?? []
-        pendingAction = try c.decodeIfPresent(DiaProposedAgentAction.self, forKey: .pendingAction)
+        referencedTabs = try c.decodeIfPresent([ArkoReferencedTab].self, forKey: .referencedTabs) ?? []
+        traceSteps = try c.decodeIfPresent([ArkoTraceStep].self, forKey: .traceSteps) ?? []
+        pendingAction = try c.decodeIfPresent(ArkoProposedAgentAction.self, forKey: .pendingAction)
         modelLabel = try c.decodeIfPresent(String.self, forKey: .modelLabel)
-        mode = try c.decodeIfPresent(DiaAssistantIntentMode.self, forKey: .mode) ?? .ask
+        mode = try c.decodeIfPresent(ArkoAssistantIntentMode.self, forKey: .mode) ?? .ask
         createdAtMs = try c.decodeIfPresent(Int64.self, forKey: .createdAtMs) ?? Int64(Date().timeIntervalSince1970 * 1000)
     }
 }
 
-public struct DiaChatThreadRecord: Identifiable, Codable, Sendable, Equatable {
+public struct ArkoChatThreadRecord: Identifiable, Codable, Sendable, Equatable {
     public var id: String
     public var spaceId: String?
     public var anchorTabId: String?
     public var isPinned: Bool
     public var title: String
     public var updatedAtMs: Int64
-    public var messages: [DiaThreadMessageRecord]
+    public var messages: [ArkoThreadMessageRecord]
 
     public init(
         id: String = "thread-\(UUID().uuidString.lowercased())",
@@ -571,7 +571,7 @@ public struct DiaChatThreadRecord: Identifiable, Codable, Sendable, Equatable {
         isPinned: Bool = false,
         title: String = "New Chat",
         updatedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
-        messages: [DiaThreadMessageRecord] = []
+        messages: [ArkoThreadMessageRecord] = []
     ) {
         self.id = id
         self.spaceId = spaceId
@@ -591,7 +591,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
     public var onboardingCompleted: Bool
     public var autoConnectTools: Bool
     public var disconnectedToolIds: [String]
-    public var customSlashSkills: [DiaCustomSlashSkill]
+    public var customSlashSkills: [ArkoCustomSlashSkill]
     public var theme: ArkoThemePreference
     public var language: String // "en" | "zh-CN"
     public var searchEngine: String
@@ -603,8 +603,8 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
     public var selectionToolbarEnabled: Bool
     public var externalControlEnabled: Bool
     public var includeActiveTabByDefault: Bool
-    public var defaultIntentMode: DiaAssistantIntentMode
-    public var aiProvider: DiaAIProviderKind
+    public var defaultIntentMode: ArkoAssistantIntentMode
+    public var aiProvider: ArkoAIProviderKind
     public var aiBaseURL: String
     public var aiModel: String
     public var localCLIPaths: [String: String]
@@ -627,7 +627,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         onboardingCompleted: Bool = false,
         autoConnectTools: Bool = true,
         disconnectedToolIds: [String] = [],
-        customSlashSkills: [DiaCustomSlashSkill] = [],
+        customSlashSkills: [ArkoCustomSlashSkill] = [],
         theme: ArkoThemePreference = .system,
         language: String = "zh-CN",
         searchEngine: String = "google",
@@ -639,8 +639,8 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         selectionToolbarEnabled: Bool = true,
         externalControlEnabled: Bool = true,
         includeActiveTabByDefault: Bool = true,
-        defaultIntentMode: DiaAssistantIntentMode = .ask,
-        aiProvider: DiaAIProviderKind = .claudeLocal,
+        defaultIntentMode: ArkoAssistantIntentMode = .ask,
+        aiProvider: ArkoAIProviderKind = .claudeLocal,
         aiBaseURL: String = "",
         aiModel: String = "claude-default",
         localCLIPaths: [String: String] = [:],
@@ -676,7 +676,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         self.includeActiveTabByDefault = includeActiveTabByDefault
         self.defaultIntentMode = defaultIntentMode
         self.aiProvider = aiProvider
-        self.aiBaseURL = DiaAISettings.sanitizeLegacyCloudURL(aiBaseURL)
+        self.aiBaseURL = ArkoAISettings.sanitizeLegacyCloudURL(aiBaseURL)
         self.aiModel = aiModel
         self.localCLIPaths = localCLIPaths
         self.openExternalLinksInLittleArc = openExternalLinksInLittleArc
@@ -715,7 +715,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         onboardingCompleted = try c.decodeIfPresent(Bool.self, forKey: .onboardingCompleted) ?? false
         autoConnectTools = try c.decodeIfPresent(Bool.self, forKey: .autoConnectTools) ?? true
         disconnectedToolIds = try c.decodeIfPresent([String].self, forKey: .disconnectedToolIds) ?? []
-        customSlashSkills = try c.decodeIfPresent([DiaCustomSlashSkill].self, forKey: .customSlashSkills) ?? []
+        customSlashSkills = try c.decodeIfPresent([ArkoCustomSlashSkill].self, forKey: .customSlashSkills) ?? []
         theme = try c.decodeIfPresent(ArkoThemePreference.self, forKey: .theme) ?? .system
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? "zh-CN"
         searchEngine = try c.decodeIfPresent(String.self, forKey: .searchEngine) ?? "google"
@@ -729,10 +729,10 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
         selectionToolbarEnabled = try c.decodeIfPresent(Bool.self, forKey: .selectionToolbarEnabled) ?? true
         externalControlEnabled = try c.decodeIfPresent(Bool.self, forKey: .externalControlEnabled) ?? true
         includeActiveTabByDefault = try c.decodeIfPresent(Bool.self, forKey: .includeActiveTabByDefault) ?? true
-        defaultIntentMode = try c.decodeIfPresent(DiaAssistantIntentMode.self, forKey: .defaultIntentMode) ?? .ask
-        let decodedProvider = try c.decodeIfPresent(DiaAIProviderKind.self, forKey: .aiProvider) ?? .claudeLocal
+        defaultIntentMode = try c.decodeIfPresent(ArkoAssistantIntentMode.self, forKey: .defaultIntentMode) ?? .ask
+        let decodedProvider = try c.decodeIfPresent(ArkoAIProviderKind.self, forKey: .aiProvider) ?? .claudeLocal
         aiProvider = decodedProvider
-        aiBaseURL = DiaAISettings.sanitizeLegacyCloudURL(try c.decodeIfPresent(String.self, forKey: .aiBaseURL) ?? "")
+        aiBaseURL = ArkoAISettings.sanitizeLegacyCloudURL(try c.decodeIfPresent(String.self, forKey: .aiBaseURL) ?? "")
         aiModel = try c.decodeIfPresent(String.self, forKey: .aiModel) ?? decodedProvider.defaultModelId
         localCLIPaths = try c.decodeIfPresent([String: String].self, forKey: .localCLIPaths) ?? [:]
         openExternalLinksInLittleArc = try c.decodeIfPresent(Bool.self, forKey: .openExternalLinksInLittleArc) ?? true
@@ -752,7 +752,7 @@ public struct ArkoNativePreferences: Codable, Sendable, Equatable {
 public enum ArkoKeychainVault {
     private static let serviceName = "com.mistbreak.arko.ai-keys"
 
-    public static func saveAPIKey(_ apiKey: String, for provider: DiaAIProviderKind, allowKeychain: Bool = true) {
+    public static func saveAPIKey(_ apiKey: String, for provider: ArkoAIProviderKind, allowKeychain: Bool = true) {
         guard allowKeychain else { return }
         let account = provider.rawValue
         let query: [String: Any] = [
@@ -770,7 +770,7 @@ public enum ArkoKeychainVault {
         _ = SecItemAdd(addQuery as CFDictionary, nil)
     }
 
-    public static func loadAPIKey(for provider: DiaAIProviderKind, allowKeychain: Bool = true) -> String {
+    public static func loadAPIKey(for provider: ArkoAIProviderKind, allowKeychain: Bool = true) -> String {
         guard allowKeychain else { return "" }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -798,7 +798,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
     private let lock = NSLock()
     private var db: OpaquePointer?
     private let useSystemKeychain: Bool
-    private var inMemoryKeys: [DiaAIProviderKind: String] = [:]
+    private var inMemoryKeys: [ArkoAIProviderKind: String] = [:]
     private let localActorId: String = String(UUID().uuidString.prefix(8)).lowercased()
     private var lastHlcPhysicalMs: Int64 = 0
     private var lastHlcLogicalCounter: UInt32 = 0
@@ -1492,7 +1492,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
            let rawMems = try? JSONSerialization.jsonObject(with: mData) as? [[String: Any]] {
             for item in rawMems {
                 guard let content = item["content"] as? String, !content.isEmpty else { continue }
-                let rec = DiaMemoryRecord(
+                let rec = ArkoMemoryRecord(
                     id: (item["id"] as? String) ?? "mem-\(UUID().uuidString.lowercased())",
                     content: content,
                     category: (item["category"] as? String) ?? "fact",
@@ -1548,14 +1548,14 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
 
     // MARK: - API Key Management
 
-    public func setAPIKey(_ key: String, for provider: DiaAIProviderKind) {
+    public func setAPIKey(_ key: String, for provider: ArkoAIProviderKind) {
         lock.lock()
         inMemoryKeys[provider] = key
         lock.unlock()
         ArkoKeychainVault.saveAPIKey(key, for: provider, allowKeychain: useSystemKeychain)
     }
 
-    public func apiKey(for provider: DiaAIProviderKind) -> String {
+    public func apiKey(for provider: ArkoAIProviderKind) -> String {
         lock.lock()
         let cached = inMemoryKeys[provider]
         lock.unlock()
@@ -1595,7 +1595,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
            (decoded.aiBaseURL.isEmpty || decoded.aiBaseURL == "https://api.openai.com/v1"),
            decoded.aiModel == "gpt-4.1",
            apiKey(for: .openaiCompatible).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let preferredLocal = DiaAIService.preferredInstalledLocalProvider(customPaths: decoded.localCLIPaths)
+            let preferredLocal = ArkoAIService.preferredInstalledLocalProvider(customPaths: decoded.localCLIPaths)
             decoded.aiProvider = preferredLocal
             decoded.aiModel = preferredLocal.defaultModelId
             decoded.aiBaseURL = ""
@@ -2485,7 +2485,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
 
     // MARK: - Personal Memories & Chat Threads
 
-    public func loadMemories() -> [DiaMemoryRecord] {
+    public func loadMemories() -> [ArkoMemoryRecord] {
         lock.lock()
         defer { lock.unlock() }
         guard let db else { return [] }
@@ -2498,10 +2498,10 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             &stmt,
             nil
         ) == SQLITE_OK else { return [] }
-        var out: [DiaMemoryRecord] = []
+        var out: [ArkoMemoryRecord] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             out.append(
-                DiaMemoryRecord(
+                ArkoMemoryRecord(
                     id: colString(stmt, 0),
                     content: colString(stmt, 1),
                     category: colString(stmt, 2),
@@ -2513,7 +2513,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         return out
     }
 
-    public func upsertMemory(_ mem: DiaMemoryRecord) {
+    public func upsertMemory(_ mem: ArkoMemoryRecord) {
         lock.lock()
         defer { lock.unlock() }
         let sql = """
@@ -2598,12 +2598,12 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         guard !tokens.isEmpty else { return nil }
         return tokens.prefix(10).map { "\"\($0.replacingOccurrences(of: "\"", with: ""))\"*" }.joined(separator: " OR ")
     }
-    public func searchRelevantMemories(query: String, limit: Int = 14) -> [DiaMemoryRecord] {
+    public func searchRelevantMemories(query: String, limit: Int = 14) -> [ArkoMemoryRecord] {
         lock.lock()
         defer { lock.unlock() }
         guard let db else { return [] }
         let clampedLimit = max(4, limit)
-        var selected: [DiaMemoryRecord] = []
+        var selected: [ArkoMemoryRecord] = []
         var seenIds = Set<String>()
 
         // 1. Always prioritize active `style` & `preference` voice rules (up to 6)
@@ -2616,7 +2616,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             nil
         ) == SQLITE_OK {
             while sqlite3_step(voiceStmt) == SQLITE_ROW {
-                let rec = DiaMemoryRecord(
+                let rec = ArkoMemoryRecord(
                     id: colString(voiceStmt, 0),
                     content: colString(voiceStmt, 1),
                     category: colString(voiceStmt, 2),
@@ -2645,7 +2645,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
                 sqlite3_bind_text(ftsStmt, 1, ftsExpr, -1, SQLITE_TRANSIENT_DESTRUCTOR)
                 sqlite3_bind_int(ftsStmt, 2, Int32(clampedLimit))
                 while sqlite3_step(ftsStmt) == SQLITE_ROW && selected.count < clampedLimit {
-                    let rec = DiaMemoryRecord(
+                    let rec = ArkoMemoryRecord(
                         id: colString(ftsStmt, 0),
                         content: colString(ftsStmt, 1),
                         category: colString(ftsStmt, 2),
@@ -2672,7 +2672,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             ) == SQLITE_OK {
                 sqlite3_bind_int(recentStmt, 1, Int32(clampedLimit))
                 while sqlite3_step(recentStmt) == SQLITE_ROW && selected.count < clampedLimit {
-                    let rec = DiaMemoryRecord(
+                    let rec = ArkoMemoryRecord(
                         id: colString(recentStmt, 0),
                         content: colString(recentStmt, 1),
                         category: colString(recentStmt, 2),
@@ -2910,14 +2910,14 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         sqlite3_finalize(stmt)
     }
 
-    public func loadChatThreads() -> [DiaChatThreadRecord] {
+    public func loadChatThreads() -> [ArkoChatThreadRecord] {
         lock.lock()
         defer { lock.unlock() }
         guard let stmt = cachedStatementUnlocked(
             "SELECT id, space_id, anchor_tab_id, is_pinned, title, updated_at_ms, messages_json FROM chat_threads ORDER BY updated_at_ms DESC;"
         ) else { return [] }
         defer { resetStatementUnlocked(stmt) }
-        var out: [DiaChatThreadRecord] = []
+        var out: [ArkoChatThreadRecord] = []
         let decoder = JSONDecoder()
         while sqlite3_step(stmt) == SQLITE_ROW {
             let id = colString(stmt, 0)
@@ -2926,16 +2926,16 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
             let isPinned = sqlite3_column_int(stmt, 3) != 0
             let title = colString(stmt, 4)
             let updatedAt = sqlite3_column_int64(stmt, 5)
-            var msgs: [DiaThreadMessageRecord] = []
+            var msgs: [ArkoThreadMessageRecord] = []
             if let ptr = sqlite3_column_blob(stmt, 6) {
                 let len = Int(sqlite3_column_bytes(stmt, 6))
                 if len > 0 {
                     let view = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: ptr), count: len, deallocator: .none)
-                    msgs = (try? decoder.decode([DiaThreadMessageRecord].self, from: view)) ?? []
+                    msgs = (try? decoder.decode([ArkoThreadMessageRecord].self, from: view)) ?? []
                 }
             }
             out.append(
-                DiaChatThreadRecord(
+                ArkoChatThreadRecord(
                     id: id,
                     spaceId: spaceId,
                     anchorTabId: anchorTabId,
@@ -2949,7 +2949,7 @@ public final class ArkoSQLiteStore: @unchecked Sendable {
         return out
     }
 
-    public func upsertChatThread(_ thread: DiaChatThreadRecord) {
+    public func upsertChatThread(_ thread: ArkoChatThreadRecord) {
         guard let data = try? JSONEncoder().encode(thread.messages) else { return }
         lock.lock()
         defer { lock.unlock() }

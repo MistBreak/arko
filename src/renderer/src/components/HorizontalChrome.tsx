@@ -379,7 +379,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
         key={tab.id}
         draggable
         onDragStart={(e) => {
-          e.dataTransfer.setData('application/x-dia-tab-id', tab.id)
+          e.dataTransfer.setData('application/x-arko-tab-id', tab.id)
           e.dataTransfer.effectAllowed = 'move'
           const draggedId = tab.id
           window.setTimeout(() => onTabDragStateChange?.(draggedId), 0)
@@ -401,7 +401,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
         }}
         onDrop={(e) => {
           e.preventDefault()
-          const srcId = e.dataTransfer.getData('application/x-dia-tab-id')
+          const srcId = e.dataTransfer.getData('application/x-arko-tab-id')
           const rect = e.currentTarget.getBoundingClientRect()
           const pos = e.clientX < rect.left + rect.width / 2 ? 'before' : 'after'
           setDragOverHint(null)
@@ -476,7 +476,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
           </span>
         )}
 
-        <span className="dia-tab-title flex-1 min-w-0">
+        <span className="arko-tab-title flex-1 min-w-0">
           {tab.title || tr(lang, 'New Tab', '新标签页')}
         </span>
 
@@ -641,7 +641,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
               const types = Array.from(e.dataTransfer.types || [])
               const linkDrag =
                 Boolean(externalDragLink) ||
-                (!types.includes('application/x-dia-tab-id') &&
+                (!types.includes('application/x-arko-tab-id') &&
                   (types.includes('text/uri-list') || types.includes('text/plain')))
               if (!draggingTabId && !linkDrag) return
 
@@ -669,7 +669,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
             }}
             onDrop={(e) => {
               e.preventDefault()
-              const srcId = e.dataTransfer.getData('application/x-dia-tab-id') || draggingTabId
+              const srcId = e.dataTransfer.getData('application/x-arko-tab-id') || draggingTabId
               const uriList = e.dataTransfer.getData('text/uri-list')
               const plain = e.dataTransfer.getData('text/plain')?.trim()
               const rawDropUrl =
@@ -800,7 +800,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
                     key={tab.id}
                     draggable
                     onDragStart={(e) => {
-                      e.dataTransfer.setData('application/x-dia-tab-id', tab.id)
+                      e.dataTransfer.setData('application/x-arko-tab-id', tab.id)
                       e.dataTransfer.effectAllowed = 'move'
                       const draggedId = tab.id
                       window.setTimeout(() => onTabDragStateChange?.(draggedId), 0)
@@ -1379,7 +1379,7 @@ const HorizontalChromeInner: React.FC<Props> = ({
         </div>
       </div>
 
-      {activeTab?.isLoading && <div className="dia-loading-bar" />}
+      {activeTab?.isLoading && <div className="arko-loading-bar" />}
     </header>
   )
 }

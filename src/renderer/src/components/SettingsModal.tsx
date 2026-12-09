@@ -47,6 +47,7 @@ import type {
   DefaultBrowserStatus,
   ExternalControlState,
   InstalledExtensionItem,
+  LocalCliStatus,
   MemoryItem,
   ProviderProtocol,
   SkillContextScope,
@@ -202,6 +203,25 @@ export const SettingsModal: React.FC<Props> = ({
 
   const [queryingQuota, setQueryingQuota] = useState(false)
   const [quotaResult, setQuotaResult] = useState<TokenQuotaResult | null>(null)
+
+  // Local subscription CLI status (Claude / Codex / Grok / Gemini / Cursor)
+  const [localCliStatuses, setLocalCliStatuses] = useState<LocalCliStatus[]>([])
+  const [localCliLoading, setLocalCliLoading] = useState(false)
+
+  const refreshLocalCliStatuses = useCallback(async () => {
+    setLocalCliLoading(true)
+    try {
+      setLocalCliStatuses(await window.arko.getLocalCliStatuses())
+    } catch {
+      setLocalCliStatuses([])
+    } finally {
+      setLocalCliLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshLocalCliStatuses()
+  }, [refreshLocalCliStatuses])
 
   // Memory state
   const [newMemContent, setNewMemContent] = useState('')
@@ -1146,7 +1166,87 @@ export const SettingsModal: React.FC<Props> = ({
               </div>
 
               <div className={groupCardCls}>
-                {selectedProvider.isArkoCloud ? (
+                {selectedProvider.protocol === 'local-cli' ? (
+                  <div className="px-4 py-3 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-medium">{selectedProvider.name}</div>
+                        <div className="text-[11.5px] opacity-55 truncate">
+                          {tr(
+                            lang,
+                            'Streams through your signed-in local CLI — no API key needed',
+                            '直接复用本地已登录的订阅 CLI，无需 API Key'
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void refreshLocalCliStatuses()}
+                        className="h-7.5 px-3 rounded-lg border text-xs inline-flex items-center gap-1.5 shrink-0 transition cursor-pointer border-black/10 dark:border-white/10"
+                      >
+                        <RefreshCw size={12} className={localCliLoading ? 'animate-spin' : ''} />
+                        <span>{tr(lang, 'Refresh', '刷新')}</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      {localCliStatuses.map((status) => {
+                        const isSelected = selectedProvider.localCliId === status.id
+                        return (
+                          <div
+                            key={status.id}
+                            className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-3 ${
+                              isSelected
+                                ? 'border-indigo-400/55 bg-indigo-500/10'
+                                : 'border-black/8 dark:border-white/8'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-medium flex items-center gap-1.5">
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    status.installed
+                                      ? status.authenticated
+                                        ? 'bg-emerald-500'
+                                        : 'bg-amber-500'
+                                      : 'bg-zinc-400'
+                                  }`}
+                                />
+                                <span className="truncate">{status.name}</span>
+                              </div>
+                              <div className="opacity-60 truncate">{status.detail}</div>
+                              {status.version && (
+                                <div className="opacity-45 truncate">{status.version}</div>
+                              )}
+                            </div>
+                            {status.installed && !status.authenticated && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(status.loginCommand)
+                                }}
+                                title={status.loginCommand}
+                                className="h-7 px-2.5 rounded-lg border text-[11px] shrink-0 cursor-pointer border-black/10 dark:border-white/10"
+                              >
+                                {tr(lang, 'Copy login', '复制登录命令')}
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="opacity-70 shrink-0">{tr(lang, 'CLI Path', 'CLI 路径')}</span>
+                      <input
+                        value={selectedProvider.customCliPath || ''}
+                        placeholder={tr(lang, 'Auto-detect', '自动检测')}
+                        onChange={(e) => void patchProvider({ customCliPath: e.target.value })}
+                        className={`${inputCls} w-56 text-right`}
+                      />
+                    </div>
+                  </div>
+                ) : selectedProvider.isArkoCloud ? (
                   <div className="px-4 py-3 flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="font-medium">{tr(lang, 'Arko Cloud', 'Arko 官方云端')}</div>
