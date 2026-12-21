@@ -5,7 +5,7 @@ export const UBO_ID = "blockjmkbacgjkknlgpkjjiijinjdanf";
 export const LEGACY_UBO_ID = "fajbdaomknpkicfjcpipdmcpoamdmilh";
 export const UBO_IDS = [UBO_ID, LEGACY_UBO_ID];
 export const UBO_ORIGINS = new Set(UBO_IDS.map((id) => `chrome-extension://${id}`));
-export const UBO_ENGINE_KEY_SETS = ["", "Arko2"].map((infix) => ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((engine) => `cache/selfie/static${infix}${engine}`));
+export const UBO_ENGINE_KEY_SETS = ["", "Ardia2"].map((infix) => ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((engine) => `cache/selfie/static${infix}${engine}`));
 export const UBO_ENGINE_KEYS = UBO_ENGINE_KEY_SETS[0];
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
