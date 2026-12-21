@@ -3510,6 +3510,17 @@
       "detected": false
     },
     {
+      "id": "arko-chat:proposals",
+      "source": "page",
+      "guard": "Arko Chat shares a bounded accessibility summary on request. Model output can propose a single HTTPS destination, search or listed link or button. Execution requires confirmation in the dock, the original active tab and a fresh target check before a click.",
+      "checks": [
+        "extras/plugins/arko-chat/src/chat.ts#export function proposal(",
+        "extras/plugins/arko-chat/src/chat.ts#export function checkTarget(",
+        "extras/plugins/arko-chat/src/panel.tsx#function confirm("
+      ],
+      "detected": false
+    },
+    {
       "id": "programmable-plugin:host-calls",
       "source": "plugin",
       "guard": "Every arko/* host call from a plugin's QuickJS VM arrives as JSON already capped at MAX_HOST_ARGS_BYTES (16 MiB + 64 KiB) and is type-checked by text_arg/number_arg/options_arg before use. Enabled plugins run trusted with full local access across arko/fs, arko/net, arko/process, arko/browser and arko/engine while keeping host stability bounds: arko/process caps 32 live processes, 1024 args of 128 KiB total, 256 env entries with no = or NUL, and holds every process in its own process group (watchdog plus PR_SET_PDEATHSIG on Linux) or a KILL_ON_JOB_CLOSE job object on Windows, all killed on disable, reload and app exit. arko/net caps 64 open connections per runtime and 32 MB in-memory bodies, refuses header values with line breaks and only takes http(s) or ws(s) URLs. arko/storage caps keys at 256 bytes and each store at 64 MB with private file permissions and automatic per-profile wipe on profile deletion, arko/secrets keeps secrets under a v3- namespace (an in-memory store in hidden and scratch instances), arko/worker caps 8 workers and 16 MB messages, arko/fs caps reads at 64 MB and opens with NO_WAIT, and blocking work runs on at most 16 I/O threads per plugin",

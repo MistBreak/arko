@@ -1,0 +1,19 @@
+{
+  "manifest": 3,
+  "id": "arko-chat",
+  "name": "Arko Chat",
+  "version": "1.0.0",
+  "description": "在右侧与本机 AI 工具对话，按需分享页面，确认后操作浏览器。",
+  "capabilities": {
+    "chrome": true,
+    "process": ["codex", "claude", "gemini", "agy", "dsh", "opencode"],
+    "tabs": true,
+    "browser": true,
+    "cdp": true
+  },
+  "contributes": {
+    "slots": [
+      { "slot": "toolbar.trailing", "mode": "append", "view": "src/panel.tsx", "export": "Toolbar" }
+    ]
+  }
+}
