@@ -1,6 +1,6 @@
-# Arko winter icons
+# Arko icons
 
-The winter mark has a glacier ridge (`#A8C8E2`), a spruce ridge (`#163846`) and a solstice sun (`#EEC15E`). Preserve the same silhouette and layer order in every palette. `AppIcon-Dev.icon` uses the Obsidian Blueprint Liquid Glass theme (carbon-slate plate with subtle etched drafting grid, titanium-ice back ridge, deep spruce-cobalt front ridge, and copper-amber sun). Use the single-color silhouette for template images.
+The primary icon shows a winding river between a sage ridge (`#90AF85`) and a pine ridge (`#154D47`) under a golden sun (`#EFB647`). The river is the gap between the two mountain paths. Keep the back, front and sun path IDs in `apps/site/src/assets/arko-mark.svg` for monochrome exports. The macOS layers in `crates/arko-app/resources/AppIcon.icon` define the light, dark and tinted variants.
 
 ## Regeneration
 
