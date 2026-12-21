@@ -150,7 +150,7 @@ pub(super) fn read_arc_extras(
     sidebar: Option<&crate::import_readers::arc_sidebar::ArcSidebar>,
     read: &mut ReadProfile,
 ) {
-    use crate::import_readers::{arc_extras, arc_sidebar};
+    use crate::import_readers::{arc_extras, read_bounded_within};
     let Some(folder) = arc_folder_of_plan(plan, home) else {
         return;
     };
@@ -168,7 +168,7 @@ pub(super) fn read_arc_extras(
         read.arc_routing = if_present(
             || !crate::import_readers::confirmed_absent(&file),
             || {
-                arc_sidebar::bounded_read(&file, &folder, arc_extras::ROUTING_BYTES)
+                read_bounded_within(&file, &folder, arc_extras::ROUTING_BYTES)
                     .ok_or_else(|| "No readable Arc Air Traffic Control rules".to_owned())
                     .and_then(|data| arc_extras::routing(&data, &names))
             },
@@ -176,7 +176,7 @@ pub(super) fn read_arc_extras(
     }
     if wants(plan, "archive") {
         let file = folder.join(arc_extras::ARCHIVE_FILE);
-        let data = arc_sidebar::bounded_read(&file, &folder, arc_extras::ARCHIVE_BYTES);
+        let data = read_bounded_within(&file, &folder, arc_extras::ARCHIVE_BYTES);
         read.arc_archive = Some(
             if data.is_none() && std::fs::symlink_metadata(&file).is_ok() {
                 Err("Arc's archive couldn't be read".to_owned())
@@ -246,6 +246,14 @@ pub fn read_plan_reading(
         None => None,
     };
     let arc = arc_reads(plan, home);
+    let mut ardia_tabs = if plan.source_id == "ardia" && wants(plan, "tabs") {
+        plan.profiles.first().map_or(Ok(None), |profile| {
+            let root = crate::import::user_data_of_profile(Path::new(&profile.path), &profile.id);
+            root.map_or(Ok(None), crate::import::ardia::read_tabs)
+        })
+    } else {
+        Ok(None)
+    };
     let app_kinds = from_app(plan, asks);
     let mut dia: Option<Option<Result<DiaTabsResult, String>>> = None;
     let disk = if app_kinds.is_empty() {
@@ -263,7 +271,12 @@ pub fn read_plan_reading(
             continue;
         }
         let tabs_key = key.as_ref().and_then(|k| k.as_ref().ok());
-        let mut read = read_chromium(plan, profile, cancel, tabs_key, asks);
+        let native_tabs = match &mut ardia_tabs {
+            Ok(Some(profiles)) => Some(Ok(profiles.remove(&profile.id).unwrap_or_default())),
+            Ok(None) => None,
+            Err(problem) => Some(Err(problem.clone())),
+        };
+        let mut read = read_chromium(plan, profile, cancel, tabs_key, asks, native_tabs);
         if cancel.load(Ordering::Acquire) {
             break;
         }

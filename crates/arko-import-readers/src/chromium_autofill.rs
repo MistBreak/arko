@@ -345,21 +345,11 @@ pub fn load_database(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chromium_secrets::fixture_key;
     use crate::fixture;
 
     fn chrome() -> std::path::PathBuf {
         fixture("home/Library/Application Support/Google/Chrome/Default")
-    }
-
-    fn fixture_key() -> Key {
-        let secrets: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(fixture("secrets.json")).unwrap()).unwrap();
-        super::super::chromium_secrets::derive_key(
-            secrets["chromiumSafeStorageSecret"]
-                .as_str()
-                .unwrap()
-                .as_bytes(),
-        )
     }
 
     fn text(s: &str) -> Option<String> {
@@ -375,7 +365,7 @@ mod tests {
             vec![
                 ImportedAddress {
                     name: text("Alex Example"),
-                    organization: text("Arko Ltd"),
+                    organization: text("Ardia Ltd"),
                     street: text("1 Example Way\nSuite 2"),
                     city: text("Cupertino"),
                     state: text("CA"),

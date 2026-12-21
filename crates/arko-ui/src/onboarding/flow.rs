@@ -171,6 +171,7 @@ pub fn all_questions(step: Step) -> &'static [Question] {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Arc,
+    Ardia,
     Dia,
     Chrome,
     Safari,
@@ -187,8 +188,9 @@ pub enum Source {
 }
 
 impl Source {
-    pub const ALL: [Source; 14] = [
+    pub const ALL: [Source; 15] = [
         Source::Arc,
+        Source::Ardia,
         Source::Dia,
         Source::Chrome,
         Source::Safari,
@@ -207,6 +209,7 @@ impl Source {
     pub const fn key(self) -> &'static str {
         match self {
             Source::Arc => "arc",
+            Source::Ardia => "ardia",
             Source::Dia => "dia",
             Source::Chrome => "chrome",
             Source::Safari => "safari",
@@ -226,6 +229,7 @@ impl Source {
     pub const fn name(self) -> &'static str {
         match self {
             Source::Arc => "Arc",
+            Source::Ardia => "Ardia",
             Source::Dia => "Dia",
             Source::Chrome => "Chrome",
             Source::Safari => "Safari",
@@ -326,7 +330,7 @@ impl Source {
                 "tabSwitcherOrder": "inOrder",
                 "tabSwitcherView": "none",
             })),
-            Source::Fresh => object(json!({
+            Source::Ardia | Source::Fresh => object(json!({
                 "addressBar": "sidebar",
                 "commandBarPlacement": "centred",
                 "newTabPosition": "nextToCurrent",

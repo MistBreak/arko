@@ -4,11 +4,11 @@ use std::path::Path;
 use md5::{Digest, Md5};
 use serde_json::{Map, Value, json};
 
-use super::arc_sidebar::bounded_read;
 use super::favicons::{
     self, ImportedFavicon, MAXIMUM_PAGES, MAXIMUM_PNG_BYTES, MAXIMUM_TOTAL_BYTES, PNG_SIGNATURE,
 };
 use super::is_web_url;
+use super::read_bounded_within;
 
 pub const ROUTING_FILE: &str = "StorableLinkRouting.json";
 pub const ARCHIVE_FILE: &str = "StorableArchiveItems.json";
@@ -297,7 +297,7 @@ pub fn preferences_file(home: &Path) -> std::path::PathBuf {
 
 pub fn threshold(preferences: &Path) -> Option<String> {
     let folder = preferences.parent()?;
-    let data = bounded_read(preferences, folder, PREFERENCES_BYTES)?;
+    let data = read_bounded_within(preferences, folder, PREFERENCES_BYTES)?;
     let plist = super::plist::parse_binary(&data)?;
     plist.get(THRESHOLD_KEY)?.as_str().map(str::to_owned)
 }
@@ -342,7 +342,7 @@ pub fn cached_favicons(
             continue;
         };
         let file = folder.join(icon_file_name(id));
-        let Some(png) = bounded_read(&file, root, MAXIMUM_PNG_BYTES as u64)
+        let Some(png) = read_bounded_within(&file, root, MAXIMUM_PNG_BYTES as u64)
             .filter(|p| p.starts_with(&PNG_SIGNATURE))
         else {
             continue;

@@ -32,7 +32,7 @@ fn icon_files_are_named_by_the_md5_of_the_item_id_and_must_sit_inside_arc() {
 
 #[test]
 fn encrypted_sessions_decrypt_with_the_safe_storage_key() {
-    let key = crate::chromium_secrets::derive_key(b"arko-fixture-secret");
+    let key = crate::chromium_secrets::fixture_key();
     let data = std::fs::read(fixture("misc/Session_v5_encrypted")).unwrap();
     assert_eq!(parse(&data, Some(&key)).unwrap().tabs.len(), 5);
     assert!(parse(&data, None).is_err());

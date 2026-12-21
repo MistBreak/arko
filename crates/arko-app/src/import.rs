@@ -18,6 +18,7 @@ use arko_state::persistence::documents;
 use crate::bookmark_merge::{ImportedFolder, ImportedFolders, import_into_tree};
 use crate::coordinator::AppCoordinator;
 
+pub(crate) mod ardia;
 mod browsers;
 mod discovery;
 mod paths;

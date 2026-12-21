@@ -147,6 +147,7 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
         dirs.extend(side);
     }
     let arc = definition.family == Family::Arc;
+    let ardia_session = definition.id == "ardia" && super::ardia::has_session(root);
     let mut out = Vec::new();
     let mut fallback = 0;
     for dir in dirs {
@@ -175,14 +176,20 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
                 format!("Profile {fallback}")
             }
         });
+        let mut kinds = chromium_kinds(&path, arc);
+        if ardia_session {
+            add_kind(&mut kinds, "tabs");
+        }
         out.push(ImportBrowserProfile {
             name,
             path: path.to_string_lossy().into_owned(),
             email: text("user_name"),
             is_default: dir == last_used.clone().unwrap_or_else(|| "Default".into())
                 || (dir == "." && last_used.is_none()),
-            kinds: chromium_kinds(&path, arc),
-            tabs_need_key: !arc && crate::import_readers::chromium_sessions::needs_key(&path),
+            kinds,
+            tabs_need_key: !arc
+                && !ardia_session
+                && crate::import_readers::chromium_sessions::needs_key(&path),
             id: dir,
             ..ImportBrowserProfile::default()
         });
@@ -207,7 +214,7 @@ fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut [ImportBrowse
         })
         .unwrap_or_default();
     let mut extras = Vec::new();
-    if let Some(routing) = arc_sidebar::bounded_read(
+    if let Some(routing) = crate::import_readers::read_bounded_within(
         &folder.join(crate::import_readers::arc_extras::ROUTING_FILE),
         folder,
         crate::import_readers::arc_extras::ROUTING_BYTES,

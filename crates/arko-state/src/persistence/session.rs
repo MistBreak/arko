@@ -180,11 +180,20 @@ fn upgraded(value: Value) -> Result<(Map<String, Value>, u64), &'static str> {
 type ReadSession = (Map<String, Value>, u64, Vec<u8>);
 
 pub fn usable_session(bytes: &[u8]) -> Result<u64, &'static str> {
+    decode_session(bytes).map(|(_, from)| from)
+}
+
+fn decode_session(bytes: &[u8]) -> Result<(Map<String, Value>, u64), &'static str> {
     if bytes.len() > Limits::SESSION.max_bytes {
         return Err("too_large");
     }
     let value = guard::parse(bytes, Limits::SESSION).map_err(JsonProblem::code)?;
-    upgraded(value).map(|(_, from)| from)
+    upgraded(value)
+}
+
+pub fn parse_saved_session(bytes: &[u8]) -> Result<SessionData, &'static str> {
+    let (doc, _) = decode_session(bytes)?;
+    Ok(session_from_doc(doc, LoadOptions::default()).0)
 }
 
 fn read_session(dir: &DataDir, name: &str) -> Result<Option<ReadSession>, &'static str> {
@@ -194,8 +203,7 @@ fn read_session(dir: &DataDir, name: &str) -> Result<Option<ReadSession>, &'stat
         Err(PersistError::Json(problem)) => return Err(problem.code()),
         Err(_) => return Err("unreadable"),
     };
-    let value = guard::parse(&bytes, Limits::SESSION).map_err(JsonProblem::code)?;
-    upgraded(value).map(|(doc, from)| Some((doc, from, bytes)))
+    decode_session(&bytes).map(|(doc, from)| Some((doc, from, bytes)))
 }
 
 fn rows<T: DeserializeOwned>(

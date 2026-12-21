@@ -32,7 +32,7 @@ const fn root_profile(mut definition: BrowserDefinition) -> BrowserDefinition {
     definition
 }
 
-pub const BROWSERS: [BrowserDefinition; 28] = [
+pub const BROWSERS: [BrowserDefinition; 29] = [
     linux(
         chromium(
             "chrome",
@@ -54,6 +54,13 @@ pub const BROWSERS: [BrowserDefinition; 28] = [
         root_is_profile: false,
         sidebar: ImportSidebar::Arc,
     },
+    chromium(
+        "ardia",
+        "Ardia",
+        &["com.ardia.browser"],
+        "com.ardia.browser/Chromium",
+        ("Ardia Safe Storage", "Ardia"),
+    ),
     linux(
         chromium(
             "dia",

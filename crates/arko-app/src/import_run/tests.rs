@@ -287,8 +287,7 @@ fn chrome_import_skips_empty_windows_and_respects_tab_sharing() {
     for shared in [false, true] {
         let app = coordinator(|_| {});
         app.dispatch_quietly(arko_state::Action::UpdateSettings {
-            patch: arko_state::settings::SettingsPatch::new()
-                .set("shareTabsAcrossWindows", shared),
+            patch: arko_state::settings::SettingsPatch::new().set("shareTabsAcrossWindows", shared),
             from_sync: false,
         })
         .unwrap();
@@ -1219,7 +1218,7 @@ const EVERY_CHROMIUM_FILE_KIND: [&str; 7] = [
     "extensions",
 ];
 
-fn chrome_fixture_key() -> crate::import_readers::chromium_secrets::Key {
+pub(crate) fn chrome_fixture_key() -> crate::import_readers::chromium_secrets::Key {
     let secrets: Value =
         serde_json::from_slice(&std::fs::read(fixture("secrets.json")).unwrap()).unwrap();
     crate::import_readers::chromium_secrets::derive_key(

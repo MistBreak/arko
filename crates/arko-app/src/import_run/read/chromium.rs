@@ -100,10 +100,7 @@ pub(super) fn read_autofill(
                 arko_telemetry::counts::count("import_autofill_capped");
             }
             arko_telemetry::counts::add("import_cards_locked", outcome.locked_cards as u64);
-            arko_telemetry::counts::add(
-                "import_cards_undecryptable",
-                outcome.undecryptable as u64,
-            );
+            arko_telemetry::counts::add("import_cards_undecryptable", outcome.undecryptable as u64);
             Ok((outcome.addresses, outcome.cards))
         }
         Err(problem) if problem == chromium_autofill::NO_AUTOFILL => Ok((Vec::new(), Vec::new())),
@@ -118,6 +115,7 @@ pub(super) fn read_chromium(
     cancel: &AtomicBool,
     tabs_key: Option<&crate::import_readers::chromium_sessions::SessionKey>,
     asks: bool,
+    native_tabs: Option<Result<Vec<ImportedTab>, String>>,
 ) -> ReadProfile {
     let path = PathBuf::from(&profile.path);
     let has = |kind: &str| crate::import::chromium_reads(&path, kind);
@@ -135,15 +133,17 @@ pub(super) fn read_chromium(
         && !app_kinds.contains(&"tabs")
         && !locked_tabs
     {
-        read.tabs = if_present(
-            || has("tabs"),
-            || {
-                crate::import_readers::chromium_sessions::load(&path, tabs_key).map(|session| {
-                    read.tab_groups = session.groups;
-                    session.tabs
-                })
-            },
-        );
+        read.tabs = native_tabs.or_else(|| {
+            if_present(
+                || has("tabs"),
+                || {
+                    crate::import_readers::chromium_sessions::load(&path, tabs_key).map(|session| {
+                        read.tab_groups = session.groups;
+                        session.tabs
+                    })
+                },
+            )
+        });
     }
     if dia_source(plan, asks) {
         read.dia.source = true;

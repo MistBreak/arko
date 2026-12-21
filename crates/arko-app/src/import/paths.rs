@@ -50,6 +50,16 @@ impl BrowserDefinition {
 
     pub fn data_dir_in(&self, places: &Places) -> Option<PathBuf> {
         match places.platform {
+            Platform::Mac if self.id == "ardia" => {
+                let support = places.home.join("Library/Application Support");
+                let preferred = support.join(self.data_path?);
+                let legacy = support.join("Ardia/Chromium");
+                Some(if !preferred.is_dir() && legacy.is_dir() {
+                    legacy
+                } else {
+                    preferred
+                })
+            }
             Platform::Mac => Some(
                 places
                     .home

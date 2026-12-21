@@ -113,6 +113,11 @@ const fn listed(source: Source, name: &'static str) -> Candidate {
 
 const GROUPS: &[&[Candidate]] = &[
     &[app(Source::Arc, "Arc", "/Applications/Arc.app")],
+    &[found_only(
+        Source::Ardia,
+        "Ardia",
+        "/Applications/Ardia.app",
+    )],
     &[app(Source::Dia, "Dia", "/Applications/Dia.app")],
     &[app(
         Source::Chrome,
@@ -198,7 +203,7 @@ pub fn found_tiles(tiles: &[SourceTile]) -> Vec<SourceTile> {
 }
 
 pub fn macos_only(source: Source) -> bool {
-    matches!(source, Source::Safari)
+    matches!(source, Source::Safari | Source::Ardia)
 }
 
 pub fn source_tiles(exists: impl Fn(&str) -> bool, detected: &[String]) -> Vec<SourceTile> {
@@ -240,7 +245,7 @@ pub fn source_tiles_on(
             let with_data = || {
                 group
                     .iter()
-                    .find(|c| !macos && detected_id(c))
+                    .find(|c| (!macos || c.source == Source::Ardia) && detected_id(c))
                     .map(|c| (c, None))
             };
             if let Some((found, app)) = installed.or_else(with_data) {
@@ -1237,7 +1242,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "Arc", "Dia", "Chrome", "Safari", "Firefox", "Zen", "Brave", "Helium", "Aside"
+                "Arc", "Ardia", "Dia", "Chrome", "Safari", "Firefox", "Zen", "Brave", "Helium",
+                "Aside"
             ]
         );
         assert_eq!(

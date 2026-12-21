@@ -15,24 +15,8 @@ pub struct ArcSidebar {
     pub icon_items: HashMap<String, String>,
 }
 
-pub fn bounded_read(file: &Path, within: &Path, limit: u64) -> Option<Vec<u8>> {
-    let root = within.canonicalize().ok()?;
-    let crate::opened_file::Opened::File(opened, meta) =
-        crate::opened_file::open(file, crate::opened_file::Links::Refuse)
-    else {
-        return None;
-    };
-    if !meta.is_file() || meta.len() > limit {
-        return None;
-    }
-    if !crate::opened_file::opened_path(&opened)?.starts_with(&root) {
-        return None;
-    }
-    crate::opened_file::read_limited(opened, limit)
-}
-
 pub fn load(arc_folder: &Path) -> Option<ArcSidebar> {
-    bounded_read(&arc_folder.join(SIDEBAR_FILE), arc_folder, SIDEBAR_BYTES)
+    super::read_bounded_within(&arc_folder.join(SIDEBAR_FILE), arc_folder, SIDEBAR_BYTES)
         .and_then(|data| parse(&data).ok())
 }
 
@@ -287,11 +271,19 @@ fn flat_tabs<'a>(
     splits: bool,
     depth: usize,
 ) -> Vec<ImportedTab> {
-    if depth >= 64 || items.get(id).is_none() || !seen.insert(id) {
+    let Some(root) = items.get(id) else {
+        return Vec::new();
+    };
+    if depth >= 64 || !seen.insert(id) {
         return Vec::new();
     }
+    let children = if root.contains_key("childrenIds") {
+        items.listed(id)
+    } else {
+        items.children(id)
+    };
     let mut out = Vec::new();
-    for child in items.listed(id) {
+    for child in children {
         let Some(item) = items.get(child) else {
             continue;
         };
@@ -561,6 +553,33 @@ mod tests {
             ]
         );
         assert!(favorites.iter().all(|t| t.split_id.is_none() && t.pinned));
+    }
+
+    #[test]
+    fn open_tabs_and_favorites_can_be_linked_only_by_parent_id() {
+        let doc = serde_json::json!({
+            "sidebar": {"containers": [{"global": {}}, {
+                "spaces": [{"id": "space", "containerIDs": ["unpinned", "today"]}],
+                "topAppsContainerIDs": [{"default": {}}, "favorites"],
+                "items": [
+                    {"id": "today"},
+                    {"id": "favorites"},
+                    {"id": "open", "parentID": "today", "data": {"tab": {"savedURL": "https://open.example/"}}},
+                    {"id": "favorite", "parentID": "favorites", "data": {"tab": {"savedURL": "https://favorite.example/"}}}
+                ]
+            }]}
+        });
+        let parsed = parse(&serde_json::to_vec(&doc).unwrap()).unwrap();
+        let urls: Vec<_> = parsed.spaces[0]
+            .tabs
+            .iter()
+            .map(|tab| tab.url.as_str())
+            .collect();
+        assert_eq!(urls, ["https://open.example/"]);
+        assert_eq!(
+            parsed.favorites["Default"][0].url,
+            "https://favorite.example/"
+        );
     }
 
     #[test]

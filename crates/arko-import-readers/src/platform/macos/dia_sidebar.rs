@@ -712,7 +712,7 @@ mod tests {
     }
 
     fn root_key() -> crate::chromium_secrets::Key {
-        crate::chromium_secrets::derive_key(b"arko-fixture-secret")
+        crate::chromium_secrets::fixture_key()
     }
 
     fn key() -> [u8; 32] {

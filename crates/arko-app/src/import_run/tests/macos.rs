@@ -1,5 +1,5 @@
 use crate::import_readers::fixture;
-use crate::import_run::tests::{apply, coordinator};
+use crate::import_run::tests::{apply, chrome_fixture_key, coordinator};
 use crate::import_run::*;
 use arko_ui::host_data::{ImportBrowserProfile, ImportPlan};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -136,7 +136,7 @@ fn dia_reads_its_sidebar_file_with_the_key_and_asks_dia_without_it() {
         asked.fetch_add(1, Ordering::SeqCst);
         Some(Ok(crate::import_readers::dia_tabs::DiaTabsResult::default()))
     };
-    let key = crate::import_readers::chromium_secrets::derive_key(b"arko-fixture-secret");
+    let key = chrome_fixture_key();
     let plan = dia_plan(&["tabs", "pinnedTabs", "favorites"], false);
     let read = read_plan_reading(
         &plan,
@@ -185,7 +185,7 @@ fn dia_reads_its_sidebar_file_with_the_key_and_asks_dia_without_it() {
 
 #[test]
 fn dia_sidebar_spaces_become_profiles_with_nested_groups() {
-    let key = crate::import_readers::chromium_secrets::derive_key(b"arko-fixture-secret");
+    let key = chrome_fixture_key();
     let plan = dia_plan(&["tabs", "pinnedTabs", "favorites"], false);
     let read = read_plan_reading(
         &plan,

@@ -543,20 +543,21 @@ pub fn cookies(
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_key() -> Key {
+    let secrets: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(crate::fixture("secrets.json")).unwrap()).unwrap();
+    derive_key(
+        secrets["chromiumSafeStorageSecret"]
+            .as_str()
+            .unwrap()
+            .as_bytes(),
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::fixture;
-
-    fn fixture_key() -> Key {
-        let secrets: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(fixture("secrets.json")).unwrap()).unwrap();
-        derive_key(
-            secrets["chromiumSafeStorageSecret"]
-                .as_str()
-                .unwrap()
-                .as_bytes(),
-        )
-    }
 
     fn chrome() -> std::path::PathBuf {
         fixture("home/Library/Application Support/Google/Chrome/Default")

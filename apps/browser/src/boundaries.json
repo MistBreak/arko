@@ -795,6 +795,18 @@
       "detected": false
     },
     {
+      "id": "import:ardia-session",
+      "source": "import",
+      "guard": "Read only Ardia's saved session from the parent of its discovered Chromium data folder. The shared bounded reader refuses symlinks, verifies the opened file stays in the source folder, and caps it at the session size limit. The session parser bounds JSON depth, validates the schema and migrates supported versions in memory. Only web URLs from listed tabs in their owning window are passed to the existing tab importer. Unknown profile IDs are discarded.",
+      "checks": [
+        "crates/arko-app/src/import/ardia.rs#fn read_tabs",
+        "crates/arko-import-readers/src/lib.rs#fn read_bounded_within",
+        "crates/arko-state/src/persistence/session.rs#fn parse_saved_session",
+        "crates/arko-app/src/import/tests.rs#fn ardia_is_discovered_and_imports_tabs_from_the_saved_session"
+      ],
+      "detected": false
+    },
+    {
       "id": "import:chromium-bookmarks-rust",
       "source": "import",
       "guard": "Rust Chromium bookmarks parser behind libarko_import, which the Mac reads every Chrome-family Bookmarks and AccountBookmarks file through (ChromiumBookmarks.swift, linked as libarko_apple in ArdiaCoreRS.xcframework): a Bookmarks file over 64 MiB is refused before it is read, RFC JSON only with at most 200 nested containers, 64 folder levels and 250,000 nodes; titles and URLs reach the tree verbatim and scheme policy stays with import:bookmarks; the shared hostile list runs through the static library and every vector through the Swift caller",

@@ -159,6 +159,7 @@ fn every_onboarding_tile_imports_from_a_known_browser() {
     use arko_ui::onboarding::source::source_tiles_on;
     let apps = [
         "/Applications/Arc.app",
+        "/Applications/Ardia.app",
         "/Applications/Dia.app",
         "/Applications/Google Chrome.app",
         "/Applications/Safari.app",
@@ -188,6 +189,7 @@ fn every_onboarding_tile_imports_from_a_known_browser() {
         ids,
         vec![
             "arc",
+            "ardia",
             "dia",
             "chrome",
             "safari",
@@ -213,6 +215,60 @@ fn every_onboarding_tile_imports_from_a_known_browser() {
             .iter()
             .any(|n| n == "Helium" || n == "Aside" || n == "Chromium")
     );
+}
+
+#[test]
+fn ardia_is_discovered_and_imports_tabs_from_the_saved_session() {
+    let home = tempfile::tempdir().unwrap();
+    let places = Places::on(Platform::Mac, home.path());
+    for folder in ["com.ardia.browser", "Ardia"] {
+        let source = home.path().join("Library/Application Support").join(folder);
+        let default = source.join("Chromium/Default");
+        std::fs::create_dir_all(&default).unwrap();
+        std::fs::write(default.join("Preferences"), "{}").unwrap();
+        let doc = json!({
+            "version": 11,
+            "windows": [
+                {"id": "w", "profileId": "default", "tabIds": ["t", "blank"], "activeTabIds": {"default": "t"}}
+            ],
+            "tabs": [
+                {"id": "t", "windowId": "w", "profileId": "default", "url": "https://ardia.example/", "customTitle": "Imported from Ardia"},
+                {"id": "blank", "windowId": "w", "profileId": "default", "url": "chrome://newtab/"}
+            ]
+        });
+        let session = source.join("session.json");
+        let bytes = serde_json::to_vec(&doc).unwrap();
+        std::fs::write(&session, &bytes).unwrap();
+
+        let browser = detect_browsers_at(&places, &|_| false)
+            .into_iter()
+            .find(|browser| browser.id == "ardia")
+            .unwrap();
+        assert_eq!(browser.profiles[0].path, default.to_str().unwrap());
+        assert!(browser.kinds.iter().any(|kind| kind == "tabs"));
+        assert!(!browser.profiles[0].tabs_need_key);
+        let plan = ImportPlan {
+            source_id: browser.id,
+            source_name: browser.name,
+            profiles: browser.profiles,
+            kinds: vec!["tabs".into()],
+            ..ImportPlan::default()
+        };
+        let read = crate::import_run::read_plan(&plan, None, &Default::default()).unwrap();
+        let tabs = read[0].tabs.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(tabs.len(), 1);
+        assert_eq!(tabs[0].url, "https://ardia.example/");
+        assert_eq!(tabs[0].custom_title.as_deref(), Some("Imported from Ardia"));
+        assert!(tabs[0].active);
+        let app = crate::import_run::tests::coordinator(|_| {});
+        crate::import_run::tests::apply(&app, plan, read);
+        assert!(app.store().snapshot().tabs.values().any(|tab| {
+            tab.url == "https://ardia.example/"
+                && tab.custom_title.as_deref() == Some("Imported from Ardia")
+        }));
+        assert_eq!(std::fs::read(session).unwrap(), bytes);
+        std::fs::remove_dir_all(source).unwrap();
+    }
 }
 
 fn mac_support(path: &str) -> PathBuf {

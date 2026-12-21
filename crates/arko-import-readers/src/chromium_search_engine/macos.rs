@@ -33,7 +33,7 @@ pub(crate) fn keyword(guid: &str, web_data: &Path) -> Option<ImportedSearchEngin
 #[test]
 fn profiles_bring_the_engine_they_search_with() {
     use crate::chromium_search_engine::read;
-    use crate::chromium_search_engine::tests::{docs, duckduckgo};
+    use crate::chromium_search_engine::tests::duckduckgo;
 
     let support = crate::fixture("home/Library/Application Support");
     assert_eq!(
@@ -42,7 +42,10 @@ fn profiles_bring_the_engine_they_search_with() {
     );
     assert_eq!(read(&support.join("Arc/User Data/Profile 1")), None);
     let chrome = read(&support.join("Google/Chrome/Default")).unwrap();
-    assert_eq!(chrome.url, docs().url);
+    assert_eq!(
+        chrome.url,
+        "https://docs.ardia.example/find?q={searchTerms}&enc={inputEncoding}&{google:RLZ}"
+    );
     assert_eq!(chrome.prepopulate_id, None);
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(read(dir.path()), None);

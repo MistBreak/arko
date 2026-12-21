@@ -354,6 +354,26 @@ pub fn payment_cards(data: &[u8]) -> Result<Vec<ImportedCard>, String> {
 
 pub const PROFILE_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
+pub fn read_bounded_within(
+    file: &std::path::Path,
+    within: &std::path::Path,
+    limit: u64,
+) -> Option<Vec<u8>> {
+    let root = within.canonicalize().ok()?;
+    let opened_file::Opened::File(opened, meta) =
+        opened_file::open(file, opened_file::Links::Refuse)
+    else {
+        return None;
+    };
+    if !meta.is_file() || meta.len() > limit {
+        return None;
+    }
+    if !opened_file::opened_path(&opened)?.starts_with(&root) {
+        return None;
+    }
+    opened_file::read_limited(opened, limit)
+}
+
 pub fn open_regular(path: &std::path::Path) -> std::io::Result<(std::fs::File, std::fs::Metadata)> {
     let file = file::open(path)?;
     let meta = file.metadata()?;
