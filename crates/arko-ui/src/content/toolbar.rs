@@ -798,7 +798,12 @@ fn address(
         installed_app: installed_app.clone().map(SharedString::from),
         insecure: insecure(tab),
     };
-    let mut shown = field_buttons(&inputs);
+    let new_tab = tab.shows_new_tab();
+    let mut shown = if new_tab {
+        FieldButtons::default()
+    } else {
+        field_buttons(&inputs)
+    };
     let developer = crate::content::developer_bar::developer_mode_shown(c.state, &tab.url);
     let capture = c.host.media_access(&tab.id);
     let show_incognito = incognito > 0.0;
@@ -811,7 +816,7 @@ fn address(
     let hover_zoom = on_hover && !inputs.zoom_open;
     let mut overflow = PaneOverflow::default();
     let pinned = plan.items.actions > 0 || plan.items.overflow;
-    let requested = if pinned {
+    let requested = if pinned && !new_tab {
         buttons_for(&inputs, true)
     } else {
         shown
@@ -881,6 +886,7 @@ fn address(
     };
     let menu_emit = c.emit.clone();
     let menu_tab = tab.id.clone();
+    let blank = blank || new_tab;
     let text = if blank {
         empty_field_text(c)
     } else if developer {
@@ -923,7 +929,12 @@ fn address(
         .flex()
         .items_center()
         .cursor_pointer()
-        .child(address_face(ink, c.look, row.field_radius, hovered))
+        .child(address_face(
+            ink,
+            c.look,
+            row.field_radius,
+            hovered || blank,
+        ))
         .on_hover(move |hovered, window, cx| emit.send(Msg::UrlHover(*hovered), window, cx))
         .map(|field| {
             let open = send_all(c.emit, focus_first(Msg::OPEN_COMMAND_BAR));
@@ -1729,7 +1740,8 @@ fn stock_pane_bar(
         .bottom_0()
         .w(px(width));
     let mut overflow = PaneOverflow::default();
-    if let Some(shown) = tab.filter(|_| show_field && !is_new_tab_page(tab)) {
+    let field_tab = tab.filter(|tab| show_field && (!pane.in_split || !tab.shows_new_tab()));
+    if let Some(shown) = field_tab {
         let (field, field_overflow) = address(
             &bar,
             shown,
@@ -1832,7 +1844,7 @@ fn stock_pane_bar(
         controls.children(reload)
     };
     controls = trailing::leading(c, tab, &plan, controls, navigation);
-    if show_field && (tab.is_none() || is_new_tab_page(tab)) && edge.incognito > 0.0 {
+    if show_field && field_tab.is_none() && edge.incognito > 0.0 {
         controls = controls.child(
             div()
                 .id("url-incognito")

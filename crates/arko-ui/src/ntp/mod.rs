@@ -473,7 +473,9 @@ fn stock_new_tab_page(
                     .child(mark(c, tab, geometry.mark, page)),
             )
         })
-        .child(crate::omnibox::view::hero_bar(c, local, hero.is_some()))
+        .when(!c.window.chrome.command_bar.open, |this| {
+            this.child(crate::omnibox::view::hero_bar(c, local, hero.is_some()))
+        })
         .child(extras::NtpExtrasLayer::new(
             c,
             page,

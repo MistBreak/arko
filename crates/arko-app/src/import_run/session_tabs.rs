@@ -3,15 +3,21 @@ use super::*;
 impl AppCoordinator {
     pub(crate) fn import_window(&self, profile: &ProfileId) -> Option<arko_state::WindowId> {
         let state = self.store.snapshot();
-        main_window_for(&state, profile).or_else(|| {
-            self.dispatch_quietly(arko_state::Action::OpenWindow {
-                kind: arko_state::windows::WindowKind::Main,
-                profile: Some(profile.clone()),
-                url: None,
-                frame: None,
-            })
-            .and_then(|outcome| outcome.window)
-        })
+        main_window_for(&state, profile)
+            .or_else(|| self.open_import_window(profile).map(|(window, _)| window))
+    }
+
+    pub(super) fn open_import_window(
+        &self,
+        profile: &ProfileId,
+    ) -> Option<(arko_state::WindowId, Option<arko_state::TabId>)> {
+        let outcome = self.dispatch_quietly(arko_state::Action::OpenWindow {
+            kind: arko_state::windows::WindowKind::Main,
+            profile: Some(profile.clone()),
+            url: None,
+            frame: None,
+        })?;
+        Some((outcome.window?, outcome.tab))
     }
 
     pub(super) fn import_chromium_windows(
@@ -20,7 +26,7 @@ impl AppCoordinator {
         tabs: &[ImportedTab],
         groups: &[ImportedTabGroup],
     ) -> usize {
-        use arko_state::{Action, model::TabPin, windows::WindowKind};
+        use arko_state::{Action, model::TabPin};
 
         let state = self.store.snapshot();
         let shared = state.settings.share_tabs_across_windows;
@@ -99,18 +105,10 @@ impl AppCoordinator {
             let (window, blank) = if let Some(window) = target.cloned().or_else(|| first.take()) {
                 (window, None)
             } else {
-                let Some(outcome) = self.dispatch_quietly(Action::OpenWindow {
-                    kind: WindowKind::Main,
-                    profile: Some(profile.clone()),
-                    url: None,
-                    frame: None,
-                }) else {
+                let Some(opened) = self.open_import_window(profile) else {
                     continue;
                 };
-                let Some(window) = outcome.window else {
-                    continue;
-                };
-                (window, outcome.tab)
+                opened
             };
             let mirrored_pin = selected_pins.get(&index).and_then(|url| {
                 let snapshot = self.store.snapshot();

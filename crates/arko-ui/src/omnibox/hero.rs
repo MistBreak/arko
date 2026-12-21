@@ -68,7 +68,7 @@ pub fn address_field_shown(state: &BrowserState, window: &str, sidebar_or_peek: 
     }
     state
         .active_tab(window)
-        .is_some_and(|tab| !tab.url.is_empty())
+        .is_some_and(|tab| !tab.shows_new_tab() || state.split_of(tab.id.as_str()).is_none())
         && state.fullscreen_tab(window).is_none()
 }
 

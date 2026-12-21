@@ -204,11 +204,17 @@ pub fn plan_for_request(
             ..ImportPlan::default()
         });
     }
-    if let Some(found) = definition(&request.source).filter(|d| d.family == Family::Firefox) {
+    if let Some(found) =
+        definition(&request.source).filter(|d| d.family == Family::Firefox || d.id == "ardia")
+    {
         let root = home
             .and_then(|home| found.data_dir(home))
             .ok_or("there's no home folder to look in")?;
-        let mut profiles = firefox_profiles(found, &root);
+        let mut profiles = if found.family == Family::Firefox {
+            firefox_profiles(found, &root)
+        } else {
+            chromium_profiles(found, &root)
+        };
         profiles.sort_by_key(|p| !p.is_default);
         profiles.truncate(1);
         if profiles.is_empty() {

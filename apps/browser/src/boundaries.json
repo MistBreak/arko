@@ -675,7 +675,7 @@
       "guard": "hidingFilter (one line, picker grammar, 1,024 characters) in the app; savedHidingRule and querySelector in the Mac extension page; HidingRule in the Linux layer and the Mac's savedHidingRule and querySelector in the Linux bridge",
       "checks": [
         "crates/arko-app/src/content_blocker/scripts.rs#savedHidingRule",
-        "engine/ardiacore-linux/content-blocker/arko-linux-bridge.js#hideElements",
+        "engine/ardiacore-linux/content-blocker/ardia-linux-bridge.js#hideElements",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_site_controls.cc#HidingRule"
       ],
       "findings": [
@@ -732,7 +732,7 @@
         "engine/chromium/src/chrome/browser/ardia/ac_cli_control.cc#Accepts",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_control_file.cc#UnsafeControlFolder",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_control_file.cc#OnlyOwnerCanRead",
-        "engine/patches/chromium-devtools-control-token.patch#ArkoRequestIsFromProgram",
+        "engine/patches/chromium-devtools-control-token.patch#ArdiaRequestIsFromProgram",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_token_policy.cc#FilterCommand",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_token_command.cc#CanonicalTokenCommand",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_token_policy.cc#TokenTargetRefused",
@@ -756,7 +756,7 @@
         "engine/chromium/src/chrome/browser/ardia/ac_cli_lean_mode.cc#RunSetLeanMode",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_lean_mode.cc#LeanModeBlocksRequestsFrom",
         "engine/ardiacore/src/ardia/core/ac_page_channel.mm#NotePageScript",
-        "engine/ardiacore/src/ardia/core/ac_page_channel.mm#ArkoIsCurrentDocument",
+        "engine/ardiacore/src/ardia/core/ac_page_channel.mm#ArdiaIsCurrentDocument",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_page_script_id.h#PageScriptIdReply",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_console_ring.cc#ContentsInspectable",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_ops.cc#CliFrameRefused",
@@ -797,12 +797,13 @@
     {
       "id": "import:ardia-session",
       "source": "import",
-      "guard": "Read only Ardia's saved session from the parent of its discovered Chromium data folder. The shared bounded reader refuses symlinks, verifies the opened file stays in the source folder, and caps it at the session size limit. The session parser bounds JSON depth, validates the schema and migrates supported versions in memory. Only web URLs from listed tabs in their owning window are passed to the existing tab importer. Unknown profile IDs are discarded.",
+      "guard": "Read only Ardia's saved session from the parent of its discovered Chromium data folder. The shared bounded reader refuses symlinks, verifies the opened file stays in the source folder, and caps it at the session size limit. The session parser bounds JSON depth, validates the schema and migrates supported versions in memory. Only web URLs from listed tabs in their owning window reach the tab importer. Unknown profile IDs are discarded. Imported group members must belong to the same source profile and window as the group. Folder nesting is bounded by the sidebar depth limit.",
       "checks": [
-        "crates/arko-app/src/import/ardia.rs#fn read_tabs",
+        "crates/arko-app/src/import/ardia.rs#fn read_sidebars",
         "crates/arko-import-readers/src/lib.rs#fn read_bounded_within",
         "crates/arko-state/src/persistence/session.rs#fn parse_saved_session",
-        "crates/arko-app/src/import/tests.rs#fn ardia_is_discovered_and_imports_tabs_from_the_saved_session"
+        "crates/arko-app/src/import/tests.rs#fn ardia_is_discovered_and_imports_tabs_from_the_saved_session",
+        "crates/arko-app/src/import/tests.rs#fn ardia_sidebar_keeps_nested_groups_and_pin_types"
       ],
       "detected": false
     },
@@ -1243,7 +1244,7 @@
         "engine/chromium/src/chrome/browser/ardia/ac_cli_screenshot_budget.cc#ScreenshotBytes::~ScreenshotBytes",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_screenshot_frames.h#ScreenshotGeometry",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_screenshot_frames.cc#NoteGeometry",
-        "engine/patches/chromium-copy-popup-output-scale.patch#ArkoSecondaryDestRect",
+        "engine/patches/chromium-copy-popup-output-scale.patch#ArdiaSecondaryDestRect",
         "engine/chromium/src/chrome/browser/ardia/tests/cli_media_lean/screenshot_budget_scenarios.cc#TestAResizedRetryNeverWaitsBehindTheBytesItHeld",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_screenshot.cc#kCopyWatchdog",
         "engine/chromium/src/chrome/browser/ardia/tests/cli_media_lean/screenshot_budget_scenarios.cc#TestConcurrentMaxSizeScreenshotsShareOneBudget",
@@ -1381,22 +1382,22 @@
         "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_with_a_switch_no_window_can_honour_even_padded_is_refused_before_anything_is_sent",
         "engine/ardiacore-linux/tests/test_hand_off.py#test_a_held_engine_lock_leaves_the_launch_to_chromiums_singleton",
         "engine/ardiacore-linux/tests/test_hand_off.py#test_a_linked_folder_or_fifo_or_second_name_for_the_engine_lock_stops_the_launch",
-        "engine/ardiacore-linux/tests/test_hand_off.py#test_an_earlier_arko_gets_the_singleton_released_before_any_wait_and_takes_the_links",
+        "engine/ardiacore-linux/tests/test_hand_off.py#test_an_earlier_ardia_gets_the_singleton_released_before_any_wait_and_takes_the_links",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#Graced AwaitGrace(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#std::string Printable(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#LockFile OpenLockFileOwnedBy(",
-        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_relaunch_while_the_old_arko_exits_keeps_the_singleton_and_becomes_the_browser",
+        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_relaunch_while_the_old_ardia_exits_keeps_the_singleton_and_becomes_the_browser",
         "engine/ardiacore-linux/tests/test_hand_off.py#test_every_path_and_peer_text_in_a_message_stays_one_printable_line",
         "engine/ardiacore-linux/tests/test_hand_off.py#test_a_lock_file_that_belongs_to_another_user_is_refused",
-        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_with_links_counts_an_arko_as_live_only_once_it_answers_the_first_link",
-        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_without_links_whose_arko_quit_after_the_grace_says_so_instead_of_claiming_it_runs",
+        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_with_links_counts_an_ardia_as_live_only_once_it_answers_the_first_link",
+        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_without_links_whose_ardia_quit_after_the_grace_says_so_instead_of_claiming_it_runs",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#Plan PlanLaunch(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#std::string OpenUrlsRequest(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#std::string OpenWindowRequest(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.h#kLaunchOnlyRefusal",
-        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_hands_its_links_over_as_one_ordered_batch_and_falls_back_to_one_by_one_for_an_older_arko",
+        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_hands_its_links_over_as_one_ordered_batch_and_falls_back_to_one_by_one_for_an_older_ardia",
         "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_with_no_link_a_window_switch_or_a_foreign_link_asks_for_a_window_of_its_own",
-        "engine/ardiacore-linux/tests/test_hand_off.py#test_the_launch_only_refusal_it_falls_back_on_is_the_one_the_running_arko_sends"
+        "engine/ardiacore-linux/tests/test_hand_off.py#test_the_launch_only_refusal_it_falls_back_on_is_the_one_the_running_ardia_sends"
       ],
       "detected": false
     },
@@ -1412,7 +1413,7 @@
         "engine/ardiacore-linux/tests/test_hand_off.py#test_a_profile_folder_without_flock_leaves_headless_and_webui_launches_unlocked_and_refuses_the_app",
         "engine/ardiacore-linux/tests/test_hand_off.py#test_the_profile_lock_comes_before_the_engine_lock_so_two_cold_launches_never_split_them",
         "engine/ardiacore-linux/tests/test_hand_off.py#test_every_launch_takes_the_profile_lock_for_life_and_a_linked_fifo_or_second_name_is_refused",
-        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_whose_profile_another_arko_holds_never_opens_it_and_only_its_own_data_folder_hands_off",
+        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_whose_profile_another_ardia_holds_never_opens_it_and_only_its_own_data_folder_hands_off",
         "engine/ardiacore-linux/tests/test_hand_off.py#test_a_restart_becomes_the_browser_only_once_both_locks_come_free"
       ],
       "detected": false
@@ -1425,9 +1426,9 @@
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#OwnerSocket GuardProfile(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#std::optional<pid_t> MisjudgedOwner(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off_launch.cc#std::optional<std::string> ExecutableOf(",
-        "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off_launch.cc#int ClaimArkoEngine(",
-        "engine/ardiacore-linux/tests/test_hand_off.py#test_the_singleton_owner_is_one_chromium_would_misjudge_only_when_live_here_named_like_arko_and_not_our_descendant",
-        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_misjudged_arko_gets_a_bounded_wait_for_its_socket_and_only_a_launch_without_flock_is_refused_when_it_stays_silent",
+        "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off_launch.cc#int ClaimArdiaEngine(",
+        "engine/ardiacore-linux/tests/test_hand_off.py#test_the_singleton_owner_is_one_chromium_would_misjudge_only_when_live_here_named_like_ardia_and_not_our_descendant",
+        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_misjudged_ardia_gets_a_bounded_wait_for_its_socket_and_only_a_launch_without_flock_is_refused_when_it_stays_silent",
         "engine/ardiacore-linux/tests/test_hand_off.py#test_the_guard_waits_only_while_the_owner_is_young_enough_to_be_before_its_listen",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#bool MisjudgedProcess(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#bool RememberOwner(",
@@ -1439,7 +1440,7 @@
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#std::optional<LockHolder> ProfileLockHolder(",
         "engine/ardiacore-linux/src/ardia/linux/ac_linux_hand_off.cc#std::optional<int64_t> LockFileAge(",
         "engine/ardiacore-linux/tests/test_hand_off.py#test_a_launch_beside_a_holder_still_starting_waits_for_its_singleton_instead_of_taking_it_first",
-        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_live_arko_from_before_both_locks_keeps_its_profile_and_is_recorded_or_else_keeps_its_singleton_lock"
+        "engine/ardiacore-linux/tests/test_hand_off.py#test_a_live_ardia_from_before_both_locks_keeps_its_profile_and_is_recorded_or_else_keeps_its_singleton_lock"
       ],
       "detected": false
     },

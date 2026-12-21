@@ -2,6 +2,28 @@ use arko_state::duplicate_tabs::{PageKey, same_page_key};
 
 use super::*;
 
+pub(super) fn existing_pages<'a>(
+    state: &'a arko_state::BrowserState,
+    profile: &ProfileId,
+) -> (HashSet<PageKey<'a>>, HashSet<PageKey<'a>>) {
+    let mut pinned: HashSet<PageKey<'_>> = HashSet::new();
+    let mut open: HashSet<PageKey<'_>> = HashSet::new();
+    let pinned_groups: HashSet<&arko_state::TabId> = state
+        .groups
+        .values()
+        .filter(|g| g.pinned)
+        .flat_map(|g| g.tab_ids.iter())
+        .collect();
+    for tab in state.tabs.values().filter(|t| &t.profile_id == profile) {
+        if tab.pin.is_some() || pinned_groups.contains(&tab.id) {
+            pinned.insert(same_page_key(&tab.url));
+        } else {
+            open.insert(same_page_key(&tab.url));
+        }
+    }
+    (pinned, open)
+}
+
 impl AppCoordinator {
     pub(crate) fn import_tab_list(
         &self,
@@ -48,21 +70,7 @@ impl AppCoordinator {
         pinned_group: bool,
     ) -> Vec<(usize, &'a IncomingTab, bool)> {
         let state = self.store.snapshot();
-        let mut pinned: HashSet<PageKey<'_>> = HashSet::new();
-        let mut open: HashSet<PageKey<'_>> = HashSet::new();
-        let pinned_groups: HashSet<&arko_state::TabId> = state
-            .groups
-            .values()
-            .filter(|g| g.pinned)
-            .flat_map(|g| g.tab_ids.iter())
-            .collect();
-        for tab in state.tabs.values().filter(|t| &t.profile_id == profile) {
-            if tab.pin.is_some() || pinned_groups.contains(&tab.id) {
-                pinned.insert(same_page_key(&tab.url));
-            } else {
-                open.insert(same_page_key(&tab.url));
-            }
-        }
+        let (mut pinned, mut open) = existing_pages(&state, profile);
         let mut usable = Vec::new();
         let mut at = 0;
         while at < tabs.len() {
@@ -145,15 +153,13 @@ impl AppCoordinator {
             let mut panes: Vec<(String, Vec<arko_state::TabId>)> = Vec::new();
             let mut after_tab = after.cloned();
             for (index, tab, in_split) in usable {
-                let Ok(snapshot) =
-                    serde_json::from_value::<arko_state::tabs::TabSnapshot>(json!({
-                        "url": tab.url,
-                        "title": tab.title,
-                        "customTitle": tab.custom_title,
-                        "pinnedUrl": tab.pin.is_some().then_some(&tab.url),
-                        "profileId": profile.as_str(),
-                    }))
-                else {
+                let Ok(snapshot) = serde_json::from_value::<arko_state::tabs::TabSnapshot>(json!({
+                    "url": tab.url,
+                    "title": tab.title,
+                    "customTitle": tab.custom_title,
+                    "pinnedUrl": tab.pin.is_some().then_some(&tab.url),
+                    "profileId": profile.as_str(),
+                })) else {
                     continue;
                 };
                 let mut new_tab = arko_state::actions::NewTab::restoring(snapshot);

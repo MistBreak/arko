@@ -55,6 +55,9 @@ impl AppCoordinator {
         if let Some(Ok(tabs)) = &profile.tabs {
             data_urls.extend(tabs.iter().map(|t| t.url.clone()));
         }
+        if let Some(sidebar) = &profile.ardia_sidebar {
+            data_urls.extend(sidebar.urls());
+        }
         if let Some(Ok(tabs)) = &profile.favorites {
             data_urls.extend(tabs.iter().map(|t| t.url.clone()));
         }
@@ -178,6 +181,10 @@ impl AppCoordinator {
                 }
                 Err(problem) => tallies.entry(kind).or_default().problems.push(problem),
             }
+        }
+        if let Some(sidebar) = profile.ardia_sidebar {
+            tallies.entry("tabs").or_default().done +=
+                self.import_ardia_sidebar(&destination, sidebar);
         }
         if let Some(tabs) = profile.tabs {
             let tally = tallies.entry("tabs").or_default();

@@ -231,14 +231,8 @@ impl AppCoordinator {
                             .filter(|p| p.partition != planned.data_partition)
                             .count();
                         space_favorites = Some(planned.favorites);
-                        arko_telemetry::counts::add(
-                            "imported_spaces",
-                            planned.spaces.len() as u64,
-                        );
-                        arko_telemetry::counts::add(
-                            "imported_container_spaces",
-                            containers as u64,
-                        );
+                        arko_telemetry::counts::add("imported_spaces", planned.spaces.len() as u64);
+                        arko_telemetry::counts::add("imported_container_spaces", containers as u64);
                         arko_telemetry::counts::add(
                             "imported_data_profiles",
                             members.iter().filter(|m| !m.is_empty()).count() as u64,
@@ -270,6 +264,15 @@ impl AppCoordinator {
             };
             if members.len() <= data_partition {
                 members.resize(data_partition + 1, Vec::new());
+            }
+            if plan.source_id == "ardia" && plan.first_setup && destinations == 1 {
+                self.adopt_space_identity(
+                    &destination,
+                    &SpaceSuggestion {
+                        name: profile.name.clone(),
+                        ..SpaceSuggestion::default()
+                    },
+                );
             }
             if members[data_partition].is_empty() {
                 members[data_partition].push(destination.clone());

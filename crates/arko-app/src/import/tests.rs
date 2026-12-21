@@ -232,7 +232,7 @@ fn ardia_is_discovered_and_imports_tabs_from_the_saved_session() {
                 {"id": "w", "profileId": "default", "tabIds": ["t", "blank"], "activeTabIds": {"default": "t"}}
             ],
             "tabs": [
-                {"id": "t", "windowId": "w", "profileId": "default", "url": "https://ardia.example/", "customTitle": "Imported from Ardia"},
+                {"id": "t", "windowId": "w", "profileId": "default", "url": "https://ardia.example/", "pinnedUrl": "about:blank", "customTitle": "Imported from Ardia"},
                 {"id": "blank", "windowId": "w", "profileId": "default", "url": "chrome://newtab/"}
             ]
         });
@@ -255,11 +255,13 @@ fn ardia_is_discovered_and_imports_tabs_from_the_saved_session() {
             ..ImportPlan::default()
         };
         let read = crate::import_run::read_plan(&plan, None, &Default::default()).unwrap();
-        let tabs = read[0].tabs.as_ref().unwrap().as_ref().unwrap();
+        let tabs = &read[0].ardia_sidebar.as_ref().unwrap().windows[0].tabs;
         assert_eq!(tabs.len(), 1);
-        assert_eq!(tabs[0].url, "https://ardia.example/");
-        assert_eq!(tabs[0].custom_title.as_deref(), Some("Imported from Ardia"));
-        assert!(tabs[0].active);
+        assert_eq!(tabs[0].1.url, "https://ardia.example/");
+        assert_eq!(
+            tabs[0].1.custom_title.as_deref(),
+            Some("Imported from Ardia")
+        );
         let app = crate::import_run::tests::coordinator(|_| {});
         crate::import_run::tests::apply(&app, plan, read);
         assert!(app.store().snapshot().tabs.values().any(|tab| {
@@ -268,6 +270,182 @@ fn ardia_is_discovered_and_imports_tabs_from_the_saved_session() {
         }));
         assert_eq!(std::fs::read(session).unwrap(), bytes);
         std::fs::remove_dir_all(source).unwrap();
+    }
+}
+
+#[test]
+fn ardia_sidebar_keeps_nested_groups_and_pin_types() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let profile_path = root.join("Chromium/Default");
+    std::fs::create_dir_all(&profile_path).unwrap();
+    let row = |id: &str, pin: Value| {
+        json!({"id": id, "windowId": "w", "profileId": "default",
+               "url": format!("https://{id}.example/"), "pin": pin})
+    };
+    let session = json!({
+        "version": 11,
+        "windows": [{
+            "id": "w", "profileId": "default",
+            "tabIds": ["tile", "row", "pin", "nested", "work", "loose"], "activeTabIds": {}
+        }],
+        "tabs": [
+            row("tile", json!({"as": "tile", "folder": {"id": "tools", "name": "Tools"}})),
+            row("row", json!({"as": "row"})), row("pin", Value::Null),
+            row("nested", Value::Null), row("work", Value::Null), row("loose", Value::Null)
+        ],
+        "groups": [
+            {"id": "child", "parentId": "parent", "windowId": "w", "profileId": "default",
+             "tabIds": ["nested"], "name": "Nested", "collapsed": true},
+            {"id": "parent", "windowId": "w", "profileId": "default",
+             "tabIds": ["nested", "work"], "name": "Work", "color": "blue"},
+            {"id": "pinned", "windowId": "w", "profileId": "default",
+             "tabIds": ["pin"], "name": "Pinned", "pinned": true}
+        ]
+    });
+    std::fs::write(root.join("session.json"), session.to_string()).unwrap();
+    let plan = ImportPlan {
+        source_id: "ardia".into(),
+        source_name: "Ardia".into(),
+        profiles: vec![ImportBrowserProfile {
+            id: "Default".into(),
+            path: profile_path.to_string_lossy().into_owned(),
+            ..Default::default()
+        }],
+        kinds: vec!["tabs".into()],
+        ..Default::default()
+    };
+    let read = crate::import_run::read_plan(&plan, None, &Default::default()).unwrap();
+    let app = crate::import_run::tests::coordinator(|_| {});
+    crate::import_run::tests::apply(&app, plan, read);
+    let state = app.store().snapshot();
+    let group = |name| state.groups.values().find(|g| g.name == name).unwrap();
+    assert_eq!(group("Nested").parent_id.as_ref(), Some(&group("Work").id));
+    assert!(group("Nested").collapsed);
+    assert!(group("Pinned").pinned);
+    assert_eq!(state.groups.len(), 3);
+    let tab = |url| state.tabs.values().find(|t| t.url == url).unwrap();
+    assert!(tab("https://row.example/").pin.as_ref().unwrap().is_row());
+    assert_eq!(
+        tab("https://tile.example/")
+            .pin
+            .as_ref()
+            .unwrap()
+            .folder()
+            .unwrap()
+            .name,
+        "Tools"
+    );
+    let loose = &tab("https://loose.example/").id;
+    assert!(state.groups.values().all(|g| !g.tab_ids.contains(loose)));
+}
+
+#[test]
+fn ardia_keeps_repeated_pages_across_windows_without_duplicating_on_reimport() {
+    let home = tempfile::tempdir().unwrap();
+    let profile = home.path().join("Chromium/Default");
+    std::fs::create_dir_all(&profile).unwrap();
+    let url = "https://shared.example/";
+    let session = json!({
+        "version": 11,
+        "windows": (["a", "b"]).map(|id| json!({
+            "id": id, "profileId": "default", "tabIds": [id], "activeTabIds": {}
+        })),
+        "tabs": (["a", "b"]).map(|id| json!({
+            "id": id, "windowId": id, "profileId": "default", "url": url
+        }))
+    });
+    std::fs::write(home.path().join("session.json"), session.to_string()).unwrap();
+    let plan = ImportPlan {
+        source_id: "ardia".into(),
+        profiles: vec![ImportBrowserProfile {
+            id: "Default".into(),
+            path: profile.to_string_lossy().into_owned(),
+            ..Default::default()
+        }],
+        kinds: vec!["tabs".into()],
+        ..ImportPlan::default()
+    };
+    let app = crate::import_run::tests::coordinator(|_| {});
+    for _ in 0..2 {
+        let read = crate::import_run::read_plan(&plan, None, &Default::default()).unwrap();
+        crate::import_run::tests::apply(&app, plan.clone(), read);
+        let state = app.store().snapshot();
+        assert_eq!(state.windows.len(), 2);
+        assert_eq!(state.tabs.values().filter(|t| t.url == url).count(), 2);
+    }
+}
+
+#[test]
+fn ardia_import_uses_native_profile_names_order_and_tab_ownership() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home
+        .path()
+        .join("Library/Application Support/com.ardia.browser");
+    let chromium = root.join("Chromium");
+    for folder in ["Default", "Profile retired"] {
+        let path = chromium.join(folder);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("Preferences"), "{}").unwrap();
+    }
+    std::fs::write(
+        chromium.join("Local State"),
+        br#"{"profile":{"last_used":"Profile retired","info_cache":{"Default":{"name":"Person 1"},"Profile retired":{"name":"Person 2"}}}}"#,
+    )
+    .unwrap();
+    let session = json!({
+        "version": 11,
+        "profiles": {
+            "default": {"id": "default", "name": "Personal"},
+            "work": {"id": "work", "name": "Studio", "dataId": "default"}
+        },
+        "profileOrder": ["default", "work"],
+        "lastProfileId": "work",
+        "windows": [{
+            "id": "w", "profileId": "work", "tabIds": ["t1", "t2"], "activeTabIds": {}
+        }],
+        "tabs": [
+            {"id": "t1", "windowId": "w", "profileId": "default", "url": "https://personal.example/"},
+            {"id": "t2", "windowId": "w", "profileId": "work", "url": "https://studio.example/"}
+        ]
+    });
+    std::fs::write(root.join("session.json"), session.to_string()).unwrap();
+
+    let places = Places::on(Platform::Mac, home.path());
+    let browser = detect_browsers_at(&places, &|_| false)
+        .into_iter()
+        .find(|browser| browser.id == "ardia")
+        .unwrap();
+    let names: Vec<_> = browser.profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Studio", "Personal"]);
+    assert_eq!(browser.default_profiles(), ["work"]);
+    assert_eq!(browser.profiles[0].path, browser.profiles[1].path);
+
+    let plan = ImportPlan {
+        source_id: browser.id,
+        source_name: browser.name,
+        profiles: browser.profiles,
+        kinds: vec!["tabs".into()],
+        first_setup: true,
+        ..ImportPlan::default()
+    };
+    let read = crate::import_run::read_plan(&plan, None, &Default::default()).unwrap();
+    let app = crate::import_run::tests::coordinator(|_| {});
+    crate::import_run::tests::apply(&app, plan, read);
+    let state = app.store().snapshot();
+    assert_eq!(state.profiles["default"].name, "Studio");
+    for (name, url) in [
+        ("Studio", "https://studio.example/"),
+        ("Personal", "https://personal.example/"),
+    ] {
+        let profile = state.profiles.values().find(|p| p.name == name).unwrap();
+        let urls: Vec<_> = state
+            .tabs
+            .values()
+            .filter(|tab| tab.profile_id == profile.id && tab.url.ends_with(".example/"))
+            .map(|tab| tab.url.as_str())
+            .collect();
+        assert_eq!(urls, [url]);
     }
 }
 

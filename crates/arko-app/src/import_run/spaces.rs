@@ -76,6 +76,111 @@ pub fn profile_color_for(hex: &str) -> Option<arko_theme::tokens::ProfileColor> 
 }
 
 impl AppCoordinator {
+    pub(super) fn import_ardia_sidebar(
+        &self,
+        profile: &ProfileId,
+        sidebar: crate::import::ardia::Sidebar,
+    ) -> usize {
+        let mut windows = sidebar.windows;
+        let state = self.store.snapshot();
+        let (pinned, open) = super::tab_batch::existing_pages(&state, profile);
+        for window in &mut windows {
+            window.tabs.retain(|(_, tab)| {
+                let pages = if tab.pin.is_some() { &pinned } else { &open };
+                !pages.contains(&arko_state::duplicate_tabs::same_page_key(&tab.url))
+            });
+        }
+        if state.settings.share_tabs_across_windows {
+            let mut merged = crate::import::ardia::SidebarWindow::default();
+            for window in windows {
+                merged.tabs.extend(window.tabs);
+                merged.groups.extend(window.groups);
+            }
+            windows = vec![merged];
+        }
+        let mut first = true;
+        windows
+            .into_iter()
+            .map(|source| self.import_ardia_window(profile, source, &mut first))
+            .sum()
+    }
+
+    fn import_ardia_window(
+        &self,
+        profile: &ProfileId,
+        source: crate::import::ardia::SidebarWindow,
+        first: &mut bool,
+    ) -> usize {
+        use arko_state::{Action, GroupPatch};
+
+        let (source_ids, tabs): (Vec<_>, Vec<_>) = source.tabs.into_iter().unzip();
+        if tabs.is_empty() {
+            return 0;
+        }
+        let usable = tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| (i, tab, false))
+            .collect();
+        let target = if std::mem::take(first) {
+            self.import_window(profile).map(|window| (window, None))
+        } else {
+            self.open_import_window(profile)
+        };
+        let Some((window, blank)) = target else {
+            return 0;
+        };
+        self.insert_import_tabs(profile, window, usable, None, None, |tx, made| {
+            let imported: std::collections::HashMap<_, _> = made
+                .iter()
+                .map(|(index, id)| (&source_ids[*index], id))
+                .collect();
+            for source in source.groups {
+                let tabs: Vec<_> = source
+                    .tab_ids
+                    .iter()
+                    .filter_map(|id| imported.get(id).map(|id| (*id).clone()))
+                    .collect();
+                if tabs.is_empty() {
+                    continue;
+                }
+                let group = tx
+                    .run_batch_action(Action::GroupTabs {
+                        tabs,
+                        name: source.name,
+                        pinned: source.pinned,
+                    })?
+                    .group
+                    .clone()
+                    .ok_or(arko_state::ActionError::Invalid("import created no group"))?;
+                tx.run_batch_action(Action::UpdateGroup {
+                    group,
+                    patch: GroupPatch {
+                        icon: Some(source.icon),
+                        color: Some(source.color),
+                        collapsed: Some(source.collapsed),
+                        ..GroupPatch::default()
+                    },
+                })?;
+            }
+            if let Some(blank) = blank.as_ref()
+                && let Some((_, picked)) = made
+                    .iter()
+                    .find(|(index, _)| Some(&source_ids[*index]) == source.active.as_ref())
+                    .or_else(|| made.first())
+            {
+                tx.run_batch_action(Action::ActivateTab {
+                    tab: picked.clone(),
+                })?;
+                tx.run_batch_action(Action::ForgetTabs {
+                    tabs: vec![blank.clone()],
+                })?;
+            }
+            Ok(())
+        })
+        .len()
+    }
+
     pub(super) fn import_destination(
         &self,
         index: usize,

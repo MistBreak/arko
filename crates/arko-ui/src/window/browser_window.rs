@@ -2205,12 +2205,14 @@ impl BrowserWindowView {
                 self.host.as_ref(),
                 &self.window_id,
             );
-            if !self.panel.is_hero() {
-                self.sync_hero(window, cx);
+            if chosen.is_none() {
+                if !self.panel.is_hero() {
+                    self.sync_hero(window, cx);
+                }
+                self.panel.focus_hero(true, window, cx);
+                cx.notify();
+                return;
             }
-            self.panel.focus_hero(true, window, cx);
-            cx.notify();
-            return;
         }
         let active = if new_tab {
             self.active_tab()

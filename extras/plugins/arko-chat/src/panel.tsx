@@ -27,7 +27,7 @@ async function toggle() {
     } else
       handle = await registerDock({
         id: "arko-chat.right",
-        title: "Chat",
+        title: "Arko Chat",
         edge: "right",
         view: "src/panel.tsx",
       });
@@ -38,13 +38,15 @@ async function toggle() {
   }
 }
 
+void toggle();
+
 export function Toolbar() {
   return (
     <div
-      class="flex flex-row items-center justify-center size-7 rounded-full bg-surface hover:bg-surface-hover text-base font-medium cursor-pointer"
+      class="flex flex-row items-center justify-center size-7 rounded-full bg-accent text-white text-xs font-semibold cursor-pointer"
       onClick={() => void toggle()}
     >
-      ✦
+      AI
     </div>
   );
 }

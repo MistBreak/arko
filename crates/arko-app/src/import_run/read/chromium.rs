@@ -115,7 +115,7 @@ pub(super) fn read_chromium(
     cancel: &AtomicBool,
     tabs_key: Option<&crate::import_readers::chromium_sessions::SessionKey>,
     asks: bool,
-    native_tabs: Option<Result<Vec<ImportedTab>, String>>,
+    has_native_sidebar: bool,
 ) -> ReadProfile {
     let path = PathBuf::from(&profile.path);
     let has = |kind: &str| crate::import::chromium_reads(&path, kind);
@@ -132,18 +132,17 @@ pub(super) fn read_chromium(
         && !reads_file
         && !app_kinds.contains(&"tabs")
         && !locked_tabs
+        && !has_native_sidebar
     {
-        read.tabs = native_tabs.or_else(|| {
-            if_present(
-                || has("tabs"),
-                || {
-                    crate::import_readers::chromium_sessions::load(&path, tabs_key).map(|session| {
-                        read.tab_groups = session.groups;
-                        session.tabs
-                    })
-                },
-            )
-        });
+        read.tabs = if_present(
+            || has("tabs"),
+            || {
+                crate::import_readers::chromium_sessions::load(&path, tabs_key).map(|session| {
+                    read.tab_groups = session.groups;
+                    session.tabs
+                })
+            },
+        );
     }
     if dia_source(plan, asks) {
         read.dia.source = true;

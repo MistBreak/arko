@@ -63,6 +63,7 @@ pub struct ReadProfile {
     pub cookies: Option<Result<Vec<Cookie>, String>>,
     pub cards: Option<Result<Vec<crate::import_readers::ImportedCard>, String>>,
     pub tabs: Option<Result<Vec<ImportedTab>, String>>,
+    pub ardia_sidebar: Option<crate::import::ardia::Sidebar>,
     pub tab_groups: Vec<ImportedTabGroup>,
     pub spaces: Option<Result<Vec<SpaceSuggestion>, String>>,
     pub favorites: Option<Result<Vec<ImportedTab>, String>>,
@@ -201,9 +202,7 @@ fn run_locked(coordinator: &AppCoordinator, plan: ImportPlan, locked: Vec<String
             }
             let folders = folders_from.map(|dir| {
                 dir.as_deref()
-                    .map(|dir| {
-                        crate::import::read_imported_folders(&arko_state::DataDir::new(dir))
-                    })
+                    .map(|dir| crate::import::read_imported_folders(&arko_state::DataDir::new(dir)))
                     .unwrap_or_default()
             });
             if let Some(coordinator) = me.upgrade() {

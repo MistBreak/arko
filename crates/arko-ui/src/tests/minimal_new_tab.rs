@@ -85,6 +85,32 @@ fn boxes(browser: &Browser, cx: &mut TestAppContext) -> (bool, bool) {
 }
 
 #[gpui::test]
+fn blank_tab_address_opens_at_the_toolbar_and_escape_restores_the_hero(cx: &mut TestAppContext) {
+    for layout in [Layout::Vertical, Layout::Horizontal] {
+        let browser = browser(cx, layout, false);
+        blank_tab(&browser, cx);
+        for key in [false, true] {
+            browser.drawn(cx, "url-field");
+            if key {
+                browser.keys(cx, "cmd-l");
+            } else {
+                browser.click(cx, "url-field");
+            }
+            browser.view(cx, |v| {
+                assert!(v.panel.is_open() && !v.panel.is_hero());
+                assert_eq!(
+                    v.panel.placement,
+                    arko_state::windows::CommandBarPlacementState::Field
+                );
+                assert_eq!(v.panel.typed(), "");
+            });
+            browser.keys(cx, "escape");
+            assert!(browser.view(cx, |v| v.panel.is_hero()));
+        }
+    }
+}
+
+#[gpui::test]
 fn an_extensions_new_tab_page_leaves_the_page_free_until_the_bar_is_clicked(
     cx: &mut TestAppContext,
 ) {
@@ -684,7 +710,9 @@ fn pasting_opens_the_bar_on_an_extensions_new_tab_page(cx: &mut TestAppContext) 
             "{layout:?}: the pasted link is folded like a paste inside the bar"
         );
         browser.keys(cx, "escape");
-        cx.write_to_clipboard(ClipboardItem::new_string("mistbreak.github.io/arko".to_owned()));
+        cx.write_to_clipboard(ClipboardItem::new_string(
+            "mistbreak.github.io/arko".to_owned(),
+        ));
         browser.keys(cx, "cmd-shift-v");
         browser.redraw(cx);
         assert_eq!(

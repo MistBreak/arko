@@ -114,3 +114,32 @@ test("stop during startup also kills the late process", async () => {
   expect(killed).toContain(7);
   expect(output.listeners.size + exit.listeners.size).toBe(0);
 });
+
+const registerDock = mock(async () => 7);
+const unregister = mock(async () => true);
+const jsx = (_type: string, props: unknown) => props;
+mock.module("react/jsx-dev-runtime", () => ({ jsxDEV: jsx }));
+mock.module("react/jsx-runtime", () => ({ jsx }));
+mock.module("arko/chrome", () => ({ registerDock, unregister, notify: mock() }));
+mock.module("arko/widgets", () => ({ TextInput: mock(), LiquidGlass: mock() }));
+mock.module("arko/tabs", () => ({ active: mock(), open: mock() }));
+mock.module("arko/browser", () => ({ call: mock() }));
+
+test("startup opens one right dock and the toolbar can close and reopen it", async () => {
+  const plugin = await import("../" + manifest.main);
+  const button = plugin[manifest.contributes.slots[0].export]();
+  expect(button.children).toBe("AI");
+  expect(registerDock).toHaveBeenCalledTimes(1);
+  expect(registerDock).toHaveBeenCalledWith({
+    id: "arko-chat.right",
+    title: "Arko Chat",
+    edge: "right",
+    view: manifest.contributes.slots[0].view,
+  });
+  button.onClick();
+  await Promise.resolve();
+  expect(unregister).toHaveBeenCalledWith(7);
+  button.onClick();
+  button.onClick();
+  expect(registerDock).toHaveBeenCalledTimes(2);
+});

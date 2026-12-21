@@ -93,12 +93,16 @@ fn read_pages(read: &ReadProfile) -> Vec<String> {
     if let Some((dia, _)) = &read.dia_spaces {
         spaces.extend(dia.iter().cloned());
     }
-    crate::import_readers::favicon_pages(
+    let mut pages = crate::import_readers::favicon_pages(
         read.bookmarks.as_ref().and_then(|b| b.as_ref().ok()),
         &ok(&read.favorites),
         &spaces,
         &ok(&read.tabs),
-    )
+    );
+    if let Some(sidebar) = &read.ardia_sidebar {
+        pages.extend(sidebar.urls());
+    }
+    pages
 }
 
 pub fn read_plan(
@@ -248,8 +252,8 @@ pub fn read_plan_reading(
     let arc = arc_reads(plan, home);
     let mut ardia_tabs = if plan.source_id == "ardia" && wants(plan, "tabs") {
         plan.profiles.first().map_or(Ok(None), |profile| {
-            let root = crate::import::user_data_of_profile(Path::new(&profile.path), &profile.id);
-            root.map_or(Ok(None), crate::import::ardia::read_tabs)
+            let root = Path::new(&profile.path).parent();
+            root.map_or(Ok(None), crate::import::ardia::read_sidebars)
         })
     } else {
         Ok(None)
@@ -271,12 +275,21 @@ pub fn read_plan_reading(
             continue;
         }
         let tabs_key = key.as_ref().and_then(|k| k.as_ref().ok());
-        let native_tabs = match &mut ardia_tabs {
-            Ok(Some(profiles)) => Some(Ok(profiles.remove(&profile.id).unwrap_or_default())),
-            Ok(None) => None,
-            Err(problem) => Some(Err(problem.clone())),
-        };
-        let mut read = read_chromium(plan, profile, cancel, tabs_key, asks, native_tabs);
+        let mut read = read_chromium(
+            plan,
+            profile,
+            cancel,
+            tabs_key,
+            asks,
+            !matches!(ardia_tabs, Ok(None)),
+        );
+        match &mut ardia_tabs {
+            Ok(Some(profiles)) => {
+                read.ardia_sidebar = Some(profiles.remove(&profile.id).unwrap_or_default())
+            }
+            Ok(None) => {}
+            Err(problem) => read.tabs = Some(Err(problem.clone())),
+        }
         if cancel.load(Ordering::Acquire) {
             break;
         }
