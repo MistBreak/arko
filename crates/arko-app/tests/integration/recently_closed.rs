@@ -3,33 +3,19 @@ use std::sync::Arc;
 use arko_app::{AppCoordinator, CoordinatorConfig};
 use arko_engine::{BrowserEngine, MockBrowserEngine};
 use arko_state::actions::{Action, NewTab, PageUpdate};
-use arko_state::ids::IdGen;
-use arko_state::persistence::session::{LoadOptions, SessionData};
 use arko_state::windows::WindowKind;
-use arko_state::{BrowserState, BrowserStore, TabId, WindowId};
+use arko_state::{TabId, WindowId};
+
+use crate::common::{fresh_store, pump};
 
 fn coordinator() -> Arc<AppCoordinator> {
-    let store = Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("closed"),
-    ));
+    let store = Arc::new(fresh_store("closed"));
     let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
     let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
     app.set_waker(|| {});
     app.start();
     pump(&app);
     app
-}
-
-fn pump(app: &AppCoordinator) {
-    for _ in 0..12 {
-        if app.pump().rounds == 0 {
-            break;
-        }
-    }
 }
 
 fn windows(app: &AppCoordinator, kind: WindowKind) -> Vec<WindowId> {

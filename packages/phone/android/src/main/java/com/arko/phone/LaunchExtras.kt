@@ -1,7 +1,7 @@
 package com.arko.phone
 
 import android.content.Intent
-import com.mistbreak.github.io/arkomodel.LaunchArguments
+import com.arko.appmodel.LaunchArguments
 import com.arko.browser.BuildConfig
 
 object LaunchExtras {

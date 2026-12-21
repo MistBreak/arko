@@ -6,16 +6,16 @@ diff --git a/content/browser/media/session/media_session_impl.cc b/content/brows
  #include "content/browser/media/session/media_session_android.h"
  #endif  // BUILDFLAG(IS_ANDROID)
 +
-+#include "arko/core/ac_content_hooks.h"  // nogncheck
++#include "ardia/core/ac_content_hooks.h"  // nogncheck
  
  namespace content {
  
-@@ -2436,5 +2438,13 @@
+@@ -2451,5 +2453,13 @@
  PAGE_USER_DATA_KEY_IMPL(MediaSessionImpl::PageData);
  
  WEB_CONTENTS_USER_DATA_KEY_IMPL(MediaSessionImpl);
 +
-+bool ArkoMainFrameHandlesEnterPictureInPicture(WebContents* contents) {
++bool ArdiaMainFrameHandlesEnterPictureInPicture(WebContents* contents) {
 +  MediaSessionImpl* session = contents ? MediaSessionImpl::Get(contents) : nullptr;
 +  return session &&
 +         session->ShouldRouteAction(

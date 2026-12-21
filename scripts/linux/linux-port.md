@@ -1,17 +1,17 @@
 # Arko on Linux
 
-The Linux port runs the same browser UI as the Mac app on the same Chromium (158.0.8127.88) and Helium (0.22.4, with
-helium-linux 0.22.4.1) pins. It targets x86-64 Linux on Wayland, with Hyprland and Omarchy as the main desktop; X11
-works, and arm64 builds are configured but untested. It answers upstream issue #1, "Linux Support".
+The Linux port runs the same browser UI as the Mac app on the same Chromium and Helium pins
+(`engine/patches/build/env.sh`, `engine/patches/build/helium-pins.ini`). It targets x86-64 and arm64 Linux on Wayland,
+with Hyprland and Omarchy as the main desktop; X11 also works. It answers upstream issue #1, "Linux Support".
 
-On the Mac, ArkoCore is a framework that the React Native app hosts. On Linux there is no React Native: Chromium's own
+On the Mac, ArdiaCore is a framework that the React Native app hosts. On Linux there is no React Native: Chromium's own
 `chrome` executable is the app. It serves Arko's UI from `chrome://arko/` inside each browser window and hands the
-UI one privileged bridge, `window.__arkoHost`. ArkoCore is linked into `chrome`; there is no separate
+UI one privileged bridge, `window.__arkoHost`. ArdiaCore is linked into `chrome`; there is no separate
 `libarkocore.so`.
 
 **Status (#5416).** No Linux app ships until Linux runs on the GPUI app. The web UI this document describes
 (`apps/desktop`, the shell served from `chrome://arko/`) was removed; the last tree that had it is `da91d83d26`. The
-engine layer (`engine/arkocore-linux`, the Linux patches) still builds on CI, and the sections on the shell stay as
+engine layer (`engine/ardiacore-linux`, the Linux patches) still builds on CI, and the sections on the shell stay as
 the record of what the engine host serves until the GPUI port decides what it keeps. CI is in
 [linux-ci.md](linux-ci.md).
 
@@ -19,8 +19,8 @@ the record of what the engine host serves until the GPUI port decides what it ke
 
 | Path | What |
 | --- | --- |
-| `engine/arkocore-linux` | The Aura host and every Linux-only native service (`src/arko/linux/ac_linux_*`), the content blocker's bridge page, and their tests. It is the Linux patch-series layer. |
-| `engine/chromium/src/chrome/browser/arko` | The shared engine services (`ac_*`), the `arko` command's token server (`ac_cli_control.cc`, `ac_cli_token_policy*`) included. Linux-only parts are `ac_reauth_linux.*`, `pip/ac_pip_linux.cc` and `pip/ac_pip_hyprland.*`, behind `is_linux` in `BUILD.gn`. |
+| `engine/ardiacore-linux` | The Aura host and every Linux-only native service (`src/arko/linux/ac_linux_*`), the content blocker's bridge page, and their tests. It is the Linux patch-series layer. |
+| `engine/chromium/src/chrome/browser/ardia` | The shared engine services (`ac_*`), the `arko` command's token server (`ac_cli_control.cc`, `ac_cli_token_policy*`) included. Linux-only parts are `ac_reauth_linux.*`, `pip/ac_pip_linux.cc` and `pip/ac_pip_hyprland.*`, behind `is_linux` in `BUILD.gn`. |
 | `engine/patches/chromium-linux-*.patch` | Chromium hooks the Linux host needs. They are selected with `linux` in `engine/patches/series`. |
 | `scripts/linux` | Build, package, install, engine publish and fetch, smoke gate, CI checks, the polkit policy and the Arch `PKGBUILD`. |
 | `.github/workflows/linux.yml` | The Linux workflow ([linux-ci.md](linux-ci.md)). |
@@ -31,7 +31,8 @@ The web UI kept everything in Chromium's own folder, the earlier profile `$XDG_C
 (`~/.config/arko` when `XDG_CONFIG_HOME` isn't an absolute path, as the launcher and `cli::linux_webui_profile` both
 read it): `Local State` and the `Default`/`Profile <id>` folders at its root, and the app's documents in `Default/Arko/` (`linux-session.json` and the
 shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/.local/share}/arko-gpui`
-(`session.json` and the rest) and its config in `~/.config/arko/config.json`.
+(`session.json` and the rest) and its config in `$XDG_CONFIG_HOME/arko/config.json` (`~/.config/arko` when
+`XDG_CONFIG_HOME` isn't an absolute path; a Flatpak sets it to `~/.var/app/dev.arko.Arko/config`).
 
 - **The Chromium profile stays where it is.** An installed launch (no `ARKO_DATA_DIR`, no `--data-dir` other than the
   installed folder, no `--user-data-dir` or `-user-data-dir`) on a machine where `$XDG_CONFIG_HOME/arko/Local State`
@@ -42,8 +43,8 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   (`cli::resolved_folder` canonicalizes the longest part that exists and resolves the rest one component at a time),
   so a missing `arko-gpui` behind a linked parent matches on both sides. A `--user-data-dir` naming that same folder (a relaunch carries it) keeps it;
   one naming any other folder turns the rule off on both sides. Launches the engine doesn't host the GPUI app in
-  (`--headless`, `--type` and a last `--arko-shell` of `webui`, matching `ShouldLoadAppLibrary`, each matched after
-  trimming ASCII whitespace as Chromium does, a bare `--arko-shell` clearing an earlier value) never get it, so
+  (`--headless`, `--type` and a last `--ardia-shell` of `webui`, matching `ShouldLoadAppLibrary`, each matched after
+  trimming ASCII whitespace as Chromium does, a bare `--ardia-shell` clearing an earlier value) never get it, so
   headless keeps Chromium's throwaway profile. `--dump-dom`, `--print-to-pdf` and `--screenshot` without
   `--headless` still host the GPUI app, so they keep the earlier profile like any other launch. Without that profile,
   Chromium lives in `arko-gpui/Chromium`.
@@ -79,7 +80,7 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   `ChromeBrowserMainParts::PostBrowserStart()`. Each browser window gets a `ShellHostView` (`ac_linux_host.cc`). It
   lays a WebView over Chromium's `BrowserView` client area and loads `chrome://arko/` into it. Chromium keeps
   ownership of `Browser`, `BrowserWindow` and `TabStripModel`, and its normal browser delegates.
-- **Assets.** These come from `lib/arko/arko-ui` beside the executable, or from `--arko-ui-dir` during development.
+- **Assets.** These come from `lib/arko/arko-ui` beside the executable, or from `--ardia-ui-dir` during development.
   The data source serves them only to a host's own shell `WebContents`. An ordinary tab that navigates to
   `chrome://arko/` gets nothing.
 - **One shell renderer.** The shells of every regular window (Little Arko and the settings and import windows
@@ -114,7 +115,7 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   only while sharing is on. Pages can read both files but not write or remove them. Exhaustion is reported at the next
   launch because by then no shell is left to report it. On the dashboard, a session with `exhausted` above 0 is one
   that left windows blank.
-- **What the tests cover.** `engine/arkocore-desktop/tests/test_desktop_layer.py` runs the policy test
+- **What the tests cover.** `engine/ardiacore-desktop/tests/test_desktop_layer.py` runs the policy test
   (`webui_process_policy_test.cc`) and compiles each host's real `CreateShellContents` and `ShellRecovery` against
   stubbed content and base types to drive crashes, close and quit waits, cancellations, uncommitted recovery
   navigations and pre-commit crashes. Only a built
@@ -126,7 +127,8 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   runs) the shell's first contentful paint went from 1.83 s to 1.46 s and its `DOMContentLoaded` from 1.51 s to 1.17 s.
 - **Startup tab.** While the shell loads, the launch window reads the saved session on the file thread and starts the
   page it will restore (`ac_linux_startup_tab.*`): the active tab of the window `initialHostSession` restores (the
-  saved `main`, or the first saved main window when `main` has no tabs), when restoring is on, the tab is idle and on
+  saved `main`, or the first saved main window when `main` has no tabs), when restoring is on and isn't Keep tabs
+  unloaded (`restoreTabsUnloaded`, which opens to an empty tab instead), the tab is idle and on
   the window's profile, and its address is `http` or `https`. It loads in the strip's blank first tab (Chrome's new
   tab page), or in a new background tab when there is none, and no binding owns it. The shell's first `tab.create`
   for that address takes it instead of opening another, whatever its page has redirected to since. Nothing starts for
@@ -248,7 +250,7 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   - **Who blurs what.** The native layers blur the pages, side panels and DevTools below the shell. Shell content
     behind a panel is blurred by the panel's own CSS backdrop filter. Native extension popups sit above everything
     and are never blurred.
-  - **When it's off.** Glass needs `kNativeViewHostManagesLayers` and GPU compositing, as content's own compositing
+  - **When it's off.** Glass needs GPU compositing, as content's own compositing
     state says (`--disable-gpu-compositing` and a runtime fallback to software both count; Chromium 158 dropped
     the per-compositor software switch).
     Software compositing, SwiftShader and llvmpipe advertise `glassPanels: false`, and a runtime fallback turns glass
@@ -408,7 +410,7 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
     `chrome.tabs.create`) maps a second toplevel. A
     widgetless `BrowserWindow` (as
     macOS's `ACBrowserWindow`) was the alternative; on Linux it would need the `BrowserWindowCreateParams::window`
-    `CHECK_IS_TEST` lifted and the viewless accommodations `engine/arkocore/apply.sh` makes for the Mac in about ten
+    `CHECK_IS_TEST` lifted and the viewless accommodations `engine/ardiacore/apply.sh` makes for the Mac in about ten
     Chromium files, and `BrowserView::GetBrowserViewForBrowser` would resolve an adapter to the wrong Browser.
   - The companion `BrowserView` still attaches its active tab to its own contents view; after every change to any
     member's strip the host detaches every member's contents view before reattaching its viewports.
@@ -442,13 +444,13 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   saved, then closes each tab keeping its history (`KeepTabHistoryWhenClosed`, no closed-tab entry), closes the empty
   companions, drops the profile's first-window keep-alive and answers `released` (the profile is gone) or `pending`,
   with the unloaded tabs' keys in `tabs`. A profile that isn't loaded answers `released`. Test:
-  `engine/arkocore-linux/tests/test_idle_profiles.py`. When the profile opens again, `tab.create` for a tab of a
+  `engine/ardiacore-linux/tests/test_idle_profiles.py`. When the profile opens again, `tab.create` for a tab of a
   regular profile with no adoption id reads the history the engine kept for its key (`Arko Tab History/<hex key>`)
   on a background thread and recreates the tab from it when the file is version 1, its URL or virtual URL is the
   tab's (fragment aside) and its generation is the profile's (`ac_tab_history_generation`, else the
   `Arko Tab History Cleared` marker), as macOS's `RestoreSavedHistory` does; otherwise the URL loads. Private
   profiles, temporary views and user navigations never read it (`ac_linux_saved_history.cc`, Chrome glue in
-  `ac_linux_saved_history_engine.cc`). Test: `engine/arkocore-linux/tests/test_saved_history.py`. As macOS's
+  `ac_linux_saved_history_engine.cc`). Test: `engine/ardiacore-linux/tests/test_saved_history.py`. As macOS's
   `loadURL:` does, the shell drops the first `loadUrl` of the URL a tab was created with when it comes within 2 s
   (`HostTab.repeatsCreate`), so it doesn't add a second entry after the restored ones.
 - **The window's active engine profile.** The Linux shell tells the host which engine profile the window shows
@@ -513,7 +515,7 @@ Command-line switches win over it.
 | `ARKO_BACKGROUND=1` | Becomes the background switch. Background instances never take focus, refuse print, save and DevTools and answer file choosers without a dialog. They never ask polkit. |
 | `ARKO_SWITCHES` | Feature switches. |
 | `ARKO_INSTANCE` | Read for the downloads folder only. |
-| `HYPRLAND_INSTANCE_SIGNATURE`, `XDG_RUNTIME_DIR` | Become `--arko-hyprland-instance` and `--arko-hyprland-runtime-dir`, the only way the Hyprland socket reaches the PiP code. |
+| `HYPRLAND_INSTANCE_SIGNATURE`, `XDG_RUNTIME_DIR` | Become `--ardia-hyprland-instance` and `--ardia-hyprland-runtime-dir`, the only way the Hyprland socket reaches the PiP code. |
 | `ARKO_CLI_HOME`, `ARKO_CLI_BIN_DIR`, `ARKO_CLI_URL` | Passed to the `arko` command's installer (absolute paths only for the first two). |
 | `XDG_DATA_HOME`, `HOME` | Give the default CLI home, `${XDG_DATA_HOME:-$HOME/.local/share}/arko/cli`. |
 | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `HOME`, `PATH`, `XDG_CURRENT_DESKTOP` | Give the desktop folders (`LinuxDesktop()`): the autostart folder `${XDG_CONFIG_HOME:-$HOME/.config}/autostart`, the `applications` folders searched for `arko.desktop` (the user's, then each of `${XDG_DATA_DIRS:-/usr/local/share:/usr/share}`), the folders searched for `xdg-settings`, `xdg-mime`, `env` and a link router's resolver (`omarchy-cmd-default-browser`), and the desktop names that pick how `xdg-settings` is run. Relative entries are dropped. |
@@ -524,15 +526,15 @@ the Mac app does: chrome://inspect's approval mode would replace the process's o
 command's token server.
 
 `ARKO_DATA_DIR` isn't read: pass `--user-data-dir`. Test hooks and authentication bypasses don't exist in this
-build (`SignedForDistribution()` is true and `TestInstance()` false), with one exception: `--arko-test-cast-sink`,
+build (`SignedForDistribution()` is true and `TestInstance()` false), with one exception: `--ardia-test-cast-sink`,
 honoured only by the browser process of an instance started with its own `--user-data-dir`, registers Chromium's
 test media route provider (`ac_test_media_route_provider.cc`, `TestFlag("mediaRouteProvider")`), which offers one
 fake device, "Arko Test Sink", and records routes without sending anything anywhere.
 
 ## How macOS stays unchanged
 
-- **GN.** Linux sources are behind `is_linux` in `engine/chromium/src/chrome/browser/arko/BUILD.gn` and in the
-  `engine/arkocore-linux` layer. The Mac layer (`engine/arkocore`) is selected only for `mac`.
+- **GN.** Linux sources are behind `is_linux` in `engine/chromium/src/chrome/browser/ardia/BUILD.gn` and in the
+  `engine/ardiacore-linux` layer. The Mac layer (`engine/ardiacore`) is selected only for `mac`.
 - **Patch series.** Manifest entries are `chromium <patch> [mac|linux|all]` and `layer <dir> [mac|linux|all]`; an
   omitted selector means shared. Apply, capture-base, materialize, files and check all use the same selection.
 - **Series bases.** Mac arm64 keeps `series-base`. Other targets use `series-base-<os>-<cpu>`, and recorded platform
@@ -562,8 +564,10 @@ fake device, "Arko Test Sink", and records routes without sending anything anywh
 
 ## Building on Linux
 
-x64 Linux engine builds and development run in **`msi`'s WSL 2 Ubuntu**. ARM64 Linux builds (`AC_TARGET_CPU=arm64`)
-are configured in the scripts but untested and not shipped yet.
+x64 Linux engine builds and development run in **`msi`'s WSL 2 Ubuntu**. For ARM64 Linux builds use
+`AC_TARGET_CPU=arm64`. To use a prebuilt engine on an aarch64 machine, run
+`packages/arkocore/scripts/fetch-engine.sh --arch linux-arm64`. The package and release commands
+default to x64, so pass `--cpu arm64` explicitly. See [Linux CI](linux-ci.md) for the release gates.
 
 Use a dedicated build root, apart from any Mac Chromium tree. `01-sync.sh` is for a fresh tree and refuses to run
 when an output directory exists; after that, builds are incremental.
@@ -691,9 +695,51 @@ a `.sha256` file beside it (`sha256sum -c <asset>.sha256` checks a download):
   ([flathub.md](flathub.md)), and once it is live, `flatpak install flathub dev.arko.Arko` installs it and `flatpak update`
   keeps it current. `flatpak uninstall --delete-data dev.arko.Arko` removes it and its data. What works differently
   in the sandbox is under Packaging and installing › Flatpak.
-- **Arch: `arko-bin`.** Build it from the release's Arch source package; `arko-bin` isn't on the AUR yet. The
-  package holds the PKGBUILD and `.SRCINFO` pinned to that release's tarball, which makepkg downloads and checks
-  against its sha256:
+- **Arch Linux (x86_64)**. The stable and nightly repositories both provide `arko-bin`. An existing
+  installation from a release's PKGBUILD upgrades in place. Choose one repository. Nightly also receives
+  newer stable builds. Pacman uses this choice independently of the browser's update setting.
+
+  Download the signing key and check the full primary fingerprint against this guide from a trusted checkout.
+  Stop if you see more than one primary key or if the fingerprint differs from
+  `A7B4 D285 1BB4 4561 DD10 C03B 4847 42F0 A39B 0332`. Trusting a key in pacman applies system-wide.
+
+  ```bash
+  curl -fLSs https://mistbreak.github.io/arko/arch/arko.asc -o arko.asc
+  gpg --show-keys --fingerprint arko.asc
+  ```
+
+  After verifying the fingerprint, add and locally sign that key.
+
+  ```bash
+  sudo pacman-key --add arko.asc
+  sudo pacman-key --lsign-key A7B4D2851BB44561DD10C03B484742F0A39B0332
+  ```
+
+  Append one of these sections to `/etc/pacman.conf`, after the distribution repositories.
+  For stable use
+
+  ```ini
+  [arko]
+  SigLevel = Required TrustedOnly
+  Server = https://mistbreak.github.io/arko/arch/stable/$arch
+  ```
+
+  For nightly use
+
+  ```ini
+  [arko-nightly]
+  SigLevel = Required TrustedOnly
+  Server = https://mistbreak.github.io/arko/arch/nightly/$arch
+  ```
+
+  On Arch run `sudo pacman -Syu --needed arko-bin`. On Omarchy run `omarchy update`, then
+  `sudo pacman -S --needed arko-bin` for a fresh install. Check the selected repository with
+  `pacman -Si arko-bin`. Future system upgrades pick up new versions. Restart Arko after an upgrade.
+  To leave the repository, remove its section, then remove the key with
+  `sudo pacman-key --delete A7B4D2851BB44561DD10C03B484742F0A39B0332` if no other channel uses it.
+
+  To install a specific release manually, download its Arch source package. The PKGBUILD pins the tarball's
+  SHA-256 digest.
 
   ```bash
   tar xf arko-bin-<version>.src.tar.gz
@@ -723,8 +769,8 @@ a `.sha256` file beside it (`sha256sum -c <asset>.sha256` checks a download):
   `/usr/share/polkit-1/actions/dev.arko.linux.policy` and, on Ubuntu, `/etc/apparmor.d/arko`.
 
 The `.deb`, a tarball installed with `install.sh` and the AppImage update themselves from each release's signed
-self-update manifest (`lib/arko/arko-update`, under Packaging and installing). `arko-bin` updates by building the
-new release's Arch source package, the `.rpm` through dnf or zypper from Arko's repository (`dnf upgrade`,
+self-update manifest (`lib/arko/arko-update`, under Packaging and installing). `arko-bin` updates through pacman after
+repository enrollment or by building the next Arch source package, the `.rpm` through dnf or zypper from Arko's repository (`dnf upgrade`,
 `zypper update`) and the Flatpak by installing the new `.flatpak`: Arko tells you about a new release and leaves
 installing it to you.
 
@@ -756,18 +802,28 @@ python3 scripts/linux/package.py \
   says why on stderr and exits 1, whatever the format: Arko never runs without the sandbox on its own. A tarball run
   in place points at `sudo install.sh` or the `.deb`; an AppImage points at the `.deb` (the sandbox helper and the
   AppArmor profile) or at the `sysctl` that allows user namespaces for the reason it found. Only a user who passes
-  `--no-sandbox` runs without it: the launcher adds `--arko-sandbox-decision=Arko was started with --no-sandbox`, and
-  the shell says so once per launch and counts `launches_without_sandbox`.
+  `--no-sandbox` runs without it: the launcher adds `--ardia-sandbox-decision=Arko was started with --no-sandbox`, and
+  the shell says so once per launch and counts `launches_without_sandbox`. Before any of that, a first argument that
+  is a command word goes to the `arko` command: `$ARKO_CLI_HOME/current/bin/arko` when set, then
+  `$ARKO_DATA_DIR/ProgramsV3/cli/current/bin/arko` when set, then the old install's
+  `${XDG_DATA_HOME:-$HOME/.local/share}/arko/cli/current/bin/arko` (when `ARKO_CLI_HOME` is unset), or else the
+  Command Line plugin's copy at `${XDG_DATA_HOME:-$HOME/.local/share}/arko-gpui/ProgramsV3/cli/current/bin/arko`. Where this
+  launcher is the system `arko`, Arko links `~/.local/bin/arko` to the same launcher (`spec/cli.md`), so both
+  PATH orders reach the launcher and the browser still opens bare, for URLs, files, `--incognito` and `--new-window`.
 - **`.deb`.** Installs under `/usr` (`/usr/bin/arko` links the launcher), with `chrome-sandbox` setuid root, the
   polkit policy and the AppArmor profile; details under Debian package below.
 - **`.rpm`.** The `.deb`'s `/usr` tree with rpm's dependency generator; details under RPM package below.
 - **Flatpak.** `dev.arko.Arko`, whose launcher hands Chromium to cobalt and zypak; details under Flatpak below.
 - **AppImage.** AppImage's static type 2 runtime and `mksquashfs` (zstd) from a toolset pinned by SHA-256, cached in
-  `~/.cache/arko-appimage`. It carries no setuid helper and no polkit policy, so reauth falls back to the login
-  password, and it needs user namespaces: where they're restricted (Ubuntu 24.04 and later) it refuses to start.
+  `~/.cache/arko-appimage`. It carries no setuid helper and needs user namespaces. Where they're restricted
+  (Ubuntu 24.04 and later) it refuses to start. Its `share/polkit-1/actions/dev.arko.linux.policy` contains only
+  the reauthentication action. The AppImage never installs it. On polkit 126 or later an administrator can
+  [install it under `/etc`](../../apps/docs/docs/linux.mdx#use-polkit-for-appimage-password-prompts) when
+  the login-password fallback is unavailable.
 
 That makes a dev package. A release adds `--version <version>` and `--cli <arko-cli-<version>-linux-x64.tar.gz>`, the
-pinned command renamed for this version (`scripts/release/official-plugins.py linux-cli <version> <out>`).
+pinned `linux-x64-standalone` command renamed for this version (`scripts/release/official-plugins.py linux-cli <version>
+<out>`); the pin's `linux-x64` artifact is the `cli/` plugin folder Settings › Plugins installs.
 `scripts/linux/release.sh <version>` runs the whole release build, the smoke gate included, and prints the upload
 command ([linux-ci.md](linux-ci.md) › Linux releases).
 
@@ -798,7 +854,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   - `lib/arko/VERSION` (with `--version`), one line with the Arko version (`0.2.44`, `0.2.44-nightly.3`);
   - `lib/arko/arko-update` (mode 0755), the self-update helper, `lib/arko/arko-update-verify` (0755, with
     `--update-verify`), the static `arko-update-core` verifier it checks every manifest and package with
-    (`scripts/linux/update-verify.sh` builds it for `x86_64-unknown-linux-musl`; a package without it reports
+    (`scripts/linux/update-verify.sh` builds it for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`; a package without it reports
     `unsupported noVerifier` and never updates itself), and `lib/arko/linux-update.pem` (0644), the Ed25519 public
     key the manifests are signed for;
   - `lib/arko/cli/` (with `--cli`): `arko-cli-install.sh` (`apps/cli/install.sh`, the pinned installer from
@@ -812,6 +868,9 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   - `install.sh`.
 - **Running it.** Run the extracted `bin/arko`. `node scripts/linux/smoke-gpui.mjs --package <tarball> --out <dir>`
   checks the layout, starts it under Xvfb and drives it over `ArkoControl.sock`.
+  On X11 and on Wayland it also loads a probe extension (`--load-extension`, with
+  `--disable-features=DisableLoadExtensionCommandLineSwitch`), opens it from the page menu through Site Controls, and
+  requires its popup over the page, a click inside it, its own `window.close()` and Arko still running afterwards.
   With `--wayland` it runs on a headless sway instead (`WLR_BACKENDS=headless`, `WLR_HEADLESS_OUTPUTS=1`, pixman, a private
   `XDG_RUNTIME_DIR`, one 1280x1024 output, no Xwayland and no `DISPLAY`) and also proves the page reached the screen
   and takes input: `grim` must find the smoke page's magenta fill covering exactly the viewport the page reports, with
@@ -845,9 +904,8 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
     old tree, so a running Arko keeps the files it has open and a failed copy
     leaves the old install whole. A failure between the renames puts the old tree back; leftovers of a run that died
     are removed by the next one.
-  - It always installs the polkit policy at `<destdir>/usr/share/polkit-1/actions` (mode 0644), whatever the prefix,
-    because polkit reads actions only from there. Without the policy Arko can't ask for the system password, so saved
-    passwords and card numbers stay hidden. The update action's `org.freedesktop.policykit.exec.path` names
+  - It always installs the polkit policy at `<destdir>/usr/share/polkit-1/actions` (mode 0644), whatever the prefix.
+    Without the policy Arko tries the login-password fallback. The update action's `org.freedesktop.policykit.exec.path` names
     `/usr/lib/arko/arko-update`; for another prefix `install.sh` rewrites it to `<prefix>/lib/arko/arko-update`.
     Because that action runs the helper as root without a password, `install.sh` keeps it only when every folder from
     `/` down to `<prefix>/lib/arko` is owned by root and writable by no one else and the helper is root's, mode 0755
@@ -1073,7 +1131,7 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   verified. The helper parses nothing itself: `lib/arko/arko-update-verify manifest` (`packages/core-rs`'s
   `arko-update-verify`, a thin command line over `arko-update-core`) verifies the Ed25519 signature against
   `lib/arko/linux-update.pem`, parses the manifest strictly (canonical format 1, each package name exactly
-  `Arko-<V>-linux-x64.<deb|tar.xz|AppImage>` for the `<V>` the file name gives), requires `<V>` to be newer than
+  `Arko-<V>-linux-<cpu>.<deb|tar.xz|AppImage>` for the installed CPU and the `<V>` the file name gives), requires `<V>` to be newer than
   `lib/arko/VERSION` (a nightly sorts before its stable) and a line for this kind, and answers one line,
   `ok <name> <sha256> <size>` or `failed <reason>`. The helper then copies the package (at most that size, the same
   way) and `arko-update-verify package` checks the signature again and the copy's size and sha256. The verifier
@@ -1094,9 +1152,9 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   hand with pkexec's text agent; an admin who wants less can override the action with a polkit rule or
   local-authority file. `org.freedesktop.policykit.exec.path` limits it to the helper, which only installs a release
   signed with Arko's key that is newer than the installed one.
-- **Signed manifest.** Each release carries `Arko-<V>-linux-update.txt` (`arko-linux-update 1`, `version <V>`, then
+- **Signed manifest.** Each CPU has a manifest, `Arko-<V>-linux-update.txt` on x64 or `Arko-<V>-linux-arm64-update.txt` on arm64 (`arko-linux-update 1`, `version <V>`, then
   `deb`, `tarball` and `appimage` lines with file name, sha256 and size, for the formats on the release) and
-  `Arko-<V>-linux-update.txt.sig`, the raw Ed25519 signature.
+  a matching `.sig` file with the raw Ed25519 signature. Pass `--cpu arm64` to sign the arm64 manifest.
   `node scripts/linux/sign-update.mjs --key <pem> --dir <assets> --version <V>` writes both, and refuses a key whose
   public half isn't `scripts/linux/linux-update.pem`; `--unsigned` writes only the manifest. `release.sh` writes the
   unsigned manifest unless `--update-key` (or `LINUX_UPDATE_KEY_FILE`) gives it the key. The Release workflow's
@@ -1119,9 +1177,9 @@ These checks need no Chromium tree. `scripts/linux/ci-checks.sh` runs all of the
 
 ```bash
 python3 -m unittest discover -s engine/patches/build/tests
-python3 -m unittest discover -s engine/chromium/src/chrome/browser/arko/tests
-python3 -m unittest discover -s engine/arkocore-linux/tests
-node --test engine/arkocore-linux/tests/bootstrap.test.mjs
+python3 -m unittest discover -s engine/chromium/src/chrome/browser/ardia/tests
+python3 -m unittest discover -s engine/ardiacore-linux/tests
+node --test engine/ardiacore-linux/tests/bootstrap.test.mjs
 ```
 
 - **Patch tooling tests.** These cover platform selection, separate bases, repeat application, materialization,
@@ -1154,7 +1212,7 @@ node scripts/linux/smoke.mjs --package <arko-linux-x64.tar.xz> --results <dir>
 Rust standard library. `//arko/linux` depends on `//arko/core_rs:arko_core`, and `ac_linux_sync_keys.cc` is the only
 caller: sync keys, sealing and opening files and passwords, and the recovery phrase all go through `arko_core.h`.
 
-- **How it gets in.** `engine/arkocore-linux/copies.tsv` copies `packages/core-rs` into `//arko/core_rs`, with the same
+- **How it gets in.** `engine/ardiacore-linux/copies.tsv` copies `packages/core-rs` into `//arko/core_rs`, with the same
   layout. Those files count toward the Linux engine key only, never the Mac's. `packages/core-rs/BUILD.gn` is the
   target. A Windows engine can copy the same files in and depend on the same target.
 - **What it builds.**
@@ -1181,7 +1239,7 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
   out/Release_GN_linux_x64/arko_sync_vectors
   out/Release_GN_linux_x64/arko_sync_vectors_phrase
   out/Release_GN_linux_x64/arko_sync_vectors_password_reads
-  out/Release_GN_linux_x64/arko_core_rs_unittests --arko-repo="$AC_REPO" --single-process-tests
+  out/Release_GN_linux_x64/arko_core_rs_unittests --ardia-repo="$AC_REPO" --single-process-tests
   ```
 
   - `arko_crypto_known_answers` runs `crates/arko-crypto/tests/known_answers.rs` against BoringSSL, including
@@ -1197,8 +1255,10 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
 
 ### Updates and kill switches
 
-- **GPUI app (#7143, #4078).** The GPUI app's updater (`crates/arko-app/src/updater.rs`) runs on Linux with its own
-  platform layer (`updater_linux.rs`, backed by `linux_updates.rs`) in place of Sparkle, laid out like the Windows one,
+- **GPUI app (#7143, #4078).** The GPUI app's updater (`crates/arko-app/src/updater/mod.rs`) runs on Linux through the shared
+  desktop shell (`updater/desktop/mod.rs`, backed by `linux_update_kind.rs` and `linux_updates.rs`) in place of Sparkle, shared with Windows.
+  Both run one session lifecycle (`updater/desktop/lifecycle.rs`: check, plan, stage with monotonic progress, staged slot
+  per channel, worker gate), and `linux_updates.rs` only supplies its `UpdateInstaller` adapter,
   so the Mac's schedule (`update_cadence.rs`), the Update button, Check Now, the channel switch and the Settings status
   lines all apply. It is set up in a release build (`ARKO_RELEASE_VERSION`) with a data folder, and in an isolated
   instance (`--data-dir <folder>` or `ARKO_DATA_DIR`) only with `ARKO_UPDATE_FEED=http://127.0.0.1:<port>/`, which
@@ -1208,17 +1268,16 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     channels: `releases/latest/download/appcast.xml`, at most 8 MiB, redirects only over HTTPS to github.com and its
     release asset hosts) for its version strings, keeps those newer than this build on the channel (Stable takes only
     stable versions, Nightly both), and for the newest, then older ones up to ten versions in all, fetches
-    `Arko-<V>-linux-update.txt` and its `.sig` from the `v<V>` release. The first one there is the offer, once
+    the installed CPU’s manifest and its `.sig` from the `v<V>` release. The first one there is the offer, once
     `arko-update-core` verifies it against the pinned `LINUX_UPDATE_PUBLIC_KEY` and it names the same version; a
     version without them (no Linux build) is skipped, a bad signature fails the check, and so does an appcast that doesn't end in `</rss>` outside a comment or more than ten newer versions without Linux files. It reads no GitHub API, so the
     release list's engine builds can't push a stable release off its first page and no API rate limit applies.
   - **Install kind.** It runs `<lib dir>/arko-update kind` itself, the way the engine's `installKind` does (clean
     environment with `PATH`, `LC_ALL`, an absolute `APPIMAGE`/`APPDIR` and `FLATPAK_ID`, 10 s, cached unless it
     fails). For `managed` it reads `<lib dir>/package-manager`, a one-line marker beside `libarko_app.so` that the
-    `.rpm` build (`rpm`), the release's Flatpak bundle (`flatpak`) and the Arch `PKGBUILD` (`pacman`) write; the
-    tarball, `.deb`, AppImage and the Flathub manifest ship none, and the `.rpm` and bundle builds fail without
-    `libarko_app.so` rather than ship unmarked. Only those three exact names count; anything else, or no file, reads
-    as another package manager.
+    `.rpm` build (`rpm`), the release's Flatpak bundle (`flatpak`), the Arch `PKGBUILD` (`pacman`) and the Nix flake
+    (`nix`) write. The tarball, `.deb`, AppImage and the Flathub manifest ship none. The `.rpm` and bundle builds fail
+    without `libarko_app.so`. An unknown or missing marker gets generic package manager instructions.
   - **`.deb`, tarball and AppImage: like the Mac.** With "Download updates automatically" on (the default), a
     scheduled check downloads the package the manifest names for this kind into `<data folder>/Updates/<V>/` beside
     the manifest and its signature (a 0700 folder, files streamed to a `.partial` with create_new and mode 0600,
@@ -1240,9 +1299,13 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
     failed newer download leaves the ready one installable. Nothing installs on
     quit: the password prompt needs the click.
   - **Package-manager installs.** A newer release lights the Update button; clicking it opens the alert with that
-    install's steps, Open Release Page and Later, naming a command only where its channel exists:
-    - Arch: build the new `arko-bin` source package with `makepkg -si` (`arko-bin` isn't on the AUR yet, so no AUR
-      helper is named);
+    install's steps and Later. Arch and Nix get View Update Instructions. Other packages get Open Release Page.
+    - The [Nix flake](../../nix/README.md#updates-and-checks) packages Stable by default and Nightly through
+      `#nightly`. The alert names the output for the offered version. The helper reports
+      `managed` for `kind` and refuses installation. Update the flake input and rebuild once the pin advances.
+    - Arch opens the [pacman guide](https://mistbreak.github.io/arko/docs/linux#arch-linux). Both repository and manual
+      `arko-bin` installs have the same marker, so the guide covers setup, system updates and manual builds.
+      On aarch64 the alert points straight to manual builds because the repositories serve only x86_64.
     - `.rpm`: for a stable release, `sudo dnf upgrade arko` when `/etc/yum.repos.d/arko.repo` has the repository
       enabled and `sudo zypper update arko` when `/etc/zypp/repos.d/arko.repo` does (the `.rpm` installs both; enabled
       means an `[arko]` section whose `enabled` isn't `0`, `false`, `no` or `off`), each named only for its own file and only where that command is installed (`/usr/bin/dnf`, `/usr/bin/zypper`);
@@ -1253,8 +1316,10 @@ caller: sync keys, sealing and opening files and passwords, and the recovery phr
   - **Telemetry.** `linux_update_checks`, `linux_update_check_failures`, `linux_update_downloads`,
     `linux_update_download_failures`, `linux_update_installs`, `linux_update_install_failures`,
     `linux_update_install_password_failures`, `linux_update_install_cancels`, `linux_update_relaunches`,
-    `linux_update_offers_<pacman|rpm|flatpak|package>` (counted once the alert with that install's steps has opened,
-    under the consent its check began with), `linux_update_release_page_opens` and `linux_update_notices_dismissed`,
+    `linux_update_offers_<pacman|rpm|flatpak|nix|package>` (counted once the alert with that install's steps has opened,
+    under the consent its check began with), `linux_update_arch_instructions_opens`,
+    `linux_update_nix_instructions_opens`, `linux_update_release_page_opens`
+    and `linux_update_notices_dismissed`,
     plus the Mac's `update_checks_scheduled_*`, `update_button_shown` and `update_button_clicks`. Watch installs against
     downloads, the password failures, and `linux_update_offers_package` for managed installs with no marker.
     `rpm_repo_check` counts repository metadata fetches, which don't confirm an update was installed.
@@ -1265,7 +1330,7 @@ What follows describes the engine API and the retired web shell that used it; th
 longer reached from the GPUI app.
 
 - **Check.** With an engine that serves `ArkoUpdates.releases`, Settings › General shows Updates. The host reads
-  GitHub's release list for arko-browser/arko (`ac_linux_updates.cc`: a cookieless GET of a fixed URL, at most
+  GitHub's release list for MistBreak/arko (`ac_linux_updates.cc`: a cookieless GET of a fixed URL, at most
   4 MiB, no redirects, 20 s), and the shell (`hostUpdates.ts`, `updateReleases.ts`) keeps published releases that
   carry a Linux package and a github.com release page, newest per channel (a nightly build follows nightly).
 - **What it does.** An automatic check runs 30 s after launch, then every 6 h, in one window, never in a hidden
@@ -1290,7 +1355,7 @@ longer reached from the GPUI app.
   - `status()` answers `{phase, version, reason, kind, run}`, phase `idle`, `downloading`, `installing`, `ready` or
     `failed`. `ready` lasts until the restart: no newer run starts after it.
   - `update(version)` starts a run unless one is busy or an update is ready, and answers the status at once. The run
-    downloads `Arko-<V>-linux-update.txt`, its `.sig` and the package the manifest names for this kind from the `v<V>`
+    downloads the installed CPU’s manifest, its `.sig` and the package the manifest names for this kind from the `v<V>`
     release into `<user data dir>/Updates/<V>/` (cookieless, no cache, traffic annotation `arko_linux_update_download`;
     `Updates` must be a real directory, and only version folders in it are pruned). Redirects go only to https on
     github.com, objects.githubusercontent.com and release-assets.githubusercontent.com. Caps: 4096 bytes for the
@@ -1336,6 +1401,37 @@ longer reached from the GPUI app.
 
 ## Platform notes
 
+### Desktop integration in the GPUI app
+
+- The default UI font follows GNOME, Cinnamon or MATE's `font-name` setting, or KDE's `[General]` font in
+  `kdeglobals`. Arko also checks GTK 4 and GTK 3 `settings.ini` for `gtk-font-name`. Restart Arko to pick
+  up a new desktop font. Fontconfig resolves aliases, substitutes missing families and handles generic names
+  such as `monospace`. If lookup fails, Arko tries `system-ui`, then IBM Plex Sans if installed. A theme
+  can still select a specific family.
+- When the chosen face has a variable weight axis, GPUI matches missing glyphs to the closest available
+  weight in the script's preferred families. It keeps joining letters together so the shaper can select
+  their connected forms. With a static primary face, cosmic-text selects the automatic script fallback.
+  For either kind of primary face, GPUI matches explicitly configured fallback families at the requested
+  weight and draws glyphs at the weight used for shaping. The `gpui_linux` desktop font tests cover both.
+- Email Page Location opens a draft through `xdg-open`. The shared desktop opener accepts normalized
+  `mailto`, `https` and `http` URLs and skips the handoff in background mode. The sync callback uses the
+  same opener, but Google Drive sign-in is still limited to configured macOS builds.
+- On Linux and Windows, Ctrl+H opens History, Ctrl+U shows page source, Ctrl+Shift+Delete opens the Clear
+  Browsing Data dialog, and Ctrl+Shift+O opens Bookmarks. F3 and Ctrl+G find the next match. Add Shift for
+  the previous match. Ctrl+Y is free for redo. These defaults apply in browser controls. A focused
+  Linux page gets the first chance to handle them. On Windows, these keys stay with the focused web
+  page so editors can use shortcuts such as Ctrl+U for underline.
+- Right-click empty space in the top toolbar or docked sidebar header to request the window manager's menu
+  when Arko draws the titlebar. The floating sidebar keeps its New Tab menu.
+  The New Tab menu stays available in the docked header in full screen, with a desktop titlebar, or when the window
+  manager reports no menu support.
+- File reveal actions say **Show in Files** on Linux. Shortcut hints use the desktop's key names. The tab
+  reorder haptics setting requires a haptic feedback provider. The Linux onboarding preview shows traffic
+  lights only if that button style is selected.
+- Arko reads `contrast` and `reduced-motion` from the settings portal's `org.freedesktop.appearance`
+  namespace. Older portals can expose GNOME's `enable-animations` or KDE's `AnimationDurationFactor`.
+  Arko follows portal change signals. Desktops that omit a signal may require a restart.
+
 ### Windows, focus and input
 
 - **Window controls.** Linux uses the Windows build's caption buttons, by default on the right: `…`, minimize, maximize
@@ -1367,25 +1463,40 @@ longer reached from the GPUI app.
     sidebar, where both groups sit in the controls row, and while a full-screen page hides them.
     With the address bar in a left sidebar and both groups, the right group sits at the sidebar's right end of the row
     atop it (`windowControlsInset`). A change wakes every window-settings hook (`onWindowChromeChange`). Traffic
-    lights and Hidden ignore the layout. The daily settings snapshot carries `window_buttons_side` (right, left, both,
-    none), `window_buttons_count`, `window_buttons_from_desktop` and `window_buttons_tiling_desktop`.
-  - **Tiling desktops.** On a tiling compositor or window manager the native buttons are not drawn and the `…` sits
-    alone at the right, where the layout rule puts it when no buttons are left: those desktops draw no titlebars and
-    close, move and float windows from the keyboard, and Omarchy leaves GTK's layout at GNOME's default. The engine's
-    `desktop` (the browser's `XDG_CURRENT_DESKTOP`) decides, a colon list read without case: Hyprland, sway, niri, i3,
-    river, dwl, bspwm, awesome, qtile, xmonad, dwm, herbstluftwm and Regolith (`Regolith:GNOME`, i3 or sway inside)
-    (`apps/desktop/src/platform/linux/tilingDesktop.ts`). There the effective layout is empty (`desktopButtonLayout` in
-    `state/windows/windowButtons.ts`, from the `tiling` flag `desktopButtonLayout.ts` sets and remembers), whatever
-    GTK reports, and floating windows follow it too, as Hyprland draws no titlebar on them either. The window's
-    `tiled` state can't decide it: Hyprland 0.56 reports every window, half-width and floating ones included, as
-    maximized and tiled on all four edges, and mutter tiles a maximized window on all four. GNOME, KDE, Cinnamon, XFCE
-    and the rest keep the desktop's layout, maximized or not. Traffic lights and Hidden apply as chosen. An unset or
-    unlisted `XDG_CURRENT_DESKTOP` (sway, dwm or xmonad started from a TTY or `startx`, SwayFX) keeps the desktop's
-    layout; Window buttons › Hidden is the way out there, and the snapshot sends the desktop's own side and count with
-    `window_buttons_tiling_desktop: false`. On a listed tiling desktop it sends `window_buttons_side: none`,
-    `window_buttons_count: 0` and `window_buttons_tiling_desktop: true`; watch the share of Linux snapshots with it
-    against those whose `setting_windowButtons` is `hidden`, which should fall as tiling users stop needing the
-    setting.
+    lights and Hidden ignore the layout.
+  - **Never on the page.** In the GPUI app no window button or `…` ever sits on the web page, on any desktop,
+    button layout, style or title-bar owner. With the address bar in a hidden sidebar there is no row to hold them, so
+    they leave with the sidebar and come back in its peek (as Traffic lights and Hidden always did); in the toolbar
+    they fit inside its row (a compact or developer bar lifts them) and fade out with a toolbar that hides while
+    scrolling, returning in its peek; a hidden top strip's peek then carries them. While the sidebar or top strip
+    slides, its buttons are clipped to the chrome the page card leaves uncovered, measured before an extension side
+    panel or a plugin dock rail takes its room (`ChromeLayout::unreserved_card`), so the sliding page, side panel and
+    rails all pass over them. The toolbar's corner buttons move with the card when a right or top rail takes room.
+    No plate cuts a hole in the page for them. Three tests in
+    `crates/arko-ui/src/tests/window_buttons.rs` check every combination:
+    `linux_window_buttons_never_sit_on_the_page_on_any_desktop`,
+    `linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar` and
+    `linux_window_buttons_never_sit_on_a_side_panel_or_dock_rail`.
+  - **Who draws the title bar.** The browser, Settings and Little Arko ask for client decorations for Native and
+    Traffic lights and server decorations for From the desktop (`hidden`). A setting change updates every open window
+    (`wanted_decorations` and `follow_decorations` in `crates/arko-ui/src/window/client_frame.rs`). From the desktop
+    leaves the buttons entirely to the desktop. KDE Plasma can then draw one title bar, while GNOME on Wayland
+    without xdg-decoration shows no buttons (#8768, #7352).
+    On Wayland, xdg-decoration reports who owns the frame. Hyprland can answer `Server` without drawing any buttons.
+    Arko keeps Native or Traffic lights in that case (#11507). A compositor that forces its own visible title bar
+    despite a client request can show two sets. Choose From the desktop there. On X11 without a compositor, GPUI
+    falls back to a window manager frame and Arko suppresses its own buttons. `WindowFrame` in
+    `crates/arko-ui/src/window/caption_buttons.rs` keeps layout and drawing in agreement. Resize edges and corner
+    radii always follow the actual decorations. A decoration configure fires GPUI's appearance callback to redraw.
+  - **Resize edges.** A window that draws its own frame, isn't maximized or full screen and can be resized gets
+    resize edges: 5 pt along each side and 10 pt squares at the corners, inside the window, skipping any edge the
+    compositor reports as tiled (`resize_edges`). A press starts the compositor's own resize
+    (`window.start_window_resize`, counted as `window_resizes_native`), so it carries the press's serial. The edges
+    don't block hover, so the top strip still reveals from the window's top edge. The default page frame (9 pt)
+    keeps pages clear of them. A page frame under 5 pt sits wholly inside the band, so the window's margin then
+    resizes rather than moves it (the toolbar and sidebar still move it). With the page frame at 0, Wayland gives the
+    outer 5 pt of the page to the edges, because GPUI's input region takes every hitbox drawn above a page. X11 does the same: the page container's input
+    shape follows the same input steps, so the edges take the press there too (#7595). There is no shadow or outside margin yet (`set_client_inset`).
   - **Traffic lights.** Settings › Appearance › Window buttons (`windowButtons`: `native` by default, `trafficLights`
     or `hidden`; kept on this device, in the config file and in the daily settings snapshot) brings back the
     Mac's lights at the top left instead, with the Mac's layouts: no `…` (the hamburger stays in the header), the
@@ -1398,7 +1509,9 @@ longer reached from the GPUI app.
     lights where shared code places them (`setTrafficLightsCenter` in `shims/web/windowChrome.tsx`) and presses them
     through the same `captionControls.ts` as the native buttons; right-clicking them opens the window menu. The Mac
     and Windows offer no choice and hide the row.
-  - **Hidden.** `hidden` draws neither the native buttons nor the traffic lights, on any desktop (#2157). Native
+  - **Hidden.** In the GPUI app `hidden` is labelled From the desktop and asks the desktop for its own title bar
+    (Who draws the title bar above); the rest of this paragraph describes the old web UI. `hidden` draws neither the
+    native buttons nor the traffic lights, on any desktop (#2157). Native
     already draws no window buttons on the tiling desktops it recognises (Tiling desktops above); Hidden is for the
     rest, such as a tiler Arko doesn't recognise or anyone who closes, minimizes and tiles windows from the keyboard,
     and it also drops the `…`. Its chrome reserves nothing (`HIDDEN_BUTTONS_CHROME`: leading and trailing widths 0, no
@@ -1489,6 +1602,12 @@ longer reached from the GPUI app.
   tiling it opened with: the host answers the class hook with the class the window opened with.
   `usage_counts.little_arko_opened_floating` and `utility_windows_opened_floating` count windows that opened with
   Chromium reading the pin, once per window, in the first shell that loads in it.
+  The GPUI app's windows advertise the same classes as their Wayland app id and X11 `WM_CLASS`
+  (`WindowClass` in `crates/arko-ui/src/window/mod.rs`): browser windows, onboarding, alerts and the plugin
+  inspector `arko`, or `FLATPAK_ID` (`dev.arko.Arko`) for the main class inside the Flatpak so GNOME Shell and
+  Plasma match `dev.arko.Arko.desktop`; Little Arko, Settings and Import `arko-little`, `arko-settings` and
+  `arko-import`. `gpui-invariants.test.mjs` keeps these equal to `linux_formats.py`'s `StartupWMClass` values and
+  the host's classes, and fails on a titled window without a class app id (#9000).
 - **Header drag and double-click.** Dragging the header moves the window (`DispatchHostWindowDragMovement`).
   Double-clicking it runs the desktop's titlebar action.
 - **Outer frame.** The host overlays Chromium's client view, and what happens to Chromium's frame around it depends on
@@ -1628,7 +1747,7 @@ longer reached from the GPUI app.
     Windows app. Inspect Elements is Ctrl+Alt+C, the Mac's ⌥⌘C, not Chrome's Ctrl+Shift+C (#4095). Arko's bindings
     run before docked DevTools sees the key, so with DevTools focused Ctrl+Shift+C still copies the URL instead of
     toggling Select an Element (#4096, an engine change). Watch `usage_counts.url_copies` on Linux.
-  - `--arko-keyboard-diagnostics` with `--enable-logging=stderr` logs each key, its binding and the focused view.
+  - `--ardia-keyboard-diagnostics` with `--enable-logging=stderr` logs each key, its binding and the focused view.
 - **Ctrl-scroll zoom.** Chromium zooms a tab when a page leaves a Ctrl-wheel event unhandled
   (`BrowserWebContentsDelegate::ContentsZoomChange`). `chromium-linux-wheel-zoom.patch` puts one gate there,
   `g_arko_linux_wheel_zoom_off`, and `webView.setCommandScrollZoom {enabled}` sets it for every window and profile
@@ -1727,6 +1846,11 @@ longer reached from the GPUI app.
   - Dismissing it uses up the departure; another visit and departure are needed to open it again.
   - Private windows never enter it.
   - Chromium keeps audio focus, URL safety, permissions and the single PiP owner.
+  - The GPUI app gives every tab its own hidden `Browser`, so Chromium's tab strip never sees a switch. The app host
+    (`ac_linux_app_host.cc`) answers `g_arko_linux_tab_shown` from what it last showed (`ShownByHost`), departs a
+    tab it hides or replaces once its page is hidden (`DepartWhenLinuxPageHidden`), and returns it when shown
+    again. Closing or detaching a window never departs. With no in-window player in the GPUI app, the video opens in
+    Chromium's real, Dia-styled PiP window.
 - **Automatic PiP plays inside the window.** When a playing tab goes to the background (a tab switch, Ctrl+T, a new
   tab), its video keeps playing in a floating player drawn inside Arko's window, over the content card. It never
   maps a toplevel: a Wayland compositor focuses every new toplevel and gives clients no portable way to refuse, so
@@ -1818,6 +1942,12 @@ longer reached from the GPUI app.
   so they never keep Arko running.
 - `engine.cliTabTargets` answers each regular tab's DevTools target id (`DevToolsAgentHost::GetOrCreateFor`) and a
   page generation that rises when the id changes, as the Mac does; a tab without a committed page answers null.
+- **Showing a background tab.** `arko browse tab <id> --show` sends CDP `Target.activateTarget`, which reaches
+  `BrowserView::Activate` on the hosted page's browser. While the GPUI app runs, `LinuxAppHost` answers that and
+  `Show()` through `g_arko_linux_present_companion`: it sends the app the `activation` bridge event for the active
+  tab, the event macOS sends from `ActivateContents`, and never maps or activates the parked page window itself.
+  The app selects the tab, raises its window and attaches the page at the window's page size. Calls that don't
+  activate (`ShowInactive`, bounds, minimize, fullscreen) keep Chromium's behaviour.
 - **Unverified.** None of it has run in a built engine. Whether a page in a never-mapped window paints for
   screenshots is unknown.
 
@@ -1892,7 +2022,7 @@ longer reached from the GPUI app.
   list by its address (so a list id is a plain id or such an address). Added lists show under `custom`, every list
   carries `failed`, and a private window can't add or remove one.
 - **The blocker.** It is the same uBlock Origin component macOS loads, with the same id. Each regular profile loads
-  it from `lib/arko/extensions/ublock` (or `--arko-content-blocker-dir`) through `ComponentLoader::AddOrReplace`
+  it from `lib/arko/extensions/ublock` (or `--ardia-content-blocker-dir`) through `ComponentLoader::AddOrReplace`
   once its extension system is ready.
 - **The bridge page.** Calls run in a hidden `arko-linux-bridge.html` page with a fixed set of operations; nothing is
   evaluated from a request.
@@ -1931,14 +2061,14 @@ longer reached from the GPUI app.
 - **Scope.** State and mode are app-wide local state. The site list goes to every loaded regular profile, and private
   profiles are refused.
 - **Startup.** Helium's `memory-saving-by-default.patch` applies on Linux, and the app pushes its setting at launch.
-- **Tests.** `engine/arkocore-linux/tests/test_memory_saver.py` and `apps/desktop/src/hostCapabilities.test.mjs`.
+- **Tests.** `engine/ardiacore-linux/tests/test_memory_saver.py` and `apps/desktop/src/hostCapabilities.test.mjs`.
 - **Tab protection.** Unknown protection state counts as protected. `unsavedInput: null` protects a tab.
 - **Loaded tab budget.** The shared budget (`state/tabs/loadedTabBudget.ts`) asks a hidden tab to sleep through its
   WebView handle's `sleepIfHidden(seconds)`, the `sleepIfHidden` tab command (`ac_linux_tab_sleep.cc`). As on the Mac,
   Chrome decides: `DiscardEligibilityPolicy` with the proactive reason and that hidden time, then
   `PageDiscardingHelper`'s own discard. The answer is `[]` when the tab slept, Chrome's `CannotDiscardReason` codes
   when something kept it, and `[-1]` when Chrome's performance manager has no page for it. The hidden time must be
-  0 to 7 days. Test: `engine/arkocore-linux/tests/test_tab_sleep.py`.
+  0 to 7 days. Test: `engine/ardiacore-linux/tests/test_tab_sleep.py`.
 - **Memory pressure.** Read from PSI, falling back to `MemAvailable`. Power state comes from UPower and
   power-profiles-daemon signals.
 
@@ -1975,15 +2105,17 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   `chromium-linux-settings-overrides.patch` adds Linux, so an extension's `search_provider` reaches `search.engines`
   and can become the default, as on macOS. The key's `homepage` and `startup_pages` stay off on Linux.
 - **The page menu's search item.** Chrome's own page menu searches with Chrome's default engine, so
-  `search.setEngineName` carries Arko's default engine (`name`, `keyword`, `url`; macOS reads only `name`) and
-  `ac_linux_search_engines.cc` makes it Chrome's default in every regular profile, including ones loaded later.
+  GPUI sends `setDefaultSearchEngine` through `engine.op` at startup and when the search settings change.
+  It carries the same `name`, `keyword` and `url` as the legacy shell's `search.setEngineName` and
+  `ac_desktop_search_engines.cc` (shared with Windows) makes it Chrome's default in every regular profile, including ones loaded later.
   "Search … for" then names and uses the same engine as the command bar, custom engines included.
   - A Chrome search engine (one with a search-terms placeholder) with the same name and host is selected as is.
     Otherwise one Arko-owned engine is added or updated, with `%s` turned into `{searchTerms}`, and it's removed
     once another engine is the default. It has a fixed sync GUID and a fixed keyword,
     `arko-default-search-engine`: Chrome resolves the default engine's searches by keyword, so Arko's own shortcut
     could otherwise send them to another engine that shares it, an extension's say.
-  - A default set by policy or by an extension is left alone. The request is checked first (name up to 256
+  - GPUI sends the user's choice. Chromium preserves policy and extension overrides in each affected profile
+    without copying them into other profiles. The request is checked first (name up to 256
     characters, keyword up to 256, an http or https URL up to 2048 with `%s`, no control characters).
 - **Suggestions from extension engines.** A provider's `suggest_url` gets suggestions, as on macOS. Besides the
   built-in engines' endpoints, `CanFetchSuggestions` (`ac_linux_suggest.cc`) accepts the suggestions endpoint (https
@@ -2020,6 +2152,20 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   - A window Chrome makes (`chrome.windows.create`) is marked `chromeMade` in its bootstrap and lists its tabs in
     `adoptTabs`. `initialHostSession` seeds the window with them instead of a blank tab, and the window is saved like
     any other instead of waiting for an opener to save it.
+- **Windows as extensions see them (GPUI app).** The GPUI app gives every tab its own hidden `Browser`, so without
+  help `chrome.windows` and `chrome.tabs` would show one window per tab. `chromium-extension-app-windows.patch`
+  adds a registry (`arko_app_windows`) that `ac_linux_extension_windows.cc` turns on at start.
+  - Extensions see one window per Arko window and engine profile. Its tabs are listed in sidebar order, pinned
+    first, and the active tab is the one on screen.
+  - The app sends each changed window's tabs, focus and state as `window.op` `extensionWindow` and calls
+    `extensionWindowClosing` before a whole window closes. The registry turns the differences into Chrome's tab and
+    window events in Firefox's order.
+  - `tabs.move`, `windows.create`, `windows.update` (`focused`, `state`) and `windows.remove` come back to the app
+    as request events. Each call answers once a snapshot lists its id in `done`, except `windows.remove`, which is
+    never listed there and answers once its window leaves the registry. A request the app refuses fails with the
+    app's `extensionRequestFailed` message; one that gets no answer fails after 3 s.
+  - Bounds requests are refused. `tabs.update({active: true})` doesn't yet switch the app's tab.
+  - A host without the `ArkoShell.extensionWindows` capability gets no new traffic. Protocol: `spec/engine/api.md`.
 - **Install prompts.** These are never auto-accepted. They show in the window of the tab that asked and end with that
   tab. Nothing installs without Add Extension. Popups size between 25×25 and 800×600, within the window.
 - **Native messaging hosts.** Arko looks for `<name>.json` in this order:
@@ -2086,13 +2232,20 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   - A newer request cancels the older one.
   - `ProbeReauth()` reports why authentication is unavailable without prompting: `notPermitted`, `policyMissing`,
     `noPolkit` or `background`.
+  - Showing, copying or saving the sync recovery phrase asks through the same reauth, login-password fallback included:
+    the app calls `ac_sync_owner_confirm` (`ac_sync_owner.cc`) for the last active profile, with no grant window
+    of its own (the app keeps a 60 s one). Only an engine without that service makes the app ask polkit itself.
 - **Login password when polkit can't ask.** Where `dev.arko.linux.reauthenticate` isn't installed (an AppImage, an
   extracted tarball) or polkit isn't running, reauth asks for the login password instead (from #1998): a native
   window-modal dialog over the profile's last active window (`ac_linux_password_prompt.cc`) whose password goes to
   the system's `unix_chkpwd` on stdin, never on a command line and never through a renderer
-  (`ac_linux_password_check.cc`).
+  (`ac_linux_password_check.cc`). Under the GPUI app the dialog is its own top-level window instead: the profile's
+  Chromium browser windows are parked page hosts there, never the window the user sees.
   - The helper must be a root-owned executable no one else can write, in root-owned folders no one else can write,
     at `/usr/sbin`, `/sbin`, `/usr/bin` or NixOS's `/run/wrappers/bin`; without one, reauth stays unavailable.
+  - As in PAM, the helper reads one NUL-terminated password from an anonymous pipe. Fedora's SELinux policy
+    lets the helper read the inherited pipe but can deny access to a Unix socket, making even a correct password
+    fail. Arko writes the bounded password and closes the writer before starting the helper.
   - The helper runs with an empty environment and is killed after 15 s.
   - The password field isn't a Views `Textfield` (its model, edit history and `RenderText` keep copies that are freed
     without being overwritten). `PasswordField` (`ac_linux_password_field.cc`) keeps the typed text and any IME
@@ -2102,7 +2255,7 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
     exposes no value to accessibility. On Confirm the text is encoded straight into another such page, which the
     helper's stdin write reads from; submit, cancel, closing the window, a superseding request and teardown all zero
     it. What it can't cover: each keystroke's own event, the IME's commit buffer for that keystroke, and the kernel's
-    socket buffer.
+    pipe buffer.
   - Text an input method commits or composes passes through Chromium's IME layer first.
     `chromium-linux-ime-password-copies.patch` zeroes that layer's copies before their memory is freed or reused: the
     text-input-v3 event strings, the Wayland and GTK contexts' conversions, and `InputMethodAuraLinux`'s composition
@@ -2111,18 +2264,9 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
     `SurroundingTextTracker` sees a password client's text only as a same-length mask, which keeps delete-surrounding
     offsets right. Outside Chromium, libwayland's message buffers, the compositor and the input method itself still
     hold their own copies.
-  - `scripts/linux/password-heap-check.mjs` types random passwords into the real dialog of a package under Xvfb and
-    scans the browser process's memory, as UTF-8 and UTF-16: while typed the password must exist exactly once, text
-    typed over or erased must be gone while the dialog is still open, and nothing may be left once it closes. With
-    `--wayland` it runs under sway and also acts as the seat's input method (`wayland-input-method.mjs`, the
-    zwp_input_method_v2 wire protocol in Node). It commits one password whole, composes one and commits it, and
-    composes one it then abandons; all three mix ASCII with accented and CJK letters. While that composition is open,
-    the scan must find each of the three somewhere in the browser process's memory as UTF-16. That shows each reached
-    the browser, not which allocation holds it: a committed string could match an earlier preedit copy. Missing
-    evidence gives `ime-not-delivered` once the flow checks pass (a wrong answer or a non-password field purpose gives
-    `flows-wrong` first). The abandoned one must be gone once it's dropped. A run that can't seed its profile, bind
-    the input method or start Arko reports `setup-failed`, an error after setup reports `run-failed`, and every
-    failure to finish exits 2, never 1.
+  - `scripts/linux/reauth-check.mjs` drives this dialog in CI's tarball and AppImage under the GPUI app
+    ([linux-ci.md](linux-ci.md) › Reauth check). No check scans the browser's memory for copies of a typed password:
+    `password-heap-check.mjs` drove the engine-hosted shell and was retired with it in #6112.
   - Wrong passwords back off 2 s, 5 s, 30 s, then 60 s. The grant window and supersession are polkit's.
   - `ProbeReauth` reports such a system as available (`loginPassword`), and `reauth.requested` says which method ran.
 - **Secret routes.**
@@ -2165,7 +2309,7 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   (`PLATFORM_FEATURES.defaultCloudDrive` is false): the chooser opens in the home folder, and the folder picked gets an
   `Arko Sync` folder inside it unless it is already named that or already holds sync data
   (`state/sync/folderMove.ts` `syncFolderAt`). A picked folder that holds sync data goes to Enter Recovery Phrase
-  instead of starting a second chain. The engine still reports `$HOME/Arko Sync`, or `--arko-sync-folder`, as
+  instead of starting a second chain. The engine still reports `$HOME/Arko Sync`, or `--ardia-sync-folder`, as
   `defaultPath`, which the chooser starts beside and nothing creates. Once a folder is chosen, Turn On uses it.
 - **Moving.** While Sync is on, Settings › General › Sync › Sync Folder › Move… (also Advanced… › Move Sync Folder…) moves it
   (`PLATFORM_FEATURES.movesSyncFolder`). The sync window holds its cycles, then: a folder inside the current folder or
@@ -2407,7 +2551,7 @@ thread. The reply shapes are the Mac's (`packages/shell/ios/SystemModule.swift`,
   its resolver (`omarchy-cmd-default-browser`) must name `arko.desktop` too, since Omarchy's router also follows
   entries listed after it. Anything else answers false. Each of these calls has the 5 s bound, so a check takes up to
   20 s and a set up to 35 s. Without `env` or `xdg-mime` in `PATH` the engine runs the plain call. The GPUI app's
-  onboarding (`crates/arko-app/src/system_setup.rs`) clears the variables itself, waits up to 10 s per call, and
+  onboarding (`crates/arko-app/src/system_setup/linux.rs`) clears the variables itself, waits up to 10 s per call, and
   answers false when `xdg-mime` can't be run; `test_desktop_core.py` keeps the two desktop and router lists equal.
 - **`ArkoSystem.launchAtLoginStatus`** answers `enabled`, `notRegistered` or `notFound` (never the Mac's
   `requiresApproval`). `notFound` means this copy has no launcher to start (a raw build tree) or there is no home
@@ -2437,15 +2581,29 @@ Mac leaves `source` out too when it doesn't know.
   two places Chromium turns command-line arguments into tabs: `StartupBrowserCreator::Start` (the launch that starts
   Arko) and `ProcessCommandLineWithProfile` (a second launch, handed to the running process through the process
   singleton). The URLs are the ones Chromium itself would open (`StartupTabProviderImpl::GetCommandLineTabs`).
+- **Wayland activation for external links.** Chromium forwards `XDG_ACTIVATION_TOKEN` or the fallback
+  `DESKTOP_STARTUP_ID` on its singleton command line. Keep the token with that launch through the inbox and
+  `openUrls` event. The fallback socket captures it before Chromium consumes the environment and carries it in
+  the request envelope so older builds can still read the same URL parameters. Only the first link receives
+  the token. Use the routed window’s surface for activation. A token minted by the unfocused browser may
+  convey no permission to switch workspaces. Background launches request no activation.
 - **What the shell takes** (`ShellTakesLaunch` in `ac_linux_open_urls.cc`, no Chromium in it): 1 to 64 valid `http`,
   `https` or `file` URLs of at most 32 KiB each. Anything else stays with Chromium, which opens it as before and the
-  window adopts the tab (`unclaimedTabs.ts`): another scheme, a launch with `--incognito`, `--new-window`, `--app`,
-  `--app-id`, `--kiosk`, `--guest`, `--headless`, `--no-startup-window`, `--silent-launch`, `--profile-directory` or
+  window adopts the tab (`unclaimedTabs.ts`): another scheme, a launch with `--app`, `--app-id`, `--kiosk`, `--guest`, `--headless`, `--no-startup-window`, `--silent-launch`, `--profile-directory` or
   `--profile-email`, a background instance (`ARKO_BACKGROUND`), and a running Arko with no regular browser window
   (only private or utility windows).
 - **At launch.** The URLs are taken off the command line Chromium starts from (`LinuxLaunchWithoutUrls` keeps the
   program and every switch), so Arko starts as it does without a link and restores its windows, then gets the links,
   as on the Mac.
+- **`--incognito` and `--new-window` (GPUI app).** The app library adds `--no-startup-window`, so Chromium opens no
+  window of its own for either switch. At launch the app reads them from its launch arguments (`take_launch` in
+  `crates/arko-app/src/launch_open.rs`): once the restored windows are up, `--incognito` opens an Arko private window
+  holding all the launch's links, which never reach a regular window or Little Arko, and `--new-window` with links
+  opens them all in a new window after `tab.opening` decides its first link, as for a link from another app. A second
+  launch with either switch reaches a running Arko through Chromium's singleton. `ShellWindowFor`
+  (`ac_linux_open_urls.cc`) turns it into a window request with `private` set for `--incognito` and the launch's links
+  (the same 1 to 64 links the shell takes), and the app opens that window the same way. Windows passes the switches on
+  in its `relaunch` event (`private`, `newWindow`).
 - **Delivery.** Links wait natively (at most 256) until a regular browser window says it listens
   (`ArkoShell.listenForOpenURLs`, which `openUrls.ts` sends once the shared listener is registered). They go as one
   event to the listening window that was active most recently; private and utility windows are never chosen and
@@ -2467,14 +2625,14 @@ prerequisite for naming the Linux executable `arko`.
 - **The profile lock** (`ClaimLocks` and `ClaimProfile`, called by `ClaimArkoEngine` in
   `ac_linux_hand_off_launch.cc`, with the rules in `ac_linux_hand_off.cc`, no Chromium and no `/proc` in it).
   `chromium-linux-launch-config.patch` calls it in `PostEarlyInitialization` before the process singleton, in every
-  mode: the app library, `--headless`, `--arko-shell=webui`, and launches whose `--data-dir` differs but whose
+  mode: the app library, `--headless`, `--ardia-shell=webui`, and launches whose `--data-dir` differs but whose
   `--user-data-dir` is the same. It tries `flock(LOCK_EX | LOCK_NB)` on `<user data dir>/arko-profile.lock` (made
   `0600` with the folders `0700` if missing; opened `O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` and refused unless it is a
   regular file with one name that belongs to this user). Taken, it writes its pid and keeps the descriptor for the
   life of the process, so the kernel lets go at exit; held, it keeps the descriptor without the lock. Unlike
   `SingletonLock`, nothing unlinks it, so a running Arko still owns its profile after a hand-off released the
   singleton's links. A link, a FIFO, a second name or another user's file stops the launch. On a file system without
-  `flock` (`ENOLCK`, `EOPNOTSUPP` or `ENOSYS`), a `--headless` or `--arko-shell=webui` launch goes on without a
+  `flock` (`ENOLCK`, `EOPNOTSUPP` or `ENOSYS`), a `--headless` or `--ardia-shell=webui` launch goes on without a
   profile lock, as stock Chromium would, while an app-library launch is refused, as the app's own `instance::claim`
   would refuse it; any other `flock` error refuses every mode.
 - **The engine lock** (`ClaimEngine`, app-library mode only), taken after the profile lock so that two cold launches
@@ -2522,7 +2680,7 @@ prerequisite for naming the Linux executable `arko`.
   process, so Chromium reaches that Arko as stock instead of taking its links. It keeps what it read last (`SeenOwner`:
   that pid and the raw `SingletonLock` target) for after the singleton. An owner past its tenth second still gets one
   connection attempt, and the guard reports whether the socket answered (`OwnerSocket`). It refuses only a launch that
-  holds no profile lock because the file system has no `flock` (a `--headless` or `--arko-shell=webui` launch; an app
+  holds no profile lock because the file system has no `flock` (a `--headless` or `--ardia-shell=webui` launch; an app
   launch needs the lock), and only when the socket stayed silent beside such an owner (`RefuseBesideSilentOwner`,
   `PROFILE_IN_USE` with the line below naming that pid): Chromium would take that Arko's singleton and unlink its
   `SingletonLock`, and no lock of this launch's would stop it, so refusing first keeps that evidence in place for every
@@ -2544,7 +2702,7 @@ prerequisite for naming the Linux executable `arko`.
   them again in the same order, the engine lock only once the profile lock is its own, and unless the guard saw a live
   singleton owner that is still starting it keeps trying for the restart grace below, keeping each one that comes free:
   it becomes the browser only once it holds both. A launch whose profile lock is still held and that isn't an app launch
-  beside the engine holding its own data folder (a `--headless` or `--arko-shell=webui` launch, or another `--data-dir`
+  beside the engine holding its own data folder (a `--headless` or `--ardia-shell=webui` launch, or another `--data-dir`
   on the same profile) releases the singleton once and exits `PROFILE_IN_USE` with `Arko hand-off: Another Arko (pid
   N) is using the profile in <folder>, so this launch won't open that profile beside it. Quit it first, or give this
   launch a profile folder of its own.`; it never opens the profile. When the guard saw no owner that is still starting
@@ -2579,7 +2737,7 @@ prerequisite for naming the Linux executable `arko`.
   by then be another launch's.
 - **An Arko from before both locks** (a browser from before the rename, still running as `/usr/lib/arko/chrome
   (deleted)`, say) holds neither lock, so once its `SingletonSocket` is gone nothing above stops a `--headless` or
-  `--arko-shell=webui` launch, or one with another `--data-dir`, from taking the free locks and the stolen singleton
+  `--ardia-shell=webui` launch, or one with another `--data-dir`, from taking the free locks and the stolen singleton
   and opening the profile beside it. So after the singleton, in every mode, a launch whose guard saw an owner checks
   that pid again (`MisjudgedProcess`, the guard's own test), even when it holds no profile lock because the file system
   has no `flock`. Still a live Arko that Chromium misjudges, the launch goes on only where the paths above already lead
@@ -2678,12 +2836,23 @@ prerequisite for naming the Linux executable `arko`.
   belongs to another user or another process, it refused, it sent an invalid reply, it didn't answer or open in time, it
   quit, a switch needs a launch of its own, or the links were more than 64 or not ones it takes from another app) and
   exits `PROFILE_IN_USE` (21); it never opens the profile.
-- **A bare launch through Chromium's singleton.** The app library adds `--no-startup-window` to every launch, and the
-  singleton hands that command line to the running browser, so stock Chromium would open nothing. A launch with no
-  links and no switch that keeps Chromium's own path (`ShellOpensWindowFor` in `ac_linux_open_urls.cc`) instead becomes
-  a window request: the app host emits the `openWindow` bridge event, and the app brings back the last window it kept
-  when no main window is open, or opens a new one when one is. A hidden (`ARKO_BACKGROUND`) instance keeps Chromium's
-  path.
+- **A window launch through Chromium's singleton.** The app library adds `--no-startup-window` to every launch, and the
+  singleton hands that command line to the running browser, so stock Chromium would open nothing. Arko marks the
+  switch it adds with `--ardia-added-no-startup-window`. `ProcessCmdLineImpl` (`chromium-linux-open-urls.patch`) drops
+  the marked switch for a launch that names a web app (`ChromiumOpensWebApp`: a nonempty `--app-id`, or an `--app` URL
+  accepted by Chromium's app URL policy), unless the instance or the launch is hidden. An installed app's desktop
+  entry opens the app whether Arko is already running or starts with the launch. Chromium can replay the marked
+  command line on restart to reopen the app. For web app launches, Chromium keeps an explicit
+  `--no-startup-window` without the marker. Wrappers that reuse Chromium's arguments must remove
+  `--ardia-added-no-startup-window` when requesting explicit suppression.
+
+  A bare launch, or one with `--incognito` or `--new-window` and links the shell takes, forwarded to a running
+  app-library instance takes a separate path. `TakeLinuxLaunchUrls` ignores `--no-startup-window` with or without the
+  marker when checking for a shell window request. If `ShellWindowFor` (`ac_linux_open_urls.cc`) accepts the launch,
+  the app host emits the `openWindow` bridge event with `private` and `urls` (at most 16 requests wait). A bare one
+  brings back the last window the app kept when no main window is open, or opens a new one when one is; one with a
+  switch opens a private or new window holding its links, the way a launch with that switch does at start. A hidden
+  (`ARKO_BACKGROUND`) instance keeps Chromium's path.
 - **The last window.** Linux has no Dock to bring a windowless Arko back from, so when the last GPUI window closes
   (browser windows and Settings or Import alike) and the session holds no window, Arko quits through its own quit,
   keeping the closed window to reopen at the next launch. The shell checks GPUI's windows when it handles the check,
@@ -2859,7 +3028,7 @@ notifications, such as a meeting reminder, through Chromium's Linux notification
   is cut at 1 KiB and the body at 4 KiB, on character boundaries; `data` is at most 16 KiB. `icon` and `origin` are
   ignored. At most 64 are tracked, and the oldest is closed to make room.
 - **Type.** Chromium sends its generic notification type to its own in-app popups, not to the desktop. Arko's
-  notifications use `NotificationHandler::Type::NEARBY_SHARE`, which has no handler on Linux, and register Arko's
+  notifications use `NotificationHandler::Type::EXTENSION_REQUEST`, which has no handler on Linux, and register Arko's
   handler for it on the app profile's display service.
 - **Responses.** A click sends `ArkoApp`/`onNotificationResponse` (`{id, action: "click", tabId, windowId, data}`),
   closes the notification and activates the window. A close is reported (`action: "close"`) only for a `dismissible`
@@ -3022,7 +3191,7 @@ These were open at the time of the PR.
   - the `extensions.installFailed` event. The Mac sends it when a `.crx` dropped on the window fails to install
     (`ArkoHostEngineDelegate.mm`); Linux has no dropped-`.crx` install to fail, so it needs that install path first;
   - performance recording (`engine.beginTracing`, `endTracing`, `isTracing`). It isn't a shared service: the Mac's is
-    Objective-C in its own layer (`engine/arkocore/src/arko/core/arkocore_engine_tracing.mm`, about 150 lines over
+    Objective-C in its own layer (`engine/ardiacore/src/ardia/core/arkocore_engine_tracing.mm`, about 150 lines over
     `content::TracingController`, which Linux has too). Its only caller is the problem report sheet's slow-page
     recording, which Linux never opens (see Report a Problem), so a port would advertise a call nothing uses. Port it
     with the report sheet.
@@ -3037,13 +3206,20 @@ These were open at the time of the PR.
   - a shell renderer may send a strip command for another window's strip, which that window's host refuses
     (`The strip is not owned by this window`); the owning window's renderer keeps its own strips in order;
   - that a companion never maps a second toplevel has been confirmed on X11 only, not on Wayland.
-- **Tab drags across windows.** There is no floating drag preview; in-window drags show the ghost row. On Wayland,
-  where windows have no global coordinates, tearing a tab off or dropping it on another window does nothing. On X11 a
-  tab dropped on another window is appended rather than placed at the pointer's row.
+- **Tab drags across windows.** The sidebar and top strip keep reordering local until the pointer leaves the
+  source window. On native Wayland the app then starts a drag on Chromium's shared data device. The compositor
+  supplies the destination surface and local coordinates, including over a hosted page. Dropping outside Arko
+  tears the tab off. The drag offers an empty private format and leaves the clipboard alone. Wayland reports
+  both an unaccepted drop and cancellation as `cancelled`. GPUI waits for pending keyboard input so an Escape
+  delivered with that event cancels the drag. A compositor that consumes Escape can make it indistinguishable
+  from an empty desktop drop.
 - **Wayland focus.** A keyboard switch right after a window maps can be undone. A quit within about 200 ms of moving
   a fullscreen window to another output can save the old output.
 - **Closing the last window during a download** shows Chromium's own download dialog, not an Arko dialog.
 - **Window menu.** It has no Arrange in Front, Keep on Top or Profiles submenu.
+- **GPUI app on Linux.** The sidebar is opaque and lacks compositor blur. The About item and a full
+  app menu are missing, the portal's accent color isn't followed, and Alt+1 to 9 switch profiles where Chrome
+  jumps to a tab.
 - **Window corner radius.** `ArkoAppWindows.windowCornerRadius` answers a fixed 19 (`shellMethods.ts`), the Mac's
   default, so the page card keeps its 10 pt radius at the default inset. Linux doesn't measure the compositor's
   rounding.

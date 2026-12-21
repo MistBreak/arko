@@ -6,19 +6,19 @@ diff --git a/chrome/browser/sessions/session_service_base.cc b/chrome/browser/se
  #include "ui/ozone/public/platform_session_manager.h"
  #endif
 +
-+#include "arko/core/ac_hooks.h"  // nogncheck
++#include "ardia/core/ac_hooks.h"  // nogncheck
 +
-+bool (*g_arko_omits_from_session_service)(
++bool (*g_ardia_omits_from_session_service)(
 +    const BrowserWindowInterface* browser) = nullptr;
  
  using base::Time;
  using content::NavigationEntry;
-@@ -866,6 +871,11 @@
+@@ -877,6 +882,11 @@
      return false;
    }
  
-+  if (g_arko_omits_from_session_service &&
-+      g_arko_omits_from_session_service(browser)) {
++  if (g_ardia_omits_from_session_service &&
++      g_ardia_omits_from_session_service(browser)) {
 +    return false;
 +  }
 +

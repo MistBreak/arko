@@ -1,0 +1,6 @@
+{
+  "source": "crates/arko-app/src/mouse_gestures/platform.rs",
+  "stubs": {
+    "install": "tracked:#5077"
+  }
+}

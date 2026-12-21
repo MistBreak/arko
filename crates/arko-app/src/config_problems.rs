@@ -355,14 +355,10 @@ mod tests {
     fn the_toast_waits_for_other_toasts_and_goes_when_the_files_are_clean() {
         use arko_engine::{BrowserEngine, MockBrowserEngine};
         use arko_state::ids::IdGen;
-        use arko_state::persistence::session::{LoadOptions, SessionData};
-        let store = Arc::new(arko_state::BrowserStore::in_memory(
-            arko_state::BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("config-problems"),
-        ));
+
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "config-problems",
+        )));
         let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
         let app = AppCoordinator::new(
             store,

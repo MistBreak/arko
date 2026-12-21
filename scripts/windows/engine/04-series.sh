@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Step 4 (Windows): our series on the tree scripts/windows/engine/03-helium.py left: the series base (series.py capture-base),
 # then series_win.py (the `chromium` lines of engine/patches/series for every platform or naming win, then those of
-# scripts/windows/engine/series-win, the engine/chromium layer and ArkoCore's hook headers), then the offline game.
+# scripts/windows/engine/series-win, the engine/chromium layer and ArdiaCore's hook headers), then the offline game.
 # The table of results goes
 # to $CB/logs/series-win.tsv. Stops at the first patch that does not apply and fails; the patches after it are listed
 # as not reached, so a run after the fix resumes from that patch.

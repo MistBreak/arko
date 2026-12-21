@@ -150,13 +150,7 @@ fn carried_consent_a_timer_whose_coordinator_is_gone_runs_its_fallback() {
     let lab = sharing_off_lab();
     let ran: Arc<Mutex<Vec<&'static str>>> = Arc::default();
     let (job, gone) = (ran.clone(), ran.clone());
-    let store = Arc::new(arko_state::BrowserStore::in_memory(
-        arko_state::BrowserState::from_session(
-            arko_state::persistence::session::SessionData::fresh(
-                arko_state::persistence::session::LoadOptions::default(),
-            ),
-            1_795_000_000_000,
-        ),
+    let store = Arc::new(crate::test_fixtures::fresh_store(
         arko_state::ids::IdGen::with_launch("carried"),
     ));
     let engine: Arc<dyn arko_engine::BrowserEngine> =

@@ -15,7 +15,7 @@ export const deploy = ({ secret, service }: any) => ({
         COLLECTOR_HOST: service(SERVICES.collector).hostname(),
         FEEDBACK_UPLOAD_SECRET: secret(SECRETS.feedbackUploadSecret),
         DONATE_STRIPE_KEY: secret(SECRETS.donateStripeKey),
-        GITHUB_REPO: "arko-browser/arko",
+        GITHUB_REPO: "MistBreak/arko",
         DASHBOARD_URL: "https://dash.mistbreak.github.io/arko",
         PUBLIC_URL: "https://mistbreak.github.io/arko",
       },

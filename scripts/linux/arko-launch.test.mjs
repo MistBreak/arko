@@ -61,9 +61,136 @@ test("a command word reaches the installed arko command, which this launcher sha
   assert.deepEqual(launch(t, ["browse", "open", "https://example.com"]), ["command browse", "command open", "command https://example.com"]);
 });
 
+test("shared options before the command word still reach the command, as arko --help documents", HANDS_OVER, (t) => {
+  const calls = [
+    ["--port", "9222", "browse", "snapshot", "-i"],
+    ["--port=9222", "browse", "snapshot", "-i"],
+    ["--data-dir", "ROOT/data/arko-gpui", "call", "profiles.list"],
+    ["--data-dir=ROOT/data/arko-gpui", "call", "profiles.list"],
+    ["--ws", "ws://127.0.0.1:9222/devtools/browser/one", "tabs"],
+    ["--ws=ws://127.0.0.1:9222/devtools/browser/one", "tabs"],
+    ["--timeout", "5", "windows"],
+    ["--timeout=5", "windows"],
+    ["--json", "windows"],
+    ["--port", "9222", "--json", "--data-dir", "ROOT/d", "--timeout=5", "--ws", "ws://127.0.0.1:1/x", "tabs", "--json"],
+    ["--data-dir", "tabs", "windows"],
+    ["--data-dir", "--json", "call", "profiles.list"],
+    ["--data-dir=", "tabs"],
+  ];
+  for (const args of calls) {
+    assert.deepEqual(launch(t, args), args.map((arg) => `command ${arg}`), args.join(" "));
+  }
+});
+
+test("--skill reaches the command on its own or after shared options", HANDS_OVER, (t) => {
+  for (const args of [["--skill"], ["--port", "9222", "--skill"], ["--json", "--skill"], ["--data-dir=ROOT/d", "--skill"]]) {
+    assert.deepEqual(launch(t, args), args.map((arg) => `command ${arg}`), args.join(" "));
+  }
+});
+
+test("--version and --help after a command-only shared option reach the command, but stay with the browser on their own or after --data-dir", HANDS_OVER, (t) => {
+  for (const args of [["--port", "9222", "-h"], ["--json", "--version"], ["--ws=ws://127.0.0.1:1/x", "--help"], ["--data-dir", "ROOT/d", "--timeout", "5", "--help"]]) {
+    assert.deepEqual(launch(t, args), args.map((arg) => `command ${arg}`), args.join(" "));
+  }
+  for (const args of [["--version"], ["--help"], ["-h"], ["--data-dir", "ROOT/d", "--version"], ["--data-dir=ROOT/d", "-h"]]) {
+    assert.deepEqual(launch(t, args), args.map((arg) => `browser ${arg}`), args.join(" "));
+  }
+});
+
+test("shared options without a command word after them still open the browser", (t) => {
+  const launches = [
+    ["--data-dir", "ROOT/d"],
+    ["--data-dir", "ROOT/d", "https://example.com"],
+    ["--data-dir=ROOT/d", "example.com"],
+    ["--data-dir", "tabs"],
+    ["--data-dir", "ROOT/d", "page"],
+    ["--data-dir", "ROOT/d", "--incognito", "tabs"],
+    ["--incognito"],
+    ["--incognito", "tabs"],
+    ["--port"],
+    ["--json"],
+    ["--json", "--", "tabs"],
+    ["--", "tabs"],
+    ["--", "--skill"],
+    ["--version"],
+  ];
+  for (const args of launches) {
+    assert.deepEqual(launch(t, args), args.map((arg) => `browser ${arg}`), args.join(" "));
+  }
+});
+
+test("the GPUI build still opens a named data dir and URL in the browser", (t) => {
+  assert.deepEqual(launch(t, ["--data-dir", "ROOT/d", "https://example.com"], { appLibrary: true }), ["browser --ozone-platform=x11", "browser --data-dir", "browser ROOT/d", "browser https://example.com"]);
+});
+
+test("without a runnable command, shared options and --skill stay with the browser", (t) => {
+  for (const options of [{ command: null }, { installed: "folder" }, { installed: "unexecutable" }]) {
+    assert.deepEqual(launch(t, ["--port", "9222", "browse"], options), ["browser --port", "browser 9222", "browser browse"]);
+    assert.deepEqual(launch(t, ["--skill"], options), ["browser --skill"]);
+  }
+});
+
 test("the command is found where its installer puts it", HANDS_OVER, (t) => {
   assert.deepEqual(launch(t, ["tabs"], { command: "own", env: { ARKO_CLI_HOME: "own" } }), ["command tabs"]);
   assert.deepEqual(launch(t, ["notes"], { command: "home", env: { XDG_DATA_HOME: "relative" } }), ["command notes"]);
+});
+
+function pluginCommand(dataDir = "data/arko-gpui", tag = "plugin") {
+  return (root) => {
+    const store = join(root, dataDir, "ProgramsV3/cli");
+    executable(join(store, "0.11.0/bin/arko"), `printf "${tag} %s\\n" "$@"`);
+    symlinkSync("0.11.0", join(store, "current"));
+  };
+}
+
+test("without an older command, a command word reaches the Command Line plugin's arko in Arko's data folder", HANDS_OVER, (t) => {
+  assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand() }), ["plugin tabs"]);
+  assert.deepEqual(launch(t, ["--port", "9222", "browse", "snapshot"], { command: null, setup: pluginCommand() }), ["plugin --port", "plugin 9222", "plugin browse", "plugin snapshot"]);
+  assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand("scratch"), env: { ARKO_DATA_DIR: "ROOT/scratch" } }), ["plugin tabs"]);
+  assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand("scratch"), env: { ARKO_DATA_DIR: "ROOT/scratch/" } }), ["plugin tabs"]);
+  assert.deepEqual(launch(t, ["tabs"], { command: null, setup: pluginCommand("home/.local/share/arko-gpui"), env: { XDG_DATA_HOME: "" } }), ["plugin tabs"]);
+});
+
+test("targeting a scratch ARKO_DATA_DIR without its own CLI still falls back to the default plugin CLI", HANDS_OVER, (t) => {
+  assert.deepEqual(
+    launch(t, ["skills", "status"], { command: null, setup: pluginCommand(), env: { ARKO_DATA_DIR: "ROOT/scratch-without-cli" } }),
+    ["plugin skills", "plugin status"],
+  );
+  const both = (root) => {
+    pluginCommand("data/arko-gpui", "default-plugin")(root);
+    pluginCommand("custom", "custom-plugin")(root);
+  };
+  assert.deepEqual(
+    launch(t, ["tabs"], { command: "data", setup: both, env: { ARKO_DATA_DIR: "ROOT/custom" } }),
+    ["custom-plugin tabs"],
+  );
+  assert.deepEqual(
+    launch(t, ["tabs"], { command: "own", setup: both, env: { ARKO_CLI_HOME: "own", ARKO_DATA_DIR: "ROOT/custom" } }),
+    ["command tabs"],
+  );
+});
+
+test("a writable-state-only ARKO_CLI_HOME falls back to the plugin CLI while keeping ARKO_CLI_HOME intact", HANDS_OVER, (t) => {
+  const echoHome = (root) => {
+    const store = join(root, "data/arko-gpui/ProgramsV3/cli");
+    executable(join(store, "0.11.0/bin/arko"), 'printf "state=%s %s\\n" "${ARKO_CLI_HOME:-}" "$*"');
+    symlinkSync("0.11.0", join(store, "current"));
+    mkdirSync(join(root, "state-only"), { recursive: true });
+  };
+  assert.deepEqual(
+    launch(t, ["skills", "status"], { command: null, setup: echoHome, env: { ARKO_CLI_HOME: "state-only", ARKO_DATA_DIR: "ROOT/scratch-without-cli" } }),
+    ["state=ROOT/state-only skills status"],
+  );
+});
+
+test("an older command installed the old way still answers before the plugin's copy", HANDS_OVER, (t) => {
+  assert.deepEqual(launch(t, ["tabs"], { setup: pluginCommand() }), ["command tabs"]);
+});
+
+test("with only the plugin's arko, bare launches, URLs, files and browser switches still open the browser", (t) => {
+  for (const args of [[], ["https://example.com"], ["example.com"], ["page"], ["--incognito"], ["--new-window"], ["--new-window", "https://example.com"], ["--incognito", "tabs"], ["--version"]]) {
+    assert.deepEqual(launch(t, args, { command: null, setup: pluginCommand() }), args.length ? args.map((arg) => `browser ${arg}`) : ["browser"], args.join(" "));
+  }
 });
 
 test("hosts, URLs, switches and files still open in the browser", (t) => {
@@ -88,7 +215,7 @@ test("the command's exit status comes back", HANDS_OVER, (t) => {
 
 test("only ASCII command words reach the command, whatever the locale", HANDS_OVER, async (t) => {
   for (const locale of ["C", "C.UTF-8", "en_US.UTF-8"]) {
-    const installed = spawnSync("bash", ["-c", ":"], { env: { PATH: process.env.PATH, LC_ALL: locale }, encoding: "utf8" }).stderr === "";
+    const installed = spawnSync("bash", ["--norc", "-c", ":"], { env: { PATH: process.env.PATH, LC_ALL: locale }, encoding: "utf8" }).stderr === "";
     await t.test(locale, { skip: !installed && `${locale} isn't installed here` }, (st) => {
       assert.deepEqual(launch(st, ["café"], { env: { LC_ALL: locale } }), ["browser café"]);
       assert.deepEqual(launch(st, ["tabs"], { env: { LC_ALL: locale } }), ["command tabs"]);
@@ -103,6 +230,8 @@ test("a command that isn't a runnable file leaves the word to the browser", (t) 
 
 test("as root a command word stays in the browser", { skip: !AS_ROOT && "runs only as root" }, (t) => {
   assert.deepEqual(launch(t, ["tabs"]), ["browser tabs"]);
+  assert.deepEqual(launch(t, ["--port", "9222", "tabs"]), ["browser --port", "browser 9222", "browser tabs"]);
+  assert.deepEqual(launch(t, ["--skill"]), ["browser --skill"]);
 });
 
 test("in a Flatpak the browser starts through cobalt and zypak, which run Chromium's sandbox without user namespaces or a setuid helper", (t) => {
@@ -137,10 +266,10 @@ test("in a Flatpak zypak exposes the Widevine CDM folder of the Chromium profile
   assert.equal(widevine(["-data-dir=ROOT/single"]), "widevine ROOT/single/Chromium/WidevineCdm");
   assert.equal(widevine(["--user-data-dir"]), "widevine ROOT/home/.config/arko/WidevineCdm");
   assert.equal(widevine([" -- ", "--user-data-dir=ROOT/after"]), "widevine ROOT/data/arko-gpui/Chromium/WidevineCdm");
-  assert.equal(widevine(["--arko-shell=webui"]), "widevine ROOT/home/.config/arko/WidevineCdm");
-  assert.equal(widevine(["--arko-shell=webui", "--arko-shell"]), "widevine ROOT/data/arko-gpui/Chromium/WidevineCdm");
+  assert.equal(widevine(["--ardia-shell=webui"]), "widevine ROOT/home/.config/arko/WidevineCdm");
+  assert.equal(widevine(["--ardia-shell=webui", "--ardia-shell"]), "widevine ROOT/data/arko-gpui/Chromium/WidevineCdm");
   assert.equal(widevine(["--headless"]), "widevine ROOT/home/.config/arko/WidevineCdm");
-  assert.equal(widevine(["--arko-shell=webui"], { env: { ARKO_CONFIG_HOME: "ROOT/engine-config", XDG_CONFIG_HOME: "ROOT/xdg" } }), "widevine ROOT/engine-config/arko/WidevineCdm");
+  assert.equal(widevine(["--ardia-shell=webui"], { env: { ARKO_CONFIG_HOME: "ROOT/engine-config", XDG_CONFIG_HOME: "ROOT/xdg" } }), "widevine ROOT/engine-config/arko/WidevineCdm");
   assert.equal(widevine(["--user-data-dir=ROOT/chosen"], { env: { ARKO_CONFIG_HOME: "ROOT/engine-config" } }), "widevine ROOT/chosen/WidevineCdm");
   assert.equal(widevine([], { setup: earlierProfile() }), "widevine ROOT/home/.config/arko/WidevineCdm");
   assert.equal(widevine([], { appLibrary: false }), "widevine ROOT/home/.config/arko/WidevineCdm");
@@ -157,7 +286,7 @@ test("inside another app's Flatpak the launcher starts the browser itself, not t
   assert.deepEqual(launch(t, ["--version"], { flatpak: true, env: { FLATPAK_ID: "org.gnome.Builder" }, command: null }), ["browser --version"]);
 });
 
-const SHARED = ["browser --arko-shared-wayland-display", "browser --ozone-platform=wayland"];
+const SHARED = ["browser --ardia-shared-wayland-display", "browser --ozone-platform=wayland"];
 const WAYLAND_SESSION = { WAYLAND_DISPLAY: "wayland-0", XDG_SESSION_TYPE: "wayland" };
 
 test("with the GPUI app library and no Wayland session the browser runs on X11 unless a platform was chosen", (t) => {
@@ -174,7 +303,7 @@ test("on a Wayland session an engine that ships its shared libwayland runs pages
   assert.deepEqual(launch(t, [], { appLibrary: true, sharedWayland: true, env: { WAYLAND_DISPLAY: "wayland-1" } }), SHARED);
   assert.deepEqual(
     launch(t, ["https://example.com"], { appLibrary: true, sharedWayland: true, flatpak: true, env: { ...WAYLAND_SESSION, FLATPAK_ID: "dev.arko.Arko" } }),
-    ["cobalt --arko-shared-wayland-display", "cobalt --ozone-platform=wayland", "cobalt https://example.com"],
+    ["cobalt --ardia-shared-wayland-display", "cobalt --ozone-platform=wayland", "cobalt https://example.com"],
   );
   assert.deepEqual(launch(t, ["https://example.com"], { sharedWayland: true, env: WAYLAND_SESSION }), ["browser https://example.com"]);
 });
@@ -200,6 +329,18 @@ test("a Wayland platform chosen by switch or ARKO_OZONE_PLATFORM shares the disp
     const expected = sharedWayland ? SHARED : unshared;
     assert.deepEqual(launch(t, ["--ozone-platform=wayland"], { appLibrary: true, sharedWayland, env: WAYLAND_SESSION }), expected, `switch, shared ${sharedWayland}`);
     assert.deepEqual(launch(t, [], { appLibrary: true, sharedWayland, env: { ...WAYLAND_SESSION, ARKO_OZONE_PLATFORM: "wayland" } }), expected, `variable, shared ${sharedWayland}`);
+  }
+});
+
+test("the packaged browser inherits both desktop activation variables for external links", (t) => {
+  for (const appImage of [false, true]) {
+    const env = { XDG_ACTIVATION_TOKEN: "click-123", DESKTOP_STARTUP_ID: "legacy_TIME42", WAYLAND_DISPLAY: "wayland-1" };
+    if (appImage) Object.assign(env, { APPDIR: "ROOT", APPIMAGE: "ROOT/Arko.AppImage" });
+    const lines = launch(t, ["https://example.com/"], {
+      env, appLibrary: true, sharedWayland: true,
+      setup: (root) => executable(join(root, "lib/arko/arko"), 'echo "$XDG_ACTIVATION_TOKEN $DESKTOP_STARTUP_ID"'),
+    });
+    assert.deepEqual(lines, ["click-123 legacy_TIME42"]);
   }
 });
 
@@ -255,7 +396,7 @@ test("a linked Local State doesn't count as the earlier Linux profile", (t) => {
 });
 
 test("a launch the engine won't host the GPUI app in never gets the earlier Linux profile, so headless keeps its throwaway one", (t) => {
-  for (const switches of [["--headless"], ["--headless=new"], ["-headless"], ["--headless", "--dump-dom", "https://example.com"], ["--headless", "--screenshot"], ["--type=renderer"], ["--arko-shell=webui"]]) {
+  for (const switches of [["--headless"], ["--headless=new"], ["-headless"], ["--headless", "--dump-dom", "https://example.com"], ["--headless", "--screenshot"], ["--type=renderer"], ["--ardia-shell=webui"]]) {
     const lines = launch(t, switches, { appLibrary: true, setup: earlierProfile() });
     assert.ok(!lines.some((line) => line.startsWith("browser --user-data-dir=")), `${switches.join(" ")}: ${lines.join(" | ")}`);
   }
@@ -268,7 +409,7 @@ test("a launch the engine won't host the GPUI app in never gets the earlier Linu
 });
 
 test("switches padded with whitespace count as Chromium reads them, trimmed", (t) => {
-  for (const switches of [[" --headless=new"], ["--headless\t"], ["\n--type=renderer "], [" --arko-shell=webui"], ["  --headless", "--dump-dom"], ["\v-headless "], [" --user-data-dir=ROOT/mine "]]) {
+  for (const switches of [[" --headless=new"], ["--headless\t"], ["\n--type=renderer "], [" --ardia-shell=webui"], ["  --headless", "--dump-dom"], ["\v-headless "], [" --user-data-dir=ROOT/mine "]]) {
     const lines = launch(t, switches, { appLibrary: true, setup: earlierProfile() });
     assert.ok(!lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home")), `${JSON.stringify(switches)}: ${lines.join(" | ")}`);
   }
@@ -348,19 +489,19 @@ test("a later empty or bare data-dir switch clears an earlier one, as Chromium's
   assert.ok(!adopted(launch(t, [" -data-dir= ", " -data-dir=ROOT/elsewhere "], { appLibrary: true, setup: installed })));
 });
 
-test("the last --arko-shell wins, as Chromium reads switches", (t) => {
+test("the last --ardia-shell wins, as Chromium reads switches", (t) => {
   const installed = (root) => {
     earlierProfile()(root);
     mkdirSync(join(root, "data/arko-gpui"), { recursive: true });
   };
   const adopted = (lines) => lines.some((line) => line.startsWith("browser --user-data-dir=ROOT/home"));
-  assert.ok(adopted(launch(t, ["--arko-shell=webui", "--arko-shell=gpui"], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, ["--arko-shell=gpui", "--arko-shell=webui"], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, [" -arko-shell=gpui", "--arko-shell=webui "], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, ["--arko-shell=webui", " -arko-shell=gpui "], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, ["--arko-shell=webui", "--arko-shell"], { appLibrary: true, setup: installed })));
-  assert.ok(adopted(launch(t, ["--arko-shell=webui", " -arko-shell "], { appLibrary: true, setup: installed })));
-  assert.ok(!adopted(launch(t, ["--arko-shell", "--arko-shell=webui"], { appLibrary: true, setup: installed })));
+  assert.ok(adopted(launch(t, ["--ardia-shell=webui", "--ardia-shell=gpui"], { appLibrary: true, setup: installed })));
+  assert.ok(!adopted(launch(t, ["--ardia-shell=gpui", "--ardia-shell=webui"], { appLibrary: true, setup: installed })));
+  assert.ok(!adopted(launch(t, [" -arko-shell=gpui", "--ardia-shell=webui "], { appLibrary: true, setup: installed })));
+  assert.ok(adopted(launch(t, ["--ardia-shell=webui", " -arko-shell=gpui "], { appLibrary: true, setup: installed })));
+  assert.ok(adopted(launch(t, ["--ardia-shell=webui", "--ardia-shell"], { appLibrary: true, setup: installed })));
+  assert.ok(adopted(launch(t, ["--ardia-shell=webui", " -arko-shell "], { appLibrary: true, setup: installed })));
+  assert.ok(!adopted(launch(t, ["--ardia-shell", "--ardia-shell=webui"], { appLibrary: true, setup: installed })));
 });
 
 test("an inherited WAYLAND_SOCKET fd is a Wayland session even without WAYLAND_DISPLAY", (t) => {

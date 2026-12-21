@@ -174,18 +174,18 @@ test("end to end: frames from events are named from a published release's dSYM a
   mkdirSync(join(release, "Chromium Framework.dSYM/Contents/Resources/DWARF"), { recursive: true });
   const engine = machO({ uuid: ENGINE_UUID, base: 0, textAddr: 0x4000, text: Buffer.alloc(0x200), symbols: [{ name: "_ac_cli_control", address: 0x4000 }, { name: "-[CrApplication sendAction:to:from:]", address: 0x4100, type: 0x0e }] });
   writeFileSync(join(release, dwarf), fat([machO({ uuid: OTHER_UUID, cpu: 0x01000007, text: Buffer.alloc(16) }), engine]));
-  const archive = join(scratch, "ArkoCore-367b6b04ea64-symbols.tar.xz");
+  const archive = join(scratch, "ArdiaCore-367b6b04ea64-symbols.tar.xz");
   assert.equal(spawnSync("tar", ["-cJf", archive, "-C", release, "Chromium Framework.dSYM"]).status, 0);
   const appMap = buildMap(appBinary(), APP_UUID, { demanglers: NO_DEMANGLERS });
   const assets = {
-    "engine-dca8c35f7ac2/ArkoCore-dca8c35f7ac2-uuids.txt": `${ENGINE_UUID}\tarm64\t${dwarf}\n`,
-    "engine-367b6b04ea64/ArkoCore-367b6b04ea64-uuids.txt": `${ENGINE_UUID}\tarm64\t${dwarf}\n`,
-    "engine-367b6b04ea64/ArkoCore-367b6b04ea64-symbols.tar.xz": readFileSync(archive),
+    "engine-dca8c35f7ac2/ArdiaCore-dca8c35f7ac2-uuids.txt": `${ENGINE_UUID}\tarm64\t${dwarf}\n`,
+    "engine-367b6b04ea64/ArdiaCore-367b6b04ea64-uuids.txt": `${ENGINE_UUID}\tarm64\t${dwarf}\n`,
+    "engine-367b6b04ea64/ArdiaCore-367b6b04ea64-symbols.tar.xz": readFileSync(archive),
     "v0.2.47/Arko-0.2.47-symbol-map.tsv.gz": gzipSync(serializeMap({ ...appMap, source: "match" })),
   };
   const releases = [
-    { tag_name: "engine-dca8c35f7ac2", assets: [{ name: "ArkoCore-dca8c35f7ac2-uuids.txt" }, { name: "ArkoCore-dca8c35f7ac2-symbols.tar.xz" }] },
-    { tag_name: "engine-367b6b04ea64", assets: [{ name: "ArkoCore-367b6b04ea64-uuids.txt" }, { name: "ArkoCore-367b6b04ea64-symbols.tar.xz" }] },
+    { tag_name: "engine-dca8c35f7ac2", assets: [{ name: "ArdiaCore-dca8c35f7ac2-uuids.txt" }, { name: "ArdiaCore-dca8c35f7ac2-symbols.tar.xz" }] },
+    { tag_name: "engine-367b6b04ea64", assets: [{ name: "ArdiaCore-367b6b04ea64-uuids.txt" }, { name: "ArdiaCore-367b6b04ea64-symbols.tar.xz" }] },
     { tag_name: "v0.2.47", assets: [{ name: "Arko-0.2.47.zip" }, { name: "Arko-0.2.47-symbol-map.tsv.gz" }] },
     { tag_name: "not-a-release", assets: [{ name: "x-uuids.txt" }] },
   ];
@@ -198,7 +198,7 @@ test("end to end: frames from events are named from a published release's dSYM a
     if (key.includes("dca8c35f7ac2-symbols")) return new Response("gone", { status: 404 });
     return key in assets ? new Response(assets[key], { status: 200 }) : new Response("missing", { status: 404 });
   };
-  const store = new SymbolStore({ cache: join(scratch, "cache"), repo: "arko-browser/arko", fetch, log: () => {} });
+  const store = new SymbolStore({ cache: join(scratch, "cache"), repo: "MistBreak/arko", fetch, log: () => {} });
   const events = [
     { kind: "crash", images: JSON.stringify([{ name: "Arko", uuid: APP_UUID }, { name: "Chromium Framework", uuid: ENGINE_UUID }]), frames: JSON.stringify([{ stacktrace: { frames: [{ module: "Chromium Framework", image_offset: "0x4104" }, { module: "Arko", image_offset: "0x1210" }] } }]) },
     { kind: "freeze", images: JSON.stringify([{ name: "Chromium Framework", uuid: ENGINE_UUID }, { name: "Arko", uuid: OTHER_UUID }]), frames: JSON.stringify([{ module: "Chromium Framework", image_offset: "0x45d4" }, { module: "Arko", image_offset: "0x10" }]) },
@@ -228,7 +228,7 @@ test("end to end: frames from events are named from a published release's dSYM a
   assert.ok(existsSync(join(scratch, "cache/maps", `${ENGINE_UUID}.map.gz`)));
   assert.ok(!existsSync(join(scratch, "cache/work/engine-367b6b04ea64")));
   fetched.length = 0;
-  const again = new SymbolStore({ cache: join(scratch, "cache"), repo: "arko-browser/arko", fetch, log: () => {} });
+  const again = new SymbolStore({ cache: join(scratch, "cache"), repo: "MistBreak/arko", fetch, log: () => {} });
   assert.equal((await again.maps([ENGINE_UUID])).get(ENGINE_UUID).entries.length, 2);
   assert.deepEqual(fetched, [], "a cached map needs no download");
   await assert.rejects(run({ reader, sandbox: null, store }), /sandbox/);
@@ -335,12 +335,12 @@ test("a cached match map gives way to a dSYM a release publishes later, and stay
   };
   const cache = join(scratch, "later-cache");
   const matched = { ...buildMap(appBinary(), APP_UUID, { demanglers: NO_DEMANGLERS }), source: "match", entries: [{ start: 0x1000, end: 0x1100, name: "guess" }] };
-  const store = new SymbolStore({ cache, repo: "arko-browser/arko", fetch });
+  const store = new SymbolStore({ cache, repo: "MistBreak/arko", fetch });
   store.saveMap(matched);
   assert.equal((await store.maps([APP_UUID])).get(APP_UUID).source, "match", "a failed dSYM download keeps the match map, and a missing manifest doesn't stop the index");
   const pageTwoRefused = new SymbolStore({
     cache: join(scratch, "page-two-cache"),
-    repo: "arko-browser/arko",
+    repo: "MistBreak/arko",
     fetch: async (url) => {
       const u = decodeURIComponent(String(url));
       if (u.endsWith("page=1")) return new Response(JSON.stringify([{ tag_name: "v0.2.47", assets: [{ name: "Arko-0.2.47-symbol-map.tsv.gz" }] }]), { status: 200 });
@@ -350,10 +350,10 @@ test("a cached match map gives way to a dSYM a release publishes later, and stay
     log: () => {},
   });
   assert.equal((await pageTwoRefused.maps([APP_UUID])).get(APP_UUID)?.source, "match", "a map fetched before the listing fails is used in the same run");
-  const offline = new SymbolStore({ cache, repo: "arko-browser/arko", fetch: async () => new Response("rate limited", { status: 403 }), log: () => {} });
+  const offline = new SymbolStore({ cache, repo: "MistBreak/arko", fetch: async () => new Response("rate limited", { status: 403 }), log: () => {} });
   assert.equal((await offline.maps([APP_UUID])).get(APP_UUID).source, "match", "a release list GitHub refuses still leaves the cached map");
   serveArchive = true;
-  const later = new SymbolStore({ cache, repo: "arko-browser/arko", fetch });
+  const later = new SymbolStore({ cache, repo: "MistBreak/arko", fetch });
   const map = (await later.maps([APP_UUID])).get(APP_UUID);
   assert.equal(map.source, "dsym");
   assert.deepEqual(lookup(map, 0x1104), { name: "-[MenuTarget undo:]", delta: 4 });
@@ -399,7 +399,7 @@ test("an image name listed with two UUIDs names no frames, and stored rows are r
 test("an unreadable cached map is dropped and treated as missing", async () => {
   const cache = join(scratch, "corrupt-cache");
   const logs = [];
-  const store = new SymbolStore({ cache, repo: "arko-browser/arko", fetch: async () => new Response("[]", { status: 200 }), log: (line) => logs.push(line) });
+  const store = new SymbolStore({ cache, repo: "MistBreak/arko", fetch: async () => new Response("[]", { status: 200 }), log: (line) => logs.push(line) });
   writeFileSync(store.mapPath(APP_UUID), "not a map");
   store.saveMap({ ...buildMap(appBinary(OTHER_UUID), OTHER_UUID, { demanglers: NO_DEMANGLERS }) });
   const maps = await store.maps([APP_UUID, OTHER_UUID]);
@@ -483,27 +483,27 @@ test("a release map is imported again when its cached copy went bad, and dSYMs f
   const release = join(scratch, "page-one-release");
   mkdirSync(join(release, "Chromium Framework.dSYM/Contents/Resources/DWARF"), { recursive: true });
   writeFileSync(join(release, dwarf), machO({ uuid: ENGINE_UUID, base: 0, textAddr: 0x4000, text: Buffer.alloc(0x100), symbols: [{ name: "_engine_fn", address: 0x4000 }] }));
-  const archive = join(scratch, "ArkoCore-111111111111-symbols.tar.xz");
+  const archive = join(scratch, "ArdiaCore-111111111111-symbols.tar.xz");
   assert.equal(spawnSync("tar", ["-cJf", archive, "-C", release, "Chromium Framework.dSYM"]).status, 0);
   const pageOne = [
     { tag_name: "v0.2.47", assets: [{ name: "Arko-0.2.47-symbol-map.tsv.gz" }] },
-    { tag_name: "engine-111111111111", assets: [{ name: "ArkoCore-111111111111-uuids.txt" }, { name: "ArkoCore-111111111111-symbols.tar.xz" }] },
+    { tag_name: "engine-111111111111", assets: [{ name: "ArdiaCore-111111111111-uuids.txt" }, { name: "ArdiaCore-111111111111-symbols.tar.xz" }] },
   ];
   const fetch = async (url) => {
     const u = decodeURIComponent(String(url));
     if (u.endsWith("page=1")) return new Response(JSON.stringify(pageOne), { status: 200 });
     if (u.startsWith("https://api.github.com/")) return new Response("rate limited", { status: 403 });
     if (u.endsWith("Arko-0.2.47-symbol-map.tsv.gz")) return new Response(mapAsset, { status: 200 });
-    if (u.endsWith("ArkoCore-111111111111-uuids.txt")) return new Response(`${ENGINE_UUID}\tarm64\t${dwarf}\n`, { status: 200 });
-    if (u.endsWith("ArkoCore-111111111111-symbols.tar.xz")) return new Response(readFileSync(archive), { status: 200 });
+    if (u.endsWith("ArdiaCore-111111111111-uuids.txt")) return new Response(`${ENGINE_UUID}\tarm64\t${dwarf}\n`, { status: 200 });
+    if (u.endsWith("ArdiaCore-111111111111-symbols.tar.xz")) return new Response(readFileSync(archive), { status: 200 });
     return new Response("missing", { status: 404 });
   };
-  const first = new SymbolStore({ cache, repo: "arko-browser/arko", fetch, log: () => {} });
+  const first = new SymbolStore({ cache, repo: "MistBreak/arko", fetch, log: () => {} });
   const maps = await first.maps([APP_UUID, ENGINE_UUID]);
   assert.equal(maps.get(APP_UUID)?.source, "match");
   assert.equal(maps.get(ENGINE_UUID)?.source, "dsym", "the dSYM listed on page 1 is built though page 2 failed");
   writeFileSync(first.mapPath(APP_UUID), "corrupt");
-  const second = new SymbolStore({ cache, repo: "arko-browser/arko", fetch, log: () => {} });
+  const second = new SymbolStore({ cache, repo: "MistBreak/arko", fetch, log: () => {} });
   assert.equal((await second.maps([APP_UUID])).get(APP_UUID)?.source, "match", "the release map comes back after its cached copy went bad");
 });
 

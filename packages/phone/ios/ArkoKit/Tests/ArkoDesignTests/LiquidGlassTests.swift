@@ -46,7 +46,7 @@ struct LiquidGlassTests {
   }
 
   @Test func `the frost under the glass is Android's glass frost`() throws {
-    let kotlin = try Self.android("apps/phone/android/arko-design/src/main/java/com/arko/design/FrostedStyle.kt")
+    let kotlin = try Self.android("packages/phone/android/arko-design/src/main/java/com/arko/design/FrostedStyle.kt")
     let glass = Self.block("val glass = FrostedStyle(", in: kotlin)
     let style = GlassFrostStyle.glass
     #expect(glass.contains("blurRadius = \(Int(style.blur)).dp"))

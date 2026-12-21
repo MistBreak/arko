@@ -24,7 +24,7 @@ class AppUpdateHandoffTest {
             "$base/android-v1.0.2/Arko-1.0.2.apk\n",
             "$base/android-v1.0.2/../android-v1.0.2/Arko-1.0.2.apk",
             "http://github.com/MistBreak/arko/releases/download/android-v1.0.2/Arko-1.0.2.apk",
-            "https://github.com.evil.example/arko-browser/arko/releases/download/android-v1.0.2/Arko-1.0.2.apk",
+            "https://github.com.evil.example/MistBreak/arko/releases/download/android-v1.0.2/Arko-1.0.2.apk",
             "https://user@github.com/MistBreak/arko/releases/download/android-v1.0.2/Arko-1.0.2.apk",
             "https://github.com/someone/arko/releases/download/android-v1.0.2/Arko-1.0.2.apk",
             "javascript:alert(1)",

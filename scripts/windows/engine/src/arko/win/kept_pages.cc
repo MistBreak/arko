@@ -1,7 +1,6 @@
 #include "arko/win/kept_pages.h"
 
 #include "arko/win/host.h"
-#include "arko/win/page_links.h"
 #include "arko/win/tab_calls.h"
 #include "base/functional/function_ref.h"
 #include "base/memory/scoped_refptr.h"
@@ -34,9 +33,6 @@ bool InspectedByAnotherClient(content::WebContents* contents) {
     return true;
   }
   std::vector<const content::DevToolsAgentHostClient*> ours;
-  if (const PageLinks* links = PageLinks::FromWebContents(contents)) {
-    ours.push_back(links);
-  }
   if (const content::DevToolsAgentHostClient* caller =
           EngineDevToolsClient(contents)) {
     ours.push_back(caller);

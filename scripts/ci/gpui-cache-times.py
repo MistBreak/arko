@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 
 
@@ -66,12 +67,18 @@ def workspace_metadata():
 def agreed_times(receipts):
     if not receipts:
         return {}
+    if len(receipts) == 1:
+        return receipts[0]
     agreed = {}
     for path, first in receipts[0].items():
         entries = [receipt.get(path) for receipt in receipts]
         if all(entry and entry[0] == first[0] for entry in entries):
             agreed[path] = [first[0], max(entry[1] for entry in entries)]
     return agreed
+
+
+def holds_artifacts(target_dir):
+    return target_dir.is_dir() and any(target_dir.iterdir())
 
 
 def restore_times(commit, cached):
@@ -81,14 +88,20 @@ def restore_times(commit, cached):
         previous = cached.get(path)
         if not previous or previous[0] != identity:
             continue
+        try:
+            current = os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if not supports_symlinks and stat.S_ISLNK(current.st_mode):
+            continue
+        count += 1
+        if current.st_mtime_ns == previous[1]:
+            continue
         timestamps = (previous[1], previous[1])
         if supports_symlinks:
             os.utime(path, ns=timestamps, follow_symlinks=False)
-        elif not os.path.islink(path):
-            os.utime(path, ns=timestamps)
         else:
-            continue
-        count += 1
+            os.utime(path, ns=timestamps)
     return count
 
 
@@ -100,10 +113,14 @@ def main():
     parser.add_argument("--crates", default="")
     args = parser.parse_args()
     if args.command == "restore":
-        if all(receipt.is_file() for receipt in args.receipt):
-            agreed = agreed_times([json.loads(receipt.read_text()) for receipt in args.receipt])
+        present = [receipt for receipt in args.receipt if receipt.is_file()]
+        stale = [receipt for receipt in args.receipt if not receipt.is_file() and holds_artifacts(receipt.parent)]
+        if present and not stale:
+            agreed = agreed_times([json.loads(receipt.read_text()) for receipt in present])
             count = restore_times(args.commit, agreed)
-            print(f"Restored timestamps for {count} unchanged paths")
+            empty = [str(receipt.parent) for receipt in args.receipt if receipt not in present]
+            beside = f"; {', '.join(empty)} holds no artifacts, so it builds from scratch" if empty else ""
+            print(f"Restored timestamps for {count} unchanged paths{beside}")
         else:
             missing = ", ".join(str(receipt) for receipt in args.receipt if not receipt.is_file())
             print(f"Restored no timestamps: no receipt at {missing}")
@@ -113,9 +130,14 @@ def main():
         args.receipt = args.receipt[0]
         crates = [name for name in args.crates.split(",") if name]
         skipped = skipped_package_dirs(workspace_metadata(), Path.cwd(), crates) if crates else []
-        recorded = {path: [identity, os.lstat(path).st_mtime_ns]
-                    for path, identity in tracked_entries(args.commit)
-                    if recordable(path, skipped)}
+        recorded = {}
+        for path, identity in tracked_entries(args.commit):
+            if skipped and not recordable(path, skipped):
+                continue
+            try:
+                recorded[path] = [identity, os.lstat(path).st_mtime_ns]
+            except (FileNotFoundError, NotADirectoryError):
+                continue
         if skipped:
             print(f"Recorded no timestamps for packages this build skipped: {', '.join(skipped)}")
         args.receipt.write_text(json.dumps(recorded, separators=(",", ":")))

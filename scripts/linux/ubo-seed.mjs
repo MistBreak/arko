@@ -135,7 +135,7 @@ export async function seed({ chrome, ui, blocker, timeoutMs = 240000, log = cons
       label: "ubo-seed",
       startTimeout: 60000,
       env: { LANG: "en_US.UTF-8", LANGUAGE: "en_US:en", LC_ALL: "en_US.UTF-8" },
-      extraArgs: [`--arko-content-blocker-dir=${blocker}`, "--lang=en-US"],
+      extraArgs: [`--ardia-content-blocker-dir=${blocker}`, "--lang=en-US"],
     });
     let last = null;
     let stable = 0;

@@ -2,14 +2,38 @@
 resolver = "2"
 members = [
   "crates/arko-theme",
+  "crates/arko-motion",
   "crates/arko-state",
   "crates/arko-engine",
+  "crates/arko-engine-ipc",
+  "crates/arko-import-readers",
+  "crates/arko-fs",
+  "crates/arko-platform",
+  "crates/arko-units",
+  "crates/arko-doctor",
+  "crates/arko-sync",
+  "crates/arko-webkit",
   "crates/arko-ui",
   "crates/arko-app",
   "crates/arko-app-host",
   "crates/arko-telemetry",
+  "crates/arko-flight-recorder",
   "crates/arko-profile",
   "crates/arko-shell",
+  "crates/arko-sync-merge",
+  "crates/arko-browsing-core",
+  "crates/arko-sync-protocol",
+  "crates/arko-omnibox",
+  "crates/arko-content-rules",
+  "crates/arko-mobile-sync",
+  "crates/arko-mobile-store",
+  "crates/arko-storage",
+  "crates/arko-mobile-ux",
+  "crates/arko-mobile",
+  "crates/arko-uniffi-bindgen",
+  "crates/arko-hotpatch",
+  "crates/arko-test-features",
+  "crates/arko-dev-dylib",
   "third_party/gpui/gpui",
   "third_party/gpui/gpui_macos",
   "third_party/gpui/gpui_platform",
@@ -26,7 +50,8 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("boringssl"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(feature, values("boringssl"))', 'cfg(verus_only)', 'cfg(verus_keep_ghost)', 'cfg(pdd_refute, values(any()))'] }
+clashing_extern_declarations = "deny"
 
 [workspace.lints.clippy]
 perf = { level = "deny", priority = -1 }
@@ -37,6 +62,8 @@ inefficient_to_string = "deny"
 unnecessary_to_owned = "deny"
 manual_memcpy = "deny"
 large_stack_arrays = "deny"
+too_many_arguments = "warn"
+type_complexity = "warn"
 trivially_copy_pass_by_ref = "warn"
 let_underscore_future = "deny"
 await_holding_lock = "deny"
@@ -59,9 +86,24 @@ arko-state = { path = "crates/arko-state" }
 arko-engine = { path = "crates/arko-engine" }
 arko-ui = { path = "crates/arko-ui" }
 arko-telemetry = { path = "crates/arko-telemetry" }
+arko-flight-recorder = { path = "crates/arko-flight-recorder" }
 arko-profile = { path = "crates/arko-profile" }
 arko-shell = { path = "crates/arko-shell" }
+arko-sync-merge = { path = "crates/arko-sync-merge" }
+arko-browsing-core = { path = "crates/arko-browsing-core" }
+arko-sync-protocol = { path = "crates/arko-sync-protocol" }
+arko-omnibox = { path = "crates/arko-omnibox" }
+arko-content-rules = { path = "crates/arko-content-rules" }
+arko-mobile-store = { path = "crates/arko-mobile-store" }
+arko-mobile-ux = { path = "crates/arko-mobile-ux" }
 arko-sync-core = { path = "packages/core-rs/crates/arko-sync-core", default-features = false }
+arko-import-readers = { path = "crates/arko-import-readers" }
+arko-fs = { path = "crates/arko-fs" }
+arko-platform = { path = "crates/arko-platform" }
+arko-units = { path = "crates/arko-units" }
+arko-sync = { path = "crates/arko-sync" }
+arko-webkit = { path = "crates/arko-webkit" }
+arko-dev-dylib = { path = "crates/arko-dev-dylib" }
 arko-import-core = { path = "packages/core-rs/crates/arko-import-core" }
 arko-crypto = { path = "packages/core-rs/crates/arko-crypto", default-features = false }
 arko-update-core = { path = "packages/core-rs/crates/arko-update-core", default-features = false }
@@ -96,12 +138,106 @@ gpui_linux = { path = "third_party/gpui/gpui_linux" }
 gpui_apple = { path = "third_party/gpui/gpui_apple" }
 gpui_wgpu = { path = "third_party/gpui/gpui_wgpu" }
 
+[profile.mobile]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+debug = "line-tables-only"
+incremental = false
+
+[profile.mobile.package.arko-omnibox]
+opt-level = 3
+
+[profile.mobile.package.arko-mobile-sync]
+opt-level = 3
+
+[profile.mobile.package.arko-sync-merge]
+opt-level = 3
+
 [profile.dev]
 opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+debug = 0
+
+[profile.test.package.arko-state]
+opt-level = 2
+
+[profile.test.package.arko-sync]
+opt-level = 2
+
+[profile.test.package.arko-sync-merge]
+opt-level = 2
+
+[profile.test.package.arko-storage]
+opt-level = 2
+
+[profile.dev-hot]
+inherits = "dev"
+opt-level = 0
+debug = "line-tables-only"
+incremental = true
+codegen-units = 256
+
+[profile.dev-hot.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev-fast]
+inherits = "dev"
+opt-level = 0
+debug = 0
+split-debuginfo = "unpacked"
+
+[profile.dev-fast.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.gpui]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.gpui_macos]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.gpui_apple]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.arko-state]
+opt-level = 2
+debug = 0
+
+[profile.dev-fast.package.arko-engine]
+opt-level = 2
+debug = 0
 
 [profile.release]
 opt-level = "s"
 lto = "thin"
+codegen-units = 32
+
+[profile.ci-package]
+inherits = "release"
+opt-level = 0
+lto = false
+codegen-units = 256
+debug = 0
+
+[profile.ci-package.package."*"]
+opt-level = 2
+
+[profile.mobile-ci]
+inherits = "release"
+opt-level = 0
+lto = false
+codegen-units = 64
+debug = 0
+panic = "unwind"
+
+[profile.mobile-ci.package."*"]
+opt-level = 1

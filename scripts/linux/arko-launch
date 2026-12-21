@@ -12,11 +12,50 @@ if [[ -z "${APPDIR:-}" ]]; then
   unset APPIMAGE
 fi
 
-data_home=${XDG_DATA_HOME:-}
-[[ "$data_home" == /* ]] || data_home="${HOME:-}/.local/share"
-arko_command="${ARKO_CLI_HOME:-$data_home/arko/cli}/current/bin/arko"
+arko_command=""
+resolve_arko_command() {
+  local data_home=${XDG_DATA_HOME:-} gpui_data_home=${XDG_DATA_HOME:-${HOME:-}/.local/share} candidate
+  [[ "$data_home" == /* ]] || data_home="${HOME:-}/.local/share"
+  local candidates=()
+  if [[ -n "${ARKO_CLI_HOME:-}" ]]; then
+    candidates+=("${ARKO_CLI_HOME%/}/current/bin/arko")
+  fi
+  if [[ -n "${ARKO_DATA_DIR:-}" ]]; then
+    candidates+=("${ARKO_DATA_DIR%/}/ProgramsV3/cli/current/bin/arko")
+  fi
+  if [[ -z "${ARKO_CLI_HOME:-}" ]]; then
+    candidates+=("$data_home/arko/cli/current/bin/arko")
+  fi
+  candidates+=("$gpui_data_home/arko-gpui/ProgramsV3/cli/current/bin/arko")
+  for candidate in "${candidates[@]}"; do
+    if [[ -f "$candidate" && -x "$candidate" ]]; then
+      arko_command=$candidate
+      return 0
+    fi
+  done
+  return 1
+}
+resolve_arko_command || true
 command_word='^[abcdefghijklmnopqrstuvwxyz][abcdefghijklmnopqrstuvwxyz0123456789-]*$'
-if [[ $# -gt 0 && "$1" =~ $command_word && ! -f "$1" && $EUID -ne 0 && -f "$arko_command" && -x "$arko_command" ]]; then
+names_a_command() {
+  local argument cli_only=""
+  while [[ $# -gt 0 ]]; do
+    argument=$1
+    shift
+    case "$argument" in
+      --skill) return 0 ;;
+      --version | --help | -h) [[ -n "$cli_only" ]]; return ;;
+      --port | --ws | --timeout) cli_only=1; [[ $# -gt 0 && "$1" != -* ]] && shift ;;
+      --data-dir) [[ $# -gt 0 && "$1" != -* ]] && shift ;;
+      --port=* | --ws=* | --timeout=* | --json) cli_only=1 ;;
+      --data-dir=*) ;;
+      *) [[ "$argument" =~ $command_word && ! -f "$argument" ]]; return ;;
+    esac
+  done
+  return 1
+}
+
+if [[ $EUID -ne 0 && -f "$arko_command" && -x "$arko_command" ]] && names_a_command "$@"; then
   exec "$arko_command" "$@"
 fi
 
@@ -138,11 +177,11 @@ earlier_linux_profile() {
     [[ "$argument" == -- ]] && break
     [[ "$argument" == --user-data-dir || "$argument" == --user-data-dir=* || "$argument" == -user-data-dir || "$argument" == -user-data-dir=* ]] && return 1
     gpui_skips_launch "$argument" && return 1
-    if [[ "$argument" == --arko-shell=* ]]; then
-      shell=${argument#--arko-shell=}
+    if [[ "$argument" == --ardia-shell=* ]]; then
+      shell=${argument#--ardia-shell=}
     elif [[ "$argument" == -arko-shell=* ]]; then
       shell=${argument#-arko-shell=}
-    elif [[ "$argument" == --arko-shell || "$argument" == -arko-shell ]]; then
+    elif [[ "$argument" == --ardia-shell || "$argument" == -arko-shell ]]; then
       shell=""
     fi
   done
@@ -169,8 +208,8 @@ chromium_folder() {
     case "$argument" in
       --user-data-dir=* | -user-data-dir=*) chose_user_data=1; user_data=${argument#*-user-data-dir=} ;;
       --user-data-dir | -user-data-dir) chose_user_data=1; user_data="" ;;
-      --arko-shell=* | -arko-shell=*) shell=${argument#*-arko-shell=} ;;
-      --arko-shell | -arko-shell) shell="" ;;
+      --ardia-shell=* | -arko-shell=*) shell=${argument#*-arko-shell=} ;;
+      --ardia-shell | -arko-shell) shell="" ;;
     esac
   done
   [[ "$shell" == webui ]] && hosts_app=""
@@ -224,12 +263,12 @@ if [[ -f "$here/libarko_app.so" ]]; then
     esac
     set -- "--ozone-platform=$platform_chosen" "$@"
   fi
-  [[ "$platform_chosen" == wayland && -f "$here/libwayland-client.so.0" ]] && set -- --arko-shared-wayland-display "$@"
+  [[ "$platform_chosen" == wayland && -f "$here/libwayland-client.so.0" ]] && set -- --ardia-shared-wayland-display "$@"
 fi
 for argument in "$@"; do
   [[ "$argument" == -- ]] && break
   if [[ "$argument" == --no-sandbox ]]; then
-    exec "$browser" "--arko-sandbox-decision=Arko was started with --no-sandbox" "$@"
+    exec "$browser" "--ardia-sandbox-decision=Arko was started with --no-sandbox" "$@"
   fi
 done
 

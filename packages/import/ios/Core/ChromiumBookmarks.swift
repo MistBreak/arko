@@ -1,4 +1,4 @@
-import ArkoCoreRS
+import ArdiaCoreRS
 import Foundation
 public struct ChromiumBookmarksRead { public var tree: Result<BookmarkNode, ImportError>;  public var core: ImportCoreRead }
 public enum ChromiumBookmarks {

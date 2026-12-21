@@ -1,0 +1,20 @@
+[package]
+name = "arko-browsing-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+arko-omnibox.workspace = true
+arko-theme.workspace = true
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
+serde_json.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

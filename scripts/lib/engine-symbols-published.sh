@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that an engine release on GitHub can name the crashes of a framework: the release carries a non-empty
-# ArkoCore-<key:12>-symbols.tar.xz and ArkoCore-<key:12>-uuids.txt, the uuids file names a DWARF file for every
+# ArdiaCore-<key:12>-symbols.tar.xz and ArdiaCore-<key:12>-uuids.txt, the uuids file names a DWARF file for every
 # architecture's UUID of the framework's Chromium Framework binary, and that file in the archive is a dSYM with the
 # same UUID and the build's full symbol table (over 100,000 function names, text symbols only; the stripped framework
 # has a few thousand).
@@ -10,7 +10,7 @@
 #   scripts/lib/engine-symbols-published.sh [--cpu arm64|x64] <engine-<key:12>> <Chromium Framework.framework>
 #   scripts/lib/engine-symbols-published.sh -h | --help
 #
-# --cpu x64 checks the Intel engine's ArkoCore-<key:12>-mac-x64-symbols.tar.xz and -mac-x64-uuids.txt instead.
+# --cpu x64 checks the Intel engine's ArdiaCore-<key:12>-mac-x64-symbols.tar.xz and -mac-x64-uuids.txt instead.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
@@ -59,7 +59,7 @@ gh release download "$tag" -R "$REPO" -p "$symbols" -D "$work" >/dev/null || die
 mkdir "$work/symbols"
 for row in "${rows[@]}"; do
   IFS=$'\t' read -r uuid arch rel <<<"$row"
-  tar -xJf "$work/$symbols" -C "$work/symbols" "$rel" 2>/dev/null || die "$tag's $symbols has no $rel"
+  extract_mac_engine "$work/$symbols" "$work/symbols" "$rel" 2>/dev/null || die "$tag's $symbols has no $rel"
   found="$(dwarfdump --uuid "$work/symbols/$rel" | awk -v a="($arch)" '/^UUID: / && $3 == a && !found { print tolower($2); found = 1 }')"
   [ "$found" = "$uuid" ] || die "$rel in $tag's $symbols has UUID ${found:-none} for $arch, not $uuid"
   kind="$(otool -hv -arch "$arch" "$work/symbols/$rel" | awk 'END { print $5 }')"

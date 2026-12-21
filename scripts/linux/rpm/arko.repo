@@ -1,6 +1,6 @@
 [arko]
 name=Arko
-baseurl=https://mistbreak.github.io/arko/rpm/stable/
+baseurl=https://mistbreak.github.io/arko/rpm/stable/$basearch/
 enabled=1
 gpgcheck=1
 repo_gpgcheck=1

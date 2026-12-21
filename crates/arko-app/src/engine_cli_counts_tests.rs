@@ -2,7 +2,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arko_engine::{BrowserEngine, MockBrowserEngine};
+#[cfg(unix)]
 use arko_state::actions::Action;
+#[cfg(unix)]
 use arko_state::settings::SettingsPatch;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -11,13 +13,7 @@ use crate::coordinator::{AppCoordinator, CoordinatorConfig};
 use crate::ipc::ControlError;
 
 fn coordinator(setup: impl FnOnce(&MockBrowserEngine)) -> Arc<AppCoordinator> {
-    let store = Arc::new(arko_state::BrowserStore::in_memory(
-        arko_state::BrowserState::from_session(
-            arko_state::persistence::session::SessionData::fresh(
-                arko_state::persistence::session::LoadOptions::default(),
-            ),
-            1_795_000_000_000,
-        ),
+    let store = Arc::new(crate::test_fixtures::fresh_store(
         arko_state::ids::IdGen::with_launch("clicounts"),
     ));
     let engine = Arc::new(MockBrowserEngine::started());
@@ -192,6 +188,8 @@ fn each_devtools_endpoint_answer_counts_its_old_outcome_once() {
             })
         });
     });
+    app.stop_program_control_now();
+    pump(&app);
     taken();
 
     let refused = ask_for_the_endpoint(&app);

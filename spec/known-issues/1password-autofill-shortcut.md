@@ -26,7 +26,7 @@ How the link got there is unknown. A Quick Access fill into Arko while it is on 
 - **Arko grabbing the key.** ⌘\ is a system-wide hot key that 1Password owns. Arko binds nothing to it, and the 1Password extension's commands are only ⌘⇧X and ⌘⇧L.
 - **Secure Input.** No process held it during the stalls.
 - **Accessibility answers.** Arko answers the focused field, its attributes and the window's children in under 40 ms. 1Password's own `collectPageDetails` finds the same fields and URL in Arko as in Chrome.
-- **The window's `AXDocument` and title.** Arko reports an empty `AXDocument` and the title "Arko" where Chrome reports the tab's URL and title (`BrowserView` calls `Widget::UpdateAccessibleURLForRootView`; ArkoCore's `WindowHost` doesn't). Giving Arko's `NativeWidgetMacNSWindow` Chrome's values didn't change 1Password's route.
+- **The window's `AXDocument` and title.** Arko reports an empty `AXDocument` and the title "Arko" where Chrome reports the tab's URL and title (`BrowserView` calls `Widget::UpdateAccessibleURLForRootView`; ArdiaCore's `WindowHost` doesn't). Giving Arko's `NativeWidgetMacNSWindow` Chrome's values didn't change 1Password's route.
 
 ## Related: two copies of Arko break 1Password fills
 With two `com.arko.browser` apps running (a test build next to the installed one), 1Password logs `multiple apps with the same bundle ID were running, aborting id fetch` and `Filling failed: Failed to obtain team id: NotSigned`, and fills nothing in either. Quit the other copy.

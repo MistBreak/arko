@@ -32,7 +32,7 @@
  base::expected<std::vector<uint8_t>, OSStatus> KeychainV2::FindGenericPassword(
 --- a/crypto/apple/fake_keychain_v2.h
 +++ b/crypto/apple/fake_keychain_v2.h
-@@ -65,6 +65,10 @@
+@@ -73,6 +73,10 @@
    base::expected<std::vector<uint8_t>, OSStatus> FindGenericPassword(
        std::string_view service_name,
        std::string_view account_name) override;
@@ -45,7 +45,7 @@
    std::string GetEncryptionPassword() const;
 --- a/crypto/apple/fake_keychain_v2.mm
 +++ b/crypto/apple/fake_keychain_v2.mm
-@@ -402,6 +402,20 @@
+@@ -460,6 +460,20 @@
    return noErr;
  }
  
@@ -72,7 +72,7 @@
  // found in the LICENSE file.
  
  #include "components/os_crypt/common/keychain_password_mac.h"
-+#include "arko/core/ac_content_hooks.h"  // nogncheck
++#include "ardia/core/ac_content_hooks.h"  // nogncheck
  
  #import <Security/Security.h>
  
@@ -100,7 +100,7 @@
  
  }  // namespace
  
-+bool (*g_arko_safe_storage_key_may_be_created)() = nullptr;
++bool (*g_ardia_safe_storage_key_may_be_created)() = nullptr;
 +
  // static
  KeychainPassword::KeychainNameType& KeychainPassword::GetServiceName() {
@@ -109,8 +109,8 @@
  
    if (password.error() == errSecItemNotFound) {
      uma_result = FindGenericPasswordResult::kPasswordNotFound;
-+    if (g_arko_safe_storage_key_may_be_created &&
-+        !g_arko_safe_storage_key_may_be_created()) {
++    if (g_ardia_safe_storage_key_may_be_created &&
++        !g_ardia_safe_storage_key_may_be_created()) {
 +      return base::unexpected(errSecItemNotFound);
 +    }
      return AddRandomPasswordToKeychain(*keychain_, GetServiceName(),
@@ -141,7 +141,7 @@
  // found in the LICENSE file.
  
  #include "components/os_crypt/async/browser/keychain_key_provider.h"
-+#include "arko/core/ac_content_hooks.h"  // nogncheck
++#include "ardia/core/ac_content_hooks.h"  // nogncheck
  
  #include <array>
  #include <memory>
@@ -149,10 +149,10 @@
  #include "crypto/kdf.h"
  #include "crypto/subtle_passkey.h"
  
-+void (*g_arko_safe_storage_unreadable)(int status,
++void (*g_ardia_safe_storage_unreadable)(int status,
 +                                       base::OnceClosure retry) = nullptr;
 +
-+crypto::apple::KeychainV2* (*g_arko_test_keychain)() = nullptr;
++crypto::apple::KeychainV2* (*g_ardia_test_keychain)() = nullptr;
 +
  namespace os_crypt_async {
  
@@ -164,8 +164,8 @@
 -      scoped_fake_keychain =
 -          std::make_unique<crypto::apple::FakeKeychainV2>("test-access-group");
 -      keychain_to_use = scoped_fake_keychain.get();
-+      if (g_arko_test_keychain) {
-+        keychain_to_use = g_arko_test_keychain();
++      if (g_ardia_test_keychain) {
++        keychain_to_use = g_ardia_test_keychain();
 +      }
 +      if (!keychain_to_use) {
 +        scoped_fake_keychain = std::make_unique<crypto::apple::FakeKeychainV2>(
@@ -195,8 +195,8 @@
    // Deliberately do not run the key callback: that would let data loading proceed
    // without a key and could delete cookies or reset protected preferences.
    // Keep it waiting while the browser shows the error and exits.
-+  if (g_arko_safe_storage_unreadable) {
-+    g_arko_safe_storage_unreadable(
++  if (g_ardia_safe_storage_unreadable) {
++    g_ardia_safe_storage_unreadable(
 +        key.error(),
 +        base::BindOnce(&KeychainKeyProvider::GetKeyWithRetries,
 +                       weak_factory_.GetWeakPtr(), std::move(callback),
@@ -212,7 +212,7 @@
  // found in the LICENSE file.
  
  #include "components/os_crypt/async/browser/keychain_key_provider.h"
-+#include "arko/core/ac_content_hooks.h"  // nogncheck
++#include "ardia/core/ac_content_hooks.h"  // nogncheck
  
  #include <array>
 +#include <deque>
@@ -330,14 +330,14 @@
 +class KeychainKeyProviderNoResetTest : public ::testing::Test {
 + protected:
 +  void SetUp() override {
-+    g_arko_safe_storage_key_may_be_created = &TestKeyMayBeCreated;
++    g_ardia_safe_storage_key_may_be_created = &TestKeyMayBeCreated;
 +    g_test_key_may_be_created = false;
 +    g_test_start_over_allowed = false;
 +    g_test_unreadable_status = noErr;
 +  }
 +  void TearDown() override {
-+    g_arko_safe_storage_key_may_be_created = nullptr;
-+    g_arko_safe_storage_unreadable = nullptr;
++    g_ardia_safe_storage_key_may_be_created = nullptr;
++    g_ardia_safe_storage_unreadable = nullptr;
 +    g_test_start_over = nullptr;
 +  }
 +
@@ -460,7 +460,7 @@
 +TEST_F(KeychainKeyProviderNoResetTest, StartOverMakesOneNewKey) {
 +  base::OnceClosure start_over;
 +  g_test_start_over = &start_over;
-+  g_arko_safe_storage_unreadable = &TestSafeStorageUnreadable;
++  g_ardia_safe_storage_unreadable = &TestSafeStorageUnreadable;
 +  ScriptedKeychain keychain;
 +  keychain.QueueFind(base::unexpected(errSecItemNotFound));
 +  std::unique_ptr<KeychainKeyProvider> provider = MakeProvider(&keychain);
@@ -492,7 +492,7 @@
 +TEST_F(KeychainKeyProviderNoResetTest, StartOverKeepsAnItemThatReturned) {
 +  base::OnceClosure start_over;
 +  g_test_start_over = &start_over;
-+  g_arko_safe_storage_unreadable = &TestSafeStorageUnreadable;
++  g_ardia_safe_storage_unreadable = &TestSafeStorageUnreadable;
 +  ScriptedKeychain keychain;
 +  for (int i = 0; i < 5; ++i) {
 +    keychain.QueueFind(base::unexpected(errSecItemNotFound));
@@ -520,7 +520,7 @@
 +TEST_F(KeychainKeyProviderNoResetTest, UndecodableItemOnlyRetries) {
 +  base::OnceClosure retry;
 +  g_test_start_over = &retry;
-+  g_arko_safe_storage_unreadable = &TestSafeStorageUnreadable;
++  g_ardia_safe_storage_unreadable = &TestSafeStorageUnreadable;
 +  g_test_start_over_allowed = true;
 +  ScriptedKeychain keychain;
 +  keychain.QueueFind(base::unexpected(errSecDecode));

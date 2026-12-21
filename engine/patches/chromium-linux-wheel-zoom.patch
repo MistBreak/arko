@@ -1,13 +1,13 @@
 --- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 +++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-@@ -903,7 +903,12 @@
+@@ -928,7 +928,12 @@
    }
  }
  
-+bool g_arko_linux_wheel_zoom_off = false;
++bool g_ardia_linux_wheel_zoom_off = false;
 +
  void BrowserWebContentsDelegate::ContentsZoomChange(bool zoom_in) {
-+  if (g_arko_linux_wheel_zoom_off) {
++  if (g_ardia_linux_wheel_zoom_off) {
 +    return;
 +  }
    chrome::ExecuteCommand(&*browser_, zoom_in ? IDC_ZOOM_PLUS : IDC_ZOOM_MINUS);

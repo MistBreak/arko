@@ -1,27 +1,27 @@
-The Arko Linux host draws its own window controls in every window it hosts. Its Settings and Import windows are
+The Ardia Linux host draws its own window controls in every window it hosts. Its Settings and Import windows are
 legacy app windows (TYPE_APP with an app name and no web app controller), so on X11 Chromium asked the window manager
-for its frame and the window showed both the manager's title bar and Arko's controls, and with a custom frame it
+for its frame and the window showed both the manager's title bar and Ardia's controls, and with a custom frame it
 drew a title bar of its own, its window icon (the product logo) over the window's top-left corner, and the 3 dip
 extra top border Linux adds to windows without a tab strip as a band of frame colour above the page. The host names
-such windows through g_arko_linux_frameless_app; they get Chromium's custom frame with no window title bar, no window
+such windows through g_ardia_linux_frameless_app; they get Chromium's custom frame with no window title bar, no window
 icon and no extra top border, so the page meets the frame's edge on all four sides. The window manager's icon for the
 window is unchanged. The hook is null outside the Linux host.
 --- a/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.cc
 +++ b/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.cc
-@@ -20,6 +20,8 @@
+@@ -23,6 +23,8 @@
  #include "ui/platform_window/platform_window.h"
  #include "ui/views/widget/widget.h"
  
-+bool ArkoLinuxFramelessApp(const BrowserWindowInterface* browser);
++bool ArdiaLinuxFramelessApp(const BrowserWindowInterface* browser);
 +
  BrowserNativeWidgetAuraLinux::BrowserNativeWidgetAuraLinux(
      BrowserWidget* browser_widget,
      BrowserView* browser_view)
-@@ -130,6 +132,10 @@
+@@ -139,6 +141,10 @@
      return false;
    }
  
-+  if (ArkoLinuxFramelessApp(browser_view()->browser())) {
++  if (ArdiaLinuxFramelessApp(browser_view()->browser())) {
 +    return true;
 +  }
 +
@@ -30,30 +30,30 @@ window is unchanged. The hook is null outside the Linux host.
    if (!ui::OzonePlatform::GetInstance()
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -452,6 +452,18 @@
+@@ -450,6 +450,18 @@
                                           const gfx::Point& location) = nullptr;
- void (*g_arko_linux_minimum_size)(const BrowserWindowInterface*,
+ void (*g_ardia_linux_minimum_size)(const BrowserWindowInterface*,
                                     gfx::Size* minimum) = nullptr;
-+bool (*g_arko_linux_frameless_app)(const std::string& app_name) = nullptr;
++bool (*g_ardia_linux_frameless_app)(const std::string& app_name) = nullptr;
 +
-+bool ArkoLinuxFramelessApp(const BrowserWindowInterface* browser);
++bool ArdiaLinuxFramelessApp(const BrowserWindowInterface* browser);
 +
-+bool ArkoLinuxFramelessApp(const BrowserWindowInterface* browser) {
-+  if (!g_arko_linux_frameless_app || !browser ||
++bool ArdiaLinuxFramelessApp(const BrowserWindowInterface* browser) {
++  if (!g_ardia_linux_frameless_app || !browser ||
 +      browser->GetType() != BrowserWindowInterface::Type::TYPE_APP) {
 +    return false;
 +  }
 +  const BrowserInitState* init = BrowserInitState::From(browser);
-+  return init && g_arko_linux_frameless_app(init->create_params().app_name);
++  return init && g_ardia_linux_frameless_app(init->create_params().app_name);
 +}
  
  namespace {
  
-@@ -4778,11 +4790,17 @@
+@@ -4318,11 +4330,17 @@
  }
  
  bool BrowserView::ShouldShowWindowTitle() const {
-+  if (ArkoLinuxFramelessApp(browser_.get())) {
++  if (ArdiaLinuxFramelessApp(browser_.get())) {
 +    return false;
 +  }
    return WindowFeatureController::From(browser_)->SupportsWindowFeature(
@@ -61,7 +61,7 @@ window is unchanged. The hook is null outside the Linux host.
  }
  
  bool BrowserView::ShouldShowWindowIcon() const {
-+  if (ArkoLinuxFramelessApp(browser_.get())) {
++  if (ArdiaLinuxFramelessApp(browser_.get())) {
 +    return false;
 +  }
  #if !BUILDFLAG(IS_CHROMEOS)
@@ -83,7 +83,7 @@ window is unchanged. The hook is null outside the Linux host.
  
  }  // namespace
  
-+bool ArkoLinuxFramelessApp(const BrowserWindowInterface* browser);
++bool ArdiaLinuxFramelessApp(const BrowserWindowInterface* browser);
 +
  BrowserFrameViewLayoutLinux::BrowserFrameViewLayoutLinux() = default;
  BrowserFrameViewLayoutLinux::~BrowserFrameViewLayoutLinux() = default;
@@ -92,7 +92,7 @@ window is unchanged. The hook is null outside the Linux host.
  }
  
  int BrowserFrameViewLayoutLinux::NonClientExtraTopThickness() const {
-+  if (view_ && ArkoLinuxFramelessApp(view_->GetBrowserView()->browser())) {
++  if (view_ && ArdiaLinuxFramelessApp(view_->GetBrowserView()->browser())) {
 +    return 0;
 +  }
    return delegate_->IsTabStripVisible() ? 0 : kExtraTopBorder;

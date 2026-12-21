@@ -74,7 +74,7 @@ out once at the tab's size as it starts.
 - **Test keys.** `ARKO_TEST=peekMesh=unavailable|throws`, `peekReady=never`, `peekReduceMotion`, `peekSlow=<n>`;
   `ARKO_SWITCHES=peekGenie=off`.
 - **Leaving asks first.** Every close (×, Escape, ⌘W, a click on the dim, a pinch-in) asks the page's `beforeunload`
-  first when it has a handler (`-[ArkoCoreTab askBeforeLeaving:]`, which runs Chrome's own leave-site prompt without
+  first when it has a handler (`-[ArdiaCoreTab askBeforeLeaving:]`, which runs Chrome's own leave-site prompt without
   starting the close, #985): Stay leaves the card open at rest with what was typed, Leave closes it as before. A page
   without a handler closes at once. Open as Tab never asks, since the page stays. While the prompt is up, a tab close
   (`closeNow`, `close`, the delegate's `CloseContents`, which an extension's `tabs.remove` reaches) waits for the

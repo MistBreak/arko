@@ -15,7 +15,7 @@ platform="$1"
 shift
 step="check"
 case "${1:-}" in check | clippy) step="$1"; shift ;; esac
-crates=(-p arko-app -p arko-app-host -p arko-state -p arko-engine -p arko-ui -p arko-theme -p arko-telemetry -p arko-profile -p arko-shell)
+crates=(-p arko-app -p arko-app-host -p arko-state -p arko-sync-merge -p arko-omnibox -p arko-content-rules -p arko-engine -p arko-engine-ipc -p arko-ui -p arko-theme -p arko-telemetry -p arko-profile -p arko-shell -p arko-import-readers -p arko-fs -p arko-platform -p arko-sync -p arko-webkit -p arko-storage)
 if [ "$step" = clippy ]; then
   args=(--locked --no-deps "${crates[@]}" --all-targets "$@" -- -D warnings)
 else

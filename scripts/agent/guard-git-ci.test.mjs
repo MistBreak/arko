@@ -42,7 +42,7 @@ test("a passing Agent check run in this Mac's shared CI status cache counts with
   writeFileSync(ciRecordOf(fixture.tree), "run 4242\n");
   const title = `agent-check ${pushed} slottest-1-2: scripts/gpui-checks.sh --crates all fmt clippy test schema`;
   const cached = (conclusion, status = "completed", age = 0, folder = cache) =>
-    writeFileSync(join(folder, "status.json"), JSON.stringify({ repo: "arko-browser/arko", runs: { 4242: { id: 4242, path: ".github/workflows/agent-check.yml", event: "workflow_dispatch", status, conclusion, head_branch: "main", display_title: title, fetched_at: Date.now() / 1000 - age } } }));
+    writeFileSync(join(folder, "status.json"), JSON.stringify({ repo: "MistBreak/arko", runs: { 4242: { id: 4242, path: ".github/workflows/agent-check.yml", event: "workflow_dispatch", status, conclusion, head_branch: "main", display_title: title, fetched_at: Date.now() / 1000 - age } } }));
   cached(null, "in_progress");
   assert.equal(pushWithGh(fixture), "blocked", "a run still going doesn't count");
   cached("failure");
@@ -68,7 +68,7 @@ test("a passing Agent check run in this Mac's shared CI status cache counts with
   assert.doesNotMatch(ghCalls(fixture).slice(beforeOlder), /4242|graphql/);
   const record = (folder, conclusion, updatedAt, age) => {
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "status.json"), JSON.stringify({ repo: "arko-browser/arko", runs: { 4242: { id: 4242, path: ".github/workflows/agent-check.yml", event: "workflow_dispatch", status: "completed", conclusion, head_branch: "main", display_title: title, updated_at: updatedAt, fetched_at: Date.now() / 1000 - age } } }));
+    writeFileSync(join(folder, "status.json"), JSON.stringify({ repo: "MistBreak/arko", runs: { 4242: { id: 4242, path: ".github/workflows/agent-check.yml", event: "workflow_dispatch", status: "completed", conclusion, head_branch: "main", display_title: title, updated_at: updatedAt, fetched_at: Date.now() / 1000 - age } } }));
   };
   record(cache, "failure", "2026-11-30T12:00:40Z", 30);
   record(olderCode, "success", "2026-11-30T12:00:10Z", 10);

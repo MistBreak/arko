@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Arko's changes to the Chromium tree, in the order `series` gives.
+"""Ardia's changes to the Chromium tree, in the order `series` gives.
 
   series.py apply                                apply to the tree; skips what is already applied
   series.py check [--keep DIR]                   apply the whole series to a scratch copy of the base and
@@ -247,7 +247,7 @@ def reached_after(states, index, live):
 def cmd_apply(args):
     steps = read_series()
     final_applied = set()
-    if TARGET_OS == "linux" and os.path.isfile(os.path.join(BASE, '.arko-series-target')):
+    if TARGET_OS == "linux" and os.path.isfile(os.path.join(BASE, '.ardia-series-target')):
         with tempfile.TemporaryDirectory(prefix="ac-linux-applied-") as scratch:
             states = {}
 
@@ -308,7 +308,7 @@ def cmd_capture_base(args):
     created = set().union(*(s.created() for s in steps))
     generated = layer_outputs(steps)
     os.makedirs(BASE, exist_ok=True)
-    pathlib.Path(BASE, '.arko-series-target').write_text(json.dumps({'platform': TARGET_OS, 'cpu': TARGET_CPU}, sort_keys=True) + '\n')
+    pathlib.Path(BASE, '.ardia-series-target').write_text(json.dumps({'platform': TARGET_OS, 'cpu': TARGET_CPU}, sort_keys=True) + '\n')
     for path in sorted(generated):
         target = os.path.join(BASE, path)
         if os.path.lexists(target) and not (os.path.isdir(target) and not os.path.islink(target)):
@@ -419,7 +419,7 @@ def guard_writes(args):
     elif args.command == "capture-base":
         if pathguard.overlaps(BASE, SRC) or pathguard.overlaps(SRC, BASE):
             sys.exit(f"series.py: {BASE} overlaps {SRC}: use a separate base directory")
-        pathguard.require_tree_writable(BASE, written_rels() + [".arko-series-target"], "series.py capture-base")
+        pathguard.require_tree_writable(BASE, written_rels() + [".ardia-series-target"], "series.py capture-base")
     elif args.command == "check" and args.keep:
         if os.path.lexists(args.keep) and os.listdir(args.keep):
             sys.exit(f"series.py: --keep {args.keep} isn't empty: give it a new directory")
@@ -480,7 +480,7 @@ def main():
         refuse_live_base_for_scratch_tree()
     guard_writes(args)
     if args.command in ("check", "capture-base", "materialize") or (args.command == "apply" and TARGET_OS == "linux"):
-        marker = pathlib.Path(BASE, '.arko-series-target')
+        marker = pathlib.Path(BASE, '.ardia-series-target')
         if marker.exists():
             try:
                 recorded = json.loads(marker.read_text())

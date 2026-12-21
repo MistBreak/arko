@@ -2,7 +2,7 @@
 # Reads, resolves and acts on an engine record, the line fetch-engine.sh writes to engine-match beside the framework it
 # fetched. The record holds what doesn't change for an engine:
 #   match=exact|nearest|unknown key=<engine key> version=<release> source=<commit it was published from>
-#   public_tree=<content hash of engine/arkocore/src/arko/core/public as that engine was built>
+#   public_tree=<content hash of engine/ardiacore/src/ardia/core/public as that engine was built>
 # A framework with no record is match=local (an engine built here, or ARKOCORE_FRAMEWORK pointing at one); unknown is
 # an engine whose release couldn't be looked up.
 #
@@ -26,7 +26,7 @@
 # ARKOCORE_ALLOW_PUBLIC_MISMATCH=1 lets check and plist pass a mismatch: for engine work that builds against an
 # older engine on purpose, and for CI, which compiles anyway and fails after the build.
 set -euo pipefail
-public_dir=engine/arkocore/src/arko/core/public
+public_dir=engine/ardiacore/src/ardia/core/public
 die() { echo "error: $*" >&2; exit 1; }
 
 field() {

@@ -5,9 +5,9 @@ diff --git a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helpe
  #include "components/safe_browsing/core/browser/db/v5_get_hash_protocol_manager.h"
  #endif
  
-+#include "arko/core/ac_content_hooks.h"  // nogncheck
++#include "ardia/core/ac_content_hooks.h"  // nogncheck
 +
-+bool g_arko_auto_picture_in_picture_off = false;
++bool g_ardia_auto_picture_in_picture_off = false;
 +
  using OcclusionState =
      AutoPictureInPictureWindowOcclusionHelperBase::OcclusionState;
@@ -23,11 +23,11 @@ diff --git a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helpe
      return false;
    }
  
-@@ -858,6 +861,9 @@ bool AutoPictureInPictureTabHelper::MeetsMediaEngagementConditions() const {
+@@ -859,6 +862,9 @@ bool AutoPictureInPictureTabHelper::MeetsMediaEngagementConditions() const {
  }
  
  ContentSetting AutoPictureInPictureTabHelper::GetCurrentContentSetting() const {
-+  if (g_arko_auto_picture_in_picture_off) {
++  if (g_ardia_auto_picture_in_picture_off) {
 +    return CONTENT_SETTING_BLOCK;
 +  }
    GURL url = web_contents()->GetLastCommittedURL();

@@ -11,7 +11,7 @@ const ASSETS = {
   "public_suffix_list.dat": { content: "internal" },
 };
 const VERSION = "1.76.0b25";
-const SELFIE_KEYS = ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((component) => `cache/selfie/staticArko2${component}`);
+const SELFIE_KEYS = ["Main", "NetFilteringEngine", "ExtFilteringEngine"].map((component) => `cache/selfie/staticArdia2${component}`);
 const STORAGE_SOURCE = SELFIE_KEYS.map((key) => `io.toCache('${key.slice("cache/".length)}', {});`).join("\n");
 
 function storage(overrides = {}) {

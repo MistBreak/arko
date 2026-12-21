@@ -1,11 +1,11 @@
 A private window's favicon lookup (favicons.peek) reads the regular profile's Favicons database through the history
 backend's own read-write connection. A query that hit a corrupt page ran that connection's error callback, which
 recovers the database or razes it, so a read that must write nothing could rewrite the file (#3890). The callback now
-returns at once while ArkoRunWithoutRecovery(base::FunctionRef<void()>) runs, and the function answers whether it
+returns at once while ArdiaRunWithoutRecovery(base::FunctionRef<void()>) runs, and the function answers whether it
 held an error back, so the caller can drop rows read before the error and answer a miss. The next ordinary request
 still recovers the database as before. Both flags are thread-local and set only for the length of the call, on the
 history backend sequence that owns the connection. No header changes: ac_favicons.cc declares the function itself.
-New unit test: ArkoReadWithoutRecoveryLeavesCorruptFileAlone.
+New unit test: ArdiaReadWithoutRecoveryLeavesCorruptFileAlone.
 
 --- a/components/favicon/core/favicon_database.cc
 +++ b/components/favicon/core/favicon_database.cc
@@ -24,8 +24,8 @@ New unit test: ArkoReadWithoutRecoveryLeavesCorruptFileAlone.
  
  namespace {
  
-+constinit thread_local bool g_arko_reads_without_recovery = false;
-+constinit thread_local bool g_arko_read_failed = false;
++constinit thread_local bool g_ardia_reads_without_recovery = false;
++constinit thread_local bool g_ardia_read_failed = false;
 +
  // For this database, schema migrations are deprecated after two
  // years.  This means that the oldest non-deprecated version should be
@@ -34,8 +34,8 @@ New unit test: ArkoReadWithoutRecoveryLeavesCorruptFileAlone.
    // AFAICT, should be the history thread, but at this level I can't
    // see how to reach that.
  
-+  if (g_arko_reads_without_recovery) {
-+    g_arko_read_failed = true;
++  if (g_ardia_reads_without_recovery) {
++    g_ardia_read_failed = true;
 +    std::ignore = sql::Database::IsExpectedSqliteError(extended_error);
 +    return;
 +  }
@@ -47,12 +47,12 @@ New unit test: ArkoReadWithoutRecoveryLeavesCorruptFileAlone.
  
  }  // namespace
  
-+bool ArkoRunWithoutRecovery(base::FunctionRef<void()> run) {
-+  const base::AutoReset<bool> without_recovery(&g_arko_reads_without_recovery,
++bool ArdiaRunWithoutRecovery(base::FunctionRef<void()> run) {
++  const base::AutoReset<bool> without_recovery(&g_ardia_reads_without_recovery,
 +                                               true);
-+  const base::AutoReset<bool> failed(&g_arko_read_failed, false);
++  const base::AutoReset<bool> failed(&g_ardia_read_failed, false);
 +  run();
-+  return g_arko_read_failed;
++  return g_ardia_read_failed;
 +}
 +
  FaviconDatabase::IconMappingEnumerator::IconMappingEnumerator() = default;
@@ -61,7 +61,7 @@ New unit test: ArkoReadWithoutRecoveryLeavesCorruptFileAlone.
 --- a/components/favicon/core/favicon_database_unittest.cc
 +++ b/components/favicon/core/favicon_database_unittest.cc
 @@ -12,7 +12,9 @@
- #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
  #include "base/files/file_enumerator.h"
  #include "base/files/file_path.h"
 +#include "base/files/file_util.h"
@@ -74,16 +74,16 @@ New unit test: ArkoReadWithoutRecoveryLeavesCorruptFileAlone.
  
  namespace favicon {
  
-+bool ArkoRunWithoutRecovery(base::FunctionRef<void()> run);
++bool ArdiaRunWithoutRecovery(base::FunctionRef<void()> run);
 +
  namespace {
  
  // Blobs for the bitmap tests.  These aren't real bitmaps.  Golden
-@@ -1216,6 +1220,38 @@ TEST_F(FaviconDatabaseTest, RecoveryLatest) {
+@@ -1208,6 +1212,38 @@ TEST_F(FaviconDatabaseTest, RecoveryLatest) {
    }
  }
  
-+TEST_F(FaviconDatabaseTest, ArkoReadWithoutRecoveryLeavesCorruptFileAlone) {
++TEST_F(FaviconDatabaseTest, ArdiaReadWithoutRecoveryLeavesCorruptFileAlone) {
 +  EXPECT_TRUE(history::CreateDatabaseFromSQL(file_name_, "Favicons.v9.sql"));
 +  ASSERT_TRUE(sql::test::CorruptIndexRootPage(file_name_,
 +                                              "icon_mapping_page_url_idx"));
@@ -98,13 +98,13 @@ New unit test: ArkoReadWithoutRecoveryLeavesCorruptFileAlone.
 +    {
 +      sql::test::ScopedErrorExpecter expecter;
 +      expecter.ExpectError(sql::SqliteResultCode::kCorrupt);
-+      failed = ArkoRunWithoutRecovery(
++      failed = ArdiaRunWithoutRecovery(
 +          [&] { found = db.GetIconMappingsForPageURL(kPageUrl2, nullptr); });
 +      ASSERT_TRUE(expecter.SawExpectedErrors());
 +    }
 +    EXPECT_FALSE(found);
 +    EXPECT_TRUE(failed);
-+    EXPECT_FALSE(ArkoRunWithoutRecovery([] {}));
++    EXPECT_FALSE(ArdiaRunWithoutRecovery([] {}));
 +    std::string after;
 +    ASSERT_TRUE(base::ReadFileToString(file_name_, &after));
 +    EXPECT_EQ(corrupt, after);

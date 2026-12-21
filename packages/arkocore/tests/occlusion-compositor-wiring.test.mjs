@@ -101,12 +101,12 @@ test("each hold and each release, at the time limit or under memory pressure, is
     ': "releasedAtLimit");',
     "}",
   ]);
-  const counts = read("../../../engine/arkocore/src/arko/core/ac_engine_counts.mm");
+  const counts = read("../../../engine/ardiacore/src/ardia/core/ac_engine_counts.mm");
   for (const what of ['"held"', '"releasedAtLimit"', '"releasedUnderPressure"']) {
-    assert.ok(counts.includes(`std::strcmp(what, ${what}) == 0`), `ArkoCore counts ${what}`);
+    assert.ok(counts.includes(`std::strcmp(what, ${what}) == 0`), `ArdiaCore counts ${what}`);
   }
   assert.ok(counts.includes("g_arko_kept_frame_counted = &KeptFrameCounted;"));
-  assert.ok(read("../../../engine/arkocore/src/arko/core/ac_seams.mm").includes("InstallEngineCounts();"));
+  assert.ok(read("../../../engine/ardiacore/src/ardia/core/ac_seams.mm").includes("InstallEngineCounts();"));
 });
 
 test("the hold timer stops when the host shows again, on any real state change and on destruction", () => {

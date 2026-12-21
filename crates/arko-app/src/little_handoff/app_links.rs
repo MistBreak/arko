@@ -1,0 +1,23 @@
+use arko_state::WindowId;
+
+impl crate::coordinator::AppCoordinator {
+    pub(crate) fn close_little_arko_for_app_link(&self, window: &WindowId) {
+        let little = self
+            .store()
+            .snapshot()
+            .window(window.as_str())
+            .is_some_and(|w| w.kind == arko_state::windows::WindowKind::LittleArko);
+        let closing = self.engine_window(window).is_some_and(|engine_window| {
+            self.bridge
+                .lock()
+                .closing_windows
+                .contains_key(&engine_window)
+        });
+        if !little || closing {
+            return;
+        }
+        log::info!("a page in Little Arko opened another app, so its window closes");
+        arko_telemetry::counts::count("little_arko_app_link_closes");
+        arko_ui::UiHost::request_window_close(self, window.clone());
+    }
+}

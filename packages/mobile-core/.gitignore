@@ -1,0 +1,5 @@
+ArkoMobileFFI.xcframework/
+Sources/ArkoMobile/ArkoMobile.swift
+.build/
+.inputs-hash
+.swiftpm/

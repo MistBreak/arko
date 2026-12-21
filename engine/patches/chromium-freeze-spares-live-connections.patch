@@ -1,27 +1,27 @@
 Infinite tab freezing (Helium turns InfiniteTabsFreezing on) never freezes a page that holds a live connection: a
 WebSocket, WebTransport or WebRTC connection, or a direct socket with a request outstanding, sticky features
-included (content::ArkoFrameHasLiveConnection, from the frame's back/forward cache features). Chrome's freeze drops
+included (content::ArdiaFrameHasLiveConnection, from the frame's back/forward cache features). Chrome's freeze drops
 a page's WebSocket (DisconnectWebSocketOnBFCache acts on any freeze), so a chat or mail tab left in the background
 would lose its connection at every freeze. Every other freezing rule, and the unfreeze interval, is Chrome's.
 
 diff --git a/components/performance_manager/freezing/freezing_policy.cc b/components/performance_manager/freezing/freezing_policy.cc
 --- a/components/performance_manager/freezing/freezing_policy.cc
 +++ b/components/performance_manager/freezing/freezing_policy.cc
-@@ -31,6 +31,9 @@
+@@ -33,6 +33,9 @@
  #include "components/performance_manager/public/resource_attribution/origin_in_browsing_instance_context.h"
  #include "components/performance_manager/public/resource_attribution/resource_contexts.h"
  #include "components/performance_manager/public/resource_attribution/resource_types.h"
-+#include "content/public/browser/arko_live_connection.h"
++#include "content/public/browser/ardia_live_connection.h"
 +#include "content/public/browser/render_frame_host.h"
 +#include "content/public/browser/web_contents.h"
  #include "content/public/common/url_constants.h"
  #include "services/metrics/public/cpp/metrics_utils.h"
  #include "services/metrics/public/cpp/ukm_builders.h"
-@@ -105,6 +108,19 @@
+@@ -109,6 +112,19 @@ bool IsPageCapturingDisplay(const PageNode* page_node) {
        ->IsCapturingDisplay();
  }
  
-+bool ArkoPageHasLiveConnection(const PageNode* page_node) {
++bool ArdiaPageHasLiveConnection(const PageNode* page_node) {
 +  base::WeakPtr<content::WebContents> contents = page_node->GetWebContents();
 +  if (!contents) {
 +    return false;
@@ -29,7 +29,7 @@ diff --git a/components/performance_manager/freezing/freezing_policy.cc b/compon
 +  bool live = false;
 +  contents->GetPrimaryMainFrame()->ForEachRenderFrameHost(
 +      [&live](content::RenderFrameHost* frame) {
-+        live = live || content::ArkoFrameHasLiveConnection(frame);
++        live = live || content::ArdiaFrameHasLiveConnection(frame);
 +      });
 +  return live;
 +}
@@ -37,7 +37,7 @@ diff --git a/components/performance_manager/freezing/freezing_policy.cc b/compon
  }  // namespace
  
  struct FreezingPolicy::PageFreezingState
-@@ -462,6 +478,7 @@
+@@ -457,6 +473,7 @@ void FreezingPolicy::UpdateFrozenState(
    bool eligible_for_freezing_on_battery_saver = false;
    bool is_in_periodic_unfreeze = false;
    bool all_pages_have_freeze_vote = true;
@@ -45,59 +45,59 @@ diff --git a/components/performance_manager/freezing/freezing_policy.cc b/compon
  
    const double high_cpu_proportion = features::kFreezingHighCPUProportion.Get();
  
-@@ -476,6 +493,8 @@
+@@ -471,6 +488,8 @@ void FreezingPolicy::UpdateFrozenState(
        all_pages_have_freeze_vote = false;
      }
  
 +    has_live_connection =
-+        has_live_connection || ArkoPageHasLiveConnection(visited_page);
++        has_live_connection || ArdiaPageHasLiveConnection(visited_page);
      if (is_periodic_unfreezing_active &&
          page_freezing_state.IsInUnfreezePeriod(now)) {
        is_in_periodic_unfreeze = true;
-@@ -506,7 +525,7 @@
+@@ -501,7 +520,7 @@ void FreezingPolicy::UpdateFrozenState(
    } else if (is_freezing_enabled_by_user_ &&
               can_freeze_per_type_tracker.CanFreeze(
                   FreezingType::kInfiniteTabs) &&
 -             !is_in_periodic_unfreeze &&
 +             !is_in_periodic_unfreeze && !has_live_connection &&
-              base::FeatureList::IsEnabled(features::kInfiniteTabsFreezing)) {
+              infinite_tab_freezing_status_ !=
+                  InfiniteTabFreezingStatus::kInactive) {
      should_be_frozen = true;
-   } else if (is_freezing_enabled_by_user_ &&
 --- a/content/browser/BUILD.gn
 +++ b/content/browser/BUILD.gn
-@@ -1632,6 +1632,7 @@
-     "reduce_accept_language/reduce_accept_language_throttle.cc",
-     "reduce_accept_language/reduce_accept_language_throttle.h",
+@@ -1634,6 +1634,7 @@ source_set("browser") {
+     "quota/quota_manager_host.cc",
+     "quota/quota_manager_host.h",
      "renderer_host/agent_scheduling_group_host.cc",
-+    "renderer_host/arko_live_connection.cc",
++    "renderer_host/ardia_live_connection.cc",
      "renderer_host/agent_scheduling_group_host.h",
      "renderer_host/agent_scheduling_group_host_factory.h",
      "renderer_host/ancestor_throttle.cc",
 --- a/content/public/browser/BUILD.gn
 +++ b/content/public/browser/BUILD.gn
-@@ -32,6 +32,7 @@
+@@ -33,6 +33,7 @@ source_set("browser_sources") {
      "allow_service_worker_result.cc",
      "allow_service_worker_result.h",
      "anchor_element_preconnect_delegate.h",
-+    "arko_live_connection.h",
++    "ardia_live_connection.h",
      "attribution_data_model.cc",
      "attribution_data_model.h",
      "auction_result.h",
 --- /dev/null
-+++ b/content/browser/renderer_host/arko_live_connection.cc
++++ b/content/browser/renderer_host/ardia_live_connection.cc
 @@ -0,0 +1,29 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#include "content/public/browser/arko_live_connection.h"
++#include "content/public/browser/ardia_live_connection.h"
 +
 +#include "content/browser/renderer_host/render_frame_host_impl.h"
 +#include "third_party/blink/public/common/scheduler/web_scheduler_tracked_feature.h"
 +
 +namespace content {
 +
-+bool ArkoFrameHasLiveConnection(RenderFrameHost* render_frame_host) {
++bool ArdiaFrameHasLiveConnection(RenderFrameHost* render_frame_host) {
 +  using Feature = blink::scheduler::WebSchedulerTrackedFeature;
 +  const auto features =
 +      static_cast<RenderFrameHostImpl*>(render_frame_host)
@@ -116,14 +116,14 @@ diff --git a/components/performance_manager/freezing/freezing_policy.cc b/compon
 +
 +}
 --- /dev/null
-+++ b/content/public/browser/arko_live_connection.h
++++ b/content/public/browser/ardia_live_connection.h
 @@ -0,0 +1,19 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#ifndef CONTENT_PUBLIC_BROWSER_ARKO_LIVE_CONNECTION_H_
-+#define CONTENT_PUBLIC_BROWSER_ARKO_LIVE_CONNECTION_H_
++#ifndef CONTENT_PUBLIC_BROWSER_ARDIA_LIVE_CONNECTION_H_
++#define CONTENT_PUBLIC_BROWSER_ARDIA_LIVE_CONNECTION_H_
 +
 +#include "content/common/content_export.h"
 +
@@ -131,7 +131,7 @@ diff --git a/components/performance_manager/freezing/freezing_policy.cc b/compon
 +
 +class RenderFrameHost;
 +
-+CONTENT_EXPORT bool ArkoFrameHasLiveConnection(
++CONTENT_EXPORT bool ArdiaFrameHasLiveConnection(
 +    RenderFrameHost* render_frame_host);
 +
 +}

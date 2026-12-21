@@ -9,18 +9,19 @@ what changes in the app once it is there.
 ## The files
 
 `scripts/linux/linux_formats.py` is the one generator for both the release bundle and Flathub, so the two can't drift.
-`flathub` writes four files:
+`flathub` writes five files.
 
 | File | What it is |
 | --- | --- |
 | `dev.arko.Arko.json` | The manifest: `org.freedesktop.Platform` and `org.chromium.Chromium.BaseApp` at `FLATPAK_BRANCH`, zypak pinned by tag and commit, and the `arko` module, whose source is the release tarball as an `archive` with its sha256 |
 | `dev.arko.Arko.metainfo.xml` | Name, summary, description, screenshots, light and dark brand colours, URLs, keywords, input and display support, the OARS rating and the last five stable releases, each with its Linux lines from `apps/site/src/content/release-notes/<version>.md` |
 | `cobalt.ini` | The Chromium BaseApp launcher's settings: starts `/app/lib/arko/arko` through zypak |
+| `zypak-bus-wait.patch` | Zypak's D-Bus thread locks the event loop while preparing a wait and releases it before polling. This prevents a race with event source changes during startup and shutdown. |
 | `flathub.json` | `{"only-arches": ["x86_64"]}`: the tarball is x86_64 only, so Flathub doesn't try aarch64 |
 
 ```bash
 version=0.2.49
-sha=$(gh release download "v$version" -R arko-browser/arko -p "Arko-$version-linux-x64.tar.xz.sha256" -O - | cut -d' ' -f1)
+sha=$(gh release download "v$version" -R MistBreak/arko -p "Arko-$version-linux-x64.tar.xz.sha256" -O - | cut -d' ' -f1)
 python3 scripts/linux/linux_formats.py flathub --version "$version" --sha256 "$sha" --out flathub-submission \
   --screenshots-ref <commit>
 ```
@@ -29,7 +30,7 @@ The screenshots are `scripts/linux/flathub/screenshots/*.png`, real captures of 
 1000×700 window at scale 2, under Xvfb and xcompmgr with a fresh profile, read with the window's alpha so the Settings
 window's rounded corners stay transparent). The active page is a Wikipedia article, never a store page that advertises
 other apps. Flathub needs URLs that never change,
-so the metainfo points at `raw.githubusercontent.com/arko-browser/arko/<ref>/…`, and `--screenshots-ref` takes only a
+so the metainfo points at `raw.githubusercontent.com/MistBreak/arko/<ref>/…`, and `--screenshots-ref` takes only a
 release tag or a full commit, never a branch. It defaults to `v<version>`. Releases up to 0.2.49 predate the screenshots,
 so a submission of 0.2.49 passes the commit on `main` that added them; from the next stable release on, the default
 works. To change the screenshots, replace the files and regenerate with a ref that holds the new ones; the old ref
@@ -40,7 +41,7 @@ keeps serving the old ones.
 Flathub's steps are in [its submission docs](https://docs.flathub.org/docs/for-app-authors/submission). In short:
 
 1. Fork `flathub/flathub` with all branches, branch from `new-pr` (`git checkout -b add-dev-arko-arko origin/new-pr`).
-2. Copy the four files to the root of that branch, commit and push.
+2. Copy all five files to the root of that branch, commit and push.
 3. Open a pull request against `new-pr` titled `Add dev.arko.Arko`, with the body below. Comment `bot, build` for a test
    build; the reviewers ask for changes in the same thread.
 
@@ -135,7 +136,7 @@ maintainer there so either can merge. Flathub's own CI builds every pull request
 1. A stable release is published on GitHub with `Arko-<version>-linux-x64.tar.xz`. Nightlies are prereleases, so
    `releases/latest` never returns one.
 2. flatpak-external-data-checker (Flathub's bot, about hourly) reads `x-checker-data` on the tarball source: the
-   `json` checker on `https://api.github.com/repos/arko-browser/arko/releases/latest` takes the version from
+   `json` checker on `https://api.github.com/repos/MistBreak/arko/releases/latest` takes the version from
    `tag_name`, the asset URL from the `Arko-<version>-linux-x64.tar.xz` asset and the date from `published_at`.
    Because it is `is-main-source`, its pull request also adds the `<release>` to the metainfo, so one pull request
    carries the whole update. zypak's `git` checker opens its own pull request for a new `v<year>.<month>` tag.
@@ -181,7 +182,7 @@ feature completeness.
   reviewers question for any app, so it should stay out of the submission. It is not quick: it needs a wrapper per
   host or the WebExtensions portal, which isn't in xdg-desktop-portal yet.
 - **#3643, default browser.** Not a blocker. The quick, isolated part is UI only: inside a Flatpak (the desktop app
-  already reads `FLATPAK_ID` in `crates/arko-app/src/system_setup.rs` to resolve its desktop ID), Settings could
+  already reads `FLATPAK_ID` in `crates/arko-app/src/system_setup/linux.rs` to resolve its desktop ID), Settings could
   replace Set Arko as Default with a line pointing at the desktop's default-apps settings instead of calling
   `xdg-settings` from inside the sandbox. Reporting whether Arko is the default from inside the sandbox needs a
   host-side mechanism or portal.
@@ -215,5 +216,5 @@ scripts/linux/flatpak-install-test.sh flathub-submission/arko.flatpak
 ```
 
 The only remaining note is appstream's pedantic `cid-contains-uppercase-letter`: the id is `dev.arko.Arko`, as
-Flathub's own naming rules allow, and Flathub ignores pedantic notes. The Linux workflow's `gpui-x64` job lints the
-manifest with the same image (pinned by digest) and validates the metainfo offline on every full run.
+Flathub's own naming rules allow, and Flathub ignores pedantic notes. The Linux workflow's `gpui-install` and `release-packages-x64` jobs lint the
+manifest with the same image (pinned by digest) and validate the metainfo offline on every full run.

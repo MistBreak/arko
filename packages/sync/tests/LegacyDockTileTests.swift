@@ -150,7 +150,7 @@ final class LegacyDockTileTests: XCTestCase {
     let lower = tile("", "file:///Applications/\(LegacyName.appFileName.lowercased())/", label: "x")
     XCTAssertNil(repoint([lower], disk: sensitive).tiles)
     XCTAssertEqual(ids(repoint([lower]).tiles), [bundleId])
-    let other = tile("something.else", "file:///Applications/mistbreak.github.io/arko/", label: "arko")
+    let other = tile("something.else", "file:///Applications/arko.app/", label: "arko")
     XCTAssertEqual(ids(repoint([oldTile, other], disk: sensitive).tiles), [bundleId, "something.else"])
     XCTAssertEqual(ids(repoint([oldTile, other]).tiles), ["something.else"])
   }

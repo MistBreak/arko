@@ -29,6 +29,30 @@ fn a_base_theme_set_here_is_seen_only_on_this_thread_until_its_guard_drops() {
 }
 
 #[test]
+fn a_base_theme_set_here_moves_this_threads_revision_when_it_starts_and_when_it_ends() {
+    let start = revision();
+    let guard = base_theme_here(None);
+    let during = revision();
+    assert_ne!(during, start);
+    drop(guard);
+    assert_ne!(revision(), during);
+}
+
+#[test]
+fn a_base_theme_set_on_another_thread_leaves_this_threads_revision_alone() {
+    let before = revision_here();
+    std::thread::spawn(|| {
+        let theme = base_theme_here(None);
+        assert_eq!(revision_here(), 1);
+        drop(theme);
+        assert_eq!(revision_here(), 2);
+    })
+    .join()
+    .expect("the other thread sets and ends its base theme");
+    assert_eq!(revision_here(), before);
+}
+
+#[test]
 fn colours_follow_the_old_theme_file_rules() {
     let c = |v: Value| theme_color(&v);
     assert_eq!(
@@ -117,15 +141,15 @@ fn the_base_palette_takes_the_file_roles_and_counts_a_revision() {
 fn plugin_pages_get_the_old_css_tokens() {
     let css = plugin_page_css(&tokens::DARK);
     assert!(css.starts_with(":root {\n  color-scheme: dark;\n"));
-    assert!(css.contains("  --arko-text-primary: #FFFFFF;\n"));
-    assert!(css.contains("  --arko-background: #12121280;\n"));
-    assert!(css.contains("  --arko-tab-selected-shadow-radius: 15;\n"));
-    assert!(!css.contains("--arko-tab-selected-border:"));
+    assert!(css.contains("  --ardia-text-primary: #FFFFFF;\n"));
+    assert!(css.contains("  --ardia-background: #12121280;\n"));
+    assert!(css.contains("  --ardia-tab-selected-shadow-radius: 15;\n"));
+    assert!(!css.contains("--ardia-tab-selected-border:"));
     assert!(css.contains(
-        "html, body { margin: 0; padding: 0; background: var(--arko-background, Canvas); color: var(--arko-text, CanvasText); }"
+        "html, body { margin: 0; padding: 0; background: var(--ardia-background, Canvas); color: var(--ardia-text, CanvasText); }"
     ));
-    assert!(css.contains("a { color: var(--arko-accent, LinkText); }"));
-    assert!(css.ends_with("::selection { background: var(--arko-selection, Highlight); }\n"));
+    assert!(css.contains("a { color: var(--ardia-accent, LinkText); }"));
+    assert!(css.ends_with("::selection { background: var(--ardia-selection, Highlight); }\n"));
     assert!(plugin_page_css(&tokens::LIGHT).contains("color-scheme: light;"));
     assert_eq!(ROLE_NAMES.len(), css_roles(&tokens::DARK).len() - 1);
 }

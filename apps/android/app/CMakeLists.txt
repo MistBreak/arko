@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(arkotalk CXX)
+add_library(arkotalk SHARED ../../../packages/phone/android/src/main/cpp/arko_talk.cpp)
+target_compile_features(arkotalk PRIVATE cxx_std_20)
+target_compile_options(arkotalk PRIVATE -Wall -Wextra -Werror -fno-exceptions)
+target_link_libraries(arkotalk dl)

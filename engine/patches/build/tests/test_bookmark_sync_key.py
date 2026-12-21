@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[4]
-ARKO = REPO / 'engine/chromium/src/chrome/browser/arko'
+ARDIA = REPO / 'engine/chromium/src/chrome/browser/ardia'
 
 FIXTURE = r"""
 #include <algorithm>
@@ -115,7 +115,7 @@ size_t Clamp(double, const BookmarkNode*) { return 0; }
 
 SCENARIOS = r"""
 int main() {
-  using namespace arko;
+  using namespace ardia;
   BookmarkModel model;
   const auto* folder = Find(&model, "folder");
   const auto* url = Find(&model, "url");
@@ -192,17 +192,17 @@ int main() {
 class BookmarkSyncKey(unittest.TestCase):
     @unittest.skipUnless(shutil.which('clang++'), 'requires clang++')
     def test_key_updates_preserve_the_node_and_its_children(self):
-        source = (ARKO / 'ac_bookmarks.cc').read_text()
+        source = (ARDIA / 'ac_bookmarks.cc').read_text()
         key = next(line for line in source.splitlines() if line.startswith('constexpr char kSyncKey[]'))
         start = source.index('enum class Result')
         apply = re.search(r'^Result Apply\(.*?^}', source, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(apply)
         end = apply.end()
-        loop_start = source.index('for (const arko::BookmarkOp& op : ops)')
+        loop_start = source.index('for (const ardia::BookmarkOp& op : ops)')
         loop_end = source.index('skipped = static_cast<int>(ops.size())', loop_start)
         batch = """
 base::ListValue InvalidUpdates(BookmarkModel* model,
-                               const std::vector<arko::BookmarkOp>& ops) {
+                               const std::vector<ardia::BookmarkOp>& ops) {
   base::ListValue invalid;
   int applied = 0;
 """ + source[loop_start:loop_end] + """
@@ -210,11 +210,11 @@ base::ListValue InvalidUpdates(BookmarkModel* model,
   return invalid;
 }
 """
-        with tempfile.TemporaryDirectory(prefix='arko-bookmark-sync-key-') as directory:
+        with tempfile.TemporaryDirectory(prefix='ardia-bookmark-sync-key-') as directory:
             cpp = Path(directory) / 'fixture.cc'
             binary = Path(directory) / 'fixture'
-            cpp.write_text(FIXTURE + '\nnamespace arko {\n' + key + '\n'
+            cpp.write_text(FIXTURE + '\nnamespace ardia {\n' + key + '\n'
                            + source[start:end] + '\n}\n' + batch + SCENARIOS)
-            subprocess.run(['clang++', '-std=c++20', '-I', str(ARKO / 'tests/extension_replica'),
+            subprocess.run(['clang++', '-std=c++20', '-I', str(ARDIA / 'tests/extension_replica'),
                             str(cpp), '-o', str(binary)], check=True)
             subprocess.run([str(binary)], check=True)

@@ -13,7 +13,7 @@ may be) and took it out again: it gained nothing, for two reasons.
   `NetworkPredictionOptions::kDefault = kDisabled`), and both preconnect and prerender respect it. Settings › Privacy ›
   Preload pages now turns it on per profile (still off by default).
 - With it on, every prerender was cancelled as its page loaded (`PrerenderFinalStatus::kMojoBinderPolicy`): the page
-  bound ArkoCore's page channel, `arkocore.mojom.ACPageHost`, which Chrome doesn't allow in a prerendered page. That
+  bound ArdiaCore's page channel, `arkocore.mojom.ACPageHost`, which Chrome doesn't allow in a prerendered page. That
   cancelled sites' own speculation-rules prerenders too. Now the page doesn't bind the channel while it prerenders:
   its posts are held (in order, at most 64 posts and 2 MiB) and sent on activation, and `PageChannel::Post` drops any
   post from a prerendering frame as a backstop, so nothing a prerendered page says reaches the tab before it's shown.

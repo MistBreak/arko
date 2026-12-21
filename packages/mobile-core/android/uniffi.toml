@@ -1,0 +1,13 @@
+[crate-roots]
+arko_mobile = "../../../crates/arko-mobile"
+
+[crates.arko_mobile.bindings.kotlin]
+package_name = "com.arko.mobile"
+cdylib_name = "arko_mobile"
+android = true
+generate_immutable_records = true
+omit_checksums = false
+
+[crates.arko_mobile.bindings.kotlin.rename]
+"Core.close" = "shutdown"
+"EventStream.close" = "stop"

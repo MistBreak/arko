@@ -132,11 +132,13 @@ small-order key's trivial signature; that can't matter for a release, since inst
 `scripts/linux/linux-update.pem`, but it's recorded.
 
 `crates/arko-update-verify` is the command line called by both the Linux root helper (`lib/arko/arko-update-verify`,
-built static for `x86_64-unknown-linux-musl` by `scripts/linux/update-verify.sh`) and the Windows updater
+built static for `x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl` by `scripts/linux/update-verify.sh`) and the Windows updater
 (`arko-update-verify.exe`, built static with `+crt-static`): `version <V>`, `manifest` and `package` over
-`verify_linux_update`, and `windows-manifest` and `windows-package` over `verify_windows_update`, with no rule of its
+`verify_linux_update_for`, and `windows-manifest` and `windows-package` over `verify_windows_update`, with no rule of its
 own besides reading the key's PEM, capping and refusing to follow its inputs (including Windows reparse points), and
-hashing the package. `--channel stable` makes both refuse a signed nightly manifest (`manifest`, from
+hashing the package. The Linux helper passes `--cpu x64` or `--cpu arm64` for both checks. Every package name in
+the signed manifest must match that CPU. Omitting the flag retains the x64 behavior of the original CLI and
+`arko_update_verify_linux` C ABI. `--channel stable` makes both refuse a signed nightly manifest (`manifest`, from
 `UpdateError::Channel`); `nightly`, the default, takes both, as the C entry points do. It links `arko-update-core` as a Rust crate, not `libarko_update`, and nothing in `BUILD.gn`
 builds it, so no engine key moves.
 
@@ -162,9 +164,9 @@ libraries export exactly the 4 functions the header declares (`tests/check_expor
 
 The Mac and iPhone link the merged archive: `crates/arko-apple-ffi` re-exports `arko-ffi` and `arko-import-ffi` and
 builds `libarko_apple`, which exports exactly the 19 functions of `arko_core.h` and `arko_import.h` together.
-`scripts/build-xcframework.sh` packs it into `ArkoCoreRS.xcframework` with both headers in the `ArkoCoreRS` module,
+`scripts/build-xcframework.sh` packs it into `ArdiaCoreRS.xcframework` with both headers in the `ArdiaCoreRS` module,
 so `packages/sync` and `packages/import` (`ChromiumBookmarks.swift`, through the `ArkoSync` pod and the sync
-package's `ArkoCoreRS` product) share one Rust standard library. The engines never read this crate, so no engine
+package's `ArdiaCoreRS` product) share one Rust standard library. The engines never read this crate, so no engine
 key moves.
 
 The Mac calls `arko_import_chromium_bookmarks` for every Chrome-family profile. Swift still finds the profile and

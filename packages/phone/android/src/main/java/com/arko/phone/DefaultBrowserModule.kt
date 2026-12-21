@@ -2,7 +2,7 @@ package com.arko.phone
 
 import android.content.ActivityNotFoundException
 import android.content.Context
-import com.mistbreak.github.io/arkomodel.AndroidSystemActions
+import com.arko.appmodel.AndroidSystemActions
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Queues

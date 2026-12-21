@@ -11,7 +11,7 @@ export type OtlpLogRecord = {
 export type QueuedEvent = { uuid: string; event: string; distinct_id: string; timestamp: string; properties: Record<string, unknown> };
 
 export const EVENTS_SCOPE = "arko.analytics";
-export const LOGS_SCOPE = "mistbreak.github.io/arko";
+export const LOGS_SCOPE = "arko.app";
 
 function otlpValue(value: unknown): OtlpValue | null {
   switch (typeof value) {

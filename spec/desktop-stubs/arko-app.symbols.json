@@ -1,0 +1,7 @@
+{
+  "source": "crates/arko-app/src/symbols/platform.rs",
+  "stubs": {
+    "mask": "tracked:#5077",
+    "render": "tracked:#5077"
+  }
+}

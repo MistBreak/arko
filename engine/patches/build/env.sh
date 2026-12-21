@@ -1,16 +1,16 @@
 export CB="${AC_CHROMIUM_BUILD:-$HOME/chromium-build}"
 _ac_repo="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../../.." && pwd)"
-[[ -f "$_ac_repo/engine/patches/series" ]] || _ac_repo="$HOME/Documents/arko"
+[[ -f "$_ac_repo/engine/patches/series" ]] || _ac_repo="$HOME/Documents/ardia"
 export AC_REPO="${AC_REPO:-$_ac_repo}"
 unset _ac_repo
 export DEPOT_TOOLS_UPDATE=0
 export PATH="$CB/depot_tools:$PATH"
-export CHROMIUM_VERSION=158.0.8127.107
-export HELIUM_TAG=0.22.6
-export HELIUM_MACOS_TAG=0.22.6.1
+export CHROMIUM_VERSION=159.0.8154.112
+export HELIUM_TAG=0.23.4
+export HELIUM_MACOS_TAG=0.23.4.1
 export HELIUM_DIR="$CB/helium"
 export HELIUM_MACOS_DIR="$CB/helium-macos"
-export HELIUM_LINUX_TAG=0.22.6.1
+export HELIUM_LINUX_TAG=0.23.4.1
 export HELIUM_LINUX_DIR="$CB/helium-linux"
 _ac_target_config=$(python3 "$(dirname "${BASH_SOURCE[0]:-$0}")/target_config.py" --shell) || return $?
 eval "$_ac_target_config"

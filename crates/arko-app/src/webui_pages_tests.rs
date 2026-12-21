@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
 use arko_engine::MockBrowserEngine;
+use arko_state::Action;
 use arko_state::ids::IdGen;
-use arko_state::persistence::session::SessionData;
 use arko_state::windows::WindowKind;
-use arko_state::{Action, BrowserState, BrowserStore};
 use arko_ui::UiHost;
 use arko_ui::settings::SettingsWindowView;
 use arko_ui::settings::rows::Pane;
@@ -16,10 +15,9 @@ use crate::{AppCoordinator, CoordinatorConfig, telemetry_events, webui_pages};
 fn the_active_settings_window_pane_reaches_native_crash_context(cx: &mut TestAppContext) {
     let started = crate::telemetry::test_client::start_isolated(true);
     let _counting = arko_telemetry::counts::counting_scope(arko_telemetry::consent_now());
-    let store = Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(SessionData::fresh(Default::default()), 1_795_000_000_000),
-        IdGen::with_launch("settings-crash-context"),
-    ));
+    let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+        "settings-crash-context",
+    )));
     let app = AppCoordinator::new(
         Arc::clone(&store),
         Arc::new(MockBrowserEngine::started()),

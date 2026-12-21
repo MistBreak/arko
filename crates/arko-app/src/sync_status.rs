@@ -88,6 +88,7 @@ where
         .name("arko-sync-folder".into())
         .spawn(move || {
             let _counting = carried.enter();
+            arko_platform::scheduling::ThreadRole::Utility.apply();
             let (state, exists) = probe_fn(target.as_deref());
             let Some(coordinator) = me.upgrade() else {
                 return;
@@ -277,6 +278,7 @@ impl AppCoordinator {
             .name("arko-sync-status".into())
             .spawn(move || {
                 let _counting = carried.enter();
+                arko_platform::scheduling::ThreadRole::Utility.apply();
                 let status = read_status(&data_dir);
                 if let Some(coordinator) = me.upgrade() {
                     coordinator.post(move |coordinator| {
@@ -420,13 +422,7 @@ mod tests {
     }
 
     fn test_coordinator() -> std::sync::Arc<AppCoordinator> {
-        let store = std::sync::Arc::new(arko_state::BrowserStore::in_memory(
-            arko_state::BrowserState::from_session(
-                arko_state::persistence::session::SessionData::fresh(
-                    arko_state::persistence::session::LoadOptions::default(),
-                ),
-                1_795_000_000_000,
-            ),
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             arko_state::ids::IdGen::with_launch("syncstatus"),
         ));
         let engine: std::sync::Arc<dyn arko_engine::BrowserEngine> =

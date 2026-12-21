@@ -2,7 +2,7 @@ use std::any::Any;
 use std::sync::{Arc, Weak};
 
 use arko_state::windows::{Toast, ToastKind};
-use arko_state::{Action, BrowserState, TabId};
+use arko_state::{Action, BrowserState, ProfileId, TabId};
 use serde_json::{Value, json};
 
 use arko_ui::UiHost as _;
@@ -12,6 +12,14 @@ use crate::coordinator::AppCoordinator;
 pub type Done = Box<dyn FnOnce(Result<Value, String>) + Send>;
 pub type Guard = Box<dyn Any + Send>;
 pub type Watcher = Box<dyn Fn(Arc<BrowserState>) + Send + Sync>;
+
+#[derive(Clone, Debug)]
+pub struct StateUpdate {
+    pub state: Arc<BrowserState>,
+    pub history_deleted_profiles: Vec<ProfileId>,
+}
+
+pub type UpdateWatcher = Box<dyn Fn(StateUpdate) + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DevtoolsOp {
@@ -39,7 +47,24 @@ pub trait V3Env: Send + Sync {
 
     fn watch(&self, changed: Watcher) -> Option<Guard>;
 
+    fn watch_updates(&self, changed: UpdateWatcher) -> Option<Guard> {
+        self.watch(Box::new(move |state| {
+            changed(StateUpdate {
+                state,
+                history_deleted_profiles: Vec::new(),
+            });
+        }))
+    }
+
     fn dispatch(&self, action: Action) -> Result<Option<TabId>, String>;
+
+    fn dispatch_outcome(&self, action: Action) -> Result<arko_state::actions::Outcome, String> {
+        self.dispatch(action)
+            .map(|tab| arko_state::actions::Outcome {
+                tab,
+                ..Default::default()
+            })
+    }
 
     fn control(&self, method: &str, params: Value, done: Done);
 
@@ -47,7 +72,17 @@ pub trait V3Env: Send + Sync {
 
     fn changed(&self);
 
+    fn restore_migrated_control(&self) -> Result<(), String> {
+        Err("Command Line control is unavailable".into())
+    }
+
+    fn turn_on_control(&self) -> Result<(), String> {
+        Err("Command Line control is unavailable".into())
+    }
+
     fn theme_stale(&self) {}
+
+    fn official_updated(&self, _name: &str) {}
 
     fn toast(&self, title: &str, message: &str);
 
@@ -243,11 +278,51 @@ impl V3Env for CoordinatorV3Env {
         })
     }
 
+    fn watch_updates(&self, changed: UpdateWatcher) -> Option<Guard> {
+        self.with(|c| {
+            let topics = arko_state::Topics::PROFILES
+                | arko_state::Topics::WINDOWS
+                | arko_state::Topics::TABS
+                | arko_state::Topics::GROUPS
+                | arko_state::Topics::SPLITS
+                | arko_state::Topics::CLOSED
+                | arko_state::Topics::SETTINGS
+                | arko_state::Topics::FOCUS
+                | arko_state::Topics::PINS
+                | arko_state::Topics::DOWNLOADS
+                | arko_state::Topics::HISTORY
+                | arko_state::Topics::BOOKMARKS
+                | arko_state::Topics::LIVE
+                | arko_state::Topics::CHROME;
+            let subscription =
+                c.store()
+                    .subscribe(arko_state::Interest::Topics(topics), move |update| {
+                        changed(StateUpdate {
+                            state: Arc::clone(&update.state),
+                            history_deleted_profiles: update
+                                .changes
+                                .history_deleted_profiles
+                                .clone(),
+                        });
+                    });
+            Box::new(subscription) as Guard
+        })
+    }
+
     fn dispatch(&self, action: Action) -> Result<Option<TabId>, String> {
         self.with(|c| {
             c.store()
                 .dispatch(action)
                 .map(|outcome| outcome.tab)
+                .map_err(|error| error.to_string())
+        })
+        .unwrap_or_else(|| Err("Arko is closing".into()))
+    }
+
+    fn dispatch_outcome(&self, action: Action) -> Result<arko_state::actions::Outcome, String> {
+        self.with(|c| {
+            c.store()
+                .dispatch(action)
                 .map_err(|error| error.to_string())
         })
         .unwrap_or_else(|| Err("Arko is closing".into()))
@@ -336,6 +411,29 @@ impl V3Env for CoordinatorV3Env {
         });
     }
 
+    fn restore_migrated_control(&self) -> Result<(), String> {
+        self.with(|c| c.restore_migrated_control())
+            .unwrap_or_else(|| Err("Arko is closing".into()))
+    }
+
+    fn turn_on_control(&self) -> Result<(), String> {
+        self.with(|c| {
+            let on = arko_state::settings::SettingsPatch::new()
+                .set(crate::program_control::CONTROL_KEY, true);
+            c.store()
+                .dispatch_if(
+                    Action::UpdateSettings {
+                        patch: on,
+                        from_sync: false,
+                    },
+                    |state| !state.settings.cli_control,
+                )
+                .map_err(|problem| problem.to_string())?;
+            c.restore_migrated_control()
+        })
+        .unwrap_or_else(|| Err("Arko is closing".into()))
+    }
+
     fn changed(&self) {
         self.with(|c| {
             c.signal.emit(arko_ui::host_data::HostTopics::PLUGINS);
@@ -345,6 +443,18 @@ impl V3Env for CoordinatorV3Env {
 
     fn theme_stale(&self) {
         self.with(|c| c.theme_stale());
+    }
+
+    fn official_updated(&self, name: &str) {
+        if name == super::CONTROL_PLUGIN {
+            self.with(|c| {
+                c.post(|c| {
+                    if c.program_control_on() {
+                        c.sync_control_server();
+                    }
+                })
+            });
+        }
     }
 
     fn engine_call(&self, profile: &str, service: &str, args: Value, done: Done) {
@@ -391,6 +501,7 @@ impl V3Env for CoordinatorV3Env {
 
     fn theme_overlay(&self, overlay: Option<arko_theme::plugin_overlay::Overlay>) {
         if arko_theme::plugin_overlay::set_overlay(overlay) {
+            crate::config_theme::publish_font_and_symbols();
             self.with(|c| {
                 c.theme_stale();
                 c.signal.emit(arko_ui::host_data::HostTopics::PLUGINS);
@@ -400,29 +511,11 @@ impl V3Env for CoordinatorV3Env {
     }
 
     fn webkit_scripts(&self, owner: &str, plan: super::webkit_bridge::WebKitPlan) {
-        #[cfg(target_os = "macos")]
-        {
-            let owner = owner.to_owned();
-            self.with(|c| c.post(move |_| crate::webkit::plugin_scripts::set(&owner, plan)));
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (owner, plan);
-        }
+        crate::webkit::post_plugin_scripts(&self.coordinator, owner, plan);
     }
 
     fn webkit_bridge(&self, owner: &str, frame: Value) {
-        #[cfg(target_os = "macos")]
-        {
-            let owner = owner.to_owned();
-            self.with(|c| {
-                c.post(move |_| crate::webkit::plugin_scripts::bridge_frame(&owner, &frame))
-            });
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (owner, frame);
-        }
+        crate::webkit::post_plugin_frame(&self.coordinator, owner, frame);
     }
 
     fn toast(&self, title: &str, message: &str) {

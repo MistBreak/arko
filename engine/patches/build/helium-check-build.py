@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a built engine for what Arko leaves out of Helium: its uBlock Origin, its onboarding page, the non-free
+"""Check a built engine for what Ardia leaves out of Helium: its uBlock Origin, its onboarding page, the non-free
 search engine data, and Helium's own hosts.
 
   helium-check-build.py [--out OUT_DIR] [--framework FRAMEWORK] [--pak PAK]…
@@ -35,7 +35,7 @@ OMITTED_CODE = {
     'Helium\'s uBlock Origin': [b'\xc2\xb5Block', b'uBlock0'],
     'Helium\'s onboarding page': [b'helium-onboarding', b'Instrument Sans'],
 }
-HOSTS = [b'helium.computer', b'imput.net', b'services.helium']
+HOSTS = [b'helium.computer', b'imput.net', b'services.helium', b'heliumconnectivitycheck.com']
 BRAND = [b'Helium', b'helium://']
 
 

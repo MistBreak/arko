@@ -1,0 +1,38 @@
+[package]
+name = "arko-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "arko_mobile"
+doctest = false
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+arko-flight-recorder.workspace = true
+arko-browsing-core.workspace = true
+arko-content-rules.workspace = true
+arko-omnibox.workspace = true
+arko-theme.workspace = true
+serde_json.workspace = true
+arko-mobile-store.workspace = true
+arko-mobile-ux.workspace = true
+arko-mobile-sync = { path = "../arko-mobile-sync" }
+arko-ffi = { path = "../../packages/core-rs/crates/arko-ffi", default-features = false, features = ["rustcrypto"] }
+arko-import-ffi = { path = "../../packages/core-rs/crates/arko-import-ffi" }
+uniffi = { version = "=0.33.0", default-features = false, features = ["macro-scaffolding"] }
+tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "sync", "macros"] }
+thiserror.workspace = true
+arko-sync-core = { workspace = true, features = ["rustcrypto"] }
+zeroize.workspace = true
+parking_lot.workspace = true
+
+[dev-dependencies]
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+tempfile = "3"
+tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "sync", "macros", "time"] }
+
+[lints]
+workspace = true

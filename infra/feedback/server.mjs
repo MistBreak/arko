@@ -26,7 +26,7 @@ production env:
   OBJECTS_HOST            SeaweedFS filer host, port 8888 (required)
   COLLECTOR_HOST          OpenTelemetry collector host, port 4318 (required)
   GITHUB_ISSUES_TOKEN     token that can open issues; without it no issue is opened
-  GITHUB_REPO             default arko-browser/arko
+  GITHUB_REPO             default MistBreak/arko
   DASHBOARD_URL           default https://dash.mistbreak.github.io/arko
   PUBLIC_URL              origin used in upload_urls, default https://mistbreak.github.io/arko
   DONATE_STRIPE_KEY       Stripe restricted key with Checkout Sessions write, Subscriptions read and Prices read; without it monthly
@@ -91,7 +91,7 @@ if (values.local !== undefined) {
     host: values.host ?? "0.0.0.0",
     store: seaweedStore(env.OBJECTS_HOST),
     events: otlpEvents(env.COLLECTOR_HOST),
-    issues: env.GITHUB_ISSUES_TOKEN ? githubIssues(env.GITHUB_ISSUES_TOKEN, env.GITHUB_REPO || "arko-browser/arko") : null,
+    issues: env.GITHUB_ISSUES_TOKEN ? githubIssues(env.GITHUB_ISSUES_TOKEN, env.GITHUB_REPO || "MistBreak/arko") : null,
     secret,
     publicUrl: () => publicUrl,
     rateLimits: true,

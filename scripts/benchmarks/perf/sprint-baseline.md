@@ -58,7 +58,7 @@ Phases (medians, same runs):
 
 | Phase | 1 tab, warm (round A) | big session, warm |
 |---|---|---|
-| t0 → JS running (process start, framework, ArkoCore, bundle eval) | 387 ms (79% of content) | 499 ms |
+| t0 → JS running (process start, framework, ArdiaCore, bundle eval) | 387 ms (79% of content) | 499 ms |
 | JS running → window's content committed (first React commit) | 113 | 601 |
 | content committed → page's first frame | 94 | 107 |
 | first frame → first paint | 30 | 70 |

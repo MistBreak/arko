@@ -27,7 +27,7 @@ printf '%s' "$STUB_FEED"
 
 const gh = `#!/usr/bin/env bash
 echo "gh $*" >> "$STUB_GH_LOG"
-[ "$1 $2 $3" = "api --paginate repos/arko-browser/arko/releases?per_page=100" ] || { echo "unexpected: gh $*" >&2; exit 2; }
+[ "$1 $2 $3" = "api --paginate repos/MistBreak/arko/releases?per_page=100" ] || { echo "unexpected: gh $*" >&2; exit 2; }
 [ "\${STUB_GH_FAIL:-}" != 1 ] || exit 1
 printf '%s' "$STUB_CARRIED"
 `;

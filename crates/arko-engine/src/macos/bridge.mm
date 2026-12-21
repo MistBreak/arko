@@ -4,15 +4,18 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
-#import "ArkoCore.h"
+#import "ArdiaCore.h"
 #import "answers.h"
+#import "code_range.h"
 #import "bridge.h"
 #import "pip/ACPiPHost.h"
 #import "capture/ACCapture.h"
+#import "sheets/instant_sheets.h"
+#import "tab_adopt.h"
 
 @interface ACPageCover : NSView
 @property(nonatomic, readonly) uint64_t serial;
-+ (void)coverTab:(ArkoCoreTab *)tab keepingShape:(BOOL)keepsShape then:(void (^)(uint64_t cover))then;
++ (void)coverTab:(ArdiaCoreTab *)tab keepingShape:(BOOL)keepsShape then:(void (^)(uint64_t cover))then;
 - (void)uncover:(BOOL)fade;
 @end
 
@@ -21,16 +24,16 @@
   BOOL _keepsShape;
 }
 
-+ (void)coverTab:(ArkoCoreTab *)tab keepingShape:(BOOL)keepsShape then:(void (^)(uint64_t cover))then {
++ (void)coverTab:(ArdiaCoreTab *)tab keepingShape:(BOOL)keepsShape then:(void (^)(uint64_t cover))then {
   static uint64_t lastSerial = 0;
   NSView *page = tab.view;
   if (!page.window || page.isHiddenOrHasHiddenAncestor) return then(0);
-  __weak ArkoCoreTab *weakTab = tab;
+  __weak ArdiaCoreTab *weakTab = tab;
   __weak NSWindow *weakWindow = page.window;
   __weak NSView *weakHost = page.superview;
   [tab copyPicture:0.25
         completion:^(CGImageRef picture) {
-          ArkoCoreTab *t = weakTab;
+          ArdiaCoreTab *t = weakTab;
           NSView *now = t.view;
           if (!picture || !now.window || now.window != weakWindow || now.superview != weakHost) return then(0);
           ACPageCover *cover = [[ACPageCover alloc] initWithFrame:now.bounds picture:picture];
@@ -263,11 +266,23 @@ bool gPageScriptPending = false;
 bool gScrollObserverWanted = false;
 std::atomic<bool> gGuardInstalled{false};
 
-NSString *const kBadArgument = @"ArkoBadArgument";
-NSString *const kUnknownProfile = @"ArkoUnknownProfile";
+NSString *const kBadArgument = @"ArdiaBadArgument";
+NSString *const kUnknownProfile = @"ArdiaUnknownProfile";
+NSString *const kUnsupported = @"ArdiaUnsupported";
 
 [[noreturn]] void Bad(NSString *what) {
   @throw [NSException exceptionWithName:kBadArgument reason:what userInfo:nil];
+}
+
+NSString *ContainerOf(NSDictionary *args) {
+  NSString *container = args[@"container"];
+  return [container isKindOfClass:NSString.class] && container.length ? container : nil;
+}
+
+void NeedContainers(id target, SEL selector) {
+  if (![target respondsToSelector:selector]) {
+    @throw [NSException exceptionWithName:kUnsupported reason:@"this engine build has no tab containers" userInfo:nil];
+  }
 }
 
 NSString *Text(const char *text) {
@@ -731,15 +746,15 @@ void Complete(uint64_t request, int32_t status, NSDictionary *payload, NSData *b
 }
 
 Class EngineClass() {
-  return NSClassFromString(@"ArkoCoreEngine");
+  return NSClassFromString(@"ArdiaCoreEngine");
 }
 
 Class WindowClass() {
-  return NSClassFromString(@"ArkoCoreWindow");
+  return NSClassFromString(@"ArdiaCoreWindow");
 }
 
 Class PageViewClass() {
-  return NSClassFromString(@"ArkoCorePageView");
+  return NSClassFromString(@"ArdiaCorePageView");
 }
 
 NSView *RenderViewIn(Class pageView, NSView *view) {
@@ -762,7 +777,7 @@ NSView *TabViewAround(NSView *renderView) {
   return renderView;
 }
 
-ArkoCoreEngine *SharedEngine() {
+ArdiaCoreEngine *SharedEngine() {
   Class engine = EngineClass();
   return engine ? [engine sharedEngine] : nil;
 }
@@ -771,6 +786,22 @@ ArkoCoreEngine *SharedEngine() {
 
 namespace guard {
 bool Owns(Class cls, SEL selector);
+
+Method DisabledOcclusionChecker(int32_t argc, const char *const *argv) {
+  if (!gGuardInstalled.load()) return nullptr;
+  for (int32_t i = 1; i < argc && argv[i] && strcmp(argv[i], "--") != 0; ++i) {
+    if (strcmp(argv[i], "--disable-backgrounding-occluded-windows") != 0) continue;
+    Class checker = NSClassFromString(@"WindowOcclusionCheckerMac");
+    SEL selector = @selector(sharedInstance);
+    if (checker && Owns(object_getClass(checker), selector)) return class_getClassMethod(checker, selector);
+    break;
+  }
+  return nullptr;
+}
+
+id NoOcclusionChecker(id, SEL) {
+  return nil;
+}
 }
 
 namespace hosted {
@@ -1135,24 +1166,24 @@ uint64_t gNextConfirm = 0;
 
 }
 
-@interface ABEngineDelegate : NSObject <ArkoCoreEngineDelegate>
+@interface ABEngineDelegate : NSObject <ArdiaCoreEngineDelegate>
 @end
 
-@interface ABWindowDelegate : NSObject <ArkoCoreWindowDelegate>
+@interface ABWindowDelegate : NSObject <ArdiaCoreWindowDelegate>
 @end
 
-@interface ABTabDelegate : NSObject <ArkoCoreTabDelegate>
+@interface ABTabDelegate : NSObject <ArdiaCoreTabDelegate>
 @end
 
-@interface ABScrollObserver : NSObject <ArkoCorePageScrollObserver>
+@interface ABScrollObserver : NSObject <ArdiaCorePageScrollObserver>
 @end
 
-@interface ABPopupWindow : NSObject <ArkoCoreWindowDelegate>
-+ (BOOL)openTab:(ArkoCoreTab *)tab home:(ArkoCoreWindow *)home opener:(ArkoCoreTab *)opener;
-+ (void)tabChanged:(ArkoCoreTab *)tab;
+@interface ABPopupWindow : NSObject <ArdiaCoreWindowDelegate>
++ (BOOL)openTab:(ArdiaCoreTab *)tab home:(ArdiaCoreWindow *)home opener:(ArdiaCoreTab *)opener;
++ (void)tabChanged:(ArdiaCoreTab *)tab;
 + (NSUInteger)openCount;
-+ (BOOL)askExternalApp:(NSDictionary<NSString *, id> *)request forTab:(ArkoCoreTab *)tab;
-+ (void)dismissExternalAsksForTab:(ArkoCoreTab *)tab;
++ (BOOL)askExternalApp:(NSDictionary<NSString *, id> *)request forTab:(ArdiaCoreTab *)tab;
++ (void)dismissExternalAsksForTab:(ArdiaCoreTab *)tab;
 @end
 
 namespace {
@@ -1177,16 +1208,16 @@ ABScrollObserver *ScrollObserver() {
   return observer;
 }
 
-uint64_t TabIdent(ArkoCoreTab *tab) {
+uint64_t TabIdent(ArdiaCoreTab *tab) {
   if (!tab) return 0;
   const uint64_t ident = [Tabs() idFor:tab];
-  if (tab.delegate != (id)TabDelegate()) tab.delegate = TabDelegate();
+  arko_tab_adopt::Adopt(tab, TabDelegate());
   return ident;
 }
 
 constexpr NSUInteger kUnclaimedExternalAsksKept = 8;
 
-NSMapTable<ArkoCoreTab *, NSMutableArray<NSDictionary *> *> *UnclaimedExternalAsks() {
+NSMapTable<ArdiaCoreTab *, NSMutableArray<NSDictionary *> *> *UnclaimedExternalAsks() {
   static NSMapTable *asks = [NSMapTable weakToStrongObjectsMapTable];
   return asks;
 }
@@ -1201,9 +1232,9 @@ PopupExternalAppTestHooks *g_popup_external_app_test_hooks = nullptr;
 
 void ForgetUnclaimedExternalAsk(NSString *requestId) {
   if (!requestId.length) return;
-  NSMapTable<ArkoCoreTab *, NSMutableArray<NSDictionary *> *> *table = UnclaimedExternalAsks();
-  NSArray<ArkoCoreTab *> *tabs = [[table keyEnumerator] allObjects];
-  for (ArkoCoreTab *tab in tabs) {
+  NSMapTable<ArdiaCoreTab *, NSMutableArray<NSDictionary *> *> *table = UnclaimedExternalAsks();
+  NSArray<ArdiaCoreTab *> *tabs = [[table keyEnumerator] allObjects];
+  for (ArdiaCoreTab *tab in tabs) {
     NSMutableArray<NSDictionary *> *held = [table objectForKey:tab];
     for (NSInteger i = (NSInteger)held.count - 1; i >= 0; --i) {
       if ([OptStr(held[i], @"id") isEqualToString:requestId]) [held removeObjectAtIndex:i];
@@ -1222,7 +1253,7 @@ void ResolveExternalAppInEngine(NSString *requestId, BOOL open, BOOL remember) {
   [EngineClass() resolveExternalApp:requestId open:open remember:remember];
 }
 
-void DropUnclaimedExternalAsks(ArkoCoreTab *tab) {
+void DropUnclaimedExternalAsks(ArdiaCoreTab *tab) {
   if (!tab) return;
   NSArray<NSDictionary *> *stale = [[UnclaimedExternalAsks() objectForKey:tab] copy];
   [UnclaimedExternalAsks() removeObjectForKey:tab];
@@ -1232,27 +1263,27 @@ void DropUnclaimedExternalAsks(ArkoCoreTab *tab) {
   }
 }
 
-void EmitPopupExternalAsk(ArkoCoreTab *tab, NSDictionary<NSString *, id> *request) {
+void EmitPopupExternalAsk(ArdiaCoreTab *tab, NSDictionary<NSString *, id> *request) {
   NSMutableDictionary *sent = [request mutableCopy];
   sent[@"askedInPopupWindow"] = @YES;
   Emit(@{@"event" : @"externalApp", @"tab" : @(TabIdent(tab)), @"request" : sent});
 }
 
-uint64_t ProfileIdent(ArkoCoreProfile *profile) {
+uint64_t ProfileIdent(ArdiaCoreProfile *profile) {
   return [Profiles() idFor:profile];
 }
 
-uint64_t HeldProfileIdent(ArkoCoreProfile *profile) {
+uint64_t HeldProfileIdent(ArdiaCoreProfile *profile) {
   const uint64_t ident = ProfileIdent(profile);
   [Profiles() hold:ident];
   return ident;
 }
 
-uint64_t WindowIdent(ArkoCoreWindow *window) {
+uint64_t WindowIdent(ArdiaCoreWindow *window) {
   return [Windows() knownIdFor:window];
 }
 
-void ObserveClose(ArkoCoreWindow *coreWindow, uint64_t ident) {
+void ObserveClose(ArdiaCoreWindow *coreWindow, uint64_t ident) {
   NSWindow *window = coreWindow.window;
   if (!window) return;
   __block id observer = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowWillCloseNotification
@@ -1281,10 +1312,10 @@ void StyleBrowserWindow(NSWindow *window) {
   window.tabbingMode = NSWindowTabbingModeDisallowed;
 }
 
-ArkoCoreWindow *MakeWindow(NSRect rect) {
+ArdiaCoreWindow *MakeWindow(NSRect rect) {
   Class windowClass = WindowClass();
   if (!windowClass) return nil;
-  ArkoCoreWindow *window = [[windowClass alloc] initWithContentRect:rect];
+  ArdiaCoreWindow *window = [[windowClass alloc] initWithContentRect:rect];
   if (!window || !window.window) return nil;
   StyleBrowserWindow(window.window);
   window.delegate = WindowDelegate();
@@ -1295,26 +1326,26 @@ ArkoCoreWindow *MakeWindow(NSRect rect) {
   return window;
 }
 
-ArkoCoreTab *TabFor(uint64_t ident) {
-  ArkoCoreTab *tab = [Tabs() objectFor:ident];
+ArdiaCoreTab *TabFor(uint64_t ident) {
+  ArdiaCoreTab *tab = [Tabs() objectFor:ident];
   return tab.closed ? nil : tab;
 }
 
-ArkoCoreProfile *ProfileFor(uint64_t ident) {
-  ArkoCoreProfile *profile = [Profiles() objectFor:ident];
+ArdiaCoreProfile *ProfileFor(uint64_t ident) {
+  ArdiaCoreProfile *profile = [Profiles() objectFor:ident];
   return profile.destroyed ? nil : profile;
 }
 
-ArkoCoreTab *NeedTab(NSDictionary *args, NSString *key) {
-  ArkoCoreTab *tab = TabFor(Ident(args, key));
+ArdiaCoreTab *NeedTab(NSDictionary *args, NSString *key) {
+  ArdiaCoreTab *tab = TabFor(Ident(args, key));
   if (!tab) Bad([NSString stringWithFormat:@"%@ is not an open tab", key]);
   return tab;
 }
 
-ArkoCoreProfile *NeedProfile(NSDictionary *args, NSString *key) {
+ArdiaCoreProfile *NeedProfile(NSDictionary *args, NSString *key) {
   const uint64_t ident = Ident(args, key);
   if (!ident) Bad([NSString stringWithFormat:@"%@ must be a profile id", key]);
-  ArkoCoreProfile *profile = ProfileFor(ident);
+  ArdiaCoreProfile *profile = ProfileFor(ident);
   if (!profile) {
     @throw [NSException exceptionWithName:kUnknownProfile
                                    reason:[NSString stringWithFormat:@"%@ is not a loaded profile", key]
@@ -1349,7 +1380,7 @@ NSColor *ColorFrom(id value) {
 }
 
 void ApplyPageScript() {
-  ArkoCoreEngine *engine = SharedEngine();
+  ArdiaCoreEngine *engine = SharedEngine();
   if (!engine) return;
   engine.pageScript = gPageScript;
   gPageScriptPending = false;
@@ -1369,7 +1400,7 @@ bool Listening() {
   if (gPageScriptPending) ApplyPageScript();
   if (gScrollObserverWanted) [PageViewClass() setScrollObserver:ScrollObserver()];
   if (gGuardInstalled.load() && NSApp) [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-  if (ArkoCoreProfile *profile = SharedEngine().defaultProfile) HeldProfileIdent(profile);
+  if (ArdiaCoreProfile *profile = SharedEngine().defaultProfile) HeldProfileIdent(profile);
   Emit(@{@"event" : @"started"});
 }
 
@@ -1405,33 +1436,43 @@ bool Listening() {
   Emit(@{@"event" : @"quitCancelled"});
 }
 
-- (ArkoCoreWindow *)engineWindowForNewBrowserOfProfile:(ArkoCoreProfile *)profile type:(NSString *)type {
+- (ArdiaCoreWindow *)engineWindowForNewBrowserOfProfile:(ArdiaCoreProfile *)profile type:(NSString *)type {
   const uint64_t profileId = ProfileIdent(profile);
   const uint64_t answer = Hosted() && gHost.new_window ? gHost.new_window(gHost.context, profileId, type.UTF8String ?: "") : 0;
+  if (!answer && [type isEqualToString:@"app"] && Hosted()) {
+    NSWindow *opener = nil;
+    for (ArdiaCoreWindow *core in [Windows() liveObjects]) {
+      if (core.window.isKeyWindow && core.activeProfile == profile) {
+        opener = core.window;
+        break;
+      }
+    }
+    arko_host::ChromeAppWindowFrom(opener);
+  }
   if (!answer) return nil;
   if (answer != ARKO_BRIDGE_CREATE_WINDOW) {
-    ArkoCoreWindow *existing = [Windows() objectFor:answer];
+    ArdiaCoreWindow *existing = [Windows() objectFor:answer];
     return existing.window ? existing : nil;
   }
-  ArkoCoreWindow *window = MakeWindow(NSMakeRect(0, 0, 1360, 860));
+  ArdiaCoreWindow *window = MakeWindow(NSMakeRect(0, 0, 1360, 860));
   if (!window) return nil;
   Emit(@{@"event" : @"windowCreatedByEngine", @"window" : @(WindowIdent(window)), @"profile" : @(profileId), @"kind" : type ?: @""});
   return window;
 }
 
-- (void)engine:(ArkoCoreEngine *)engine permissionRequest:(NSDictionary<NSString *, id> *)request tab:(ArkoCoreTab *)tab {
+- (void)engine:(ArdiaCoreEngine *)engine permissionRequest:(NSDictionary<NSString *, id> *)request tab:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"permissionRequest", @"tab" : @(TabIdent(tab)), @"request" : request ?: @{}});
 }
 
-- (void)engine:(ArkoCoreEngine *)engine permissionRequestDismissed:(NSString *)requestId {
+- (void)engine:(ArdiaCoreEngine *)engine permissionRequestDismissed:(NSString *)requestId {
   Emit(@{@"event" : @"permissionDismissed", @"requestId" : requestId ?: @""});
 }
 
-- (void)engine:(ArkoCoreEngine *)engine extensionSidePanel:(NSDictionary<NSString *, id> *)panel tab:(ArkoCoreTab *)tab {
+- (void)engine:(ArdiaCoreEngine *)engine extensionSidePanel:(NSDictionary<NSString *, id> *)panel tab:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"extensionSidePanel", @"tab" : @(TabIdent(tab)), @"panel" : panel ?: @{}});
 }
 
-- (BOOL)engine:(ArkoCoreEngine *)engine extensionActionPopup:(NSDictionary<NSString *, id> *)popup tab:(ArkoCoreTab *)tab {
+- (BOOL)engine:(ArdiaCoreEngine *)engine extensionActionPopup:(NSDictionary<NSString *, id> *)popup tab:(ArdiaCoreTab *)tab {
   const uint64_t tabId = TabIdent(tab);
   NSDictionary *payload = popup ?: @{};
   if (!Decide(@{@"question" : @"extensionActionPopup", @"tab" : @(tabId), @"payload" : payload}, false)) return NO;
@@ -1439,7 +1480,7 @@ bool Listening() {
   return YES;
 }
 
-- (BOOL)engine:(ArkoCoreEngine *)engine extensionActionShortcut:(NSDictionary<NSString *, id> *)shortcut tab:(ArkoCoreTab *)tab {
+- (BOOL)engine:(ArdiaCoreEngine *)engine extensionActionShortcut:(NSDictionary<NSString *, id> *)shortcut tab:(ArdiaCoreTab *)tab {
   const uint64_t tabId = TabIdent(tab);
   NSDictionary *payload = shortcut ?: @{};
   if (!Decide(@{@"question" : @"extensionActionShortcut", @"tab" : @(tabId), @"payload" : payload}, false)) return NO;
@@ -1462,22 +1503,22 @@ bool Listening() {
                 false);
 }
 
-- (void)engine:(ArkoCoreEngine *)engine
+- (void)engine:(ArdiaCoreEngine *)engine
     extensionInstallPrompt:(NSDictionary<NSString *, id> *)prompt
-                   profile:(ArkoCoreProfile *)profile
-                       tab:(ArkoCoreTab *)tab {
+                   profile:(ArdiaCoreProfile *)profile
+                       tab:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"extensionInstallPrompt", @"profile" : @(ProfileIdent(profile)), @"tab" : @(TabIdent(tab)), @"prompt" : prompt ?: @{}});
 }
 
-- (void)engine:(ArkoCoreEngine *)engine extensionInstallFailed:(NSString *)message tab:(ArkoCoreTab *)tab {
+- (void)engine:(ArdiaCoreEngine *)engine extensionInstallFailed:(NSString *)message tab:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"extensionInstallFailed", @"tab" : @(TabIdent(tab)), @"message" : message ?: @""});
 }
 
-- (void)engine:(ArkoCoreEngine *)engine extensionFilesDropped:(NSArray<NSString *> *)paths tab:(ArkoCoreTab *)tab {
+- (void)engine:(ArdiaCoreEngine *)engine extensionFilesDropped:(NSArray<NSString *> *)paths tab:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"extensionFilesDropped", @"tab" : @(TabIdent(tab)), @"paths" : paths ?: @[]});
 }
 
-- (void)engine:(ArkoCoreEngine *)engine deviceChooser:(NSDictionary<NSString *, id> *)chooser tab:(ArkoCoreTab *)tab {
+- (void)engine:(ArdiaCoreEngine *)engine deviceChooser:(NSDictionary<NSString *, id> *)chooser tab:(ArdiaCoreTab *)tab {
   if (!Listening()) {
     if ([chooser[@"open"] boolValue]) [EngineClass() cancelDeviceChooser:[chooser[@"id"] intValue]];
     return;
@@ -1485,7 +1526,7 @@ bool Listening() {
   Emit(@{@"event" : @"deviceChooser", @"tab" : @(TabIdent(tab)), @"chooser" : chooser ?: @{}});
 }
 
-- (void)engine:(ArkoCoreEngine *)engine castDialog:(NSDictionary<NSString *, id> *)dialog tab:(ArkoCoreTab *)tab {
+- (void)engine:(ArdiaCoreEngine *)engine castDialog:(NSDictionary<NSString *, id> *)dialog tab:(ArdiaCoreTab *)tab {
   if (!Listening()) {
     if ([dialog[@"open"] boolValue]) [EngineClass() closeCastDialog:[dialog[@"id"] intValue]];
     return;
@@ -1493,15 +1534,192 @@ bool Listening() {
   Emit(@{@"event" : @"castDialog", @"tab" : @(TabIdent(tab)), @"dialog" : dialog ?: @{}});
 }
 
-- (void)engine:(ArkoCoreEngine *)engine castRoutes:(NSArray<NSDictionary<NSString *, NSString *> *> *)routes profile:(ArkoCoreProfile *)profile {
+- (void)engine:(ArdiaCoreEngine *)engine castRoutes:(NSArray<NSDictionary<NSString *, NSString *> *> *)routes profile:(ArdiaCoreProfile *)profile {
   Emit(@{@"event" : @"castRoutes", @"profile" : @(ProfileIdent(profile)), @"routes" : routes ?: @[]});
 }
 
 @end
 
+@interface ABEarlyReveal : NSView
+@end
+
+@implementation ABEarlyReveal
+
+- (NSView *)hitTest:(NSPoint)point {
+  return nil;
+}
+
+- (BOOL)isAccessibilityElement {
+  return NO;
+}
+
+- (NSArray *)accessibilityChildren {
+  return @[];
+}
+
+- (void)willRemoveSubview:(NSView *)subview {
+  [super willRemoveSubview:subview];
+  __weak ABEarlyReveal *weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    ABEarlyReveal *reveal = weakSelf;
+    if (reveal && reveal.subviews.count == 0) [reveal removeFromSuperview];
+  });
+}
+
+@end
+
+static constexpr int64_t kEarlyRevealUnclaimedAfterMs = 500;
+
+@protocol ABPendingNativeViewContainers
++ (nullable NSView *)gpui_v1_pendingContainerForPage:(NSView *)page host:(NSView *)host frame:(NSRect)frame token:(NSObject *)token;
++ (BOOL)gpui_v1_isPending:(NSView *)container;
++ (BOOL)gpui_v1_cancelIfPending:(NSView *)container token:(NSObject *)token;
+@end
+
+@interface ABPendingReveal : NSObject
+@property(nonatomic, weak) NSView *container;
+@property(nonatomic, strong) NSObject *token;
+@end
+
+@implementation ABPendingReveal
+@end
+
+static Class GpuiViewClass() {
+  static Class found;
+  if (!found) found = NSClassFromString(@"GPUIView");
+  return found;
+}
+
+static Class GpuiContainerClass() {
+  static Class found;
+  if (!found) found = NSClassFromString(@"GPUINativeViewContainer");
+  return found;
+}
+
+static Class<ABPendingNativeViewContainers> PendingContainers() {
+  Class container = GpuiContainerClass();
+  if (!container) return nil;
+  if (![container respondsToSelector:@selector(gpui_v1_pendingContainerForPage:host:frame:token:)] ||
+      ![container respondsToSelector:@selector(gpui_v1_isPending:)] ||
+      ![container respondsToSelector:@selector(gpui_v1_cancelIfPending:token:)])
+    return nil;
+  return (Class<ABPendingNativeViewContainers>)container;
+}
+
+static NSMapTable<ArdiaCoreTab *, ABPendingReveal *> *PendingReveals() {
+  static NSMapTable<ArdiaCoreTab *, ABPendingReveal *> *reveals;
+  if (!reveals) reveals = [NSMapTable weakToStrongObjectsMapTable];
+  return reveals;
+}
+
+static void CancelPendingReveal(ArdiaCoreTab *tab, ABPendingReveal *expected) {
+  if (!tab) return;
+  ABPendingReveal *pending = [PendingReveals() objectForKey:tab];
+  if (!pending || (expected && pending != expected)) return;
+  [PendingReveals() removeObjectForKey:tab];
+  NSView *container = pending.container;
+  Class<ABPendingNativeViewContainers> containers = PendingContainers();
+  if (container && containers) [containers gpui_v1_cancelIfPending:container token:pending.token];
+}
+
+static bool IsPendingContainer(NSView *view) {
+  Class container = GpuiContainerClass();
+  if (!container || ![view isKindOfClass:container]) return false;
+  Class<ABPendingNativeViewContainers> containers = PendingContainers();
+  return containers && [containers gpui_v1_isPending:view];
+}
+
+static bool InEarlyReveal(NSView *view) {
+  for (NSView *ancestor = view.superview; ancestor; ancestor = ancestor.superview)
+    if ([ancestor isKindOfClass:ABEarlyReveal.class] || IsPendingContainer(ancestor)) return true;
+  return false;
+}
+
+static bool HostsGpui(NSView *host) {
+  Class gpuiView = GpuiViewClass();
+  if (!gpuiView) return false;
+  for (NSView *subview in host.subviews)
+    if ([subview isKindOfClass:gpuiView]) return true;
+  return false;
+}
+
+static NSView *SoleShownPageContainer(NSView *host) {
+  Class container = GpuiContainerClass();
+  if (!container || !HostsGpui(host)) return nil;
+  NSView *shown = nil;
+  for (NSView *subview in host.subviews) {
+    if (![subview isKindOfClass:container] || subview.hidden || subview.alphaValue <= 0) continue;
+    if (shown) return nil;
+    shown = subview;
+  }
+  return shown;
+}
+
+static void MountPendingContainer(Class<ABPendingNativeViewContainers> containers, ArdiaCoreTab *tab, NSView *page, NSView *host, NSRect frame) {
+  CancelPendingReveal(tab, nil);
+  NSObject *token = [NSObject new];
+  NSView *container = [containers gpui_v1_pendingContainerForPage:page host:host frame:frame token:token];
+  if (!container) return;
+  ABPendingReveal *pending = [ABPendingReveal new];
+  pending.container = container;
+  pending.token = token;
+  [PendingReveals() setObject:pending forKey:tab];
+  __weak ArdiaCoreTab *weakTab = tab;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kEarlyRevealUnclaimedAfterMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    ArdiaCoreTab *owner = weakTab;
+    if (owner) {
+      CancelPendingReveal(owner, pending);
+      return;
+    }
+    NSView *orphan = pending.container;
+    Class<ABPendingNativeViewContainers> still = PendingContainers();
+    if (orphan && still) [still gpui_v1_cancelIfPending:orphan token:pending.token];
+  });
+}
+
+static bool CanStageFromOpener(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaCoreTab *opener, NSView *outgoing) {
+  if (window.internal || window.automation || window.actedFullScreen || (window.window.styleMask & NSWindowStyleMaskFullScreen)) return false;
+  if (opener.view.superview != outgoing || opener.temporary || tab.temporary || tab.popupFeatures) return false;
+  ArdiaCoreProfile *profile = tab.profile;
+  if (!profile || profile.offTheRecord || profile.destroyed || profile != opener.profile || profile != window.activeProfile) return false;
+  if (!tab.committedInitial || tab.initialDocumentAccessed) return false;
+  NSString *url = tab.url;
+  return [url hasPrefix:@"https://"] || [url hasPrefix:@"http://"];
+}
+
+static void RevealInsertedTab(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaCoreTab *opener, NSString *disposition) {
+  if (!Hosted() || ![disposition isEqualToString:@"foreground_tab"]) return;
+  NSView *page = tab.view, *host = window.hostView;
+  if (!page || page.superview || page.window || !host.window.visible) return;
+  NSView *outgoing = SoleShownPageContainer(host);
+  if (!outgoing) return;
+  if (Class<ABPendingNativeViewContainers> containers = PendingContainers()) {
+    if (opener && !CanStageFromOpener(window, tab, opener, outgoing)) return;
+    MountPendingContainer(containers, tab, page, host, outgoing.frame);
+    return;
+  }
+  if (opener) return;
+  ABEarlyReveal *reveal = [[ABEarlyReveal alloc] initWithFrame:outgoing.frame];
+  reveal.wantsLayer = YES;
+  reveal.alphaValue = 0;
+  page.frame = reveal.bounds;
+  [reveal addSubview:page];
+  [host addSubview:reveal positioned:NSWindowBelow relativeTo:nil];
+  __weak ABEarlyReveal *weakReveal = reveal;
+  __weak NSView *weakPage = page;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kEarlyRevealUnclaimedAfterMs * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    ABEarlyReveal *unclaimed = weakReveal;
+    if (!unclaimed) return;
+    NSView *stillHere = weakPage;
+    if (stillHere && stillHere.superview == unclaimed) [stillHere removeFromSuperview];
+    [unclaimed removeFromSuperview];
+  });
+}
+
 @implementation ABWindowDelegate
 
-- (void)window:(ArkoCoreWindow *)window didInsertTab:(ArkoCoreTab *)tab opener:(ArkoCoreTab *)opener disposition:(NSString *)disposition {
+- (void)window:(ArdiaCoreWindow *)window didInsertTab:(ArdiaCoreTab *)tab opener:(ArdiaCoreTab *)opener disposition:(NSString *)disposition {
+  RevealInsertedTab(window, tab, opener, disposition);
   Emit(@{
     @"event" : @"tabInserted",
     @"window" : @(WindowIdent(window)),
@@ -1511,47 +1729,48 @@ bool Listening() {
   });
 }
 
-- (void)window:(ArkoCoreWindow *)window didRemoveTab:(ArkoCoreTab *)tab {
+- (void)window:(ArdiaCoreWindow *)window didRemoveTab:(ArdiaCoreTab *)tab {
+  CancelPendingReveal(tab, nil);
   Emit(@{@"event" : @"tabRemoved", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab))});
 }
 
-- (void)window:(ArkoCoreWindow *)window didActivateTab:(ArkoCoreTab *)tab {
+- (void)window:(ArdiaCoreWindow *)window didActivateTab:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"tabActivated", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab))});
 }
 
-- (void)window:(ArkoCoreWindow *)window devToolsDidChangeForTab:(ArkoCoreTab *)tab view:(NSView *)devToolsView {
+- (void)window:(ArdiaCoreWindow *)window devToolsDidChangeForTab:(ArdiaCoreTab *)tab view:(NSView *)devToolsView {
   Emit(@{@"event" : @"devToolsChanged", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab)), @"open" : @(devToolsView != nil)});
 }
 
-- (void)window:(ArkoCoreWindow *)window tab:(ArkoCoreTab *)tab didChangeFullscreen:(BOOL)fullscreen {
+- (void)window:(ArdiaCoreWindow *)window tab:(ArdiaCoreTab *)tab didChangeFullscreen:(BOOL)fullscreen {
   Emit(@{@"event" : @"fullscreen", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab)), @"fullscreen" : @(fullscreen)});
 }
 
-- (void)window:(ArkoCoreWindow *)window passwordPrompt:(NSDictionary<NSString *, id> *)prompt forTab:(ArkoCoreTab *)tab {
+- (void)window:(ArdiaCoreWindow *)window passwordPrompt:(NSDictionary<NSString *, id> *)prompt forTab:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"passwordPrompt", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab)), @"prompt" : prompt ?: @{}});
 }
 
-- (void)window:(ArkoCoreWindow *)window autofillPrompt:(NSDictionary<NSString *, id> *)prompt forTab:(ArkoCoreTab *)tab {
+- (void)window:(ArdiaCoreWindow *)window autofillPrompt:(NSDictionary<NSString *, id> *)prompt forTab:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"autofillPrompt", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab)), @"prompt" : prompt ?: @{}});
 }
 
-- (void)window:(ArkoCoreWindow *)window showRequestedActive:(BOOL)active {
+- (void)window:(ArdiaCoreWindow *)window showRequestedActive:(BOOL)active {
   Emit(@{@"event" : @"showRequested", @"window" : @(WindowIdent(window)), @"active" : @(active)});
 }
 
-- (BOOL)windowShouldClose:(ArkoCoreWindow *)window {
+- (BOOL)windowShouldClose:(ArdiaCoreWindow *)window {
   return Decide(@{@"question" : @"windowShouldClose", @"window" : @(WindowIdent(window))}, true);
 }
 
-- (void)windowDidCancelClose:(ArkoCoreWindow *)window {
+- (void)windowDidCancelClose:(ArdiaCoreWindow *)window {
   Emit(@{@"event" : @"closeCancelled", @"window" : @(WindowIdent(window))});
 }
 
-- (void)windowCanTakeTabs:(ArkoCoreWindow *)window {
+- (void)windowCanTakeTabs:(ArdiaCoreWindow *)window {
   Emit(@{@"event" : @"canTakeTabs", @"window" : @(WindowIdent(window))});
 }
 
-- (void)window:(ArkoCoreWindow *)window confirmCloseWithDownloads:(int)count completion:(void (^)(BOOL))completion {
+- (void)window:(ArdiaCoreWindow *)window confirmCloseWithDownloads:(int)count completion:(void (^)(BOOL))completion {
   if (!completion) return;
   if (!Listening()) return completion(YES);
   const uint64_t request = ++gNextConfirm;
@@ -1559,11 +1778,11 @@ bool Listening() {
   Emit(@{@"event" : @"confirmCloseWithDownloads", @"window" : @(WindowIdent(window)), @"count" : @(count), @"request" : @(request)});
 }
 
-- (BOOL)window:(ArkoCoreWindow *)window preHandleKeyEvent:(NSEvent *)event {
+- (BOOL)window:(ArdiaCoreWindow *)window preHandleKeyEvent:(NSEvent *)event {
   return Decide(WithKeyEvent(@{@"question" : @"preHandleKey", @"window" : @(WindowIdent(window))}, event), false);
 }
 
-- (BOOL)window:(ArkoCoreWindow *)window handleKeyEvent:(NSEvent *)event {
+- (BOOL)window:(ArdiaCoreWindow *)window handleKeyEvent:(NSEvent *)event {
   const NSEventModifierFlags chord = event.modifierFlags &
       (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption);
   if (chord == NSEventModifierFlagCommand) {
@@ -1582,50 +1801,54 @@ bool Listening() {
 
 @end
 
-static void EmitTitle(ArkoCoreTab *tab, NSString *event) {
+static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
   Emit(@{@"event" : event, @"tab" : @(TabIdent(tab)), @"title" : tab.title ?: @"", @"url" : tab.url ?: @"", @"loading" : @(tab.loading)});
 }
 
 @implementation ABTabDelegate
 
-- (void)tabDidChangeTitle:(ArkoCoreTab *)tab {
+- (void)tabDidChangeTitle:(ArdiaCoreTab *)tab {
   EmitTitle(tab, @"title");
   [ABPopupWindow tabChanged:tab];
 }
 
-- (void)tabDidChangeURL:(ArkoCoreTab *)tab {
+- (void)tabDidChangeURL:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"url", @"tab" : @(TabIdent(tab)), @"url" : tab.url ?: @""});
   EmitTitle(tab, @"shownTitle");
   [ABPopupWindow tabChanged:tab];
 }
 
-- (void)tabDidChangeLoading:(ArkoCoreTab *)tab {
+- (void)tabDidChangeLoading:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"loading", @"tab" : @(TabIdent(tab)), @"loading" : @(tab.loading)});
   EmitTitle(tab, @"shownTitle");
 }
 
-- (void)tabDidChangeProgress:(ArkoCoreTab *)tab {
+- (void)tabDidChangeProgress:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"progress", @"tab" : @(TabIdent(tab)), @"progress" : @(tab.progress)});
 }
 
-- (void)tabDidChangeFavicon:(ArkoCoreTab *)tab {
+- (void)tabDidChangeFavicon:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"favicon", @"tab" : @(TabIdent(tab)), @"url" : tab.faviconURL ?: NSNull.null});
 }
 
-- (void)tabDidChangeNavigationState:(ArkoCoreTab *)tab {
+- (void)tabDidChangeNavigationState:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"navigationState", @"tab" : @(TabIdent(tab)), @"canGoBack" : @(tab.canGoBack), @"canGoForward" : @(tab.canGoForward)});
 }
 
-- (void)tab:(ArkoCoreTab *)tab didFindMatches:(int)count active:(int)active final:(BOOL)final {
+- (void)tab:(ArdiaCoreTab *)tab didFindMatches:(int)count active:(int)active final:(BOOL)final {
   Emit(@{@"event" : @"findMatches", @"tab" : @(TabIdent(tab)), @"count" : @(count), @"active" : @(active), @"final" : @(final)});
 }
 
-- (void)tab:(ArkoCoreTab *)tab
+- (void)tab:(ArdiaCoreTab *)tab
     didReceivePageMessage:(NSString *)kind
                      json:(NSString *)json
                     frame:(NSString *)frameId
                      main:(BOOL)main
                    origin:(NSString *)origin {
+  if ([kind isEqualToString:@"pipCaptions"]) {
+    [[ACPiPSource existingForTab:tab] receiveCaptions:json frame:frameId ?: @"" main:main];
+    return;
+  }
   if ([kind isEqualToString:@"nowPlaying"]) arko_pip::NoteMediaFrame(tab, frameId ?: @"", main);
   Emit(@{
     @"event" : @"pageMessage",
@@ -1638,70 +1861,73 @@ static void EmitTitle(ArkoCoreTab *tab, NSString *event) {
   });
 }
 
-- (void)tabWillClose:(ArkoCoreTab *)tab {
+- (void)tabWillClose:(ArdiaCoreTab *)tab {
+  ACNotePageShown(tab, NO);
   ACCaptureTabMoved(TabIdent(tab));
   DropUnclaimedExternalAsks(tab);
   [ABPopupWindow dismissExternalAsksForTab:tab];
   Emit(@{@"event" : @"willClose", @"tab" : @(TabIdent(tab))});
 }
 
-- (void)tab:(ArkoCoreTab *)tab rendererGone:(NSString *)status code:(int)code {
+- (void)tab:(ArdiaCoreTab *)tab rendererGone:(NSString *)status code:(int)code {
+  ACClearPageFrame(tab);
   Emit(@{@"event" : @"rendererGone", @"tab" : @(TabIdent(tab)), @"status" : status ?: @"", @"code" : @(code)});
 }
 
-- (void)tab:(ArkoCoreTab *)tab didFailLoad:(NSString *)url code:(int)code description:(NSString *)text {
+- (void)tab:(ArdiaCoreTab *)tab didFailLoad:(NSString *)url code:(int)code description:(NSString *)text {
   Emit(@{@"event" : @"failLoad", @"tab" : @(TabIdent(tab)), @"url" : url ?: @"", @"code" : @(code), @"description" : text ?: @""});
 }
 
-- (void)tab:(ArkoCoreTab *)tab didChangeStatusText:(NSString *)text {
+- (void)tab:(ArdiaCoreTab *)tab didChangeStatusText:(NSString *)text {
   Emit(@{@"event" : @"statusText", @"tab" : @(TabIdent(tab)), @"text" : text ?: @""});
 }
 
-- (void)tab:(ArkoCoreTab *)tab didRequestAppURL:(NSString *)url userGesture:(BOOL)userGesture {
+- (void)tab:(ArdiaCoreTab *)tab didRequestAppURL:(NSString *)url userGesture:(BOOL)userGesture {
   Emit(@{@"event" : @"appUrl", @"tab" : @(TabIdent(tab)), @"url" : url ?: @"", @"userGesture" : @(userGesture)});
 }
 
-- (void)tabDidChangeThemeColor:(ArkoCoreTab *)tab {
+- (void)tabDidChangeThemeColor:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"themeColor", @"tab" : @(TabIdent(tab)), @"color" : tab.themeColor ?: NSNull.null});
 }
 
-- (void)tabDidCommitDocument:(ArkoCoreTab *)tab {
+- (void)tabDidCommitDocument:(ArdiaCoreTab *)tab {
+  ACPageDocumentCommitted(tab);
   ACCaptureTabMoved(TabIdent(tab));
   DropUnclaimedExternalAsks(tab);
   [ABPopupWindow dismissExternalAsksForTab:tab];
   Emit(@{@"event" : @"committed", @"tab" : @(TabIdent(tab))});
 }
 
-- (void)tabDidGainFocus:(ArkoCoreTab *)tab {
+- (void)tabDidGainFocus:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"focus", @"tab" : @(TabIdent(tab))});
 }
 
-- (void)tabDidChangeAudio:(ArkoCoreTab *)tab {
+- (void)tabDidChangeAudio:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"audio", @"tab" : @(TabIdent(tab)), @"audible" : @(tab.audible), @"muted" : @(tab.muted)});
 }
 
-- (void)tabDidChangeSecurity:(ArkoCoreTab *)tab {
+- (void)tabDidChangeSecurity:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"security", @"tab" : @(TabIdent(tab))});
   [ABPopupWindow tabChanged:tab];
 }
 
-- (void)tabDidChangeZoom:(ArkoCoreTab *)tab {
+- (void)tabDidChangeZoom:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"zoom", @"tab" : @(TabIdent(tab)), @"zoom" : @(tab.zoomFactor)});
 }
 
-- (void)tab:(ArkoCoreTab *)tab didBlockPopup:(NSDictionary<NSString *, NSString *> *)popup {
+- (void)tab:(ArdiaCoreTab *)tab didBlockPopup:(NSDictionary<NSString *, NSString *> *)popup {
   Emit(@{@"event" : @"popupBlocked", @"tab" : @(TabIdent(tab)), @"popup" : popup ?: @{}});
 }
 
-- (void)tab:(ArkoCoreTab *)tab preferredSizeDidChange:(NSSize)size {
+- (void)tab:(ArdiaCoreTab *)tab preferredSizeDidChange:(NSSize)size {
   Emit(@{@"event" : @"preferredSize", @"tab" : @(TabIdent(tab)), @"width" : @(size.width), @"height" : @(size.height)});
 }
 
-- (void)tab:(ArkoCoreTab *)tab resizeAcknowledgedAfter:(double)milliseconds {
+- (void)tab:(ArdiaCoreTab *)tab resizeAcknowledgedAfter:(double)milliseconds {
   Emit(@{@"event" : @"resizeAck", @"tab" : @(TabIdent(tab)), @"ms" : @(milliseconds)});
 }
 
-- (void)tab:(ArkoCoreTab *)tab externalAppRequest:(NSDictionary<NSString *, id> *)request {
+- (void)tab:(ArdiaCoreTab *)tab externalAppRequest:(NSDictionary<NSString *, id> *)request {
   if ([ABPopupWindow askExternalApp:request forTab:tab]) return;
   if (OptStr(request, @"id").length && OptStr(request, @"app").length) {
     NSMutableArray *held = [UnclaimedExternalAsks() objectForKey:tab];
@@ -1712,34 +1938,34 @@ static void EmitTitle(ArkoCoreTab *tab, NSString *event) {
   Emit(@{@"event" : @"externalApp", @"tab" : @(TabIdent(tab)), @"request" : request ?: @{}});
 }
 
-- (void)tab:(ArkoCoreTab *)tab requestsActivation:(NSString *)reason {
+- (void)tab:(ArdiaCoreTab *)tab requestsActivation:(NSString *)reason {
   BOOL fromOtherApp = NO;
-  const BOOL backToTab = arko_pip::TabRequestedActivationFor(tab, &fromOtherApp);
+  const BOOL backToTab = arko_pip::TabRequestedActivationFor(tab, [reason isEqualToString:@"pictureInPicture"], &fromOtherApp);
   Emit(@{@"event" : @"activation", @"tab" : @(TabIdent(tab)), @"reason" : backToTab ? @"pictureInPicture" : reason ?: @"", @"fromOtherApp" : @(backToTab && fromOtherApp)});
 }
 
-- (void)tab:(ArkoCoreTab *)tab didChangePictureInPicture:(NSDictionary<NSString *, id> *)state {
+- (void)tab:(ArdiaCoreTab *)tab didChangePictureInPicture:(NSDictionary<NSString *, id> *)state {
   Emit(@{@"event" : @"pip", @"tab" : @(TabIdent(tab)), @"state" : state ?: @{}});
   arko_pip::TabChangedPictureInPicture(tab, state ?: @{});
 }
 
-- (void)tab:(ArkoCoreTab *)tab didShowAutofillSuggestions:(NSArray<NSDictionary<NSString *, NSString *> *> *)items {
+- (void)tab:(ArdiaCoreTab *)tab didShowAutofillSuggestions:(NSArray<NSDictionary<NSString *, NSString *> *> *)items {
   Emit(@{@"event" : @"autofillSuggestions", @"tab" : @(TabIdent(tab)), @"items" : items ?: @[]});
 }
 
-- (void)tab:(ArkoCoreTab *)tab didBlockRequests:(int)count lastURL:(NSString *)url {
+- (void)tab:(ArdiaCoreTab *)tab didBlockRequests:(int)count lastURL:(NSString *)url {
   Emit(@{@"event" : @"blockedRequests", @"tab" : @(TabIdent(tab)), @"count" : @(count), @"url" : url ?: @""});
 }
 
-- (NSArray<NSDictionary<NSString *, NSString *> *> *)tab:(ArkoCoreTab *)tab contextMenuItemsForSelection:(NSString *)text {
+- (NSArray<NSDictionary<NSString *, NSString *> *> *)tab:(ArdiaCoreTab *)tab contextMenuItemsForSelection:(NSString *)text {
   return arko_answers::MenuItems(Answer(@{@"question" : @"contextMenuItems", @"tab" : @(TabIdent(tab)), @"on" : @"selection", @"value" : text ?: @""}));
 }
 
-- (NSArray<NSDictionary<NSString *, NSString *> *> *)tab:(ArkoCoreTab *)tab contextMenuItemsForPage:(NSString *)url {
+- (NSArray<NSDictionary<NSString *, NSString *> *> *)tab:(ArdiaCoreTab *)tab contextMenuItemsForPage:(NSString *)url {
   return arko_answers::MenuItems(Answer(@{@"question" : @"contextMenuItems", @"tab" : @(TabIdent(tab)), @"on" : @"page", @"value" : url ?: @""}));
 }
 
-- (void)tab:(ArkoCoreTab *)tab
+- (void)tab:(ArdiaCoreTab *)tab
     contextMenuCommand:(NSString *)itemId
                   text:(NSString *)selection
              modifiers:(NSDictionary<NSString *, NSNumber *> *)modifiers {
@@ -1752,12 +1978,12 @@ static void EmitTitle(ArkoCoreTab *tab, NSString *event) {
   });
 }
 
-- (NSString *)tab:(ArkoCoreTab *)tab linkToCopy:(NSString *)url {
+- (NSString *)tab:(ArdiaCoreTab *)tab linkToCopy:(NSString *)url {
   id link = Answer(@{@"question" : @"linkToCopy", @"tab" : @(TabIdent(tab)), @"value" : url ?: @""});
   return [link isKindOfClass:NSString.class] && [link length] ? link : nil;
 }
 
-- (void)tab:(ArkoCoreTab *)tab shareFromContextMenu:(NSDictionary<NSString *, id> *)share {
+- (void)tab:(ArdiaCoreTab *)tab shareFromContextMenu:(NSDictionary<NSString *, id> *)share {
   NSMutableDictionary *item = [(share ?: @{}) mutableCopy];
   id image = item[@"image"];
   [item removeObjectsForKeys:@[ @"image", @"imageFile" ]];
@@ -1766,23 +1992,23 @@ static void EmitTitle(ArkoCoreTab *tab, NSString *event) {
   Emit(@{@"event" : @"shareFromContextMenu", @"tab" : @(TabIdent(tab)), @"share" : item});
 }
 
-- (void)tab:(ArkoCoreTab *)tab didShowContextMenu:(NSArray<NSDictionary *> *)items {
+- (void)tab:(ArdiaCoreTab *)tab didShowContextMenu:(NSArray<NSDictionary *> *)items {
   Emit(@{@"event" : @"contextMenuShown", @"tab" : @(TabIdent(tab)), @"items" : items ?: @[]});
 }
 
-- (NSDictionary<NSString *, id> *)tab:(ArkoCoreTab *)tab runContextMenu:(NSDictionary<NSString *, id> *)menu {
+- (NSDictionary<NSString *, id> *)tab:(ArdiaCoreTab *)tab runContextMenu:(NSDictionary<NSString *, id> *)menu {
   return arko_answers::ContextMenuRun(Answer(@{@"question" : @"runContextMenu", @"tab" : @(TabIdent(tab)), @"menu" : menu ?: @{}}));
 }
 
-static uint64_t OwnerWindowIdent(ArkoCoreTab *tab) {
-  ArkoCoreProfile *profile = tab.profile;
+static uint64_t OwnerWindowIdent(ArdiaCoreTab *tab) {
+  ArdiaCoreProfile *profile = tab.profile;
   if (!profile) return 0;
-  for (ArkoCoreWindow *core in [Windows() liveObjects])
+  for (ArdiaCoreWindow *core in [Windows() liveObjects])
     if ([[core tabsForProfile:profile] containsObject:tab]) return WindowIdent(core);
   return 0;
 }
 
-- (NSArray<NSString *> *)tab:(ArkoCoreTab *)tab answerFileChooser:(NSDictionary<NSString *, id> *)chooser {
+- (NSArray<NSString *> *)tab:(ArdiaCoreTab *)tab answerFileChooser:(NSDictionary<NSString *, id> *)chooser {
   if (![chooser isKindOfClass:NSDictionary.class]) return nil;
   NSMutableDictionary *question = [chooser mutableCopy];
   question[@"question"] = @"armedFileChooser";
@@ -1796,23 +2022,23 @@ static uint64_t OwnerWindowIdent(ArkoCoreTab *tab) {
   return picks;
 }
 
-- (void)tab:(ArkoCoreTab *)tab navigationBecameDownload:(NSString *)url {
+- (void)tab:(ArdiaCoreTab *)tab navigationBecameDownload:(NSString *)url {
   Emit(@{@"event" : @"becameDownload", @"tab" : @(TabIdent(tab)), @"url" : url ?: @""});
 }
 
-- (void)tabDidChangeDiscarded:(ArkoCoreTab *)tab {
+- (void)tabDidChangeDiscarded:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"discarded", @"tab" : @(TabIdent(tab)), @"discarded" : @(tab.discarded), @"reason" : tab.discardReason ?: NSNull.null});
 }
 
-- (void)tabBecameUnresponsive:(ArkoCoreTab *)tab {
+- (void)tabBecameUnresponsive:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"unresponsive", @"tab" : @(TabIdent(tab))});
 }
 
-- (void)tabBecameResponsive:(ArkoCoreTab *)tab {
+- (void)tabBecameResponsive:(ArdiaCoreTab *)tab {
   Emit(@{@"event" : @"responsive", @"tab" : @(TabIdent(tab))});
 }
 
-- (void)tab:(ArkoCoreTab *)tab didChangeMediaAccess:(NSDictionary<NSString *, NSNumber *> *)access {
+- (void)tab:(ArdiaCoreTab *)tab didChangeMediaAccess:(NSDictionary<NSString *, NSNumber *> *)access {
   Emit(@{@"event" : @"mediaAccess", @"tab" : @(TabIdent(tab)), @"access" : access ?: @{}});
 }
 
@@ -1878,7 +2104,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   _origin.lineBreakMode = NSLineBreakByTruncatingHead;
   [self addSubview:_glyph];
   [self addSubview:_origin];
-  [self setFrameSize:frame.size];
+  self.needsLayout = YES;
   return self;
 }
 
@@ -1890,13 +2116,25 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   return YES;
 }
 
-- (void)setFrameSize:(NSSize)size {
-  [super setFrameSize:size];
+- (void)setFrameSize:(NSSize)newSize {
+  [super setFrameSize:newSize];
+  [self setNeedsLayout:YES];
+}
+
+- (void)layout {
+  [super layout];
+  const NSSize size = self.bounds.size;
   const CGFloat inset = 10, glyph = 16, gap = 5;
   const CGFloat text = ceil(_origin.intrinsicContentSize.height);
-  _glyph.frame = NSMakeRect(inset, floor((size.height - glyph) / 2), glyph, glyph);
+  NSRect glyphTarget = NSMakeRect(inset, floor((size.height - glyph) / 2), glyph, glyph);
+  if (!NSEqualRects(_glyph.frame, glyphTarget)) {
+    _glyph.frame = glyphTarget;
+  }
   const CGFloat left = inset + glyph + gap;
-  _origin.frame = NSMakeRect(left, floor((size.height - text) / 2), MAX(size.width - left - inset, 0), text);
+  NSRect originTarget = NSMakeRect(left, floor((size.height - text) / 2), MAX(size.width - left - inset, 0), text);
+  if (!NSEqualRects(_origin.frame, originTarget)) {
+    _origin.frame = originTarget;
+  }
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -1924,15 +2162,16 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   }
   _glyph.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:description];
   _glyph.contentTintColor = tint;
+  self.needsLayout = YES;
 }
 
 @end
 
 @implementation ABPopupWindow {
-  ArkoCoreWindow *_coreWindow;
-  ArkoCoreTab *_tab;
-  __weak ArkoCoreWindow *_home;
-  __weak ArkoCoreTab *_opener;
+  ArdiaCoreWindow *_coreWindow;
+  ArdiaCoreTab *_tab;
+  __weak ArdiaCoreWindow *_home;
+  __weak ArdiaCoreTab *_opener;
   ABPopupOriginStrip *_strip;
   NSString *_activeExternalAskId;
   id _activeExternalSheet;
@@ -1943,7 +2182,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   BOOL _shown;
 }
 
-+ (BOOL)openTab:(ArkoCoreTab *)tab home:(ArkoCoreWindow *)home opener:(ArkoCoreTab *)opener {
++ (BOOL)openTab:(ArdiaCoreTab *)tab home:(ArdiaCoreWindow *)home opener:(ArdiaCoreTab *)opener {
   if (!tab || tab.closed) return NO;
   ABPopupWindow *popup = [[ABPopupWindow alloc] initWithTab:tab home:home opener:opener];
   if (!popup) return NO;
@@ -1955,7 +2194,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   return YES;
 }
 
-+ (void)tabChanged:(ArkoCoreTab *)tab {
++ (void)tabChanged:(ArdiaCoreTab *)tab {
   for (ABPopupWindow *popup in PopupWindows())
     if (popup->_tab == tab) {
       [popup updateTitle];
@@ -1967,12 +2206,12 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   return PopupWindows().count;
 }
 
-+ (void)dismissExternalAsksForTab:(ArkoCoreTab *)tab {
++ (void)dismissExternalAsksForTab:(ArdiaCoreTab *)tab {
   for (ABPopupWindow *popup in [PopupWindows() copy])
     if (popup->_tab == tab) [popup dismissExternalAsks];
 }
 
-+ (BOOL)askExternalApp:(NSDictionary<NSString *, id> *)request forTab:(ArkoCoreTab *)tab {
++ (BOOL)askExternalApp:(NSDictionary<NSString *, id> *)request forTab:(ArdiaCoreTab *)tab {
   for (ABPopupWindow *popup in PopupWindows())
     if (popup->_tab == tab && popup->_shown) return [popup askExternalApp:request];
   return NO;
@@ -2067,7 +2306,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   }
 }
 
-- (instancetype)initWithTab:(ArkoCoreTab *)tab home:(ArkoCoreWindow *)home opener:(ArkoCoreTab *)opener {
+- (instancetype)initWithTab:(ArdiaCoreTab *)tab home:(ArdiaCoreWindow *)home opener:(ArdiaCoreTab *)opener {
   if (!(self = [super init])) return nil;
   Class windowClass = WindowClass();
   if (!windowClass) return nil;
@@ -2125,22 +2364,22 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 - (void)takeTab {
   if (!_tab || _tab.closed) return [_coreWindow close];
   _adopting = YES;
-  const ArkoCoreAdoption adoption = [_coreWindow adoptTab:_tab];
+  const ArdiaCoreAdoption adoption = [_coreWindow adoptTab:_tab];
   _adopting = NO;
-  if (adoption == ArkoCoreAdoptionBusy) {
+  if (adoption == ArdiaCoreAdoptionBusy) {
     __weak ABPopupWindow *weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
       [weakSelf takeTab];
     });
     return;
   }
-  if (adoption == ArkoCoreAdoptionRefused) return [_coreWindow close];
+  if (adoption == ArdiaCoreAdoptionRefused) return [_coreWindow close];
   [self showTab];
 }
 
 - (void)showTab {
   if (!_tab || _tab.closed) return [_coreWindow close];
-  if (ArkoCoreProfile *profile = _tab.profile) _coreWindow.activeProfile = profile;
+  if (ArdiaCoreProfile *profile = _tab.profile) _coreWindow.activeProfile = profile;
   NSView *page = _tab.view, *host = _coreWindow.hostView;
   [page removeFromSuperview];
   const NSRect bounds = host.bounds;
@@ -2162,8 +2401,15 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   NSWindow *parent = _home.window;
   if (parent && ((parent.styleMask & NSWindowStyleMaskFullScreen) || _home.actedFullScreen))
     window.collectionBehavior = (window.collectionBehavior & ~NSWindowCollectionBehaviorFullScreenPrimary) | NSWindowCollectionBehaviorFullScreenAuxiliary;
-  if (arko_host::Background() || _showInactive) [_coreWindow showInactive];
-  else [window makeKeyAndOrderFront:nil];
+  NSWindow *opener = _opener.view.window ?: parent;
+  arko_host::PreparePagePopup(window, opener);
+  if (arko_host::Background() || _showInactive) {
+    [_coreWindow showInactive];
+    if (opener.visible && opener.level >= NSFloatingWindowLevel)
+      [window orderWindow:NSWindowAbove relativeTo:opener.windowNumber];
+  } else {
+    [window makeKeyAndOrderFront:nil];
+  }
   [_tab focus];
   for (NSDictionary *request in early) [self askExternalApp:request];
 }
@@ -2183,10 +2429,10 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   if (_closeObserver) [NSNotificationCenter.defaultCenter removeObserver:_closeObserver];
   _closeObserver = nil;
   __weak NSWindow *parent = _home.window;
-  __weak ArkoCoreTab *opener = _opener;
+  __weak ArdiaCoreTab *opener = _opener;
   if (_shown) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      ArkoCoreTab *back = opener;
+      ArdiaCoreTab *back = opener;
       NSWindow *home = parent;
       if (back && !back.closed && home.visible && (home.isKeyWindow || arko_host::Background()) && back.view.window == home) [back focus];
     });
@@ -2197,27 +2443,30 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
   });
 }
 
-- (void)window:(ArkoCoreWindow *)window showRequestedActive:(BOOL)active {
+- (void)window:(ArdiaCoreWindow *)window showRequestedActive:(BOOL)active {
   if (!_shown) _showInactive = !active;
 }
 
-- (void)window:(ArkoCoreWindow *)window didInsertTab:(ArkoCoreTab *)tab opener:(ArkoCoreTab *)opener disposition:(NSString *)disposition {
+- (void)window:(ArdiaCoreWindow *)window didInsertTab:(ArdiaCoreTab *)tab opener:(ArdiaCoreTab *)opener disposition:(NSString *)disposition {
   if (_adopting || tab == _tab) return;
-  ArkoCoreWindow *home = _home;
-  if ([disposition isEqualToString:@"popup"] && [ABPopupWindow openTab:tab home:home ?: _coreWindow opener:opener ?: _tab]) return;
-  if (!home || [home adoptTab:tab] != ArkoCoreAdoptionAdopted) return [tab closeNow];
+  ArdiaCoreWindow *home = _home;
+  if ([disposition isEqualToString:@"popup"] && [ABPopupWindow openTab:tab home:home ?: _coreWindow opener:opener ?: _tab]) {
+    if (home) [WindowDelegate() window:home didInsertTab:tab opener:opener ?: _tab disposition:@"popup_window"];
+    return;
+  }
+  if (!home || [home adoptTab:tab] != ArdiaCoreAdoptionAdopted) return [tab closeNow];
   [WindowDelegate() window:home didInsertTab:tab opener:_tab disposition:disposition ?: @"foreground_tab"];
 }
 
-- (void)window:(ArkoCoreWindow *)window didRemoveTab:(ArkoCoreTab *)tab {
+- (void)window:(ArdiaCoreWindow *)window didRemoveTab:(ArdiaCoreTab *)tab {
   if (tab != _tab) return;
-  __weak ArkoCoreWindow *coreWindow = _coreWindow;
+  __weak ArdiaCoreWindow *coreWindow = _coreWindow;
   dispatch_async(dispatch_get_main_queue(), ^{
     [coreWindow close];
   });
 }
 
-- (BOOL)window:(ArkoCoreWindow *)window preHandleKeyEvent:(NSEvent *)event {
+- (BOOL)window:(ArdiaCoreWindow *)window preHandleKeyEvent:(NSEvent *)event {
   const NSEventModifierFlags chord = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift);
   if (event.type == NSEventTypeKeyDown && chord == NSEventModifierFlagCommand && [event.charactersIgnoringModifiers isEqualToString:@"w"]) {
     [_coreWindow close];
@@ -2230,7 +2479,7 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 
 @implementation ABScrollObserver
 
-- (void)pageView:(NSView *)view ackedScroll:(ArkoCorePageScrollAck)ack consumed:(BOOL)consumed {
+- (void)pageView:(NSView *)view ackedScroll:(ArdiaCorePageScrollAck)ack consumed:(BOOL)consumed {
   NSView *tabView = TabViewAround(view);
   Emit(@{@"event" : @"scrollAck", @"view" : @((uint64_t)(uintptr_t)(__bridge void *)tabView), @"ack" : @((int)ack), @"consumed" : @(consumed)});
 }
@@ -2243,6 +2492,8 @@ NSMutableSet<ABPopupWindow *> *PopupWindows() {
 @end
 
 namespace {
+
+void ShowWindowInactive(ArdiaCoreWindow *window);
 
 template <typename Body>
 ArkoBridgeStatus Guarded(Body body) {
@@ -2259,18 +2510,22 @@ ArkoBridgeStatus Guarded(Body body) {
         NSLog(@"[arko-engine] bad argument: %@", exception.reason);
         return ARKO_BRIDGE_BAD_ARGUMENT;
       }
+      if ([exception.name isEqualToString:kUnsupported]) {
+        NSLog(@"[arko-engine] unsupported: %@", exception.reason);
+        return ARKO_BRIDGE_UNSUPPORTED;
+      }
       NSLog(@"[arko-engine] %@: %@", exception.name, exception.reason);
       return ARKO_BRIDGE_FAILED;
     }
   }
 }
 
-typedef id (^EngineOp)(ArkoCoreEngine *engine, NSDictionary *args);
-typedef id (^ProfileOp)(ArkoCoreEngine *engine, ArkoCoreProfile *profile, NSDictionary *args);
-typedef id (^WindowOp)(ArkoCoreWindow *window, NSDictionary *args);
-typedef id (^TabOp)(ArkoCoreTab *tab, NSDictionary *args);
+typedef id (^EngineOp)(ArdiaCoreEngine *engine, NSDictionary *args);
+typedef id (^ProfileOp)(ArdiaCoreEngine *engine, ArdiaCoreProfile *profile, NSDictionary *args);
+typedef id (^WindowOp)(ArdiaCoreWindow *window, NSDictionary *args);
+typedef id (^TabOp)(ArdiaCoreTab *tab, NSDictionary *args);
 
-NSArray<NSNumber *> *SleepIfUnused(ArkoCoreTab *tab, NSTimeInterval seconds) {
+NSArray<NSNumber *> *SleepIfUnused(ArdiaCoreTab *tab, NSTimeInterval seconds) {
   if (!tab || tab.closed || tab.discarded) return @[ @-1 ];
   SEL unused = NSSelectorFromString(@"sleepIfUnusedFor:");
   NSArray<NSNumber *> *kept = [tab respondsToSelector:unused]
@@ -2279,19 +2534,19 @@ NSArray<NSNumber *> *SleepIfUnused(ArkoCoreTab *tab, NSTimeInterval seconds) {
   return kept ?: @[];
 }
 
-BOOL WakeIfSleeping(ArkoCoreTab *tab) {
+BOOL WakeIfSleeping(ArdiaCoreTab *tab) {
   if (!tab || tab.closed || !tab.discarded) return NO;
   [tab loadIfNeeded];
   return YES;
 }
 
-NSInteger TabIndexAt(NSView *content, NSPoint inWindow, NSArray<ArkoCoreTab *> *tabs) {
+NSInteger TabIndexAt(NSView *content, NSPoint inWindow, NSArray<ArdiaCoreTab *> *tabs) {
   if (!content) return -1;
   NSView *frame = content.superview;
   NSView *hit = [content hitTest:frame ? [frame convertPoint:inWindow fromView:nil] : inWindow];
   if (!hit) return -1;
   NSMapTable<NSView *, NSNumber *> *pages = [NSMapTable strongToStrongObjectsMapTable];
-  [tabs enumerateObjectsUsingBlock:^(ArkoCoreTab *tab, NSUInteger index, BOOL *) {
+  [tabs enumerateObjectsUsingBlock:^(ArdiaCoreTab *tab, NSUInteger index, BOOL *) {
     NSView *page = tab.closed ? nil : tab.view;
     if (page) [pages setObject:@(index) forKey:page];
   }];
@@ -2309,16 +2564,25 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     Class E = EngineClass();
+#define ENGINE_VOID(CALL) \
+  ^id(ArdiaCoreEngine *engine __attribute__((unused)), \
+      NSDictionary *a __attribute__((unused))) { CALL; return nil; }
+#define ENGINE_BOOL(CALL) \
+  ^id(ArdiaCoreEngine *engine __attribute__((unused)), \
+      NSDictionary *a __attribute__((unused))) { return @(CALL); }
     ops = @{
-      @"chromiumVersion" : ^id(ArkoCoreEngine *engine, NSDictionary *) { return engine.chromiumVersion ?: @""; },
-      @"keepAliveState" : ^id(ArkoCoreEngine *engine, NSDictionary *) { return engine.keepAliveState ?: @""; },
-      @"pictureInPictureCloses" : ^id(ArkoCoreEngine *engine, NSDictionary *) { return engine.pictureInPictureCloses ?: @""; },
-      @"videoUpscalingState" : ^id(ArkoCoreEngine *, NSDictionary *) { return [E videoUpscalingState] ?: @{}; },
-      @"desktopCaptureAudio" : ^id(ArkoCoreEngine *, NSDictionary *) { return [E desktopCaptureAudio] ?: @{}; },
-      @"pagesPickDisplayMedia" : ^id(ArkoCoreEngine *, NSDictionary *) { return @([E pagesPickDisplayMedia]); },
-      @"isTracing" : ^id(ArkoCoreEngine *, NSDictionary *) { return @([E isTracing]); },
-      @"holdTabsForCli" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        NSMutableArray<ArkoCoreTab *> *tabs = [NSMutableArray array];
+      @"chromiumVersion" : ^id(ArdiaCoreEngine *engine, NSDictionary *) { return engine.chromiumVersion ?: @""; },
+      @"keepAliveState" : ^id(ArdiaCoreEngine *engine, NSDictionary *) { return engine.keepAliveState ?: @""; },
+      @"pictureInPictureCloses" : ^id(ArdiaCoreEngine *engine, NSDictionary *) { return engine.pictureInPictureCloses ?: @""; },
+      @"videoUpscalingState" : ^id(ArdiaCoreEngine *, NSDictionary *) { return [E videoUpscalingState] ?: @{}; },
+      @"desktopCaptureAudio" : ^id(ArdiaCoreEngine *, NSDictionary *) { return [E desktopCaptureAudio] ?: @{}; },
+      @"pagesPickDisplayMedia" : ENGINE_BOOL([E pagesPickDisplayMedia]),
+      @"nativeDisplayPicker" : ^id(ArdiaCoreEngine *, NSDictionary *) {
+        return [E respondsToSelector:@selector(nativeDisplayPicker)] ? @([E nativeDisplayPicker]) : @NO;
+      },
+      @"isTracing" : ENGINE_BOOL([E isTracing]),
+      @"holdTabsForCli" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
+        NSMutableArray<ArdiaCoreTab *> *tabs = [NSMutableArray array];
         NSMutableArray<NSNumber *> *until = [NSMutableArray array];
         NSMutableArray<NSNumber *> *live = [NSMutableArray array];
         NSMutableArray<NSNumber *> *idents = [NSMutableArray array];
@@ -2327,7 +2591,7 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
           const uint64_t ident = Ident(hold, @"tab");
           const double ends = OptNum(hold, @"until", NAN);
           if (!ident || !std::isfinite(ends)) Bad(@"a hold needs a tab and an end time");
-          ArkoCoreTab *tab = TabFor(ident);
+          ArdiaCoreTab *tab = TabFor(ident);
           if (!tab || tab.closed) continue;
           [tabs addObject:tab];
           [until addObject:@(ends)];
@@ -2338,32 +2602,22 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
         const NSInteger kept = [E holdTabsForCli:tabs until:until live:live marked:marked];
         return @{@"kept" : @(kept), @"marked" : [idents objectsAtIndexes:marked]};
       },
-      @"testExternalLaunches" : ^id(ArkoCoreEngine *, NSDictionary *) { return [E testExternalLaunches] ?: @[]; },
-      @"testChooserEvents" : ^id(ArkoCoreEngine *, NSDictionary *) { return [E testChooserEvents] ?: @[]; },
-      @"quit" : ^id(ArkoCoreEngine *engine, NSDictionary *) {
-        [engine quit];
-        return nil;
-      },
-      @"defaultProfile" : ^id(ArkoCoreEngine *engine, NSDictionary *) { return @(HeldProfileIdent(engine.defaultProfile)); },
-      @"resolvePermission" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E resolvePermission:Str(a, @"requestId") result:Str(a, @"result") remember:Flag(a, @"remember")];
-        return nil;
-      },
-      @"resolveExtensionInstall" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E resolveExtensionInstallPrompt:Str(a, @"requestId") accepted:Flag(a, @"accepted")];
-        return nil;
-      },
-      @"resolveExternalApp" : ^id(ArkoCoreEngine *, NSDictionary *a) {
+      @"testExternalLaunches" : ^id(ArdiaCoreEngine *, NSDictionary *) { return [E testExternalLaunches] ?: @[]; },
+      @"testChooserEvents" : ^id(ArdiaCoreEngine *, NSDictionary *) { return [E testChooserEvents] ?: @[]; },
+      @"quit" : ENGINE_VOID([engine quit]),
+      @"defaultProfile" : ^id(ArdiaCoreEngine *engine, NSDictionary *) { return @(HeldProfileIdent(engine.defaultProfile)); },
+      @"resolvePermission" : ENGINE_VOID(
+          [E resolvePermission:Str(a, @"requestId") result:Str(a, @"result") remember:Flag(a, @"remember")]),
+      @"resolveExtensionInstall" : ENGINE_VOID(
+          [E resolveExtensionInstallPrompt:Str(a, @"requestId") accepted:Flag(a, @"accepted")]),
+      @"resolveExternalApp" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         NSString *requestId = Str(a, @"requestId");
         ForgetUnclaimedExternalAsk(requestId);
         [E resolveExternalApp:requestId open:Flag(a, @"open") remember:Flag(a, @"remember")];
         return nil;
       },
-      @"selectDevice" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E selectDevice:Int(a, @"chooserId") index:Int(a, @"index")];
-        return nil;
-      },
-      @"deviceChooserAction" : ^id(ArkoCoreEngine *, NSDictionary *a) {
+      @"selectDevice" : ENGINE_VOID([E selectDevice:Int(a, @"chooserId") index:Int(a, @"index")]),
+      @"deviceChooserAction" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         NSString *action = Str(a, @"action");
         const int chooser = Int(a, @"chooserId");
         if ([action isEqualToString:@"cancel"]) [E cancelDeviceChooser:chooser];
@@ -2372,43 +2626,32 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
         else Bad(@"unknown device chooser action");
         return nil;
       },
-      @"startCasting" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E startCasting:Int(a, @"dialogId") sink:Str(a, @"sinkId") mode:Int(a, @"mode")];
+      @"startCasting" : ENGINE_VOID([E startCasting:Int(a, @"dialogId") sink:Str(a, @"sinkId") mode:Int(a, @"mode")]),
+      @"stopCasting" : ENGINE_VOID([E stopCasting:Int(a, @"dialogId") route:Str(a, @"routeId")]),
+      @"closeCastDialog" : ENGINE_VOID([E closeCastDialog:Int(a, @"dialogId")]),
+      @"terminateCastRoute" : ENGINE_VOID([E terminateCastRoute:Str(a, @"routeId")]),
+      @"allowDesktopCapture" : ENGINE_VOID(
+          [E allowDesktopCapture:Str(a, @"sourceId") tab:NeedTab(a, @"tab") frame:OptStr(a, @"frame")
+                                    origin:OptStr(a, @"origin") audio:OptStr(a, @"audio")]),
+      @"closeNativeDisplaySource" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
+        if ([E respondsToSelector:@selector(closeNativeDisplaySource:)]) {
+          [E closeNativeDisplaySource:Str(a, @"sourceId")];
+        }
         return nil;
       },
-      @"stopCasting" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E stopCasting:Int(a, @"dialogId") route:Str(a, @"routeId")];
+      @"setPagesPickDisplayMedia" : ENGINE_VOID([E setPagesPickDisplayMedia:Flag(a, @"enabled")]),
+      @"setAutoPictureInPicture" : ENGINE_VOID(arko_pip::NoteAutoPictureInPicture(Flag(a, @"enabled"));
+                                               [E setAutoPictureInPicture:Flag(a, @"enabled")]),
+      @"setPictureInPictureClosePausesVideo" : ENGINE_VOID([E setPictureInPictureClosePausesVideo:Flag(a, @"pauses")]),
+      @"setPictureInPictureGlass" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
+        if ([E respondsToSelector:@selector(setPictureInPictureGlass:)]) {
+          [E setPictureInPictureGlass:Flag(a, @"glass")];
+        }
         return nil;
       },
-      @"closeCastDialog" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E closeCastDialog:Int(a, @"dialogId")];
-        return nil;
-      },
-      @"terminateCastRoute" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E terminateCastRoute:Str(a, @"routeId")];
-        return nil;
-      },
-      @"allowDesktopCapture" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E allowDesktopCapture:Str(a, @"sourceId") tab:NeedTab(a, @"tab") frame:OptStr(a, @"frame") origin:OptStr(a, @"origin") audio:OptStr(a, @"audio")];
-        return nil;
-      },
-      @"setPagesPickDisplayMedia" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E setPagesPickDisplayMedia:Flag(a, @"enabled")];
-        return nil;
-      },
-      @"setAutoPictureInPicture" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E setAutoPictureInPicture:Flag(a, @"enabled")];
-        return nil;
-      },
-      @"setPictureInPictureClosePausesVideo" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E setPictureInPictureClosePausesVideo:Flag(a, @"pauses")];
-        return nil;
-      },
-      @"setVideoUpscaling" : ^id(ArkoCoreEngine *, NSDictionary *a) {
-        [E setVideoUpscaling:Flag(a, @"enabled")];
-        return nil;
-      },
-      @"setVideoUpscalingTestConditions" : ^id(ArkoCoreEngine *, NSDictionary *a) {
+      @"setPipCaptionStyle" : ENGINE_VOID(arko_pip::SetCaptionPreferences(a)),
+      @"setVideoUpscaling" : ENGINE_VOID([E setVideoUpscaling:Flag(a, @"enabled")]),
+      @"setVideoUpscalingTestConditions" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         NSMutableDictionary<NSString *, NSNumber *> *conditions = [NSMutableDictionary dictionary];
         id given = a[@"conditions"];
         if ([given isKindOfClass:NSDictionary.class])
@@ -2418,11 +2661,8 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
         [E setVideoUpscalingTestConditions:conditions];
         return nil;
       },
-      @"reservedShortcutsChanged" : ^id(ArkoCoreEngine *, NSDictionary *) {
-        [E reservedShortcutsChanged];
-        return nil;
-      },
-      @"answerTerminate" : ^id(ArkoCoreEngine *, NSDictionary *a) {
+      @"reservedShortcutsChanged" : ENGINE_VOID([E reservedShortcutsChanged]),
+      @"answerTerminate" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         id quitVal = a[@"quit"];
         if (![quitVal isKindOfClass:NSNumber.class] ||
             CFGetTypeID((__bridge CFTypeRef)quitVal) != CFBooleanGetTypeID())
@@ -2431,7 +2671,7 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
         if (!ParseTerminateAttempt(a, &asked)) return @NO;
         return @(AnswerTerminate([quitVal boolValue], asked));
       },
-      @"resolveCloseWithDownloads" : ^id(ArkoCoreEngine *, NSDictionary *a) {
+      @"resolveCloseWithDownloads" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         NSNumber *request = @(Ident(a, @"request"));
         void (^confirm)(BOOL) = DownloadConfirms()[request];
         [DownloadConfirms() removeObjectForKey:request];
@@ -2439,21 +2679,23 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
         return @(confirm != nil);
       },
     };
+#undef ENGINE_VOID
+#undef ENGINE_BOOL
   });
   return ops;
 }
 
-NSArray<ArkoCoreTab *> *TabsNamed(NSArray *identifiers) {
-  NSMutableArray<ArkoCoreTab *> *tabs = [NSMutableArray array];
+NSArray<ArdiaCoreTab *> *TabsNamed(NSArray *identifiers) {
+  NSMutableArray<ArdiaCoreTab *> *tabs = [NSMutableArray array];
   for (id ident in identifiers) {
     int64_t whole = 0;
     if (!IntegerValue(ident, 1, INT64_MAX, &whole)) Bad(@"tabs must be tab ids");
-    if (ArkoCoreTab *tab = TabFor((uint64_t)whole)) [tabs addObject:tab];
+    if (ArdiaCoreTab *tab = TabFor((uint64_t)whole)) [tabs addObject:tab];
   }
   return tabs;
 }
 
-NSDictionary *ProfileInfo(ArkoCoreProfile *profile) {
+NSDictionary *ProfileInfo(ArdiaCoreProfile *profile) {
   return @{
     @"name" : profile.name ?: @"",
     @"path" : profile.path ?: @"",
@@ -2470,15 +2712,19 @@ NSDictionary<NSString *, ProfileOp> *ProfileOps() {
   static NSDictionary *ops;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+#define PROFILE_VOID(CALL) \
+  ^id(ArdiaCoreEngine *engine __attribute__((unused)), \
+      ArdiaCoreProfile *profile __attribute__((unused)), \
+      NSDictionary *a __attribute__((unused))) { CALL; return nil; }
     ops = @{
-      @"info" : ^id(ArkoCoreEngine *, ArkoCoreProfile *profile, NSDictionary *) { return ProfileInfo(profile); },
-      @"release" : ^id(ArkoCoreEngine *engine, ArkoCoreProfile *profile, NSDictionary *) {
+      @"info" : ^id(ArdiaCoreEngine *, ArdiaCoreProfile *profile, NSDictionary *) { return ProfileInfo(profile); },
+      @"release" : ^id(ArdiaCoreEngine *engine, ArdiaCoreProfile *profile, NSDictionary *) {
         const uint64_t ident = ProfileIdent(profile);
         [engine releaseProfile:profile];
         [Profiles() drop:ident];
         return nil;
       },
-      @"setFlag" : ^id(ArkoCoreEngine *, ArkoCoreProfile *profile, NSDictionary *a) {
+      @"setFlag" : ^id(ArdiaCoreEngine *, ArdiaCoreProfile *profile, NSDictionary *a) {
         NSString *flag = Str(a, @"flag");
         const BOOL on = Flag(a, @"on");
         if ([flag isEqualToString:@"passwordsOffered"]) profile.passwordsOffered = on;
@@ -2488,40 +2734,22 @@ NSDictionary<NSString *, ProfileOp> *ProfileOps() {
         else Bad(@"unknown profile flag");
         return nil;
       },
-      @"loadComponentExtension" : ^id(ArkoCoreEngine *, ArkoCoreProfile *profile, NSDictionary *a) {
+      @"loadComponentExtension" : ^id(ArdiaCoreEngine *, ArdiaCoreProfile *profile, NSDictionary *a) {
         return [profile loadComponentExtension:Str(a, @"path")];
       },
-      @"unloadComponentExtension" : ^id(ArkoCoreEngine *, ArkoCoreProfile *profile, NSDictionary *a) {
-        [profile unloadComponentExtension:Str(a, @"extensionId")];
-        return nil;
-      },
-      @"warmSpareRenderer" : ^id(ArkoCoreEngine *, ArkoCoreProfile *profile, NSDictionary *) {
-        [profile warmSpareRenderer];
-        return nil;
-      },
-      @"holdNavigationsUntilRulesetsOf" : ^id(ArkoCoreEngine *, ArkoCoreProfile *profile, NSDictionary *a) {
-        [profile holdNavigationsUntilRulesetsOf:Str(a, @"extensionId")];
-        return nil;
-      },
-      @"releaseNavigationHold" : ^id(ArkoCoreEngine *, ArkoCoreProfile *profile, NSDictionary *a) {
-        [profile releaseNavigationHold:Str(a, @"reason")];
-        return nil;
-      },
-      @"releaseNavigationHoldReady" : ^id(ArkoCoreEngine *, ArkoCoreProfile *profile, NSDictionary *) {
-        [profile releaseNavigationHoldReady];
-        return nil;
-      },
-      @"watchCastRoutes" : ^id(ArkoCoreEngine *, ArkoCoreProfile *profile, NSDictionary *) {
-        [profile watchCastRoutes];
-        return nil;
-      },
-      @"sleepIdleProfile" : ^id(ArkoCoreEngine *engine, ArkoCoreProfile *profile, NSDictionary *a) {
+      @"warmSpareRenderer" : PROFILE_VOID([profile warmSpareRenderer]),
+      @"holdNavigationsUntilRulesetsOf" : PROFILE_VOID([profile holdNavigationsUntilRulesetsOf:Str(a, @"extensionId")]),
+      @"releaseNavigationHold" : PROFILE_VOID([profile releaseNavigationHold:Str(a, @"reason")]),
+      @"releaseNavigationHoldReady" : PROFILE_VOID([profile releaseNavigationHoldReady]),
+      @"watchCastRoutes" : PROFILE_VOID([profile watchCastRoutes]),
+      @"sleepIdleProfile" : ^id(ArdiaCoreEngine *engine, ArdiaCoreProfile *profile, NSDictionary *a) {
         return [engine sleepIdleProfile:profile hostedTabs:TabsNamed(List(a, @"tabs"))];
       },
-      @"unloadIdleProfile" : ^id(ArkoCoreEngine *engine, ArkoCoreProfile *profile, NSDictionary *) {
+      @"unloadIdleProfile" : ^id(ArdiaCoreEngine *engine, ArdiaCoreProfile *profile, NSDictionary *) {
         return [engine unloadIdleProfile:profile] ?: @"";
       },
     };
+#undef PROFILE_VOID
   });
   return ops;
 }
@@ -2530,7 +2758,7 @@ NSDictionary *RectDict(NSRect rect) {
   return @{@"x" : @(rect.origin.x), @"y" : @(rect.origin.y), @"width" : @(rect.size.width), @"height" : @(rect.size.height)};
 }
 
-NSDictionary *WindowInfo(ArkoCoreWindow *window) {
+NSDictionary *WindowInfo(ArdiaCoreWindow *window) {
   NSWindow *ns = window.window;
   return @{
     @"frame" : RectDict(ns ? ns.frame : NSZeroRect),
@@ -2547,76 +2775,68 @@ NSDictionary<NSString *, WindowOp> *WindowOps() {
   static NSDictionary *ops;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+#define WINDOW_VOID(CALL) \
+  ^id(ArdiaCoreWindow *window __attribute__((unused)), \
+      NSDictionary *a __attribute__((unused))) { CALL; return nil; }
     ops = @{
-      @"info" : ^id(ArkoCoreWindow *window, NSDictionary *) { return WindowInfo(window); },
-      @"activateTab" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        [window activateTab:NeedTab(a, @"tab")];
-        return nil;
+      @"info" : ^id(ArdiaCoreWindow *window, NSDictionary *) { return WindowInfo(window); },
+      @"activateTab" : WINDOW_VOID([window activateTab:NeedTab(a, @"tab")]),
+      @"placeTab" : WINDOW_VOID([window placeTab:NeedTab(a, @"tab") index:Int(a, @"index") pinned:Flag(a, @"pinned")]),
+      @"setActiveProfile" : WINDOW_VOID(window.activeProfile = Absent(a, @"profile") ? nil : NeedProfile(a, @"profile")),
+      @"prepareProfile" : WINDOW_VOID([window prepareProfile:NeedProfile(a, @"profile")]),
+      @"showInactive" : WINDOW_VOID(ShowWindowInactive(window)),
+      @"setActedFullScreen" : WINDOW_VOID(window.actedFullScreen = Flag(a, @"on")),
+      @"setInternal" : WINDOW_VOID(window.internal = Flag(a, @"on")),
+      @"setAutomation" : WINDOW_VOID(window.automation = Flag(a, @"on")),
+      @"close" : WINDOW_VOID([window close]),
+      @"openTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
+        NSString *container = ContainerOf(a);
+        if (!container) {
+          return @(TabIdent([window openTab:Str(a, @"url") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")]));
+        }
+        NeedContainers(window, @selector(openTab:profile:foreground:container:));
+        return @(TabIdent([window openTab:Str(a, @"url") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground") container:container]));
       },
-      @"placeTab" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        [window placeTab:NeedTab(a, @"tab") index:Int(a, @"index") pinned:Flag(a, @"pinned")];
-        return nil;
-      },
-      @"setActiveProfile" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        window.activeProfile = Absent(a, @"profile") ? nil : NeedProfile(a, @"profile");
-        return nil;
-      },
-      @"prepareProfile" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        [window prepareProfile:NeedProfile(a, @"profile")];
-        return nil;
-      },
-      @"showInactive" : ^id(ArkoCoreWindow *window, NSDictionary *) {
-        [window showInactive];
-        return nil;
-      },
-      @"setActedFullScreen" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        window.actedFullScreen = Flag(a, @"on");
-        return nil;
-      },
-      @"setInternal" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        window.internal = Flag(a, @"on");
-        return nil;
-      },
-      @"setAutomation" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        window.automation = Flag(a, @"on");
-        return nil;
-      },
-      @"close" : ^id(ArkoCoreWindow *window, NSDictionary *) {
-        [window close];
-        return nil;
-      },
-      @"openTab" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        return @(TabIdent([window openTab:Str(a, @"url") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")]));
-      },
-      @"openExtensionView" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        ArkoCoreTab *tab = [window openExtensionView:Str(a, @"url") profile:NeedProfile(a, @"profile") kind:Str(a, @"kind")];
+      @"openExtensionView" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
+        ArdiaCoreTab *tab = [window openExtensionView:Str(a, @"url") profile:NeedProfile(a, @"profile") kind:Str(a, @"kind")];
         return tab ? @(TabIdent(tab)) : nil;
       },
-      @"restoreTab" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        ArkoCoreTab *tab = [window restoreTab:OptStr(a, @"state") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")];
+      @"restoreTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
+        NSString *container = ContainerOf(a);
+        if (container) NeedContainers(window, @selector(restoreTab:profile:foreground:container:));
+        ArdiaCoreTab *tab = container
+            ? [window restoreTab:OptStr(a, @"state") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground") container:container]
+            : [window restoreTab:OptStr(a, @"state") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")];
         return tab ? @(TabIdent(tab)) : nil;
       },
-      @"duplicateTab" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
-        ArkoCoreTab *tab = [window duplicateTab:NeedTab(a, @"source") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")];
+      @"duplicateTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
+        NSString *container = ContainerOf(a);
+        if (container) NeedContainers(window, @selector(duplicateTab:profile:foreground:container:));
+        ArdiaCoreTab *tab = container
+            ? [window duplicateTab:NeedTab(a, @"source") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground") container:container]
+            : [window duplicateTab:NeedTab(a, @"source") profile:NeedProfile(a, @"profile") foreground:Flag(a, @"foreground")];
         return tab ? @(TabIdent(tab)) : nil;
       },
-      @"adoptTab" : ^id(ArkoCoreWindow *window, NSDictionary *a) { return @((NSInteger)[window adoptTab:NeedTab(a, @"tab")]); },
-      @"canAdoptTab" : ^id(ArkoCoreWindow *window, NSDictionary *a) { return @((NSInteger)[window canAdoptTab:NeedTab(a, @"tab")]); },
-      @"tabsForProfile" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
+      @"adoptTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) { return @((NSInteger)[window adoptTab:NeedTab(a, @"tab")]); },
+      @"canAdoptTab" : ^id(ArdiaCoreWindow *window, NSDictionary *a) { return @((NSInteger)[window canAdoptTab:NeedTab(a, @"tab")]); },
+      @"tabsForProfile" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
         NSMutableArray *ids = [NSMutableArray array];
-        for (ArkoCoreTab *tab in [window tabsForProfile:NeedProfile(a, @"profile")]) [ids addObject:@(TabIdent(tab))];
+        for (ArdiaCoreTab *tab in [window tabsForProfile:NeedProfile(a, @"profile")]) [ids addObject:@(TabIdent(tab))];
         return ids;
       },
-      @"chromeWindowId" : ^id(ArkoCoreWindow *window, NSDictionary *a) { return @([window chromeWindowIdForProfile:NeedProfile(a, @"profile")]); },
-      @"executeChromeCommand" : ^id(ArkoCoreWindow *window, NSDictionary *a) {
+      @"chromeWindowId" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
+        return @([window chromeWindowIdForProfile:NeedProfile(a, @"profile")]);
+      },
+      @"executeChromeCommand" : ^id(ArdiaCoreWindow *window, NSDictionary *a) {
         return @([window executeChromeCommand:Int(a, @"command") profile:NeedProfile(a, @"profile")]);
       },
     };
+#undef WINDOW_VOID
   });
   return ops;
 }
 
-static NSString *CommittedURL(ArkoCoreTab *tab) {
+static NSString *CommittedURL(ArdiaCoreTab *tab) {
   for (NSDictionary *entry in tab.navigationEntries) {
     if ([entry[@"committed"] boolValue]) {
       NSString *url = entry[@"url"];
@@ -2626,7 +2846,7 @@ static NSString *CommittedURL(ArkoCoreTab *tab) {
   return @"";
 }
 
-NSDictionary *TabInfo(ArkoCoreTab *tab) {
+NSDictionary *TabInfo(ArdiaCoreTab *tab) {
   const NSSize preferred = tab.preferredSize;
   return @{
     @"tabId" : @(tab.tabId),
@@ -2667,202 +2887,100 @@ NSDictionary<NSString *, TabOp> *TabOps() {
   static NSDictionary *ops;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+#define TAB_VOID(CALL) \
+  ^id(ArdiaCoreTab *tab __attribute__((unused)), \
+      NSDictionary *a __attribute__((unused))) { CALL; return nil; }
+#define TAB_BOOL(CALL) \
+  ^id(ArdiaCoreTab *tab __attribute__((unused)), \
+      NSDictionary *a __attribute__((unused))) { return @(CALL); }
     ops = @{
-      @"info" : ^id(ArkoCoreTab *tab, NSDictionary *) { return TabInfo(tab); },
-      @"pageWindowDragDocumentCurrent" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
+      @"info" : ^id(ArdiaCoreTab *tab, NSDictionary *) { return TabInfo(tab); },
+      @"pageWindowDragDocumentCurrent" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
         return @([tab respondsToSelector:@selector(pageWindowDragDocumentCurrentAt:)] &&
                  [tab pageWindowDragDocumentCurrentAt:Num(a, @"press")]);
       },
-      @"navigationEntries" : ^id(ArkoCoreTab *tab, NSDictionary *) { return tab.navigationEntries ?: @[]; },
-      @"securityInfo" : ^id(ArkoCoreTab *tab, NSDictionary *) { return tab.securityInfo ?: @{}; },
-      @"passwordPrompt" : ^id(ArkoCoreTab *tab, NSDictionary *) { return tab.passwordPrompt; },
-      @"autofillPrompt" : ^id(ArkoCoreTab *tab, NSDictionary *) { return tab.autofillPrompt; },
-      @"popupFeatures" : ^id(ArkoCoreTab *tab, NSDictionary *) { return tab.popupFeatures; },
-      @"loadUrl" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab loadURL:Str(a, @"url") userInitiated:Flag(a, @"userInitiated")];
-        return nil;
-      },
-      @"goBack" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab goBack];
-        return nil;
-      },
-      @"goForward" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab goForward];
-        return nil;
-      },
-      @"reload" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab reload];
-        return nil;
-      },
-      @"reloadIgnoringCache" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab reloadIgnoringCache];
-        return nil;
-      },
-      @"stop" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab stop];
-        return nil;
-      },
-      @"goToOffset" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab goToOffset:Int(a, @"offset")];
-        return nil;
-      },
-      @"loadIfNeeded" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab loadIfNeeded];
-        return nil;
-      },
-      @"focus" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab focus];
-        return nil;
-      },
-      @"close" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab close];
-        return nil;
-      },
-      @"closeNow" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab closeNow];
-        return nil;
-      },
-      @"find" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab find:Str(a, @"text") forward:Flag(a, @"forward")];
-        return nil;
-      },
-      @"stopFinding" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab stopFinding];
-        return nil;
-      },
-      @"setMuted" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        tab.muted = Flag(a, @"muted");
-        return nil;
-      },
-      @"setZoom" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        tab.zoomFactor = Num(a, @"factor");
-        return nil;
-      },
-      @"zoomStep" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab zoomStep:Int(a, @"direction")];
-        return nil;
-      },
-      @"setFrozen" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        tab.frozen = Flag(a, @"frozen");
-        return nil;
-      },
-      @"resolveUnresponsive" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab resolveUnresponsive:Flag(a, @"terminate")];
-        return nil;
-      },
-      @"showDevTools" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab showDevTools];
-        return nil;
-      },
-      @"showDevToolsPanel" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab showDevToolsPanel:Str(a, @"panel")];
-        return nil;
-      },
-      @"closeDevTools" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab closeDevTools];
-        return nil;
-      },
-      @"executeJavaScript" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab executeJavaScript:Str(a, @"code") frame:OptStr(a, @"frame")];
-        return nil;
-      },
-      @"callPage" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab callPage:Str(a, @"kind") json:Str(a, @"json")];
-        return nil;
-      },
-      @"callFrame" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab callFrame:Str(a, @"frame") kind:Str(a, @"kind") json:Str(a, @"json")];
-        return nil;
-      },
-      @"grantUserActivation" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab grantUserActivationToFrame:Str(a, @"frame")];
-        return nil;
-      },
-      @"deliverHeldPageMessages" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab deliverHeldPageMessages];
-        return nil;
-      },
-      @"openPopupWindow" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        ArkoCoreWindow *home = [Windows() objectFor:Ident(a, @"home")];
-        ArkoCoreTab *opener = TabFor(Ident(a, @"opener"));
+      @"navigationEntries" : ^id(ArdiaCoreTab *tab, NSDictionary *) { return tab.navigationEntries ?: @[]; },
+      @"securityInfo" : ^id(ArdiaCoreTab *tab, NSDictionary *) { return tab.securityInfo ?: @{}; },
+      @"passwordPrompt" : ^id(ArdiaCoreTab *tab, NSDictionary *) { return tab.passwordPrompt; },
+      @"autofillPrompt" : ^id(ArdiaCoreTab *tab, NSDictionary *) { return tab.autofillPrompt; },
+      @"popupFeatures" : ^id(ArdiaCoreTab *tab, NSDictionary *) { return tab.popupFeatures; },
+      @"loadUrl" : TAB_VOID([tab loadURL:Str(a, @"url") userInitiated:Flag(a, @"userInitiated")]),
+      @"goBack" : TAB_VOID([tab goBack]),
+      @"goForward" : TAB_VOID([tab goForward]),
+      @"reload" : TAB_VOID([tab reload]),
+      @"reloadIgnoringCache" : TAB_VOID([tab reloadIgnoringCache]),
+      @"stop" : TAB_VOID([tab stop]),
+      @"goToOffset" : TAB_VOID([tab goToOffset:Int(a, @"offset")]),
+      @"loadIfNeeded" : TAB_VOID([tab loadIfNeeded]),
+      @"focus" : TAB_VOID([tab focus]),
+      @"close" : TAB_VOID([tab close]),
+      @"closeNow" : TAB_VOID([tab closeNow]),
+      @"find" : TAB_VOID([tab find:Str(a, @"text") forward:Flag(a, @"forward")]),
+      @"stopFinding" : TAB_VOID([tab stopFinding]),
+      @"setMuted" : TAB_VOID(tab.muted = Flag(a, @"muted")),
+      @"setZoom" : TAB_VOID(tab.zoomFactor = Num(a, @"factor")),
+      @"zoomStep" : TAB_VOID([tab zoomStep:Int(a, @"direction")]),
+      @"resolveUnresponsive" : TAB_VOID([tab resolveUnresponsive:Flag(a, @"terminate")]),
+      @"showDevTools" : TAB_VOID([tab showDevTools]),
+      @"showDevToolsPanel" : TAB_VOID([tab showDevToolsPanel:Str(a, @"panel")]),
+      @"closeDevTools" : TAB_VOID([tab closeDevTools]),
+      @"executeJavaScript" : TAB_VOID([tab executeJavaScript:Str(a, @"code") frame:OptStr(a, @"frame")]),
+      @"callPage" : TAB_VOID([tab callPage:Str(a, @"kind") json:Str(a, @"json")]),
+      @"callFrame" : TAB_VOID([tab callFrame:Str(a, @"frame") kind:Str(a, @"kind") json:Str(a, @"json")]),
+      @"grantUserActivation" : TAB_VOID([tab grantUserActivationToFrame:Str(a, @"frame")]),
+      @"deliverHeldPageMessages" : TAB_VOID([tab deliverHeldPageMessages]),
+      @"openPopupWindow" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
+        ArdiaCoreWindow *home = [Windows() objectFor:Ident(a, @"home")];
+        ArdiaCoreTab *opener = TabFor(Ident(a, @"opener"));
         return @([ABPopupWindow openTab:tab home:home opener:opener]);
       },
-      @"exitPictureInPicture" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab exitPictureInPicture];
-        return nil;
-      },
-      @"uncoverPage" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
+      @"exitPictureInPicture" : TAB_VOID([tab exitPictureInPicture]),
+      @"uncoverPage" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
         const uint64_t only = [a[@"cover"] isKindOfClass:NSNumber.class] ? [a[@"cover"] unsignedLongLongValue] : 0;
         for (NSView *view in tab.view.subviews.copy)
           if ([view isKindOfClass:ACPageCover.class] && (!only || ((ACPageCover *)view).serial == only))
             [(ACPageCover *)view uncover:Flag(a, @"fade")];
         return nil;
       },
-      @"exitFullscreen" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab exitFullscreen];
-        return nil;
-      },
-      @"exitExclusiveAccess" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab exitExclusiveAccess];
-        return nil;
-      },
-      @"openBlockedPopup" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab openBlockedPopup:Str(a, @"popupId") always:Flag(a, @"always")];
-        return nil;
-      },
-      @"resolveAutofillPrompt" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab resolveAutofillPrompt:(NSInteger)Integer(a, @"promptId", NSIntegerMin, NSIntegerMax) action:Str(a, @"action")];
-        return nil;
-      },
-      @"setPageBackgroundColor" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        tab.pageBackgroundColor = ColorFrom(a[@"color"]);
-        return nil;
-      },
-      @"setPageColor" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        tab.pageColor = OptStr(a, @"color");
-        return nil;
-      },
-      @"setContentsBackgroundColor" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        tab.contentsBackgroundColor = ColorFrom(a[@"color"]);
-        return nil;
-      },
-      @"noteShown" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        arko_pip::NoteHostShown(tab, Flag(a, @"shown"));
-        return nil;
-      },
-      @"noteInShownSlot" : ^id(ArkoCoreTab *tab, NSDictionary *) {
-        [tab noteInShownSlot];
-        return nil;
-      },
-      @"setTemporary" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        tab.temporary = Flag(a, @"temporary");
-        return nil;
-      },
-      @"setTemporarySource" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
-        [tab setTemporarySource:Absent(a, @"source") ? nil : NeedTab(a, @"source")];
-        return nil;
-      },
-      @"discard" : ^id(ArkoCoreTab *tab, NSDictionary *) { return @([tab discard]); },
-      @"unloadKeepingHistory" : ^id(ArkoCoreTab *tab, NSDictionary *) { return @([tab unloadKeepingHistory]); },
-      @"showCastDialog" : ^id(ArkoCoreTab *tab, NSDictionary *) { return @([tab showCastDialog]); },
-      @"showAutofillSuggestions" : ^id(ArkoCoreTab *tab, NSDictionary *a) { return @([tab showAutofillSuggestions:Flag(a, @"passwords")]); },
-      @"stopCapture" : ^id(ArkoCoreTab *tab, NSDictionary *) { return @([tab stopCapture]); },
-      @"hasLiveFrame" : ^id(ArkoCoreTab *tab, NSDictionary *a) { return @([tab hasLiveFrame:Str(a, @"frame")]); },
-      @"executeChromeCommand" : ^id(ArkoCoreTab *tab, NSDictionary *a) { return @([tab executeChromeCommand:Int(a, @"command")]); },
-      @"shareThisTabInsteadFor" : ^id(ArkoCoreTab *tab, NSDictionary *a) { return @([tab shareThisTabInsteadFor:NeedTab(a, @"capturer")]); },
-      @"sleepIfHidden" : ^id(ArkoCoreTab *tab, NSDictionary *a) { return [tab sleepIfHiddenFor:Num(a, @"seconds")] ?: @[]; },
-      @"sleepIfUnused" : ^id(ArkoCoreTab *tab, NSDictionary *a) { return SleepIfUnused(tab, Num(a, @"seconds")); },
-      @"wakeIfSleeping" : ^id(ArkoCoreTab *tab, NSDictionary *) { return @(WakeIfSleeping(tab)); },
-      @"executeExtensionAction" : ^id(ArkoCoreTab *tab, NSDictionary *a) { return [tab executeExtensionAction:Str(a, @"extensionId")] ?: @"none"; },
-      @"actionStates" : ^id(ArkoCoreTab *tab, NSDictionary *a) { return [tab actionStatesForExtensions:Strings(a, @"ids")] ?: @{}; },
-      @"sidePanelUrl" : ^id(ArkoCoreTab *tab, NSDictionary *a) { return [tab sidePanelURLForExtension:Str(a, @"extensionId")]; },
-      @"devToolsLayout" : ^id(ArkoCoreTab *tab, NSDictionary *a) {
+      @"exitFullscreen" : TAB_VOID([tab exitFullscreen]),
+      @"exitExclusiveAccess" : TAB_VOID([tab exitExclusiveAccess]),
+      @"openBlockedPopup" : TAB_VOID([tab openBlockedPopup:Str(a, @"popupId") always:Flag(a, @"always")]),
+      @"resolveAutofillPrompt" : TAB_VOID(
+          [tab resolveAutofillPrompt:(NSInteger)Integer(a, @"promptId", NSIntegerMin, NSIntegerMax)
+                              action:Str(a, @"action")]),
+      @"setPageColor" : TAB_VOID(tab.pageColor = OptStr(a, @"color")),
+      @"setContentsBackgroundColor" : TAB_VOID(tab.contentsBackgroundColor = ColorFrom(a[@"color"])),
+      @"noteShown" : TAB_VOID({
+        BOOL shown = Flag(a, @"shown");
+        ACNotePageShown(tab, shown);
+        arko_pip::NoteHostShown(tab, shown);
+      }),
+      @"noteInShownSlot" : TAB_VOID([tab noteInShownSlot]),
+      @"setTemporary" : TAB_VOID(tab.temporary = Flag(a, @"temporary")),
+      @"setTemporarySource" : TAB_VOID([tab setTemporarySource:Absent(a, @"source") ? nil : NeedTab(a, @"source")]),
+      @"discard" : TAB_BOOL([tab discard]),
+      @"unloadKeepingHistory" : TAB_BOOL([tab unloadKeepingHistory]),
+      @"showCastDialog" : TAB_BOOL([tab showCastDialog]),
+      @"showAutofillSuggestions" : TAB_BOOL([tab showAutofillSuggestions:Flag(a, @"passwords")]),
+      @"stopCapture" : TAB_BOOL([tab stopCapture]),
+      @"hasLiveFrame" : TAB_BOOL([tab hasLiveFrame:Str(a, @"frame")]),
+      @"executeChromeCommand" : TAB_BOOL([tab executeChromeCommand:Int(a, @"command")]),
+      @"shareThisTabInsteadFor" : TAB_BOOL([tab shareThisTabInsteadFor:NeedTab(a, @"capturer")]),
+      @"sleepIfHidden" : ^id(ArdiaCoreTab *tab, NSDictionary *a) { return [tab sleepIfHiddenFor:Num(a, @"seconds")] ?: @[]; },
+      @"sleepIfUnused" : ^id(ArdiaCoreTab *tab, NSDictionary *a) { return SleepIfUnused(tab, Num(a, @"seconds")); },
+      @"wakeIfSleeping" : TAB_BOOL(WakeIfSleeping(tab)),
+      @"executeExtensionAction" : ^id(ArdiaCoreTab *tab, NSDictionary *a) { return [tab executeExtensionAction:Str(a, @"extensionId")] ?: @"none"; },
+      @"actionStates" : ^id(ArdiaCoreTab *tab, NSDictionary *a) { return [tab actionStatesForExtensions:Strings(a, @"ids")] ?: @{}; },
+      @"sidePanelUrl" : ^id(ArdiaCoreTab *tab, NSDictionary *a) { return [tab sidePanelURLForExtension:Str(a, @"extensionId")]; },
+      @"devToolsLayout" : ^id(ArdiaCoreTab *tab, NSDictionary *a) {
         NSRect devtools = NSZeroRect;
         NSRect page = NSZeroRect;
         [tab devToolsLayoutForSize:NSMakeSize(Num(a, @"width"), Num(a, @"height")) devTools:&devtools page:&page];
         return @{@"devTools" : RectDict(devtools), @"page" : RectDict(page)};
       },
     };
+#undef TAB_VOID
+#undef TAB_BOOL
   });
   return ops;
 }
@@ -2881,7 +2999,7 @@ void ACPiPEmit(NSDictionary *event) {
   Emit(event);
 }
 
-uint64_t ACPiPTabIdent(ArkoCoreTab *tab) {
+uint64_t ACPiPTabIdent(ArdiaCoreTab *tab) {
   return TabIdent(tab);
 }
 
@@ -2898,6 +3016,7 @@ extern "C" ArkoBridgeStatus arko_bridge_install(const ArkoBridgeHost *host) {
   if (Hosted()) return memcmp(&gHost, host, sizeof(ArkoBridgeHost)) == 0 ? ARKO_BRIDGE_OK : ARKO_BRIDGE_ALREADY_RUNNING;
   gHost = *host;
   gHostInstalled.store(true, std::memory_order_release);
+  instant_sheets::Install();
   armed_panels::Install();
   return ARKO_BRIDGE_OK;
 }
@@ -2921,7 +3040,7 @@ extern "C" char *arko_bridge_check_classes(const char *image) {
     NSString *expected = RealPathOf(image);
     NSMutableArray<NSString *> *missing = [NSMutableArray array];
     NSMutableArray<NSString *> *foreign = [NSMutableArray array];
-    for (NSString *name in @[ @"ArkoCoreEngine", @"ArkoCoreProfile", @"ArkoCoreWindow", @"ArkoCoreTab", @"ArkoCorePageView" ]) {
+    for (NSString *name in @[ @"ArdiaCoreEngine", @"ArdiaCoreProfile", @"ArdiaCoreWindow", @"ArdiaCoreTab", @"ArdiaCorePageView" ]) {
       Class cls = NSClassFromString(name);
       if (!cls) {
         [missing addObject:name];
@@ -2929,7 +3048,7 @@ extern "C" char *arko_bridge_check_classes(const char *image) {
         [foreign addObject:name];
       }
     }
-    Class tabClass = NSClassFromString(@"ArkoCoreTab");
+    Class tabClass = NSClassFromString(@"ArdiaCoreTab");
     NSMutableArray<NSString *> *optional = [NSMutableArray array];
     if (tabClass && SleepsUnusedNatively(tabClass)) [optional addObject:@"sleepIfUnused"];
     return Copy(JSONText(@{@"missing" : missing, @"foreign" : foreign, @"optional" : optional}));
@@ -2939,7 +3058,7 @@ extern "C" char *arko_bridge_check_classes(const char *image) {
 extern "C" ArkoBridgeStatus arko_bridge_tab_object_sleep_if_unused(void *tab, double seconds, char **out_json) {
   if (!tab || !out_json) return ARKO_BRIDGE_BAD_ARGUMENT;
   @autoreleasepool {
-    SetOut(out_json, SleepIfUnused((__bridge ArkoCoreTab *)tab, seconds));
+    SetOut(out_json, SleepIfUnused((__bridge ArdiaCoreTab *)tab, seconds));
   }
   return ARKO_BRIDGE_OK;
 }
@@ -2951,7 +3070,7 @@ extern "C" ArkoBridgeStatus arko_bridge_tab_at(void *window, double x, double y,
     if (!window) return ARKO_BRIDGE_OK;
     NSWindow *target = (__bridge NSWindow *)window;
     if (![target isKindOfClass:NSWindow.class]) return ARKO_BRIDGE_BAD_ARGUMENT;
-    NSArray<ArkoCoreTab *> *tabs = [Tabs() liveObjects];
+    NSArray<ArdiaCoreTab *> *tabs = [Tabs() liveObjects];
     const NSInteger index = TabIndexAt(target.contentView, NSMakePoint(x, y), tabs);
     if (index >= 0) *out_tab = [Tabs() knownIdFor:tabs[(NSUInteger)index]];
     return ARKO_BRIDGE_OK;
@@ -2966,10 +3085,10 @@ extern "C" ArkoBridgeStatus arko_bridge_tab_object_at(void *window, double x, do
     if (!window) return ARKO_BRIDGE_OK;
     NSWindow *target = (__bridge NSWindow *)window;
     if (![target isKindOfClass:NSWindow.class]) return ARKO_BRIDGE_BAD_ARGUMENT;
-    NSMutableArray<ArkoCoreTab *> *objects = [NSMutableArray arrayWithCapacity:count];
+    NSMutableArray<ArdiaCoreTab *> *objects = [NSMutableArray arrayWithCapacity:count];
     for (size_t i = 0; i < count; i++) {
       if (!tabs[i]) return ARKO_BRIDGE_BAD_ARGUMENT;
-      [objects addObject:(__bridge ArkoCoreTab *)tabs[i]];
+      [objects addObject:(__bridge ArdiaCoreTab *)tabs[i]];
     }
     *out_index = TabIndexAt(target.contentView, NSMakePoint(x, y), objects);
     return ARKO_BRIDGE_OK;
@@ -2978,7 +3097,7 @@ extern "C" ArkoBridgeStatus arko_bridge_tab_object_at(void *window, double x, do
 
 extern "C" bool arko_bridge_tab_object_wake_if_sleeping(void *tab) {
   @autoreleasepool {
-    return tab && WakeIfSleeping((__bridge ArkoCoreTab *)tab);
+    return tab && WakeIfSleeping((__bridge ArdiaCoreTab *)tab);
   }
 }
 
@@ -2991,6 +3110,13 @@ extern "C" bool arko_bridge_reports_profile_acquisition(void) {
   return engine && [engine respondsToSelector:@selector(reportsProfileAcquisition)] &&
          [engine reportsProfileAcquisition] &&
          [ABEngineDelegate instancesRespondToSelector:@selector(engineDidAcquireProfileAtPath:)];
+}
+
+extern "C" bool arko_bridge_supports_native_display_picker(void) {
+  Class engine = EngineClass();
+  return engine && [engine respondsToSelector:@selector(nativeDisplayPicker)] &&
+         [engine respondsToSelector:@selector(pickNativeDisplaySource:completion:)] &&
+         [engine respondsToSelector:@selector(closeNativeDisplaySource:)];
 }
 
 extern "C" void arko_bridge_set_profile_acquired(int32_t (*acquired)(const char *user_data_dir)) {
@@ -3020,6 +3146,8 @@ extern "C" ArkoBridgeStatus arko_bridge_run(int32_t argc, const char *const *arg
   Class engine = EngineClass();
   if (!engine) return ARKO_BRIDGE_NOT_LOADED;
   if (gRunning) return ARKO_BRIDGE_ALREADY_RUNNING;
+  Method checker = guard::DisabledOcclusionChecker(argc, argv);
+  IMP original = checker ? method_setImplementation(checker, reinterpret_cast<IMP>(guard::NoOcclusionChecker)) : nullptr;
   gRunning = true;
   @try {
     const int code = [engine runWithArgc:argc argv:(const char **)argv delegate:EngineDelegate()];
@@ -3029,6 +3157,8 @@ extern "C" ArkoBridgeStatus arko_bridge_run(int32_t argc, const char *const *arg
     gRunning = false;
     gStarted = false;
     return ARKO_BRIDGE_FAILED;
+  } @finally {
+    if (original) method_setImplementation(checker, original);
   }
   gRunning = false;
   gStarted = false;
@@ -3047,7 +3177,7 @@ extern "C" ArkoBridgeStatus arko_bridge_engine_call(const char *json, char **out
       return ARKO_BRIDGE_OK;
     }
     if (!EngineClass()) return ARKO_BRIDGE_NOT_LOADED;
-    ArkoCoreEngine *engine = SharedEngine();
+    ArdiaCoreEngine *engine = SharedEngine();
     if (!gStarted || !engine) return ARKO_BRIDGE_NOT_STARTED;
     SetOut(out_json, LookUp<EngineOp>(EngineOps(), args)(engine, args));
     return ARKO_BRIDGE_OK;
@@ -3059,17 +3189,25 @@ extern "C" ArkoBridgeStatus arko_bridge_engine_async(const char *json, uint64_t 
     NSDictionary *args = Parse(json);
     NSString *op = OptStr(args, @"op");
     if (!EngineClass()) return ARKO_BRIDGE_NOT_LOADED;
-    ArkoCoreEngine *engine = SharedEngine();
+    ArdiaCoreEngine *engine = SharedEngine();
     if (!gStarted || !engine) return ARKO_BRIDGE_NOT_STARTED;
     ABCompletion *done = [[ABCompletion alloc] initWithRequest:request];
     if ([op isEqualToString:@"loadProfile"]) {
       [engine loadProfile:Str(args, @"directory")
-               completion:^(ArkoCoreProfile *profile) {
+               completion:^(ArdiaCoreProfile *profile) {
                  if (profile) [done finish:@{@"profile" : @(HeldProfileIdent(profile))}];
                  else [done fail:@"the profile didn't load"];
                }];
     } else if ([op isEqualToString:@"beginTracing"]) {
       [EngineClass() beginTracing:^(BOOL started) { [done finish:@{@"started" : @(started)}]; }];
+    } else if ([op isEqualToString:@"pickNativeDisplaySource"]) {
+      Class engineClass = EngineClass();
+      if ([engineClass respondsToSelector:@selector(pickNativeDisplaySource:completion:)]) {
+        [engineClass pickNativeDisplaySource:Flag(args, @"window")
+                                  completion:^(NSString *source) { [done finish:@{@"source" : source ?: NSNull.null}]; }];
+      } else {
+        [done finish:@{@"source" : NSNull.null}];
+      }
     } else if ([op isEqualToString:@"endTracing"]) {
       [EngineClass() endTracing:Flag(args, @"keep")
                      completion:^(NSString *path) { [done finish:@{@"path" : path ?: NSNull.null}]; }];
@@ -3083,9 +3221,9 @@ extern "C" ArkoBridgeStatus arko_bridge_engine_async(const char *json, uint64_t 
 extern "C" ArkoBridgeStatus arko_bridge_profile_call(uint64_t profileId, const char *json, char **out_json) {
   return Guarded([&]() -> ArkoBridgeStatus {
     NSDictionary *args = Parse(json);
-    ArkoCoreEngine *engine = SharedEngine();
+    ArdiaCoreEngine *engine = SharedEngine();
     if (!gStarted || !engine) return ARKO_BRIDGE_NOT_STARTED;
-    ArkoCoreProfile *profile = ProfileFor(profileId);
+    ArdiaCoreProfile *profile = ProfileFor(profileId);
     if (!profile) return ARKO_BRIDGE_UNKNOWN_PROFILE;
     SetOut(out_json, LookUp<ProfileOp>(ProfileOps(), args)(engine, profile, args));
     return ARKO_BRIDGE_OK;
@@ -3096,14 +3234,17 @@ extern "C" ArkoBridgeStatus arko_bridge_profile_async(uint64_t profileId, const 
   return Guarded([&]() -> ArkoBridgeStatus {
     NSDictionary *args = Parse(json);
     NSString *op = OptStr(args, @"op");
-    ArkoCoreEngine *engine = SharedEngine();
+    ArdiaCoreEngine *engine = SharedEngine();
     if (!gStarted || !engine) return ARKO_BRIDGE_NOT_STARTED;
-    ArkoCoreProfile *profile = ProfileFor(profileId);
+    ArdiaCoreProfile *profile = ProfileFor(profileId);
     if (!profile) return ARKO_BRIDGE_UNKNOWN_PROFILE;
+    if ([op isEqualToString:@"container_clear"] || [op isEqualToString:@"container_delete"]) {
+      NeedContainers(profile, @selector(deleteContainer:completion:));
+    }
     ABCompletion *done = [[ABCompletion alloc] initWithRequest:request];
     if ([op isEqualToString:@"offTheRecord"]) {
       [engine offTheRecordProfileFor:profile
-                          completion:^(ArkoCoreProfile *offTheRecord, NSString *error) {
+                          completion:^(ArdiaCoreProfile *offTheRecord, NSString *error) {
                             if (offTheRecord) [done finish:@{@"profile" : @(HeldProfileIdent(offTheRecord))}];
                             else [done fail:error ?: @"the private profile didn't open"];
                           }];
@@ -3119,6 +3260,22 @@ extern "C" ArkoBridgeStatus arko_bridge_profile_async(uint64_t profileId, const 
       [profile clearBrowsingData:Strings(args, @"types")
                            since:date
                       completion:^{ [done finish:@{}]; }];
+    } else if ([op isEqualToString:@"container_clear"]) {
+      [profile clearContainer:Str(args, @"container")
+                        types:Strings(args, @"types")
+                      sinceMs:OptNum(args, @"since", 0)
+                      untilMs:OptNum(args, @"until", 0)
+                       origin:OptStr(args, @"origin")
+                   completion:^(BOOL cleared) {
+                     if (cleared) [done finish:@{@"ok" : @YES}];
+                     else [done fail:@"container data could not be cleared"];
+                   }];
+    } else if ([op isEqualToString:@"container_delete"]) {
+      [profile deleteContainer:Str(args, @"container")
+                    completion:^(BOOL deleted) {
+                      if (deleted) [done finish:@{@"ok" : @YES}];
+                      else [done fail:@"container data could not be removed"];
+                    }];
     } else if ([op isEqualToString:@"fetchIcon"]) {
       const int64_t maxBytes = Integer(args, @"maxBytes", 0, 1LL << 40);
       [profile fetchIcon:Str(args, @"url")
@@ -3137,7 +3294,7 @@ extern "C" ArkoBridgeStatus arko_bridge_window_create(double x, double y, double
       return ARKO_BRIDGE_BAD_ARGUMENT;
     if (!WindowClass()) return ARKO_BRIDGE_NOT_LOADED;
     if (!gStarted || !SharedEngine()) return ARKO_BRIDGE_NOT_STARTED;
-    ArkoCoreWindow *window = MakeWindow(NSMakeRect(x, y, width, height));
+    ArdiaCoreWindow *window = MakeWindow(NSMakeRect(x, y, width, height));
     if (!window) return ARKO_BRIDGE_FAILED;
     if (out_window) *out_window = WindowIdent(window);
     return ARKO_BRIDGE_OK;
@@ -3148,7 +3305,7 @@ extern "C" ArkoBridgeStatus arko_bridge_window_call(uint64_t windowId, const cha
   return Guarded([&]() -> ArkoBridgeStatus {
     if (!gStarted) return ARKO_BRIDGE_NOT_STARTED;
     NSDictionary *args = Parse(json);
-    ArkoCoreWindow *window = [Windows() objectFor:windowId];
+    ArdiaCoreWindow *window = [Windows() objectFor:windowId];
     if (!window || !window.window) return ARKO_BRIDGE_UNKNOWN_WINDOW;
     SetOut(out_json, LookUp<WindowOp>(WindowOps(), args)(window, args));
     return ARKO_BRIDGE_OK;
@@ -3160,7 +3317,7 @@ extern "C" ArkoBridgeStatus arko_bridge_window_object(uint64_t windowId, uint32_
     if (!out_object) return ARKO_BRIDGE_BAD_ARGUMENT;
     *out_object = nullptr;
     if (!gStarted) return ARKO_BRIDGE_NOT_STARTED;
-    ArkoCoreWindow *window = [Windows() objectFor:windowId];
+    ArdiaCoreWindow *window = [Windows() objectFor:windowId];
     if (!window || !window.window) return ARKO_BRIDGE_UNKNOWN_WINDOW;
     id object = which == 0 ? (id)window.window : which == 1 ? (id)window.hostView : nil;
     if (!object) return ARKO_BRIDGE_BAD_ARGUMENT;
@@ -3173,11 +3330,21 @@ extern "C" ArkoBridgeStatus arko_bridge_tab_call(uint64_t tabId, const char *jso
   return Guarded([&]() -> ArkoBridgeStatus {
     if (!gStarted) return ARKO_BRIDGE_NOT_STARTED;
     NSDictionary *args = Parse(json);
-    ArkoCoreTab *tab = TabFor(tabId);
+    ArdiaCoreTab *tab = TabFor(tabId);
     if (!tab) return ARKO_BRIDGE_UNKNOWN_TAB;
     SetOut(out_json, LookUp<TabOp>(TabOps(), args)(tab, args));
     return ARKO_BRIDGE_OK;
   });
+}
+
+static void FinishCapture(
+    ABCompletion *done,
+    NSDictionary *payload,
+    NSData *bytes,
+    NSString *error
+) {
+  if (error) [done fail:error];
+  else [done finish:payload bytes:bytes];
 }
 
 extern "C" ArkoBridgeStatus arko_bridge_tab_async(uint64_t tabId, const char *json, uint64_t request) {
@@ -3185,7 +3352,7 @@ extern "C" ArkoBridgeStatus arko_bridge_tab_async(uint64_t tabId, const char *js
     if (!gStarted) return ARKO_BRIDGE_NOT_STARTED;
     NSDictionary *args = Parse(json);
     NSString *op = OptStr(args, @"op");
-    ArkoCoreTab *tab = TabFor(tabId);
+    ArdiaCoreTab *tab = TabFor(tabId);
     if (!tab) return ARKO_BRIDGE_UNKNOWN_TAB;
     ABCompletion *done = [[ABCompletion alloc] initWithRequest:request];
     if ([op isEqualToString:@"evaluate"]) {
@@ -3204,17 +3371,20 @@ extern "C" ArkoBridgeStatus arko_bridge_tab_async(uint64_t tabId, const char *js
                        then:^(uint64_t cover) { [done finish:@{@"covered" : @(cover != 0), @"cover" : @(cover)}]; }];
     } else if ([op isEqualToString:@"captureFrame"]) {
       ACCaptureTakeFrame(tab, ^(NSDictionary *payload, NSData *bytes, NSString *error) {
-        if (error) [done fail:error];
-        else [done finish:payload bytes:bytes];
+        FinishCapture(done, payload, bytes, error);
       });
     } else if ([op isEqualToString:@"askBeforeLeaving"]) {
       [tab askBeforeLeaving:^(BOOL leave) { [done finish:@{@"leave" : @(leave)}]; }];
     } else if ([op isEqualToString:@"enterPip"]) {
+      if ([[ACPiPSource existingForTab:tab] raisePictureInPicture]) {
+        [done finish:@{@"route" : @"session", @"opened" : @YES}];
+        return ARKO_BRIDGE_OK;
+      }
       ACPiPStamp *stamp = arko_pip::BeginPictureInPictureRequest(tab);
-      __weak ArkoCoreTab *weakTab = tab;
+      __weak ArdiaCoreTab *weakTab = tab;
       [tab enterPictureInPictureForClickAt:Num(args, @"clickTime")
                                 completion:^(NSString *route, BOOL opened) {
-                                  if (ArkoCoreTab *requested = weakTab)
+                                  if (ArdiaCoreTab *requested = weakTab)
                                     arko_pip::EndPictureInPictureRequest(requested, stamp, opened || [route isEqualToString:@"session"]);
                                   [done finish:@{@"route" : route ?: @"", @"opened" : @(opened)}];
                                 }];
@@ -3243,8 +3413,7 @@ extern "C" ArkoBridgeStatus arko_bridge_capture_copy(uint64_t frame, const char 
     const CGSize points = CGSizeMake(Num(args, @"pointsWidth"), Num(args, @"pointsHeight"));
     ABCompletion *done = [[ABCompletion alloc] initWithRequest:request];
     ACCaptureCopyArea(frame, pixels, points, ^(NSDictionary *payload, NSData *bytes, NSString *error) {
-      if (error) [done fail:error];
-      else [done finish:payload bytes:bytes];
+      FinishCapture(done, payload, bytes, error);
     });
     return ARKO_BRIDGE_OK;
   });
@@ -3256,8 +3425,7 @@ extern "C" ArkoBridgeStatus arko_bridge_capture_copy_image(const uint8_t *bytes,
     NSData *encoded = [NSData dataWithBytes:bytes length:length];
     ABCompletion *done = [[ABCompletion alloc] initWithRequest:request];
     ACCaptureCopyImage(encoded, CGSizeMake(points_width, points_height), job, ^(NSDictionary *payload, NSData *png, NSString *error) {
-      if (error) [done fail:error];
-      else [done finish:payload bytes:png];
+      FinishCapture(done, payload, png, error);
     });
     return ARKO_BRIDGE_OK;
   });
@@ -3297,7 +3465,7 @@ extern "C" ArkoBridgeStatus arko_bridge_tab_view(uint64_t tabId, uint32_t which,
     if (!out_view) return ARKO_BRIDGE_BAD_ARGUMENT;
     *out_view = nullptr;
     if (!gStarted) return ARKO_BRIDGE_NOT_STARTED;
-    ArkoCoreTab *tab = TabFor(tabId);
+    ArdiaCoreTab *tab = TabFor(tabId);
     if (!tab) return ARKO_BRIDGE_UNKNOWN_TAB;
     NSView *view = which == 0 ? tab.view : which == 1 ? tab.devToolsView : nil;
     if (!view) return ARKO_BRIDGE_OK;
@@ -3313,7 +3481,7 @@ extern "C" ArkoBridgeStatus arko_bridge_tab_password(uint64_t tabId, const char 
     if (!gStarted) return ARKO_BRIDGE_NOT_STARTED;
     NSString *verb = Text(action);
     if (!verb.length) return ARKO_BRIDGE_BAD_ARGUMENT;
-    ArkoCoreTab *tab = TabFor(tabId);
+    ArdiaCoreTab *tab = TabFor(tabId);
     if (!tab) return ARKO_BRIDGE_UNKNOWN_TAB;
     NSString *secret = password ? [[NSString alloc] initWithBytes:password length:length encoding:NSUTF8StringEncoding] : nil;
     if (password && !secret) return ARKO_BRIDGE_BAD_ARGUMENT;
@@ -3358,6 +3526,10 @@ extern "C" ArkoBridgeStatus arko_bridge_page_view(void *view, uint32_t query, bo
   });
 }
 
+@interface CALayer (ABRemoteFrame)
+@property(nonatomic, readonly) uint32_t contextId;
+@end
+
 extern "C" ArkoBridgeStatus arko_bridge_page_frame(void *view, uint64_t *out_mark, bool *out_widget_hidden) {
   return Guarded([&]() -> ArkoBridgeStatus {
     if (!out_mark || !out_widget_hidden) return ARKO_BRIDGE_BAD_ARGUMENT;
@@ -3370,14 +3542,19 @@ extern "C" ArkoBridgeStatus arko_bridge_page_frame(void *view, uint64_t *out_mar
     if (![target isKindOfClass:NSView.class]) return ARKO_BRIDGE_BAD_ARGUMENT;
     NSView *widget = RenderViewIn(pageView, target);
     if (!widget) return ARKO_BRIDGE_OK;
-    *out_widget_hidden = widget.hiddenOrHasHiddenAncestor;
+    static Class layerHost = NSClassFromString(@"CALayerHost");
+    bool hasContent = false;
     uint64_t mark = 1469598103934665603ULL;
     auto mix = [&mark](const void *pointer) { mark = (mark ^ static_cast<uint64_t>(reinterpret_cast<uintptr_t>(pointer))) * 1099511628211ULL; };
     for (CALayer *tree in widget.layer.sublayers)
       for (CALayer *content in tree.sublayers) {
         mix((__bridge const void *)content);
-        mix((__bridge const void *)content.contents);
+        id contents = content.contents;
+        mix((__bridge const void *)contents);
+        if (contents || ([content isKindOfClass:layerHost] && content.contextId != 0)) hasContent = true;
       }
+    const bool unowned = !widget.window || InEarlyReveal(widget);
+    *out_widget_hidden = widget.hidden || (!hasContent && (widget.hiddenOrHasHiddenAncestor || unowned));
     *out_mark = mark;
     return ARKO_BRIDGE_OK;
   });
@@ -3419,15 +3596,15 @@ struct OwnPanel {
 };
 
 bool FromChromium() {
-  for (NSString *frame in NSThread.callStackSymbols)
-    if ([frame containsString:@"Chromium Framework"]) return true;
-  return false;
+  static arko_code_range::CodeRange chromium;
+  if (!chromium.end) chromium = arko_code_range::TextOfImageHolding((__bridge const void *)WindowClass());
+  return arko_code_range::AnyAddressIn(chromium, NSThread.callStackReturnAddresses);
 }
 
 uint64_t ParentIdent(NSWindow *parent) {
   NSWindow *w = parent;
   for (int depth = 0; w && depth < 8; depth++, w = w.sheetParent ?: w.parentWindow)
-    for (ArkoCoreWindow *core in [Windows() liveObjects])
+    for (ArdiaCoreWindow *core in [Windows() liveObjects])
       if (core.window == w) return WindowIdent(core);
   return 0;
 }
@@ -3451,9 +3628,9 @@ void ReturnPicks(NSSavePanel *panel, NSArray<NSURL *> *picks) {
 
 bool Answered(NSSavePanel *panel, NSWindow *parent, NSModalResponse *response) {
   if (gOwnPanels > 0 || !parent || !Hosted()) return false;
+  if ([panel isKindOfClass:NSOpenPanel.class]) return false;
   const uint64_t window = ParentIdent(parent);
   if (!window || !FromChromium()) return false;
-  if ([panel isKindOfClass:NSOpenPanel.class]) return false;
   NSArray<NSString *> *paths = arko_answers::ChosenPaths(Answer(@{
     @"question" : @"armedFilePanel",
     @"window" : @(window),
@@ -3739,11 +3916,19 @@ extern "C" ArkoBridgeStatus arko_bridge_window_levels(void *window, int64_t *ask
 
 namespace {
 
+void ShowWindowInactive(ArdiaCoreWindow *window) {
+  if (gGuardInstalled.load() && NSApp.isHidden && !guard::gHideAsked) [NSApp unhideWithoutActivation];
+  [window showInactive];
+  NSWindow *ns = window.window;
+  if (!ns || window.internal || ns.alphaValue > 0 || !ns.visible || !HostsGpui(window.hostView)) return;
+  ns.alphaValue = 1;
+}
+
 bool CloseForeignWindow(NSWindow *window) {
   if (!window || window.sheetParent || !(window.styleMask & NSWindowStyleMaskClosable)) return false;
   if ([NSStringFromClass(window.class) containsString:@"FullScreenWindow"]) return false;
   for (id live in [Windows() liveObjects])
-    if ([live isKindOfClass:WindowClass()] && ((ArkoCoreWindow *)live).window == window) return false;
+    if ([live isKindOfClass:WindowClass()] && ((ArdiaCoreWindow *)live).window == window) return false;
   [window performClose:nil];
   return true;
 }
@@ -3795,6 +3980,7 @@ ABMenuTarget *MenuTarget() {
 }
 
 struct MenuRoles {
+  NSMenu *edit = nil;
   NSMenu *services = nil;
   NSMenu *windows = nil;
   NSMenu *help = nil;
@@ -3840,6 +4026,21 @@ NSMenuItem *BuildItem(NSDictionary *spec, MenuRoles &roles) {
     NSString *command = Str(spec, @"command");
     item.representedObject = @{@"command" : command, @"arg" : OptStr(spec, @"arg") ?: NSNull.null, @"enabled" : @(![spec[@"enabled"] isEqual:@NO])};
     item.state = Flag(spec, @"checked") ? NSControlStateValueOn : NSControlStateValueOff;
+    if (NSNumber *swatch = spec[@"swatch"]) {
+      unsigned rgb = swatch.unsignedIntValue;
+      NSColor *color = [NSColor colorWithSRGBRed:((rgb >> 16) & 255) / 255.0
+                                          green:((rgb >> 8) & 255) / 255.0
+                                           blue:(rgb & 255) / 255.0 alpha:1];
+      item.image = [NSImage imageWithSize:NSMakeSize(12, 12) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, 0.5, 0.5)];
+        [color setFill];
+        [dot fill];
+        [[NSColor colorWithWhite:0 alpha:0.12] setStroke];
+        dot.lineWidth = 0.5;
+        [dot stroke];
+        return YES;
+      }];
+    }
   } else {
     Bad([NSString stringWithFormat:@"unknown menu item kind %@", kind]);
   }
@@ -3858,21 +4059,48 @@ NSMenu *BuildMenu(NSDictionary *spec, MenuRoles &roles) {
   for (id item in List(spec, @"items"))
     if ([item isKindOfClass:NSDictionary.class]) [menu addItem:BuildItem(item, roles)];
   NSString *role = OptStr(spec, @"role");
-  if ([role isEqualToString:@"services"]) roles.services = menu;
+  if ([role isEqualToString:@"edit"]) roles.edit = menu;
+  else if ([role isEqualToString:@"services"]) roles.services = menu;
   else if ([role isEqualToString:@"windows"]) roles.windows = menu;
   else if ([role isEqualToString:@"help"]) roles.help = menu;
   return menu;
 }
 
-NSMenu *BuildMenuBar(NSDictionary *spec, MenuRoles &roles) {
-  NSMenu *bar = [[NSMenu alloc] initWithTitle:@"Main Menu"];
+const void *const kMenuSpecs = &kMenuSpecs;
+
+NSMenu *BuildMenuBar(NSDictionary *spec, MenuRoles &roles, NSMenu *existing = nil) {
+  NSArray *previous = objc_getAssociatedObject(existing, kMenuSpecs);
+  NSMenu *source = previous ? existing : nil;
+  NSMutableArray<NSDictionary *> *specs = [NSMutableArray array];
+  NSMutableArray<NSMenu *> *menus = [NSMutableArray array];
+  NSMutableIndexSet *reused = [NSMutableIndexSet indexSet];
   for (id menuSpec in List(spec, @"menus")) {
     if (![menuSpec isKindOfClass:NSDictionary.class]) continue;
-    NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:OptStr(menuSpec, @"title") ?: @"" action:nil keyEquivalent:@""];
-    root.submenu = BuildMenu(menuSpec, roles);
-    root.hidden = Flag(menuSpec, @"hidden");
-    [bar addItem:root];
+    NSUInteger index = specs.count;
+    if (index >= previous.count || ![previous[index] isEqual:menuSpec] || [reused containsIndex:index]) {
+      index = [previous indexOfObject:menuSpec];
+    }
+    NSMenu *menu = nil;
+    if (index < (NSUInteger)source.numberOfItems && ![reused containsIndex:index]) {
+      menu = [source itemAtIndex:index].submenu;
+      [reused addIndex:index];
+    }
+    [menus addObject:menu ?: BuildMenu(menuSpec, roles)];
+    [specs addObject:menuSpec];
   }
+  NSMenu *bar = source && !roles.edit ? source : [[NSMenu alloc] initWithTitle:@"Main Menu"];
+  for (NSUInteger index = 0; index < menus.count; ++index) {
+    NSMenuItem *root = index < (NSUInteger)bar.numberOfItems ? [bar itemAtIndex:index] : nil;
+    NSMenu *menu = menus[index];
+    if (root.submenu == menu) continue;
+    if (NSMenu *holder = menu.supermenu) [holder itemAtIndex:[holder indexOfItemWithSubmenu:menu]].submenu = nil;
+    if (!root) root = [bar addItemWithTitle:@"" action:nil keyEquivalent:@""];
+    root.title = OptStr(specs[index], @"title") ?: @"";
+    root.submenu = menu;
+    root.hidden = Flag(specs[index], @"hidden");
+  }
+  while ((NSUInteger)bar.numberOfItems > menus.count) [bar removeItemAtIndex:bar.numberOfItems - 1];
+  objc_setAssociatedObject(bar, kMenuSpecs, specs, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   return bar;
 }
 
@@ -3897,6 +4125,7 @@ NSDictionary *DescribeItem(NSMenuItem *item) {
     @"action" : item.action ? NSStringFromSelector(item.action) : NSNull.null,
   } mutableCopy];
   if (NSDictionary *command = [item.representedObject isKindOfClass:NSDictionary.class] ? item.representedObject : nil) {
+    described[@"hasImage"] = @(item.image != nil);
     described[@"command"] = command[@"command"];
     described[@"arg"] = command[@"arg"];
     described[@"enabled"] = command[@"enabled"];
@@ -3916,8 +4145,8 @@ extern "C" ArkoBridgeStatus arko_bridge_menu_install(const char *json) {
   return Guarded([&]() -> ArkoBridgeStatus {
     if (!NSApp) return ARKO_BRIDGE_NOT_STARTED;
     MenuRoles roles;
-    NSMenu *bar = BuildMenuBar(Parse(json), roles);
-    NSApp.mainMenu = bar;
+    NSMenu *bar = BuildMenuBar(Parse(json), roles, NSApp.mainMenu);
+    if (NSApp.mainMenu != bar) NSApp.mainMenu = bar;
     if (roles.services) NSApp.servicesMenu = roles.services;
     if (roles.windows) NSApp.windowsMenu = roles.windows;
     if (roles.help) NSApp.helpMenu = roles.help;
@@ -4014,6 +4243,7 @@ extern "C" ArkoBridgeStatus arko_bridge_menu_build_describe(const char *json, ch
       [menus addObject:@{@"title" : root.title ?: @"", @"items" : DescribeMenu(root.submenu)}];
     SetOut(out_json, @{
       @"menus" : menus,
+      @"edit" : @(roles.edit != nil),
       @"services" : @(roles.services != nil),
       @"windows" : @(roles.windows != nil),
       @"help" : @(roles.help != nil)
@@ -4054,8 +4284,9 @@ NSAlert *BuildAlert(NSDictionary *spec, NSTextField *__autoreleasing *field) {
   }
   id fieldSpec = spec[@"field"];
   if ([fieldSpec isKindOfClass:NSDictionary.class]) {
-    NSTextField *text = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
-    text.stringValue = OptStr(fieldSpec, @"value") ?: @"";
+    NSTextField *text = [NSTextField textFieldWithString:OptStr(fieldSpec, @"value") ?: @""];
+    text.frame = NSMakeRect(0, 0, 340, 24);
+    text.usesSingleLineMode = YES;
     text.placeholderString = OptStr(fieldSpec, @"placeholder");
     alert.accessoryView = text;
     if (field) *field = text;
@@ -4236,7 +4467,14 @@ extern "C" ArkoBridgeStatus arko_bridge_alert_describe(const char *json, char **
       @"buttons" : buttons,
       @"cancel" : EscapeButton(alert),
       @"suppression" : alert.showsSuppressionButton ? alert.suppressionButton.title : NSNull.null,
-      @"field" : field ? @{@"value" : field.stringValue ?: @"", @"placeholder" : field.placeholderString ?: @""} : NSNull.null,
+      @"field" : field ? @{
+        @"value" : field.stringValue ?: @"",
+        @"placeholder" : field.placeholderString ?: @"",
+        @"width" : @(NSWidth(field.frame)),
+        @"singleLine" : @(field.usesSingleLineMode),
+        @"scrollable" : @(field.cell.isScrollable),
+        @"wraps" : @(field.cell.wraps),
+      } : NSNull.null,
     });
     return ARKO_BRIDGE_OK;
   });
@@ -4348,20 +4586,7 @@ extern "C" ArkoBridgeStatus arko_bridge_workspace(const char *json, char **out_j
   return Guarded([&]() -> ArkoBridgeStatus {
     NSDictionary *spec = Parse(json);
     NSString *op = OptStr(spec, @"op");
-    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
-    if ([op isEqualToString:@"openUrl"]) {
-      NSURL *url = [NSURL URLWithString:Str(spec, @"url")];
-      if (!url.scheme.length) Bad(@"that isn't a URL");
-      if (Background()) {
-        NSLog(@"[arko-engine] background: %@ link not opened", url.scheme);
-        SetOut(out_json, @NO);
-      } else {
-        SetOut(out_json, @([workspace openURL:url]));
-      }
-    } else if ([op isEqualToString:@"openPath"]) {
-      NSURL *url = [NSURL fileURLWithPath:Str(spec, @"path")];
-      SetOut(out_json, Background() ? @NO : @([workspace openURL:url]));
-    } else if ([op isEqualToString:@"reveal"]) {
+    if ([op isEqualToString:@"reveal"]) {
       NSMutableArray<NSURL *> *urls = [NSMutableArray array];
       for (NSString *path in Strings(spec, @"paths")) [urls addObject:[NSURL fileURLWithPath:path]];
       if (!urls.count) Bad(@"nothing to reveal");
@@ -4381,6 +4606,60 @@ extern "C" ArkoBridgeStatus arko_bridge_workspace(const char *json, char **out_j
     } else {
       Bad(@"unknown workspace request");
     }
+    return ARKO_BRIDGE_OK;
+  });
+}
+
+namespace {
+
+dispatch_queue_t WorkspaceOpenQueue() {
+  static dispatch_queue_t queue;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    queue = dispatch_queue_create("dev.arko.workspace-open",
+                                  dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+  });
+  return queue;
+}
+
+void CompleteOpen(uint64_t request, bool opened) {
+  Complete(request, ARKO_COMPLETION_OK, @{@"opened" : @(opened)}, nil);
+}
+
+}
+
+extern "C" ArkoBridgeStatus arko_bridge_workspace_open(const char *json, uint64_t request) {
+  return Guarded([&]() -> ArkoBridgeStatus {
+    NSDictionary *spec = Parse(json);
+    NSString *op = OptStr(spec, @"op");
+    NSURL *url = nil;
+    if ([op isEqualToString:@"openUrl"]) {
+      url = [NSURL URLWithString:Str(spec, @"url")];
+      if (!url.scheme.length) Bad(@"that isn't a URL");
+    } else if ([op isEqualToString:@"openPath"]) {
+      url = [NSURL fileURLWithPath:Str(spec, @"path")];
+    } else {
+      Bad(@"unknown workspace request");
+    }
+    if (Background()) {
+      NSLog(@"[arko-engine] background: %@ not opened", url.isFileURL ? @"file" : url.scheme);
+      CompleteOpen(request, false);
+      return ARKO_BRIDGE_OK;
+    }
+    const uint64_t opening = request;
+    dispatch_async(WorkspaceOpenQueue(), ^{
+      @try {
+        [NSWorkspace.sharedWorkspace openURL:url
+                               configuration:[NSWorkspaceOpenConfiguration configuration]
+                           completionHandler:^(NSRunningApplication *, NSError *error) {
+                             if (error) NSLog(@"[arko-engine] open failed: %@ %ld", error.domain, (long)error.code);
+                             CompleteOpen(opening, error == nil);
+                           }];
+      } @catch (NSException *exception) {
+        NSLog(@"[arko-engine] open failed: %@", exception.name);
+        CompleteOpen(opening, false);
+      }
+    });
     return ARKO_BRIDGE_OK;
   });
 }
@@ -4460,9 +4739,7 @@ NSArray<NSString *> *DocumentURLs(NSAppleEventDescriptor *event) {
 }
 
 - (void)reopen:(NSAppleEventDescriptor *)event withReply:(NSAppleEventDescriptor *)reply {
-  bool visible = false;
-  for (NSWindow *window in NSApp.windows) visible = visible || window.isVisible;
-  Emit(@{@"event" : @"reopen", @"visible" : @(visible)});
+  Emit(@{@"event" : @"reopen"});
 }
 
 @end
@@ -4526,7 +4803,7 @@ extern "C" ArkoBridgeStatus arko_bridge_hosted_hooks_install(const ArkoHostedWin
     hosted::gHooks = *hooks;
     hosted::gHooks.size = sizeof(ArkoHostedWindowHooks);
     hosted::gActive.store(true, std::memory_order_release);
-    for (ArkoCoreWindow *window in [Windows() liveObjects]) hosted::AttachIfActive(window.window);
+    for (ArdiaCoreWindow *window in [Windows() liveObjects]) hosted::AttachIfActive(window.window);
     return ARKO_BRIDGE_OK;
   });
 }
@@ -4566,7 +4843,7 @@ extern "C" ArkoBridgeStatus arko_bridge_hosted_window_attach(void *window) {
 extern "C" ArkoBridgeStatus arko_bridge_hosted_window_attach_engine(uint64_t windowId) {
   return Guarded([&]() -> ArkoBridgeStatus {
     if (!hosted::Active()) return ARKO_BRIDGE_NO_HOST;
-    ArkoCoreWindow *window = [Windows() objectFor:windowId];
+    ArdiaCoreWindow *window = [Windows() objectFor:windowId];
     if (!window || !window.window) return ARKO_BRIDGE_UNKNOWN_WINDOW;
     return hosted::Attach(window.window);
   });
@@ -4595,6 +4872,7 @@ extern "C" uint64_t arko_bridge_hosted_window_count(void) {
 
 @interface ABTestPopupTab : NSObject
 @property(nonatomic, weak) id delegate;
+@property(nonatomic) BOOL loading;
 @end
 
 @implementation ABTestPopupTab
@@ -4663,20 +4941,20 @@ extern "C" bool arko_bridge_test_popup_external_ask_commit_cleanup(char **out_er
     ABTestPopupTab *tab = [ABTestPopupTab new];
     auto fail = [&](const char *message) -> bool {
       if (popup) [PopupWindows() removeObject:popup];
-      [UnclaimedExternalAsks() removeObjectForKey:(ArkoCoreTab *)tab];
+      [UnclaimedExternalAsks() removeObjectForKey:(ArdiaCoreTab *)tab];
       g_popup_external_app_test_hooks = nullptr;
       g_popup_test_state = nullptr;
       if (out_error) *out_error = strdup(message);
       return false;
     };
 
-    [TabDelegate() tab:(ArkoCoreTab *)tab
+    [TabDelegate() tab:(ArdiaCoreTab *)tab
         externalAppRequest:@{@"id" : @"early-1", @"app" : @"Zoom", @"title" : @"Open Zoom?"}];
-    if ([[UnclaimedExternalAsks() objectForKey:(ArkoCoreTab *)tab] count] != 1) {
+    if ([[UnclaimedExternalAsks() objectForKey:(ArdiaCoreTab *)tab] count] != 1) {
       return fail("early ask was not buffered before popup was shown");
     }
-    [TabDelegate() tabDidCommitDocument:(ArkoCoreTab *)tab];
-    if ([UnclaimedExternalAsks() objectForKey:(ArkoCoreTab *)tab] != nil) {
+    [TabDelegate() tabDidCommitDocument:(ArdiaCoreTab *)tab];
+    if ([UnclaimedExternalAsks() objectForKey:(ArdiaCoreTab *)tab] != nil) {
       return fail("document commit did not clear buffered early asks");
     }
     if (!HasDecline(state.resolved, @"early-1")) {
@@ -4691,16 +4969,16 @@ extern "C" bool arko_bridge_test_popup_external_ask_commit_cleanup(char **out_er
     [popup setValue:@YES forKey:@"_shown"];
     [PopupWindows() addObject:popup];
 
-    [TabDelegate() tab:(ArkoCoreTab *)tab
+    [TabDelegate() tab:(ArdiaCoreTab *)tab
         externalAppRequest:@{@"id" : @"sheet-1", @"app" : @"Zoom", @"title" : @"Open Zoom?"}];
-    [TabDelegate() tab:(ArkoCoreTab *)tab
+    [TabDelegate() tab:(ArdiaCoreTab *)tab
         externalAppRequest:@{@"id" : @"sheet-2", @"app" : @"Slack", @"title" : @"Open Slack?"}];
     if (![state.begun isEqualToArray:@[ @"sheet-1" ]]) {
       return fail("popup did not present the first ask while queueing the second");
     }
     void (^staleCompletion)(BOOL, BOOL) = state.last_completion;
 
-    [TabDelegate() tabDidCommitDocument:(ArkoCoreTab *)tab];
+    [TabDelegate() tabDidCommitDocument:(ArdiaCoreTab *)tab];
     if (![state.ended isEqualToArray:@[ @"sheet-1" ]]) {
       return fail("document commit did not end the active popup sheet");
     }
@@ -4714,7 +4992,7 @@ extern "C" bool arko_bridge_test_popup_external_ask_commit_cleanup(char **out_er
     }
 
     [PopupWindows() removeObject:popup];
-    [UnclaimedExternalAsks() removeObjectForKey:(ArkoCoreTab *)tab];
+    [UnclaimedExternalAsks() removeObjectForKey:(ArdiaCoreTab *)tab];
     g_popup_external_app_test_hooks = nullptr;
     g_popup_test_state = nullptr;
     return true;

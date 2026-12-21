@@ -4,7 +4,7 @@ which can't be skipped there: 17 later ungoogled-chromium flag patches and Heliu
 add their chrome://flags entries right after its entry in ungoogled_flag_entries.h, and step 3 applies them with no fuzz.
 
 The off-by-default "Clear data on exit" flag (chrome://flags, or --enable-features=ClearDataOnExit) deletes every kind of
-browsing data whenever a profile's last Browser closes, which Arko does each time it unloads an idle profile; Helium's
+browsing data whenever a profile's last Browser closes, which Ardia does each time it unloads an idle profile; Helium's
 own clear-data-on-exit patches, built on it, are skipped in 03-helium.py for the same reason. chrome://flags no longer
 lists it, and ChromeBrowsingDataLifetimeManager clears data on exit only for the ClearBrowsingDataOnExitList policy
 again, as in Chrome. features::kClearDataOnExit stays declared, unread.
@@ -35,7 +35,7 @@ index 6604662f182a44a0fe6e8ae1c7d776e7688b6a72..cfbcd423f5dcdccacd0011dbf81c7043
  uint64_t GetOriginTypeMask(const base::ListValue& data_types) {
    uint64_t result = 0;
    for (const auto& data_type : data_types) {
-@@ -347,10 +332,9 @@ void ChromeBrowsingDataLifetimeManager::ClearBrowsingDataForOnExitPolicy(
+@@ -349,10 +334,9 @@ void ChromeBrowsingDataLifetimeManager::ClearBrowsingDataForOnExitPolicy(
    const base::ListValue& data_types = profile_->GetPrefs()->GetList(
        browsing_data::prefs::kClearBrowsingDataOnExitList);
  
@@ -48,7 +48,7 @@ index 6604662f182a44a0fe6e8ae1c7d776e7688b6a72..cfbcd423f5dcdccacd0011dbf81c7043
      profile_->GetPrefs()->SetBoolean(
          browsing_data::prefs::kClearBrowsingDataOnExitDeletionPending, true);
      auto* remover = profile_->GetBrowsingDataRemover();
-@@ -361,8 +345,8 @@ void ChromeBrowsingDataLifetimeManager::ClearBrowsingDataForOnExitPolicy(
+@@ -363,8 +347,8 @@ void ChromeBrowsingDataLifetimeManager::ClearBrowsingDataForOnExitPolicy(
        CHECK(keep_browser_alive, base::NotFatalUntil::M161);
  #endif
      remover->RemoveAndReply(base::Time(), base::Time::Max(),

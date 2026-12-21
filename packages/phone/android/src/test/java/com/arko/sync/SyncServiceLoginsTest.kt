@@ -2,6 +2,12 @@ package com.arko.sync
 
 import com.arko.logins.Rig
 import com.arko.logins.owner
+import com.arko.phone.BrowserDatabaseFiles
+import com.arko.phone.JdbcRows
+import com.arko.phone.PhoneBrowsingSource
+import com.arko.phone.PhoneInbox
+import com.arko.phone.PhoneTestDatabase
+import com.arko.phone.tab
 import com.arko.sync.core.Base32
 import com.arko.sync.core.FileKeyStore
 import com.arko.sync.core.RecoveryPhrase
@@ -173,6 +179,31 @@ class SyncServiceLoginsTest {
         service.stopSyncing()
         assertTrue(engines.opened.single().stopped)
         assertEquals(SyncPhase.Off, service.phase)
+    }
+
+    @Test
+    fun aQuarantinedDatabaseSkipsTheCycleUntilTheReplacementIsReady() {
+        val (rig, _) = activated()
+        val engines = FakeEngines()
+        val service = running(engines, rig.store)
+        val engine = engines.opened.single()
+        val folder = File(sync, "SQLite")
+        val database = File(folder, "browser.db")
+        PhoneTestDatabase.create(database) { it.tab("first", "https://first.example/", 1) }
+        service.source = PhoneBrowsingSource(JdbcRows(database), PhoneInbox(File(sync, "inbox.json")))
+        service.syncNow()
+        assertEquals(1, engine.cycledOn.size)
+
+        assertTrue(BrowserDatabaseFiles.setAside(folder, database.name, "test"))
+        service.localDidChange()
+        service.syncNow()
+        assertEquals(1, engine.cycledOn.size)
+        assertTrue(service.hasUnsentChanges)
+
+        PhoneTestDatabase.create(database) { it.tab("next", "https://next.example/", 2) }
+        service.syncNow()
+        assertEquals(2, engine.cycledOn.size)
+        assertFalse(service.hasUnsentChanges)
     }
 
     @Test

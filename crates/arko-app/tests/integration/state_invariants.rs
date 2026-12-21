@@ -9,10 +9,11 @@ use arko_engine::{BrowserEngine, MockBrowserEngine};
 use arko_state::actions::{Action, GroupPatch, NewTab, ProfilePatch};
 use arko_state::ids::IdGen;
 use arko_state::model::{Orientation, TabPin};
-use arko_state::persistence::session::{LoadOptions, SessionData};
 use arko_state::settings::SettingsPatch;
 use arko_state::windows::WindowKind;
-use arko_state::{BrowserState, BrowserStore, GroupId, ProfileId, TabId, WindowId};
+use arko_state::{BrowserState, GroupId, ProfileId, TabId, WindowId};
+
+use crate::common::fresh_store;
 
 struct Lcg(u64);
 
@@ -280,10 +281,7 @@ fn assert_state_invariants(state: &BrowserState, context: &str) {
 }
 
 fn fresh_state() -> (BrowserState, IdGen) {
-    let mut state = BrowserState::from_session(
-        SessionData::fresh(LoadOptions::default()),
-        1_795_000_000_000,
-    );
+    let mut state = crate::common::fresh_state();
     let ids = IdGen::with_launch("invariants");
     let _ = state
         .apply(
@@ -711,13 +709,7 @@ struct CoordinatorHarness {
 
 impl CoordinatorHarness {
     fn new() -> Self {
-        let store = Arc::new(BrowserStore::in_memory(
-            BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
-            IdGen::with_launch("multi-space"),
-        ));
+        let store = Arc::new(fresh_store("multi-space"));
         let engine = Arc::new(MockBrowserEngine::started());
         let shared: Arc<dyn BrowserEngine> = engine.clone();
         let app = AppCoordinator::new(store, shared, CoordinatorConfig::default());

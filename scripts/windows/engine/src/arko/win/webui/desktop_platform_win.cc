@@ -660,7 +660,7 @@ std::optional<std::wstring> LoginItemCommand(const base::FilePath& executable) {
       std::ranges::any_of(path, [](wchar_t c) { return c < 0x20; })) {
     return std::nullopt;
   }
-  return L"\"" + path + L"\" --arko-shell=webui";
+  return L"\"" + path + L"\" --ardia-shell=webui";
 }
 
 base::FilePath SecretDirectory() {

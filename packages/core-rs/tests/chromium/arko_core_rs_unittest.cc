@@ -318,7 +318,7 @@ base::Value Expected() {
   return JsonFile(Vectors().AppendASCII("expected.json"));
 }
 
-class ArkoCoreRsVectorsTest : public testing::Test {
+class ArdiaCoreRsVectorsTest : public testing::Test {
  protected:
   void SetUp() override {
     ASSERT_FALSE(Repo().empty()) << "pass --" << kRepoSwitch
@@ -328,12 +328,12 @@ class ArkoCoreRsVectorsTest : public testing::Test {
   }
 };
 
-TEST_F(ArkoCoreRsVectorsTest, TheAbiIsVersionOne) {
+TEST_F(ArdiaCoreRsVectorsTest, TheAbiIsVersionOne) {
   EXPECT_EQ(arko_abi_version(), static_cast<uint32_t>(ARKO_ABI_VERSION));
   EXPECT_EQ(ARKO_ABI_VERSION, 1);
 }
 
-TEST_F(ArkoCoreRsVectorsTest, CommittedBytesCarryTheirInputsAndPasswordsSealExactly) {
+TEST_F(ArdiaCoreRsVectorsTest, CommittedBytesCarryTheirInputsAndPasswordsSealExactly) {
   Inputs inputs;
   base::Value expected_value = Expected();
   const base::DictValue& expected = expected_value.GetDict();
@@ -451,7 +451,7 @@ TEST_F(ArkoCoreRsVectorsTest, CommittedBytesCarryTheirInputsAndPasswordsSealExac
   EXPECT_EQ(built, committed_tree);
 }
 
-TEST_F(ArkoCoreRsVectorsTest, PhrasesAndTagsRoundTrip) {
+TEST_F(ArdiaCoreRsVectorsTest, PhrasesAndTagsRoundTrip) {
   Inputs inputs;
   base::Value expected = Expected();
   for (const auto [name, chain_value] : *expected.GetDict().FindDict("chains")) {
@@ -462,7 +462,7 @@ TEST_F(ArkoCoreRsVectorsTest, PhrasesAndTagsRoundTrip) {
   }
 }
 
-TEST_F(ArkoCoreRsVectorsTest, CommittedSealsOpenToTheirPlaintext) {
+TEST_F(ArdiaCoreRsVectorsTest, CommittedSealsOpenToTheirPlaintext) {
   Inputs inputs;
   base::Value expected_value = Expected();
   const base::DictValue& expected = expected_value.GetDict();
@@ -493,7 +493,7 @@ TEST_F(ArkoCoreRsVectorsTest, CommittedSealsOpenToTheirPlaintext) {
   }
 }
 
-TEST_F(ArkoCoreRsVectorsTest, TheVaultReadsTheExactInventory) {
+TEST_F(ArdiaCoreRsVectorsTest, TheVaultReadsTheExactInventory) {
   Inputs inputs;
   base::Value expected_value = Expected();
   const base::DictValue& vault = *expected_value.GetDict().FindDict("vault");
@@ -538,7 +538,7 @@ TEST_F(ArkoCoreRsVectorsTest, TheVaultReadsTheExactInventory) {
   }
 }
 
-TEST_F(ArkoCoreRsVectorsTest, DamagedTamperedAndWrongContextSealsAreRejected) {
+TEST_F(ArdiaCoreRsVectorsTest, DamagedTamperedAndWrongContextSealsAreRejected) {
   Inputs inputs;
   base::Value expected_value = Expected();
   const base::DictValue& expected = expected_value.GetDict();
@@ -613,7 +613,7 @@ TEST_F(ArkoCoreRsVectorsTest, DamagedTamperedAndWrongContextSealsAreRejected) {
   }
 }
 
-TEST_F(ArkoCoreRsVectorsTest, RandomNoncesKeepTheFormatAndOpen) {
+TEST_F(ArdiaCoreRsVectorsTest, RandomNoncesKeepTheFormatAndOpen) {
   Inputs inputs;
   Keys keys = inputs.MakeKeys("ordinary");
   const std::string scope_tag = keys.ScopeTag("app");
@@ -635,7 +635,7 @@ TEST_F(ArkoCoreRsVectorsTest, RandomNoncesKeepTheFormatAndOpen) {
   EXPECT_NE(first.data, second.data);
 }
 
-TEST_F(ArkoCoreRsVectorsTest, SwiftAndKotlinRandomSetsOpen) {
+TEST_F(ArdiaCoreRsVectorsTest, SwiftAndKotlinRandomSetsOpen) {
   Inputs inputs;
   size_t checked = 0;
   for (std::string_view writer : {"swift", "kotlin"}) {
@@ -707,7 +707,7 @@ TEST_F(ArkoCoreRsVectorsTest, SwiftAndKotlinRandomSetsOpen) {
   EXPECT_EQ(checked, 20u);
 }
 
-TEST_F(ArkoCoreRsVectorsTest, MacAndWindowsInteropVaultsOpen) {
+TEST_F(ArdiaCoreRsVectorsTest, MacAndWindowsInteropVaultsOpen) {
   const base::FilePath root = Fixtures().AppendASCII("windows-interop");
   std::string counting;
   for (uint8_t byte = 1; byte <= 32; ++byte) {
@@ -749,7 +749,7 @@ TEST_F(ArkoCoreRsVectorsTest, MacAndWindowsInteropVaultsOpen) {
   }
 }
 
-TEST_F(ArkoCoreRsVectorsTest, AVaultFileFrom0232StillOpens) {
+TEST_F(ArdiaCoreRsVectorsTest, AVaultFileFrom0232StillOpens) {
   Keys keys(std::string(32, '\0'));
   EXPECT_EQ(keys.ChainTag(), "gbcx4r55mk3rlaegbggknyx4ta");
   EXPECT_EQ(keys.ScopeTag("app"), "nr4ncp5iyqzqgjn6ol4zksqtne");
@@ -759,7 +759,7 @@ TEST_F(ArkoCoreRsVectorsTest, AVaultFileFrom0232StillOpens) {
   EXPECT_EQ(opened.data, "from 0.2.32");
 }
 
-TEST_F(ArkoCoreRsVectorsTest, PasswordNoncesComeFromThePaddedPlaintext) {
+TEST_F(ArdiaCoreRsVectorsTest, PasswordNoncesComeFromThePaddedPlaintext) {
   Inputs inputs;
   Keys keys = inputs.MakeKeys("ordinary");
   base::Value expected = Expected();
@@ -780,7 +780,7 @@ TEST_F(ArkoCoreRsVectorsTest, PasswordNoncesComeFromThePaddedPlaintext) {
   EXPECT_GT(checked, 0u);
 }
 
-TEST_F(ArkoCoreRsVectorsTest, PhraseCasesReadAsSwiftDoes) {
+TEST_F(ArdiaCoreRsVectorsTest, PhraseCasesReadAsSwiftDoes) {
   base::Value table = JsonFile(Repo().AppendASCII("packages/core-rs/tests/phrase-cases.json"));
   const base::ListValue& cases = *table.GetDict().FindList("cases");
   EXPECT_GE(cases.size(), 30u);
@@ -811,7 +811,7 @@ TEST_F(ArkoCoreRsVectorsTest, PhraseCasesReadAsSwiftDoes) {
   }
 }
 
-TEST_F(ArkoCoreRsVectorsTest, PasswordReadsMatchSwift) {
+TEST_F(ArdiaCoreRsVectorsTest, PasswordReadsMatchSwift) {
   base::Value table_value = JsonFile(Repo().AppendASCII("packages/core-rs/tests/password-read-cases.json"));
   const base::DictValue& table = table_value.GetDict();
   Inputs inputs;
@@ -839,7 +839,7 @@ TEST_F(ArkoCoreRsVectorsTest, PasswordReadsMatchSwift) {
   }
 }
 
-TEST_F(ArkoCoreRsVectorsTest, AnOutputSlotThatHoldsABufferIsLeftAlone) {
+TEST_F(ArdiaCoreRsVectorsTest, AnOutputSlotThatHoldsABufferIsLeftAlone) {
   Keys keys(std::string(32, '\2'));
   ASSERT_TRUE(keys.ok());
   Buf held;
@@ -853,7 +853,7 @@ TEST_F(ArkoCoreRsVectorsTest, AnOutputSlotThatHoldsABufferIsLeftAlone) {
   EXPECT_EQ(existing, reinterpret_cast<arko_sync_keys*>(&held));
 }
 
-TEST_F(ArkoCoreRsVectorsTest, InputsOverTheCapsAreRefused) {
+TEST_F(ArdiaCoreRsVectorsTest, InputsOverTheCapsAreRefused) {
   Keys keys(std::string(32, '\1'));
   ASSERT_TRUE(keys.ok());
   arko_sync_keys* none = nullptr;

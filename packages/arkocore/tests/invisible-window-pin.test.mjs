@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
-const core = join(repo, "engine/arkocore/src/arko/core");
+const core = join(repo, "engine/ardiacore/src/ardia/core");
 const read = (path) => readFileSync(path, "utf8");
 const pin = read(join(core, "ac_invisible_window.mm"));
 const pictureInPicture = read(join(core, "ac_picture_in_picture.mm"));
@@ -117,7 +117,7 @@ test("closing a pinned window unregisters its alphaValue observer", { skip: !cla
       [
         "-std=c++20", "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Werror",
         "-fsanitize=undefined,address", "-g",
-        "-I", join(repo, "engine/arkocore/src"),
+        "-I", join(repo, "engine/ardiacore/src"),
         join(core, "ac_invisible_window.mm"),
         fileURLToPath(new URL("./invisible-window-pin.test.mm", import.meta.url)),
         "-framework", "AppKit",

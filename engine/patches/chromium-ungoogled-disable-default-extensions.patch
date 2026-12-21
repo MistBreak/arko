@@ -1,5 +1,5 @@
 SPDX-License-Identifier: BSD-3-Clause
-ungoogled-chromium's core/inox-patchset/0005-disable-default-extensions.patch (155.0.8059.84-1), which Arko applied
+ungoogled-chromium's core/inox-patchset/0005-disable-default-extensions.patch (155.0.8059.84-1), which Ardia applied
 until Helium and Helium leaves out, without its webstore_installer.cc part (as before: that part stubs out Web Store
 installs). No Chrome Web Store hosted app and no in-app payments app among the default component extensions.
 
@@ -15,7 +15,7 @@ installs). No Chrome Web Store hosted app and no in-app payments app among the d
  #endif  // BUILDFLAG(ENABLE_WEBUI_NTP)
 --- a/chrome/browser/extensions/component_loader.cc
 +++ b/chrome/browser/extensions/component_loader.cc
-@@ -633,13 +633,6 @@
+@@ -641,13 +641,6 @@
      return;
    }
  #endif

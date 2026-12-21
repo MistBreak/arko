@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parent
 WIN = ROOT / 'src/arko/win'
-CORE = ROOT.parents[2] / 'engine/arkocore/src'
+CORE = ROOT.parents[2] / 'engine/ardiacore/src'
 
 FIXTURE = r"""
 #include <algorithm>
@@ -136,7 +136,7 @@ int main() {
   };
   exercise({}, std::nullopt, false);
   exercise({"--background"}, std::nullopt, true);
-  exercise({"--arko-background"}, std::nullopt, true);
+  exercise({"--ardia-background"}, std::nullopt, true);
   exercise({"--background=0"}, std::nullopt, true);
   exercise({"--BACKGROUND"}, std::nullopt, true);
   exercise({"--", "--background"}, std::nullopt, false);

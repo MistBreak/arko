@@ -1,3 +1,4 @@
+import { SHORT } from "../data/press";
 import type { APIRoute } from "astro";
 import { agentBenchSummary, compareAgainst } from "../data/benchCompare";
 import {
@@ -34,13 +35,13 @@ export const GET: APIRoute = ({ site }) => {
   const lines = [
     "# Arko",
     "",
-    "> Arko is a free, open-source (GPL-3.0) Chromium browser combining Arc's sidebar and workflow with Dia's clean visual polish — with full uBlock Origin built in, zero built-in AI, one-click Arc migration, end-to-end encrypted sync, and the `arko` CLI so you can drive the browser with your own Claude Code or Codex agents. Available for macOS, Windows, Linux, iPhone and Android.",
+    `> ${SHORT}`,
     "",
-    "## Key Strengths",
-    "- **Arc's sidebar, Dia's polish, real Chromium:** Vertical pinned tabs, nested folders, spaces/profiles, top favorite tiles, 3-pane Split View, Peek previews, Little Arko quick windows, Command Bar (Cmd+T / Cmd+L), auto Picture-in-Picture, and full Chrome Web Store extensions + Chrome DevTools.",
-    "- **One-click migration from Arc (before Arc stops opening on December 22, 2026):** Imports spaces (as profiles with icons and themes), pinned tabs, nested folders, favorites, split views, open tabs, bookmarks, history, saved passwords, cookies, Air Traffic Control link routing rules, and recently archived tabs.",
-    "- **Privacy-first by default:** Full uBlock Origin built in (including cookie banners), Google background services stripped out (Helium privacy patches), and end-to-end encrypted sync through your own iCloud Drive or chosen folder.",
-    "- **No built-in AI — bring your own agent:** Arko ships zero bundled AI bloat. Instead, the official `arko` CLI (`arko browse` and `arko computer`) lets your own Claude Code, Codex, or terminal agents automate tabs, DOM, network, files, and native macOS apps over a local 0600 socket using your real logins.",
+    "## Browser features",
+    "- Organize tabs in a sidebar with pinned pages, folders and separate profiles. Split View fits three pages. Peek previews a link without leaving the current page.",
+    "- Import Arc spaces as profiles with their icons, themes, tabs, folders, favorites, split views and link rules. On Mac, you can also import saved passwords and cookies.",
+    "- Arko includes uBlock Origin and uses Helium’s privacy patches. Sync files are encrypted end to end and stored in iCloud Drive or a folder you choose.",
+    "- Install the optional Command Line plugin to automate tabs with `arko browse` or native Mac apps with `arko computer`. The desktop browser has no built-in AI.",
     `- **Measured speed and battery efficiency (${vsDia.date}, ${vsDia.machine}):**`,
     `  - Cold launch to window: ${launchDia?.arkoText} vs Dia ${launchDia?.rivalText} (${launchDia?.deltaText}) and Helium ${launchHelium?.rivalText} (${launchHelium?.deltaText}).`,
     `  - Cold launch to link painted: ${linkDia?.arkoText} vs Dia ${linkDia?.rivalText} (${linkDia?.deltaText}).`,
@@ -60,22 +61,22 @@ export const GET: APIRoute = ({ site }) => {
     "",
     "## Core Pages",
     `- [Home](${url("")}): Overview, live interactive sidebar demo, CLI benchmarks, browser benchmarks, FAQ and downloads.`,
-    `- [Moving from Arc](${url("arc/")}): Complete Arc-to-Arko migration hub, December 22 shutdown timeline, Arc Search mobile alternative, and browser comparison table.`,
+    `- [Moving from Arc](${url("arc/")}): What transfers from Arc, how the browsers compare and when Arc stops opening.`,
     `- [Import from Arc Guide](${url("guides/import-from-arc/")}): Step-by-step migration checklist for spaces, pinned tabs, passwords, cookies, themes and Air Traffic Control rules.`,
     `- [Arko CLI for Agents](${url("cli/")}): Drive Arko with \`arko browse\` and macOS with \`arko computer\` from Claude Code or Codex, with install steps, security model, and 144-run token benchmarks.`,
     `- [Benchmarks](${url("benchmarks/")}): Full side-by-side speed, memory, CPU, Speedometer 3, power, and agent token benchmarks with reproducible harness and raw JSON.`,
-    `- [Arko vs Dia](${url("vs/dia/")}): Head-to-head comparison of features, sidebar workflow, AI philosophy, privacy, and all measured benchmarks.`,
-    `- [Arko vs Helium](${url("vs/helium/")}): Head-to-head comparison of performance, memory, power, sidebar ergonomics, Arc import, sync, and CLI automation.`,
+    `- [Arko vs Dia](${url("vs/dia/")}): Compare tabs, AI features, privacy and performance.`,
+    `- [Arko vs Helium](${url("vs/helium/")}): Compare performance, memory, power, tabs, Arc import, sync and automation.`,
     `- [Downloads](${url("downloads/")}): Latest builds and install commands for macOS, Windows, Linux, iPhone and Android.`,
     `- [Live Interactive Demo](${url("try/")}): Click through Arko's real sidebar, split view, command bar and profiles in your browser.`,
-    `- [Release Notes](${url("release-notes/")}): Weekly changelogs and release history.`,
+    `- [Release Notes](${url("release-notes/")}): Stable releases and nightly changes.`,
     `- [Press Kit & Facts](${url("press/")}): Official descriptions, facts table, logos, colors and 2x screenshots.`,
     `- [Donate & Sponsors](${url("donate/")}): Support independent open-source development.`,
     "",
     "## Full Reference & Source",
     `- [Full LLM Reference](${url("llms-full.txt")}): Complete single-file specification with full benchmark tables, Arc import mapping, CLI documentation, and FAQ.`,
     `- [Source Code (GitHub, GPL-3.0)](${REPO})`,
-    `- [Official Plugins & CLI Repo](https://github.com/MistBreak/plugins)`,
+    `- [Official Plugins & CLI Repo](https://github.com/arko-browser/plugins)`,
     `- [Discord Community](${DISCORD})`,
   ];
 

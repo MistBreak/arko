@@ -36,14 +36,14 @@ import subprocess
 import sys
 import time
 
-REPO = os.environ.get("LAND_REPO", "arko-browser/arko")
+REPO = os.environ.get("LAND_REPO", "MistBreak/arko")
 CACHE = os.environ.get("LAND_BOARD_CACHE") or os.path.expanduser("~/.cache/arko-board")
 BOARD_FILE = os.environ.get("LAND_BOARD_FILE")
 BOARD_REMOTE = os.environ.get("LAND_BOARD_REMOTE") or f"https://github.com/{REPO}.git"
 BOARD_BRANCH = "pr-board"
 FETCH_EVERY = float(os.environ.get("LAND_FETCH_EVERY", "60"))
 UNQUEUED_PREFIX = "Not in the merge queue"
-WAITING_PREFIXES = ("Running:", "Draft:", "More than ", "Vouch hasn't labelled", "Conventions hasn't started", "Couldn't check which issue it closes", "Couldn't check whether it changes UI files", "The Land gate hasn't written this verdict", "Greptile hasn't reviewed")
+WAITING_PREFIXES = ("Running:", "Draft:", "More than ", "Vouch hasn't labelled", "Conventions hasn't started", "Couldn't check which issue it closes", "Couldn't check whether it changes UI files", "Couldn't check whether it changes UI surfaces", "The Land gate hasn't written this verdict", "Codex hasn't finished reviewing")
 SIBLING_PREFIX = re.compile(r"^#\d+: ")
 LAND_LABEL = "land"
 ASK_EVERY = float(os.environ.get("LAND_ASK_EVERY", "600"))

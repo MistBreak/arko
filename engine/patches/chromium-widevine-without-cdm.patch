@@ -4,7 +4,7 @@
  #include "third_party/widevine/cdm/buildflags.h"
  
  #if BUILDFLAG(ENABLE_WIDEVINE)
-+#include "arko/core/ac_content_hooks.h"  // nogncheck
++#include "ardia/core/ac_content_hooks.h"  // nogncheck
  #include "components/cdm/renderer/widevine_key_system_info.h"
 +#include "media/cdm/supported_audio_codecs.h"
  #include "third_party/widevine/cdm/widevine_cdm_common.h"  // nogncheck
@@ -14,7 +14,7 @@
  using media::KeySystemInfos;
  using media::SupportedCodecs;
  
-+bool g_arko_widevine_without_cdm = false;
++bool g_ardia_widevine_without_cdm = false;
 +
  namespace cdm {
  
@@ -49,7 +49,7 @@
    KeySystemInfos key_systems;
    base::flat_set<std::string> pending_key_systems;
 +#if BUILDFLAG(ENABLE_WIDEVINE)
-+  if (g_arko_widevine_without_cdm &&
++  if (g_ardia_widevine_without_cdm &&
 +      !key_system_capabilities.contains(kWidevineKeySystem)) {
 +    AddWidevine(WidevineCapabilityWithoutCdm(), can_persist_data,
 +                &key_systems);

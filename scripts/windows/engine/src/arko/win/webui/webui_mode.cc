@@ -155,8 +155,8 @@ StartupMigrationResult LaunchWebUIStartupMigration(
       .has_migrate_rnw_data = !rnw_data_dir.empty(),
   };
   if (StartupMigrationRequestIncomplete(policy)) {
-    LOG(WARNING) << "Arko WebUI shell: --arko-migrate-from-rnw with "
-                    "ARKO_DATA_DIR needs --arko-migrate-rnw-data=<dir>";
+    LOG(WARNING) << "Arko WebUI shell: --ardia-migrate-from-rnw with "
+                    "ARKO_DATA_DIR needs --ardia-migrate-rnw-data=<dir>";
     NoteForTest("webui shell: startup migration refused (missing rnw-data)");
     return {StartupMigrationOutcome::kIncompleteArguments};
   }

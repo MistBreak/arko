@@ -103,7 +103,7 @@ diff --git a/third_party/blink/renderer/core/exported/web_node.cc b/third_party/
 +
 +}
 +
-+BLINK_EXPORT bool ArkoAllowsPageWindowDrag(const WebNode& hit,
++BLINK_EXPORT bool ArdiaAllowsPageWindowDrag(const WebNode& hit,
 +                                            int app_script_id,
 +                                            double x,
 +                                            double y) {

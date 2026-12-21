@@ -5,6 +5,7 @@ export const SERVICES = {
   feedback: "arko-feedback",
   feedbackObjects: "arko-feedback-objects",
   bot: "arko-discord-bot",
+  docs: "arko-docs",
   vault: "arko-vault",
   vaultDb: "arko-vault-db",
 } as const;

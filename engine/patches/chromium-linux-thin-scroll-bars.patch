@@ -5,26 +5,26 @@
  size_t NativeTheme::UpdateNotificationDelayScoper::num_instances_ = 0;
  
 +namespace {
-+bool g_arko_linux_thin_scroll_bars = false;
++bool g_ardia_linux_thin_scroll_bars = false;
 +}
 +
 +// static
-+void NativeTheme::SetArkoLinuxThinScrollBars(bool thin) {
-+  if (g_arko_linux_thin_scroll_bars == thin) {
++void NativeTheme::SetArdiaLinuxThinScrollBars(bool thin) {
++  if (g_ardia_linux_thin_scroll_bars == thin) {
 +    return;
 +  }
-+  g_arko_linux_thin_scroll_bars = thin;
++  g_ardia_linux_thin_scroll_bars = thin;
 +  GetInstanceForNativeUi()->OnToolkitSettingsChanged(false);
 +}
 +
  // static
  NativeTheme* NativeTheme::GetInstanceForNativeUi() {
    static base::NoDestructor<NativeUiTheme> s_native_theme;
-@@ -634,6 +647,7 @@
+@@ -640,6 +653,7 @@
  bool NativeTheme::CalculateUseOverlayScrollbar() const {
    if (OsSettingsProviderSuppliesOverlayScrollbarPreference()) {
      return ShouldUseOverlayScrollbar(
-+        g_arko_linux_thin_scroll_bars ||
++        g_ardia_linux_thin_scroll_bars ||
          OsSettingsProvider::Get().PrefersOverlayScrollbars());
    }
    return use_overlay_scrollbar_;
@@ -34,7 +34,7 @@
    // `NativeThemeObserver` with a `CallbackList`.
    void NotifyOnCaptionStyleUpdated();
  
-+  static void SetArkoLinuxThinScrollBars(bool thin);
++  static void SetArdiaLinuxThinScrollBars(bool thin);
 +
    // Paints the provided `part`/`state`. This is largely a wrapper around
    // `PaintImpl()`.

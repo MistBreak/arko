@@ -263,7 +263,7 @@ const resource = {
   }),
 };
 
-type Scope = "arko.analytics" | "mistbreak.github.io/arko";
+type Scope = "arko.analytics" | "arko.site";
 interface Queued {
   scope: Scope;
   record: LogRecord;
@@ -393,7 +393,7 @@ export function log(level: keyof typeof SEVERITY, message: string, props: Props 
   if (!enabled) return;
   try {
     const [severityNumber, severityText] = SEVERITY[level];
-    enqueue("mistbreak.github.io/arko", {
+    enqueue("arko.site", {
       timeUnixNano: nanos(Date.now()),
       severityNumber,
       severityText,

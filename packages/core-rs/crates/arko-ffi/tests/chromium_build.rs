@@ -96,7 +96,7 @@ fn the_gn_target_lists_every_crate_source() {
 
 #[test]
 fn the_linux_engine_copies_exactly_what_the_gn_target_reads() {
-    let copies = fs::read_to_string(core_rs().join("../../engine/arkocore-linux/copies.tsv")).unwrap();
+    let copies = fs::read_to_string(core_rs().join("../../engine/ardiacore-linux/copies.tsv")).unwrap();
     let mut copied = BTreeSet::new();
     for line in copies.lines() {
         let Some((source, target)) = line.split_once('\t') else {
@@ -112,6 +112,6 @@ fn the_linux_engine_copies_exactly_what_the_gn_target_reads() {
     expected.insert("BUILD.gn".to_owned());
     assert_eq!(
         copied, expected,
-        "engine/arkocore-linux/copies.tsv and BUILD.gn disagree"
+        "engine/ardiacore-linux/copies.tsv and BUILD.gn disagree"
     );
 }

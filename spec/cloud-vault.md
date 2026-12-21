@@ -8,7 +8,7 @@ the sync protocol, the session flow, how the plugin uses Plugins v3, and the dep
 
 ## 1. What came before
 
-### Luke's password-manager work (`arko-browser/arko` #1111, #2971–#2982)
+### Luke's password-manager work (`MistBreak/arko` #1111, #2971–#2982)
 
 None of it is on `main`. #1111 and every part of the 16-part stack (#2971–#2982, and the later #4045–#4048)
 closed unmerged; `docs/password-managers.md` (1,310 lines, at #2982's head) is the fullest record.
@@ -46,7 +46,7 @@ because it is legacy wiring with only `fill: "system"`.
 
 ### Arko's current vault code on `main`
 
-- **Arko Sync** (`crates/arko-app/src/sync_engine/vault.rs`, `keys.rs`, `packages/core-rs/crates/arko-sync-core`)
+- **Arko Sync** (`crates/arko-sync/src/vault/mod.rs`, `crates/arko-sync/src/keys.rs`, `crates/arko-app/src/sync_engine/keys/mod.rs`, `packages/core-rs/crates/arko-sync-core`)
   derives keys from 32 bytes of recovery-phrase entropy with HKDF-SHA256 and labelled infos (`file-key`,
   `password-key`, …), seals files with AES-256-GCM and associated data `MAGIC/chain/scope/file`, pads to 1 KiB,
   and keeps sealed files in an iCloud folder. The passwords adapter (`adapters/passwords.rs`) syncs Chromium's

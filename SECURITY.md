@@ -48,12 +48,12 @@ Please give us a reasonable chance to ship a fix before you publish anything, an
 
 In scope:
 
-- The browser app on macOS, Linux and Windows (this repository), including ArkoCore, the control socket and its
+- The browser app on macOS, Linux and Windows (this repository), including ArdiaCore, the control socket and its
   token, the `arko` command, sync, import and the updater.
 - Arko's engine patches on top of Chromium and Helium (`engine/`, `scripts/windows/engine/`).
 - The phone app for iPhone and Android (`apps/phone`).
 - mistbreak.github.io/arko and its services: the site, the problem-report and telemetry endpoints.
-- The plugins and the command-line tool in [arko-browser/plugins](https://github.com/MistBreak/plugins).
+- The plugins and the command-line tool in [arko-browser/plugins](https://github.com/arko-browser/plugins).
 
 Elsewhere:
 

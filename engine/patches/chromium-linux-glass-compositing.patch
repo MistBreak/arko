@@ -4,9 +4,9 @@
    return private_->IsGpuCompositingDisabled();
  }
  
-+CONTENT_EXPORT bool ArkoLinuxGpuCompositingDisabled();
++CONTENT_EXPORT bool ArdiaLinuxGpuCompositingDisabled();
 +
-+CONTENT_EXPORT bool ArkoLinuxGpuCompositingDisabled() {
++CONTENT_EXPORT bool ArdiaLinuxGpuCompositingDisabled() {
 +  return GpuDataManagerImpl::GetInstance()->IsGpuCompositingDisabled();
 +}
 +

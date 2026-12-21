@@ -1,5 +1,6 @@
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 . "$root/scripts/lib/releases.sh"
+. "$root/scripts/lib/launchservices.sh"
 arkocore="$root/packages/arkocore"
 
 die() { echo "error: $*" >&2; exit 1; }

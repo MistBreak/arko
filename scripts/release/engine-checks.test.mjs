@@ -120,7 +120,7 @@ function engineFramework(name, binary, helper = "/usr/bin/true") {
 
 test("signing compares the framework's binary with the pinned engine's, not just its label", { skip: !onMac && "needs codesign" }, () => {
   const published = engineFramework("published", "/usr/bin/true");
-  const archive = join(dir, "ArkoCore-test.tar.xz");
+  const archive = join(dir, "ArdiaCore-test.tar.xz");
   assert.equal(spawnSync("tar", ["-cJf", archive, "-C", join(dir, "published"), "Chromium Framework.framework"]).status, 0);
   const sha = spawnSync("shasum", ["-a", "256", archive], { encoding: "utf8" }).stdout.split(" ")[0];
   const resigned = engineFramework("resigned", "/usr/bin/true");

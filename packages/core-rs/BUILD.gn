@@ -27,7 +27,7 @@ arko_sync_core_sources = [
 arko_ffi_sources = [ "crates/arko-ffi/src/lib.rs" ]
 
 rust_static_library("arko_crypto") {
-  crate_name = "arko_crypto"
+  unsafe_globally_unique_crate_name = "arko_crypto"
   crate_root = "crates/arko-crypto/src/lib.rs"
   sources = arko_crypto_sources
   edition = "2021"
@@ -43,20 +43,20 @@ rust_static_library("arko_crypto") {
 }
 
 rust_static_library("arko_sync_core") {
-  crate_name = "arko_sync_core"
+  unsafe_globally_unique_crate_name = "arko_sync_core"
   crate_root = "crates/arko-sync-core/src/lib.rs"
   sources = arko_sync_core_sources
   edition = "2021"
   deps = [
     ":arko_crypto",
-    "//third_party/rust/base64/v0_22:lib",
+    "//third_party/rust/base64/v0_23:lib",
     "//third_party/rust/zeroize/v1:lib",
   ]
   visibility = [ ":*" ]
 }
 
 rust_static_library("arko_core_rust") {
-  crate_name = "arko_core"
+  unsafe_globally_unique_crate_name = "arko_core"
   crate_root = "crates/arko-ffi/src/lib.rs"
   sources = arko_ffi_sources
   edition = "2021"
@@ -95,7 +95,7 @@ template("arko_sync_vectors_test") {
     deps = [
       ":arko_crypto",
       ":arko_sync_core",
-      "//third_party/rust/base64/v0_22:lib",
+      "//third_party/rust/base64/v0_23:lib",
       "//third_party/rust/serde_json/v1:lib",
       "//third_party/rust/zeroize/v1:lib",
     ]

@@ -1,4 +1,4 @@
-package com.mistbreak.github.io/arkomodel
+package com.arko.appmodel
 
 import android.content.Intent
 import android.os.Bundle

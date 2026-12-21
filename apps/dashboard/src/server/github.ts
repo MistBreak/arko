@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { isDev, serverEnv } from "./env";
 
-const REPO = "arko-browser/arko";
+const REPO = "MistBreak/arko";
 const TTL_MS = 10 * 60_000;
 const DAY_MS = 86_400_000;
 

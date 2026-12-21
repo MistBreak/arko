@@ -90,12 +90,7 @@ mod tests {
     use super::*;
 
     fn app() -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>, TabId) {
-        use arko_state::persistence::session::{LoadOptions, SessionData};
-        let store = Arc::new(arko_state::BrowserStore::in_memory(
-            arko_state::BrowserState::from_session(
-                SessionData::fresh(LoadOptions::default()),
-                1_795_000_000_000,
-            ),
+        let store = Arc::new(crate::test_fixtures::fresh_store(
             arko_state::ids::IdGen::with_launch("load-focus"),
         ));
         let mock = Arc::new(MockBrowserEngine::started());

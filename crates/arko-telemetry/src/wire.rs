@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use crate::ids::{now_ms, parse_iso};
 
 pub const EVENTS_SCOPE: &str = "arko.analytics";
-pub const LOGS_SCOPE: &str = "mistbreak.github.io/arko";
+pub const LOGS_SCOPE: &str = "arko.app";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct QueuedEvent {

@@ -1,13 +1,13 @@
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -5802,9 +5802,21 @@
+@@ -5830,9 +5830,21 @@
    }
  }
  
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-+extern void (*g_arko_linux_navigation_throttles)(
++extern void (*g_ardia_linux_navigation_throttles)(
 +    content::NavigationThrottleRegistry& registry);
-+void (*g_arko_linux_navigation_throttles)(
++void (*g_ardia_linux_navigation_throttles)(
 +    content::NavigationThrottleRegistry& registry) = nullptr;
 +#endif
 +
@@ -15,8 +15,8 @@
      content::NavigationThrottleRegistry& registry) {
    CreateAndAddChromeThrottlesForNavigation(registry);
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-+  if (g_arko_linux_navigation_throttles) {
-+    g_arko_linux_navigation_throttles(registry);
++  if (g_ardia_linux_navigation_throttles) {
++    g_ardia_linux_navigation_throttles(registry);
 +  }
 +#endif
  }

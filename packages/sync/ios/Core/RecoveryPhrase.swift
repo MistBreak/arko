@@ -1,4 +1,4 @@
-import ArkoCoreRS
+import ArdiaCoreRS
 import Foundation
 
 public enum RecoveryPhrase {

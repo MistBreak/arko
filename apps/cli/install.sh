@@ -8,7 +8,7 @@
 # --sha256 DIGEST    the tarball's digest; required for a download (the app passes the one pinned in its signed bundle).
 # --uninstall        remove the installed CLI and its arko link.
 #
-# Runs on macOS (Apple silicon) and Linux (x86_64). Installs into $ARKO_CLI_HOME/<version> (default
+# Runs on macOS (Apple silicon) and Linux (x86_64 or aarch64). Installs into $ARKO_CLI_HOME/<version> (default
 # ~/Library/Application Support/Arko/CLI on macOS, ${XDG_DATA_HOME:-~/.local/share}/arko/cli on Linux), points its
 # `current` link there and links ${ARKO_CLI_BIN_DIR:-~/.local/bin}/arko to current/bin/arko. When the default bin
 # dir isn't on the login shell's PATH, it adds one PATH line to its login file, once: on macOS ~/.zprofile
@@ -39,7 +39,6 @@ repo=arko-browser/plugins
 version_pattern='^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-[a-z]{1,16}\.[0-9]{1,4})?$'
 if [ "$(uname -s)" = Linux ]; then
   os=linux
-  asset_platform=linux-x64
   case ${XDG_DATA_HOME:-} in
     /*) data_home=$XDG_DATA_HOME ;;
     *) data_home=$HOME/.local/share ;;
@@ -47,10 +46,8 @@ if [ "$(uname -s)" = Linux ]; then
   cli_home=${ARKO_CLI_HOME:-$data_home/arko/cli}
 else
   os=macos
-  asset_platform=macos-arm64
   cli_home=${ARKO_CLI_HOME:-$HOME/Library/Application Support/Arko/CLI}
 fi
-asset_suffix=-$asset_platform.tar.gz
 default_bin_dir=$HOME/.local/bin
 bin_dir=${ARKO_CLI_BIN_DIR:-$default_bin_dir}
 version=
@@ -253,11 +250,13 @@ if [ "$uninstall" -eq 1 ]; then
   exit 0
 fi
 
-case $(uname -s) in
-  Darwin) [ "$(uname -m)" = arm64 ] || fail "the arko CLI runs on Apple silicon only, not $(uname -m)" ;;
-  Linux) [ "$(uname -m)" = x86_64 ] || fail "the arko CLI runs on x86_64 Linux only, not $(uname -m)" ;;
-  *) fail "the arko CLI runs on macOS and Linux only" ;;
+case $(uname -s)-$(uname -m) in
+  Darwin-arm64) asset_platform=macos-arm64 ;;
+  Linux-x86_64) asset_platform=linux-x64 ;;
+  Linux-aarch64|Linux-arm64) asset_platform=linux-arm64 ;;
+  *) fail "the arko CLI runs on Apple silicon macOS or x86_64 and aarch64 Linux, not $(uname -s) $(uname -m)" ;;
 esac
+asset_suffix=-$asset_platform.tar.gz
 
 printf 'step resolve\n'
 if [ -n "${ARKO_CLI_URL:-}" ]; then

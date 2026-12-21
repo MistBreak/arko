@@ -1,0 +1,6 @@
+{
+  "source": "crates/arko-app/src/close_warnings/platform.rs",
+  "stubs": {
+    "take_away": "tracked:#5077"
+  }
+}

@@ -30,9 +30,9 @@ target = module('target', BUILD / 'target_config.py')
 series = module('series', BUILD.parent / 'series.py')
 helium = module('helium', BUILD / '03-helium.py')
 chromium_pin = module('chromium_pin', BUILD / 'chromium-pin.py')
-ARKO_THEME = REPO / 'engine/chromium/src/chrome/app/theme'
-LINUX_LOGOS = {f'chrome/app/theme/chromium/linux/product_logo_{size}.png': ARKO_THEME / f'chromium/product_logo_{size}.png' for size in (24, 48, 64, 128, 256)}
-LINUX_LOGOS.update({f'chrome/app/theme/default_100_percent/chromium/linux/product_logo_{size}.png': ARKO_THEME / f'default_100_percent/chromium/product_logo_{size}.png' for size in (16, 32)})
+ARDIA_THEME = REPO / 'engine/chromium/src/chrome/app/theme'
+LINUX_LOGOS = {f'chrome/app/theme/chromium/linux/product_logo_{size}.png': ARDIA_THEME / f'chromium/product_logo_{size}.png' for size in (24, 48, 64, 128, 256)}
+LINUX_LOGOS.update({f'chrome/app/theme/default_100_percent/chromium/linux/product_logo_{size}.png': ARDIA_THEME / f'default_100_percent/chromium/product_logo_{size}.png' for size in (16, 32)})
 packaging = module('packaging', REPO / 'scripts/linux/package.py')
 elf_fixture = module('elf_fixture', REPO / 'scripts/linux/elf_fixture.py')
 formats = packaging.linux_formats
@@ -155,7 +155,7 @@ class TargetTests(unittest.TestCase):
             self.assertEqual('use_vaapi=true' in result.stdout, platform == 'linux')
 
     def test_linux_layer_materializes_launch_target_and_detects_drift(self):
-        layer = REPO / 'engine/arkocore-linux'
+        layer = REPO / 'engine/ardiacore-linux'
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
             env = dict(os.environ, CHROMIUM_SRC=str(root))
@@ -169,20 +169,20 @@ class TargetTests(unittest.TestCase):
             for path, directory in series.layer_paths(str(layer)):
                 self.assertTrue((root / path).is_dir() if directory else (root / path).is_file(), path)
             self.assertEqual(apply('--check').returncode, 0)
-            for path in ('arko/core/BUILD.gn', 'arko/core/ac_launch_switches.h', 'arko/core/ac_launch_switches_linux.cc', 'arko/linux/ac_linux_launch_config.h'):
+            for path in ('ardia/core/BUILD.gn', 'ardia/core/ac_launch_switches.h', 'ardia/core/ac_launch_switches_linux.cc', 'ardia/linux/ac_linux_launch_config.h'):
                 original = (root / path).read_bytes()
                 (root / path).write_text('drift\n')
                 self.assertNotEqual(apply('--check').returncode, 0, path)
                 self.assertEqual(apply().returncode, 0)
                 self.assertEqual((root / path).read_bytes(), original)
-            self.assertEqual((root / 'arko/core/ac_launch_switches.h').read_bytes(), (REPO / 'engine/arkocore/src/arko/core/ac_launch_switches.h').read_bytes())
-            build = (root / 'arko/core/BUILD.gn').read_text()
+            self.assertEqual((root / 'ardia/core/ac_launch_switches.h').read_bytes(), (REPO / 'engine/ardiacore/src/ardia/core/ac_launch_switches.h').read_bytes())
+            build = (root / 'ardia/core/BUILD.gn').read_text()
             self.assertIn('assert(is_linux)', build)
             self.assertNotIn('frameworks', build)
-            self.assertNotIn('//arko/linux"', build)
+            self.assertNotIn('//ardia/linux"', build)
 
-    def test_linux_layer_replaces_helium_window_logos_with_arko(self):
-        layer = REPO / 'engine/arkocore-linux'
+    def test_linux_layer_replaces_helium_window_logos_with_ardia(self):
+        layer = REPO / 'engine/ardiacore-linux'
         self.assertLessEqual(set(LINUX_LOGOS), {path for path, directory in series.layer_paths(str(layer)) if not directory})
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
@@ -465,12 +465,100 @@ cp "$here/../external.h" "$src/shared/external.h"
 
 
 class HeliumTests(unittest.TestCase):
-    def test_linux_skips_have_no_macos_requirements(self):
-        skips = helium.platform_skips('linux')
-        self.assertFalse(any('/macos/' in name for name in skips))
-        self.assertIn('helium/linux/rename-chrome-binary.patch', skips)
-        self.assertIn('helium/linux/change-chromium-branding.patch', skips)
-        self.assertIn('helium/macos/change-keychain-name.patch', helium.platform_skips('mac'))
+    def test_helium_chromium_skips_hold_on_every_platform_and_platform_repo_skips_on_their_own(self):
+        for repo in ('helium-macos', 'helium-linux'):
+            skips = helium.platform_skips(repo)
+            self.assertIn('helium/linux/rename-chrome-binary.patch', skips)
+            self.assertIn('helium/linux/change-chromium-branding.patch', skips)
+            self.assertIn('helium/macos/change-keychain-name.patch', skips)
+            self.assertIn('ungoogled-chromium/windows/windows-disable-encryption.patch', skips)
+        self.assertIn('helium/macos/updater/sparkle-sources.patch', helium.platform_skips('helium-macos'))
+        self.assertNotIn('helium/macos/updater/sparkle-sources.patch', helium.platform_skips('helium-linux'))
+
+    def test_every_platform_takes_the_whole_shared_series_then_its_own_repository(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            hc, linux, macos = root / 'hc', root / 'linux', root / 'macos'
+            (hc / 'patches').mkdir(parents=True)
+            (macos / 'patches').mkdir(parents=True)
+            linux.mkdir()
+            shared = ['helium/core/shared.patch', 'ungoogled-chromium/windows/windows-fix-command-ids.patch',
+                      'helium/macos/respect-swiftshader-buildflag.patch', 'helium/windows/honor-swiftshader-buildflag.patch']
+            (hc / 'patches/series').write_text('\n'.join(shared[:2] + ['# helium/linux/commented.patch', ''] + shared[2:]) + '\n')
+            (macos / 'patches/series').write_text('helium/macos/updater/sparkle-sources.patch\n')
+            def names(platform, hm, platform_repo):
+                ctx = argparse.Namespace(hc=hc, hm=hm, platform=platform, platform_repo=platform_repo)
+                return [(tag, name) for tag, name, _ in helium.helium_patches(ctx)]
+            self.assertEqual(names('mac', macos, 'helium-macos'), [('helium-chromium', name) for name in shared] + [
+                ('helium-macos', 'helium/macos/updater/sparkle-sources.patch')])
+            self.assertEqual(names('linux', linux, 'helium-linux'), [('helium-chromium', name) for name in shared])
+
+    def test_helium_sources_are_copied_without_the_omitted_downloads_and_never_over_other_files(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            hc, tree = root / 'hc', root / 'src'
+            sources = {'components/helium_services/schema.cc': 'schema', 'chrome/browser/same.cc': 'same',
+                       'third_party/ublock/BUILD.gn': 'ublock'}
+            for rel, text in sources.items():
+                (hc / 'chromium' / rel).parent.mkdir(parents=True, exist_ok=True)
+                (hc / 'chromium' / rel).write_text(text)
+            (tree / 'chrome/browser').mkdir(parents=True)
+            (tree / 'chrome/browser/same.cc').write_text('same')
+            ctx = argparse.Namespace(hc=hc, tree=tree)
+            self.assertEqual(helium.mount_helium_sources(ctx), (1, 1))
+            self.assertEqual((tree / 'components/helium_services/schema.cc').read_text(), 'schema')
+            self.assertFalse((tree / 'third_party/ublock').exists())
+            (hc / 'chromium/chrome/browser/new.cc').write_text('new')
+            (tree / 'chrome/browser/same.cc').write_text('changed')
+            with self.assertRaisesRegex(helium.StageError, 'chrome/browser/same.cc'):
+                helium.mount_helium_sources(ctx)
+            self.assertFalse((tree / 'chrome/browser/new.cc').exists())
+
+    def guard_context(self, root, sources):
+        hc, macos = root / 'hc', root / 'macos'
+        (hc / 'patches/helium/core').mkdir(parents=True)
+        (macos / 'patches').mkdir(parents=True)
+        skipped = sorted(helium.platform_skips('helium-macos'))
+        (hc / 'patches/series').write_text('\n'.join(name for name in skipped if not name.startswith('helium/macos/updater/sparkle-sources')) + '\n')
+        (macos / 'patches/series').write_text('helium/macos/updater/sparkle-sources.patch\n')
+        for name in skipped:
+            (hc / 'patches' / name).parent.mkdir(parents=True, exist_ok=True)
+            (hc / 'patches' / name).write_text('')
+        for rel, text in sources.items():
+            (hc / 'chromium' / rel).parent.mkdir(parents=True, exist_ok=True)
+            (hc / 'chromium' / rel).write_text(text)
+        return argparse.Namespace(hc=hc, hm=macos, tree=root / 'src', platform='mac', platform_repo='helium-macos',
+                                  guard_extra=[])
+
+    def skipped_feature_sources(self):
+        return {prefix + ('x.cc' if prefix.endswith(('.', '/')) else ''): 'feature\n'
+                for prefix in helium.SKIPPED_FEATURE_SOURCES}
+
+    def test_guard_refuses_a_copied_helium_source_that_touches_what_a_skip_protects(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            sources = dict(self.skipped_feature_sources(),
+                           **{'components/helium_services/schema.cc': 'const char kName[] = "Safe Storage";\n'})
+            ctx = self.guard_context(pathlib.Path(scratch), sources)
+            with mock.patch.object(helium, 'GUARD_ALLOWED', set()):
+                with self.assertRaisesRegex(helium.StageError, r'components/helium_services/schema.cc .*\[Safe Storage\]'):
+                    helium.stage_guard(ctx)
+
+    def test_skipped_features_sources_are_never_copied_and_their_skips_must_stay(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            sources = dict(self.skipped_feature_sources(),
+                           **{'chrome/browser/mac/sparkle_glue.mm': 'SUUpdater* sparkle;\n',
+                              'components/helium_services/schema.cc': 'int schema;\n'})
+            ctx = self.guard_context(pathlib.Path(scratch), sources)
+            with mock.patch.object(helium, 'GUARD_ALLOWED', set()):
+                helium.stage_guard(ctx)
+                ctx.tree.mkdir()
+                helium.mount_helium_sources(ctx)
+                self.assertTrue((ctx.tree / 'components/helium_services/schema.cc').is_file())
+                self.assertFalse((ctx.tree / 'chrome/browser/mac/sparkle_glue.mm').exists())
+                skips = {k: v for k, v in helium.SKIP.items() if k != 'helium/core/drm-consent.patch'}
+                with mock.patch.object(helium, 'SKIP', skips):
+                    with self.assertRaisesRegex(helium.StageError, 'drm-consent.patch, which is no longer skipped'):
+                        helium.stage_guard(ctx)
 
     def test_linux_icon_generation_never_calls_sips(self):
         with mock.patch.object(helium.shutil, 'which', side_effect=lambda name: '/usr/bin/' + name if name in ('sips', 'magick') else None), mock.patch.object(helium.subprocess, 'run', return_value=argparse.Namespace(returncode=0)) as run:
@@ -505,6 +593,27 @@ class HeliumTests(unittest.TestCase):
                     with self.assertRaisesRegex(helium.StageError, 'submodule does not match'):
                         helium.stage_pins(ctx)
 
+    def test_copy_resources_expands_globs_and_rejects_empty_matches(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            res = root / 'res'
+            tree = root / 'tree'
+            (res).mkdir()
+            (res / 'stub.png').write_bytes(b'stub')
+            for rel in ('a/default_100_percent/sub/x.png', 'a/default_200_percent/sub/y.png'):
+                target = tree / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b'orig')
+            listing = root / 'resources.txt'
+            listing.write_text('stub.png a/default_*_percent/**/*.png\n')
+            ctx = argparse.Namespace(tree=tree)
+            self.assertEqual(helium.copy_resources(ctx, listing, [res]), 2)
+            self.assertEqual((tree / 'a/default_100_percent/sub/x.png').read_bytes(), b'stub')
+            self.assertEqual((tree / 'a/default_200_percent/sub/y.png').read_bytes(), b'stub')
+            listing.write_text('stub.png a/missing/*.png\n')
+            with self.assertRaisesRegex(helium.StageError, 'no matching files in the tree'):
+                helium.copy_resources(ctx, listing, [res])
+
 
 class PackagingTests(unittest.TestCase):
     def test_packaged_gpui_library_sits_beside_binary_and_runtime_files_survive(self):
@@ -521,21 +630,21 @@ class PackagingTests(unittest.TestCase):
             (output / 'chrome').write_bytes(b'runtime ' + packaging.HAND_OFF_MARKER)
             (output / 'chrome').chmod(0o755)
             (output / 'libEGL.so').write_bytes(b'library')
-            app_lib = root / 'libarko_app_host.so'
+            app_lib = root / 'libardia_app_host.so'
             app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
-            archive = packaging.package(output, app_lib, root / 'arko.tar.xz')
+            archive = packaging.package(output, app_lib, root / 'ardia.tar.xz')
             with tarfile.open(archive) as packed:
                 names = packed.getnames()
-                self.assertIn('arko/lib/arko/libarko_app.so', names)
-                self.assertFalse(any('arko-plugin' in name for name in names))
-                self.assertIn('arko/lib/arko/libEGL.so', names)
-                self.assertFalse(any('arko-ui' in name for name in names))
-                self.assertNotIn('--no-sandbox', packed.extractfile('arko/bin/arko').read().decode())
-                policy = packed.extractfile('arko/share/polkit-1/actions/dev.arko.linux.policy').read().decode()
-                self.assertIn('<action id="dev.arko.linux.reauthenticate">', policy)
+                self.assertIn('ardia/lib/ardia/libardia_app.so', names)
+                self.assertFalse(any('ardia-plugin' in name for name in names))
+                self.assertIn('ardia/lib/ardia/libEGL.so', names)
+                self.assertFalse(any('ardia-ui' in name for name in names))
+                self.assertNotIn('--no-sandbox', packed.extractfile('ardia/bin/ardia').read().decode())
+                policy = packed.extractfile('ardia/share/polkit-1/actions/dev.ardia.linux.policy').read().decode()
+                self.assertIn('<action id="dev.ardia.linux.reauthenticate">', policy)
                 self.assertIn('<allow_active>auth_self</allow_active>', policy)
                 self.assertIn('<allow_any>no</allow_any>', policy)
-                start = policy.index('<action id="dev.arko.linux.update">')
+                start = policy.index('<action id="dev.ardia.linux.update">')
                 update = policy[start:policy.index('</action>', start)]
                 self.assertIn('<allow_active>yes</allow_active>', update)
                 self.assertIn('<allow_inactive>auth_self</allow_inactive>', update)
@@ -544,8 +653,8 @@ class PackagingTests(unittest.TestCase):
                 self.assertNotIn('<!--', policy)
             with self.assertRaises(ValueError):
                 packaging.package(output, app_lib, archive)
-            (output / 'arko-ui').mkdir()
-            with self.assertRaisesRegex(ValueError, 'retired arko-ui'):
+            (output / 'ardia-ui').mkdir()
+            with self.assertRaisesRegex(ValueError, 'retired ardia-ui'):
                 packaging.package(output, app_lib, root / 'retired.tar.xz')
 
     def test_content_blocker_ships_under_resources_extensions_with_fingerprint(self):
@@ -563,17 +672,17 @@ class PackagingTests(unittest.TestCase):
                     (output / name).write_bytes(b'runtime')
             (output / 'chrome').write_bytes(b'runtime ' + packaging.HAND_OFF_MARKER)
             (output / 'chrome').chmod(0o755)
-            app_lib = root / 'libarko_app_host.so'
+            app_lib = root / 'libardia_app_host.so'
             app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
             (ubo / 'js/background.js').write_text('ok')
             (ubo / 'manifest.json').write_text('{"manifest_version": 2, "key": "k", "version": "1.77.2.33"}')
-            archive = packaging.package(output, app_lib, root / 'arko.tar.xz', ubo)
+            archive = packaging.package(output, app_lib, root / 'ardia.tar.xz', ubo)
             with tarfile.open(archive) as packed:
                 names = packed.getnames()
                 for name in ['manifest.json', 'js/background.js']:
-                    self.assertIn(f'arko/lib/arko/Resources/Extensions/ublock/{name}', names)
-                self.assertIn('arko/lib/arko/Resources/Extensions/ublock.fingerprint', names)
-                fingerprint = packed.extractfile('arko/lib/arko/Resources/Extensions/ublock.fingerprint').read().decode().strip()
+                    self.assertIn(f'ardia/lib/ardia/Resources/Extensions/ublock/{name}', names)
+                self.assertIn('ardia/lib/ardia/Resources/Extensions/ublock.fingerprint', names)
+                fingerprint = packed.extractfile('ardia/lib/ardia/Resources/Extensions/ublock.fingerprint').read().decode().strip()
                 self.assertRegex(fingerprint, r'^[0-9a-f]{64}$')
                 self.assertFalse(any('_metadata' in name for name in names))
                 self.assertFalse(any('extensions/ublock' in name for name in names))
@@ -595,15 +704,15 @@ class PackagingTests(unittest.TestCase):
                 (output / name).write_bytes(b'runtime')
         (output / 'chrome').write_bytes(b'runtime ' + packaging.HAND_OFF_MARKER)
         (output / 'chrome').chmod(0o755)
-        app_lib = root / 'libarko_app_host.so'
+        app_lib = root / 'libardia_app_host.so'
         app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
-        archive = packaging.package(output, app_lib, root / 'arko.tar.xz', version=formats.get('version'), deb=formats.get('deb'), appimage=formats.get('appimage'))
+        archive = packaging.package(output, app_lib, root / 'ardia.tar.xz', version=formats.get('version'), deb=formats.get('deb'), appimage=formats.get('appimage'))
         extracted = root / 'extracted'
         with tarfile.open(archive) as packed:
-            self.assertIn('arko/install.sh', packed.getnames())
-            self.assertTrue(packed.getmember('arko/install.sh').mode & 0o111)
+            self.assertIn('ardia/install.sh', packed.getnames())
+            self.assertTrue(packed.getmember('ardia/install.sh').mode & 0o111)
             packed.extractall(extracted, **({'filter': 'tar'} if hasattr(tarfile, 'tar_filter') else {}))
-        return archive, extracted / 'arko'
+        return archive, extracted / 'ardia'
 
     def test_installer_puts_the_polkit_policy_where_polkit_reads_it(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -613,35 +722,35 @@ class PackagingTests(unittest.TestCase):
             usage = subprocess.run([str(installer), '--help'], capture_output=True, text=True, timeout=30)
             self.assertEqual(usage.returncode, 0, usage.stderr)
             self.assertIn('/usr/share/polkit-1/actions', usage.stdout)
-            for prefix in ['/usr', '/opt/arko', '/usr/local']:
+            for prefix in ['/usr', '/opt/ardia', '/usr/local']:
                 destdir = root / ('dest' + prefix.replace('/', '-'))
                 result = subprocess.run([str(installer), '--prefix', prefix, '--destdir', str(destdir)],
                                         capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                policy = destdir / 'usr/share/polkit-1/actions/dev.arko.linux.policy'
-                source_policy = (REPO / 'scripts/linux/dev.arko.linux.policy').read_text()
-                self.assertIn('>/usr/lib/arko/arko-update<', source_policy)
+                policy = destdir / 'usr/share/polkit-1/actions/dev.ardia.linux.policy'
+                source_policy = (REPO / 'scripts/linux/dev.ardia.linux.policy').read_text()
+                self.assertIn('>/usr/lib/ardia/ardia-update<', source_policy)
                 if prefix == '/usr':
                     self.assertEqual(policy.read_text(), source_policy)
                 else:
-                    self.assertNotIn('dev.arko.linux.update', policy.read_text())
-                    self.assertIn('<action id="dev.arko.linux.reauthenticate">', policy.read_text())
+                    self.assertNotIn('dev.ardia.linux.update', policy.read_text())
+                    self.assertIn('<action id="dev.ardia.linux.reauthenticate">', policy.read_text())
                 self.assertEqual(policy.stat().st_mode & 0o777, 0o644)
                 installed = destdir / prefix.lstrip('/')
-                self.assertEqual(oct((installed / 'lib/arko/arko-update').stat().st_mode & 0o777), oct(0o755))
-                self.assertEqual(oct((installed / 'lib/arko/linux-update.pem').stat().st_mode & 0o777), oct(0o644))
-                self.assertEqual([path.name for path in (installed / 'lib').iterdir()], ['arko'])
-                self.assertTrue((installed / 'lib/arko/arko').is_file())
-                self.assertTrue(os.access(installed / 'lib/arko/arko', os.X_OK))
-                self.assertTrue((installed / 'lib/arko/libarko_app.so').is_file())
-                self.assertFalse((installed / 'lib/arko/arko-ui').exists())
-                launcher = (installed / 'bin/arko').read_text()
-                self.assertIn(f'exec "{prefix}/lib/arko/arko-launch" "$@"', launcher)
-                self.assertTrue(os.access(installed / 'lib/arko/arko-launch', os.X_OK))
+                self.assertEqual(oct((installed / 'lib/ardia/ardia-update').stat().st_mode & 0o777), oct(0o755))
+                self.assertEqual(oct((installed / 'lib/ardia/linux-update.pem').stat().st_mode & 0o777), oct(0o644))
+                self.assertEqual([path.name for path in (installed / 'lib').iterdir()], ['ardia'])
+                self.assertTrue((installed / 'lib/ardia/ardia').is_file())
+                self.assertTrue(os.access(installed / 'lib/ardia/ardia', os.X_OK))
+                self.assertTrue((installed / 'lib/ardia/libardia_app.so').is_file())
+                self.assertFalse((installed / 'lib/ardia/ardia-ui').exists())
+                launcher = (installed / 'bin/ardia').read_text()
+                self.assertIn(f'exec "{prefix}/lib/ardia/ardia-launch" "$@"', launcher)
+                self.assertTrue(os.access(installed / 'lib/ardia/ardia-launch', os.X_OK))
                 self.assertNotIn(str(destdir), launcher)
-                self.assertTrue(os.access(installed / 'bin/arko', os.X_OK))
-                desktop = (installed / 'share/applications/arko.desktop').read_text()
-                self.assertIn(f'Exec={prefix}/bin/arko %U', desktop)
+                self.assertTrue(os.access(installed / 'bin/ardia', os.X_OK))
+                desktop = (installed / 'share/applications/ardia.desktop').read_text()
+                self.assertIn(f'Exec={prefix}/bin/ardia %U', desktop)
                 self.assertFalse((installed / 'install.sh').exists())
                 self.assertFalse((installed / 'share/polkit-1').exists() and prefix != '/usr')
                 self.assertFalse((destdir / 'etc').exists())
@@ -661,10 +770,10 @@ class PackagingTests(unittest.TestCase):
             with tarfile.open(archive) as packed:
                 modes = {member.name: member.mode & 0o7777 for member in packed.getmembers() if not member.issym()}
             self.assertEqual({name: oct(mode) for name, mode in modes.items() if mode not in (0o644, 0o755)}, {})
-            self.assertEqual(modes['arko/lib/arko/libarko_app.so'], 0o755)
-            self.assertEqual(modes['arko/lib/arko/arko'], 0o755)
-            self.assertEqual(modes['arko/lib/arko/chrome'], 0o755)
-            self.assertEqual(modes['arko/install.sh'], 0o755)
+            self.assertEqual(modes['ardia/lib/ardia/libardia_app.so'], 0o755)
+            self.assertEqual(modes['ardia/lib/ardia/ardia'], 0o755)
+            self.assertEqual(modes['ardia/lib/ardia/chrome'], 0o755)
+            self.assertEqual(modes['ardia/install.sh'], 0o755)
 
     @unittest.skipUnless(shutil.which('fakeroot'), 'fakeroot is required')
     def test_root_install_owns_every_file_as_root_whoever_unpacked_the_package(self):
@@ -677,30 +786,30 @@ class PackagingTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             owners = [line for line in result.stdout.splitlines() if line.strip()]
-            self.assertTrue(any(line.endswith('/usr/lib/arko/arko') for line in owners), owners)
+            self.assertTrue(any(line.endswith('/usr/lib/ardia/ardia') for line in owners), owners)
             self.assertEqual([line for line in owners if not line.startswith('0:0 ')], [])
 
     def test_package_ships_an_apparmor_profile_that_lets_the_sandbox_create_user_namespaces(self):
-        profile = REPO / 'scripts/linux/mistbreak.github.io/arkoarmor'
+        profile = REPO / 'scripts/linux/ardia.apparmor'
         with tempfile.TemporaryDirectory() as scratch:
             _, package_root = self.fake_package(pathlib.Path(scratch))
-            self.assertEqual((package_root / 'share/apparmor.d/arko').read_text(), profile.read_text())
+            self.assertEqual((package_root / 'share/apparmor.d/ardia').read_text(), profile.read_text())
         text = profile.read_text()
-        self.assertIn('profile arko /usr/lib/arko/arko flags=(unconfined) {\n', text)
+        self.assertIn('profile ardia /usr/lib/ardia/ardia flags=(unconfined) {\n', text)
         self.assertIn('  userns,\n', text)
         self.assertNotIn('#', text)
         parser = shutil.which('apparmor_parser')
         if parser and pathlib.Path('/etc/apparmor.d/abi/4.0').exists():
             parsed = subprocess.run([parser, '--skip-kernel-load', '--skip-cache', '--names', str(profile)],
                                     capture_output=True, text=True, timeout=30)
-            self.assertEqual((parsed.returncode, parsed.stdout.strip()), (0, 'arko'), parsed.stderr)
+            self.assertEqual((parsed.returncode, parsed.stdout.strip()), (0, 'ardia'), parsed.stderr)
 
     def test_installer_refuses_parent_segments_and_a_non_root_system_install_up_front(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
             _, package_root = self.fake_package(root)
             installer = package_root / 'install.sh'
-            for bad in ['/usr/../etc', '/opt/arko/..', '/../usr']:
+            for bad in ['/usr/../etc', '/opt/ardia/..', '/../usr']:
                 refused = subprocess.run([str(installer), '--prefix', bad, '--destdir', str(root / 'dotdot')],
                                          capture_output=True, text=True, timeout=30)
                 self.assertNotEqual(refused.returncode, 0, bad)
@@ -716,46 +825,46 @@ class PackagingTests(unittest.TestCase):
     def test_the_package_ships_the_sandbox_helper_as_chrome_sandbox_and_starts_through_the_launcher(self):
         with tempfile.TemporaryDirectory() as scratch:
             archive, package_root = self.fake_package(pathlib.Path(scratch), sandbox=True)
-            self.assertTrue((package_root / 'lib/arko/chrome-sandbox').is_file())
-            self.assertFalse((package_root / 'lib/arko/chrome_sandbox').exists())
-            self.assertEqual((package_root / 'lib/arko/arko-launch').read_bytes(), (REPO / 'scripts/linux/arko-launch').read_bytes())
-            self.assertIn('exec "$arko_bin_dir/../lib/arko/arko-launch" "$@"', (package_root / 'bin/arko').read_text())
+            self.assertTrue((package_root / 'lib/ardia/chrome-sandbox').is_file())
+            self.assertFalse((package_root / 'lib/ardia/chrome_sandbox').exists())
+            self.assertEqual((package_root / 'lib/ardia/ardia-launch').read_bytes(), (REPO / 'scripts/linux/ardia-launch').read_bytes())
+            self.assertIn('exec "$ardia_bin_dir/../lib/ardia/ardia-launch" "$@"', (package_root / 'bin/ardia').read_text())
             with tarfile.open(archive) as packed:
-                self.assertEqual(packed.getmember('arko/lib/arko/chrome-sandbox').mode & 0o7777, 0o755)
+                self.assertEqual(packed.getmember('ardia/lib/ardia/chrome-sandbox').mode & 0o7777, 0o755)
 
     def launcher_run(self, root, env, extra=()):
-        runtime = root / 'lib/arko'
+        runtime = root / 'lib/ardia'
         runtime.mkdir(parents=True)
-        shutil.copyfile(REPO / 'scripts/linux/arko-launch', runtime / 'arko-launch')
-        (runtime / 'arko-launch').chmod(0o755)
-        (runtime / 'arko').write_text(env.get('browser', '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n'))
-        (runtime / 'arko').chmod(0o755)
+        shutil.copyfile(REPO / 'scripts/linux/ardia-launch', runtime / 'ardia-launch')
+        (runtime / 'ardia-launch').chmod(0o755)
+        (runtime / 'ardia').write_text(env.get('browser', '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n'))
+        (runtime / 'ardia').chmod(0o755)
         proc = root / 'proc'
         for name, value in env.get('proc', {}).items():
             (proc / name).parent.mkdir(parents=True, exist_ok=True)
             (proc / name).write_text(value)
-        script = (runtime / 'arko-launch').read_text().replace('/proc/sys/', f'{proc}/sys/').replace('/etc/apparmor.d/', f'{root}/apparmor.d/')
-        (runtime / 'arko-launch').write_text(script)
+        script = (runtime / 'ardia-launch').read_text().replace('/proc/sys/', f'{proc}/sys/').replace('/etc/apparmor.d/', f'{root}/apparmor.d/')
+        (runtime / 'ardia-launch').write_text(script)
         if env.get('profile'):
             (root / 'apparmor.d').mkdir()
-            (root / 'apparmor.d/arko').write_text(env['profile'].replace('BROWSER', str((runtime / 'arko').resolve())))
+            (root / 'apparmor.d/ardia').write_text(env['profile'].replace('BROWSER', str((runtime / 'ardia').resolve())))
         variables = {'PATH': os.environ['PATH'], **env.get('vars', {})}
         if 'APPIMAGE' in variables:
             variables.setdefault('APPDIR', str(root.resolve()))
-        return subprocess.run([str(runtime / 'arko-launch'), '--marker', *extra], capture_output=True, text=True, timeout=30, env=variables)
+        return subprocess.run([str(runtime / 'ardia-launch'), '--marker', *extra], capture_output=True, text=True, timeout=30, env=variables)
 
     def test_the_launcher_keeps_the_sandbox_and_runs_without_it_only_when_asked(self):
         restricted = {'sys/kernel/apparmor_restrict_unprivileged_userns': '1'}
         cases = [
             ('user namespaces', {}, (), 0, ['--marker']),
-            ('a profile grants userns', {'proc': restricted, 'profile': 'profile arko BROWSER flags=(unconfined) {\n  userns,\n}\n'}, (), 0, ['--marker']),
-            ('AppImage, restricted', {'proc': restricted, 'vars': {'APPIMAGE': '/tmp/Arko.AppImage'}}, (), 1, None),
-            ('AppImage, clone off', {'proc': {'sys/kernel/unprivileged_userns_clone': '0'}, 'vars': {'APPIMAGE': '/tmp/Arko.AppImage'}}, (), 1, None),
+            ('a profile grants userns', {'proc': restricted, 'profile': 'profile ardia BROWSER flags=(unconfined) {\n  userns,\n}\n'}, (), 0, ['--marker']),
+            ('AppImage, restricted', {'proc': restricted, 'vars': {'APPIMAGE': '/tmp/Ardia.AppImage'}}, (), 1, None),
+            ('AppImage, clone off', {'proc': {'sys/kernel/unprivileged_userns_clone': '0'}, 'vars': {'APPIMAGE': '/tmp/Ardia.AppImage'}}, (), 1, None),
             ('extracted, restricted', {'proc': restricted}, (), 1, None),
             ('namespaces off', {'proc': {'sys/user/max_user_namespaces': '0'}}, (), 1, None),
             ('asked', {'proc': restricted}, ('--no-sandbox',), 0, None),
-            ('AppImage, asked', {'proc': restricted, 'vars': {'APPIMAGE': '/tmp/Arko.AppImage'}}, ('--no-sandbox',), 0, None),
-            ('APPIMAGE without APPDIR', {'proc': restricted, 'vars': {'APPIMAGE': '/tmp/Arko.AppImage', 'APPDIR': ''}}, (), 1, None),
+            ('AppImage, asked', {'proc': restricted, 'vars': {'APPIMAGE': '/tmp/Ardia.AppImage'}}, ('--no-sandbox',), 0, None),
+            ('APPIMAGE without APPDIR', {'proc': restricted, 'vars': {'APPIMAGE': '/tmp/Ardia.AppImage', 'APPDIR': ''}}, (), 1, None),
         ]
         for label, env, extra, code, expected in cases:
             with self.subTest(label), tempfile.TemporaryDirectory() as scratch:
@@ -768,16 +877,16 @@ class PackagingTests(unittest.TestCase):
                     self.assertEqual(lines, [])
                     self.assertIn("can't start Chromium's sandbox", result.stderr)
                 if label == 'APPIMAGE without APPDIR':
-                    self.assertNotIn("Arko won't run without the sandbox", result.stderr)
+                    self.assertNotIn("Ardia won't run without the sandbox", result.stderr)
                 if label.startswith('AppImage') and code == 1:
-                    self.assertIn("Arko won't run without the sandbox", result.stderr)
-                    self.assertIn("Install Arko's .deb, which sets up the sandbox helper and its AppArmor profile", result.stderr)
+                    self.assertIn("Ardia won't run without the sandbox", result.stderr)
+                    self.assertIn("Install Ardia's .deb, which sets up the sandbox helper and its AppArmor profile", result.stderr)
                 if label == 'AppImage, restricted':
                     self.assertIn('allow user namespaces with sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0.', result.stderr)
                 if label == 'AppImage, clone off':
                     self.assertIn('allow user namespaces with sudo sysctl -w kernel.unprivileged_userns_clone=1.', result.stderr)
                 if label in ('asked', 'AppImage, asked'):
-                    self.assertEqual(lines, ['--arko-sandbox-decision=Arko was started with --no-sandbox', '--marker', '--no-sandbox'])
+                    self.assertEqual(lines, ['--ardia-sandbox-decision=Ardia was started with --no-sandbox', '--marker', '--no-sandbox'])
 
     def test_an_instance_with_its_own_user_data_dir_keeps_its_crash_dumps_there(self):
         cases = [
@@ -798,31 +907,31 @@ class PackagingTests(unittest.TestCase):
     def test_the_deb_installs_under_usr_with_a_setuid_helper_the_policy_and_the_apparmor_profile(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
-            deb = root / 'arko.deb'
+            deb = root / 'ardia.deb'
             self.fake_package(root, sandbox=True, version='0.2.47-nightly.3', deb=deb)
             control = subprocess.run(['dpkg-deb', '-f', str(deb), 'Package', 'Version', 'Architecture'], capture_output=True, text=True, check=True).stdout
-            self.assertEqual(control.split(), ['Package:', 'arko', 'Version:', '0.2.47~nightly.3', 'Architecture:', 'amd64'])
+            self.assertEqual(control.split(), ['Package:', 'ardia', 'Version:', '0.2.47~nightly.3', 'Architecture:', 'amd64'])
             listing = subprocess.run(['dpkg-deb', '-c', str(deb)], capture_output=True, text=True, check=True).stdout
             entries = {line.split()[-1] if '->' not in line else line.split()[-3]: line.split()[:2] for line in listing.splitlines()}
-            self.assertEqual(entries['./usr/lib/arko/chrome-sandbox'], ['-rwsr-xr-x', 'root/root'])
-            self.assertEqual(entries['./usr/lib/arko/arko'], ['-rwxr-xr-x', 'root/root'])
-            self.assertIn('./usr/share/polkit-1/actions/dev.arko.linux.policy', entries)
-            self.assertIn('./usr/share/arko/apparmor/arko', entries)
-            self.assertIn('./usr/bin/arko -> ../lib/arko/arko-launch', listing)
+            self.assertEqual(entries['./usr/lib/ardia/chrome-sandbox'], ['-rwsr-xr-x', 'root/root'])
+            self.assertEqual(entries['./usr/lib/ardia/ardia'], ['-rwxr-xr-x', 'root/root'])
+            self.assertIn('./usr/share/polkit-1/actions/dev.ardia.linux.policy', entries)
+            self.assertIn('./usr/share/ardia/apparmor/ardia', entries)
+            self.assertIn('./usr/bin/ardia -> ../lib/ardia/ardia-launch', listing)
             unpacked = root / 'deb'
             subprocess.run(['dpkg-deb', '-x', str(deb), str(unpacked)], check=True)
-            self.assertIn('Exec=/usr/bin/arko %U', (unpacked / 'usr/share/applications/arko.desktop').read_text())
+            self.assertIn('Exec=/usr/bin/ardia %U', (unpacked / 'usr/share/applications/ardia.desktop').read_text())
             self.assertFalse((unpacked / 'usr/share/apparmor.d').exists())
             scripts = root / 'control'
             subprocess.run(['dpkg-deb', '-e', str(deb), str(scripts)], check=True)
             postinst = (scripts / 'postinst').read_text()
             self.assertIn('chmod 4755 "$helper"', postinst)
-            self.assertIn('apparmor_parser -r /etc/apparmor.d/arko', postinst)
-            self.assertIn('rm -f /etc/apparmor.d/arko', (scripts / 'postrm').read_text())
-            self.assertIn('update-alternatives --install "/usr/bin/$name" "$name" /usr/bin/arko 100', postinst)
+            self.assertIn('apparmor_parser -r /etc/apparmor.d/ardia', postinst)
+            self.assertIn('rm -f /etc/apparmor.d/ardia', (scripts / 'postrm').read_text())
+            self.assertIn('update-alternatives --install "/usr/bin/$name" "$name" /usr/bin/ardia 100', postinst)
             self.assertIn('for name in x-www-browser gnome-www-browser', postinst)
             prerm = (scripts / 'prerm').read_text()
-            self.assertIn('update-alternatives --remove "$name" /usr/bin/arko', prerm)
+            self.assertIn('update-alternatives --remove "$name" /usr/bin/ardia', prerm)
             self.assertIn('if [ "$1" = remove ]; then', prerm)
             self.assertNotIn('deconfigure', prerm)
             for rollback in ('abort-remove', 'abort-deconfigure', 'abort-upgrade'):
@@ -831,12 +940,12 @@ class PackagingTests(unittest.TestCase):
             self.assertIn('Provides: www-browser', fields)
             for package in ('libc6 (>= 2.17)', 'libgtk-3-0t64 | libgtk-3-0', 'libsecret-1-0', 'xdg-utils', 'curl', 'openssl'):
                 self.assertIn(package, fields)
-            self.assertIn('Upstream-Name: Arko', (unpacked / 'usr/share/doc/arko/copyright').read_text())
-            with gzip.open(unpacked / 'usr/share/doc/arko/changelog.gz', 'rt') as changelog:
-                self.assertIn('arko (0.2.47~nightly.3) stable', changelog.read())
+            self.assertIn('Upstream-Name: Ardia', (unpacked / 'usr/share/doc/ardia/copyright').read_text())
+            with gzip.open(unpacked / 'usr/share/doc/ardia/changelog.gz', 'rt') as changelog:
+                self.assertIn('ardia (0.2.47~nightly.3) stable', changelog.read())
             sums = dict(reversed(line.split('  ', 1)) for line in (scripts / 'md5sums').read_text().splitlines())
-            self.assertEqual(sums['usr/lib/arko/arko'], hashlib.md5((unpacked / 'usr/lib/arko/arko').read_bytes()).hexdigest())
-            self.assertIn('usr/share/doc/arko/copyright', sums)
+            self.assertEqual(sums['usr/lib/ardia/ardia'], hashlib.md5((unpacked / 'usr/lib/ardia/ardia').read_bytes()).hexdigest())
+            self.assertIn('usr/share/doc/ardia/copyright', sums)
             self.assertFalse([name for name in sums if name.startswith('usr/bin/')])
 
     @unittest.skipUnless(shutil.which('dpkg-deb'), 'dpkg-deb is required')
@@ -844,8 +953,8 @@ class PackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
             with self.assertRaisesRegex(ValueError, 'needs --version'):
-                self.fake_package(root, sandbox=True, deb=root / 'arko.deb')
-            self.assertFalse((root / 'arko.tar.xz').exists())
+                self.fake_package(root, sandbox=True, deb=root / 'ardia.deb')
+            self.assertFalse((root / 'ardia.tar.xz').exists())
 
     def test_the_appimage_carries_no_setuid_helper_runs_the_launcher_and_has_the_type_2_header(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -857,20 +966,20 @@ class PackagingTests(unittest.TestCase):
                 built['app'] = pathlib.Path(command[1])
                 built['names'] = sorted(str(path.relative_to(built['app'])) for path in built['app'].rglob('*'))
                 built['apprun'] = os.readlink(built['app'] / 'AppRun')
-                built['desktop'] = (built['app'] / 'arko.desktop').read_text()
+                built['desktop'] = (built['app'] / 'ardia.desktop').read_text()
                 pathlib.Path(command[2]).write_bytes(bytes(int(command[4])) + b'squashfs')
             with mock.patch.object(formats.subprocess, 'run', fake_mksquashfs):
                 _, package_root = self.fake_package(root, sandbox=True)
-                formats.build_appimage(package_root, root / 'Arko.AppImage', {'runtime': runtime, 'mksquashfs': root / 'mksquashfs'})
-            self.assertEqual(built['apprun'], 'lib/arko/arko-launch')
+                formats.build_appimage(package_root, root / 'Ardia.AppImage', {'runtime': runtime, 'mksquashfs': root / 'mksquashfs'})
+            self.assertEqual(built['apprun'], 'lib/ardia/ardia-launch')
             self.assertIn('Exec=AppRun %U', built['desktop'])
-            self.assertNotIn('lib/arko/chrome-sandbox', built['names'])
+            self.assertNotIn('lib/ardia/chrome-sandbox', built['names'])
             self.assertNotIn('install.sh', built['names'])
-            self.assertIn('lib/arko/arko', built['names'])
-            image = (root / 'Arko.AppImage').read_bytes()
+            self.assertIn('lib/ardia/ardia', built['names'])
+            image = (root / 'Ardia.AppImage').read_bytes()
             self.assertEqual(image[8:11], b'AI\x02')
             self.assertTrue(image.endswith(b'squashfs'))
-            self.assertTrue(os.access(root / 'Arko.AppImage', os.X_OK))
+            self.assertTrue(os.access(root / 'Ardia.AppImage', os.X_OK))
 
     def test_arch_package_installs_the_policy_through_the_installer(self):
         pkgbuild = (REPO / 'scripts/linux/arch/PKGBUILD').read_text()
@@ -885,10 +994,10 @@ class PackagingTests(unittest.TestCase):
             result = subprocess.run(['bash', '-c', script, 'pkgbuild', str(REPO / 'scripts/linux/arch/PKGBUILD'), str(srcdir), str(pkgdir)],
                                     capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue((pkgdir / 'usr/share/polkit-1/actions/dev.arko.linux.policy').is_file())
-            self.assertTrue((pkgdir / 'usr/bin/arko').is_file())
-            self.assertTrue((pkgdir / 'usr/lib/arko/arko').is_file())
-            self.assertEqual((pkgdir / 'usr/lib/arko/package-manager').read_text(), 'pacman\n')
+            self.assertTrue((pkgdir / 'usr/share/polkit-1/actions/dev.ardia.linux.policy').is_file())
+            self.assertTrue((pkgdir / 'usr/bin/ardia').is_file())
+            self.assertTrue((pkgdir / 'usr/lib/ardia/ardia').is_file())
+            self.assertEqual((pkgdir / 'usr/lib/ardia/package-manager').read_text(), 'pacman\n')
         if shutil.which('makepkg'):
             with tempfile.TemporaryDirectory() as scratch:
                 shutil.copy(REPO / 'scripts/linux/arch/PKGBUILD', scratch)

@@ -10,7 +10,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const scripts = join(repoRoot, "packages/arkocore/scripts");
 const matchScript = join(scripts, "engine-match.sh");
 const isMac = process.platform === "darwin";
-const HEADER = "engine/arkocore/src/arko/core/public/api.h";
+const HEADER = "engine/ardiacore/src/ardia/core/public/api.h";
 
 const scratch = () => fs.mkdtempSync(join(os.tmpdir(), "engine-match-"));
 const run = (cmd, args, opts = {}) =>
@@ -56,7 +56,7 @@ function checkout({ row = true, archive = false } = {}) {
     const pack = scratch();
     write(pack, "Chromium Framework.framework/Versions/Current/Chromium Framework", "binary");
     fs.mkdirSync(join(assets, tag));
-    const file = join(assets, tag, `ArkoCore-${key.slice(0, 12)}.tar.xz`);
+    const file = join(assets, tag, `ArdiaCore-${key.slice(0, 12)}.tar.xz`);
     execFileSync("tar", ["-cJf", file, "-C", pack, "Chromium Framework.framework"]);
     sha = execFileSync("shasum", ["-a", "256", file], { encoding: "utf8" }).split(" ")[0];
   }
@@ -135,11 +135,11 @@ test("the public headers hash the same from a commit and from disk, and move wit
   fs.chmodSync(join(root, HEADER), 0o755);
   assert.notEqual(onDisk(), atHead, "a mode change counts, as in the committed tree");
   fs.chmodSync(join(root, HEADER), 0o644);
-  write(root, "engine/arkocore/src/arko/core/public/.DS_Store", "x");
+  write(root, "engine/ardiacore/src/ardia/core/public/.DS_Store", "x");
   assert.equal(onDisk(), atHead, "an ignored file doesn't count");
-  write(root, "engine/arkocore/src/arko/core/public/new.h", "int added(void);\n");
+  write(root, "engine/ardiacore/src/ardia/core/public/new.h", "int added(void);\n");
   assert.notEqual(onDisk(), atHead, "an untracked file git status shows counts");
-  fs.rmSync(join(root, "engine/arkocore/src/arko/core/public/new.h"));
+  fs.rmSync(join(root, "engine/ardiacore/src/ardia/core/public/new.h"));
   fs.rmSync(join(root, HEADER));
   assert.notEqual(onDisk(), atHead, "a deleted tracked file counts");
 });
@@ -254,7 +254,7 @@ test("fetch-engine.sh reads one commit for the key, the row and the header hash 
 
 test("a clean header with a non-ASCII name hashes the same from its commit and from disk", () => {
   const { root } = checkout();
-  commitFile(root, "engine/arkocore/src/arko/core/public/café.h", "int cafe(void);\n");
+  commitFile(root, "engine/ardiacore/src/ardia/core/public/café.h", "int cafe(void);\n");
   assert.equal(run(matchScript, ["public-hash", root]).stdout.trim(), publicHashAt(root, "HEAD"));
   assert.match(resolve(root, `match=exact key=k public_tree=${publicHashAt(root, "HEAD")}`).stdout.trim(), /public=same$/);
 });

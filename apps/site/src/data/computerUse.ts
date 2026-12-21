@@ -102,5 +102,5 @@ export const computerUse = {
     return `${side} + ${k?.model} on ${(SHORT[c.task] ?? c.task).toLowerCase()} passed ${c.passes} of ${c.runs}`;
   }),
   charts: MODELS.map(chartOf),
-  source: "https://github.com/MistBreak/plugins/tree/main/plugins/cli/bench",
+  source: "https://github.com/arko-browser/plugins/tree/main/plugins/cli/bench",
 };

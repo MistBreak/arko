@@ -1,0 +1,6 @@
+[bindings.swift]
+module_name = "ArkoMobile"
+ffi_module_name = "ArkoMobileFFI"
+ffi_module_filename = "arko_mobileFFI"
+generate_immutable_records = true
+omit_checksums = false

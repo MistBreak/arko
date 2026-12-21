@@ -46,7 +46,7 @@ export const ISSUE_MARKER = "<!-- arko-upstream-pins -->";
 export const WORKFLOW_BOT = "github-actions[bot]";
 export const ISSUE_LABEL = "todo";
 const MAX_ISSUE_PAGES = 200;
-const DEFAULT_REPOSITORY = "arko-browser/arko";
+const DEFAULT_REPOSITORY = "MistBreak/arko";
 const CHROMIUM_STABLE_URL = "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Mac&num=1";
 const API = "https://api.github.com";
 const VERSION = /^\d+(?:\.\d+)+$/;

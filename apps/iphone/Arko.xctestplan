@@ -1,0 +1,71 @@
+{
+  "configurations": [
+    {
+      "id": "6A1B2C3D-0000-4000-8000-000000000001",
+      "name": "Default",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {
+    "testExecutionOrdering": "random"
+  },
+  "testTargets": [
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArkoUI",
+        "identifier": "ArkoDesignTests",
+        "name": "ArkoDesignTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArkoUI",
+        "identifier": "ArkoShellTests",
+        "name": "ArkoShellTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArkoUI",
+        "identifier": "ArkoWebTests",
+        "name": "ArkoWebTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArkoUI",
+        "identifier": "ArkoPageMenuTests",
+        "name": "ArkoPageMenuTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArkoUI",
+        "identifier": "ArkoSettingsTests",
+        "name": "ArkoSettingsTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArkoUI",
+        "identifier": "ArkoOnboardingTests",
+        "name": "ArkoOnboardingTests"
+      }
+    },
+    {
+      "parallelizable": true,
+      "target": {
+        "containerPath": "container:ArkoUI",
+        "identifier": "ArkoSystemTests",
+        "name": "ArkoSystemTests"
+      }
+    }
+  ],
+  "version": 1
+}

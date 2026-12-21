@@ -55,6 +55,7 @@ void arko_bridge_set_will_shut_down(void (*will_shut_down)(bool session_ending))
 void arko_bridge_set_shutdown_will_begin(void (*shutdown_will_begin)(bool session_ending));
 ArkoBridgeStatus arko_bridge_release_confirms(bool close_anyway, uint64_t *released);
 
+void arko_bridge_set_occlusion_preview_delay(uint32_t seconds);
 ArkoBridgeStatus arko_bridge_run(int32_t argc, const char *const *argv, int32_t *exit_code);
 ArkoBridgeStatus arko_bridge_engine_call(const char *json, char **out_json);
 ArkoBridgeStatus arko_bridge_engine_async(const char *json, uint64_t request);
@@ -102,6 +103,7 @@ ArkoBridgeStatus arko_bridge_alert_dismiss(const char *tag);
 ArkoBridgeStatus arko_bridge_file_panel(const char *json, void *window, uint64_t request);
 ArkoBridgeStatus arko_bridge_share(const char *json, void *view, double x, double y, double width, double height);
 ArkoBridgeStatus arko_bridge_workspace(const char *json, char **out_json);
+ArkoBridgeStatus arko_bridge_workspace_open(const char *json, uint64_t request);
 ArkoBridgeStatus arko_bridge_install_app_events(bool urls, bool reopen);
 ArkoBridgeStatus arko_bridge_ask_before_terminating(void);
 ArkoBridgeStatus arko_bridge_set_terminate_check_seconds(double seconds);
@@ -121,6 +123,7 @@ typedef struct ArkoHostedWindowHooks {
 } ArkoHostedWindowHooks;
 
 ArkoBridgeStatus arko_bridge_style_browser_window(void *window);
+void arko_bridge_prepare_little_link_window(void *window);
 bool arko_bridge_close_foreign_window(void *window);
 ArkoBridgeStatus arko_bridge_hosted_hooks_install(const ArkoHostedWindowHooks *hooks);
 ArkoBridgeStatus arko_bridge_hosted_hooks_remove(uint64_t *restored);

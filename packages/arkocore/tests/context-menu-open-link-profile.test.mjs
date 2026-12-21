@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const menu = readFileSync(
-  new URL("../../../engine/arkocore/src/arko/core/ac_context_menu.mm", import.meta.url),
+  new URL("../../../engine/ardiacore/src/ardia/core/ac_context_menu.mm", import.meta.url),
   "utf8",
 );
 const between = (text, start, end) => {

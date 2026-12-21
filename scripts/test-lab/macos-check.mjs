@@ -221,7 +221,7 @@ export async function runCheck(options) {
       if (statusReady(status)) break;
     }
     if (!statusReady(status)) throw new Error(`status reported no started window: ${JSON.stringify(status)}`);
-    if (status.engine === "mock") throw new Error("status reports the mock engine: ArkoCore didn't load (a re-signed copy needs disable-library-validation)");
+    if (status.engine === "mock") throw new Error("status reports the mock engine: ArdiaCore didn't load (a re-signed copy needs disable-library-validation)");
     pass(`status -> started=${status.started}, windows=${status.windows}, engine=${status.engine}`);
     launchedPids = appPids(launchedExecutable).filter((pid) => !before.has(pid));
     if (!launchedPids.length) throw new Error(`no new ${executableName} process found`);

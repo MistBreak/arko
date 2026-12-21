@@ -1,15 +1,15 @@
 # The `arko` command
 
 The `arko` command drives a running Arko from the terminal. It is its own project now: source, tests, CI, version
-and releases live in github.com/MistBreak/plugins (`plugins/cli`), and its manual is
-[plugins/cli/docs/cli.md](https://github.com/MistBreak/plugins/blob/main/plugins/cli/docs/cli.md) there. This page
+and releases live in github.com/arko-browser/plugins (`plugins/cli`), and its manual is
+[plugins/cli/docs/cli.md](https://github.com/arko-browser/plugins/blob/main/plugins/cli/docs/cli.md) there. This page
 is what Arko does for it: how it ships, how it's installed, and the contract the two keep.
 
 ## How Arko ships it
 
 - **The pin.** `apps/browser/official-plugins.json` names each official plugin Arko bundles: its version, the GitHub
-  release it comes from and the SHA-256 of each artifact (`macos-arm64`, the plugin folder; `linux-x64`, the command's
-  tarball; `installer`, `install.sh`). A `null` SHA-256 means not published yet, and every release step that needs it
+  release it comes from and the SHA-256 of each artifact (`macos-arm64`, `linux-x64`, `linux-arm64`, `windows-x64` and
+  `windows-arm64`, the plugin folders; `<platform>-standalone`, the command's tarballs; `installer`, `install.sh`). A `null` SHA-256 means not published yet, and every release step that needs it
   refuses. `scripts/release/official-plugins.py pin cli <version>` writes the hashes of a published release, and
   `check` (in the tests) holds the file well formed and `apps/cli/install.sh` equal to the pinned installer. The app's
   official catalogue (`state/plugins/official.ts`) is held equal to it by a test.
@@ -25,6 +25,13 @@ is what Arko does for it: how it ships, how it's installed, and the contract the
   with that top folder, the name the Linux engine's installer (`ac_linux_cli.cc`) expects; `scripts/linux/package.py`
   puts it in `lib/arko/cli/` with `apps/cli/install.sh` and its digest. The smoke's `cli-install` checks that the
   installed `arko --version` prints a version (the command's own, not the app's).
+- **Windows** installs the same way as macOS and Linux, from the `windows-x64` or `windows-arm64` plugin folder (its
+  manifest runs `bin/arko.exe`; `fetch` refuses a Windows folder whose programs don't end in `.exe`, `.com`, `.cmd` or
+  `.bat` or aren't in the archive). The app lists Command Line on Windows only once the pin has that folder, so it
+  ships in two steps: the plugins repo's `cli-release.yml` publishes `cli-plugin-<version>-windows-{x64,arm64}.tar.gz`
+  and `arko-cli-<version>-windows-{x64,arm64}.tar.gz` (tag `cli-v<version>`), then `official-plugins.py pin cli
+  <version>` here pins all four alongside the macOS and Linux ones. After a release pins them, every later
+  `pin cli` requires them.
 - **`apps/cli/install.sh`** is the one file of the command kept here: the engine's Linux packaging test
   (`engine/patches/build/tests/test_linux_release.py`) reads it, and moving it would change the engine key. It is a copy
   of the pinned release's `install.sh`; when the engine is next rebuilt, that test can read the fetched installer and
@@ -34,16 +41,23 @@ is what Arko does for it: how it ships, how it's installed, and the contract the
 
 On macOS it's the **Command Line** plugin (`spec/plugins-v3.md`): a
 fresh profile is offered it in Settings › Plugins and onboarding; Install downloads the pinned archive, and turning **Enabled** on in Settings › Plugins activates it.
-Settings › Advanced › Command line has no switch on macOS: it's one line of status ("Not installed." with Open
-Plugins, "On your PATH. It can control Arko.", or why it isn't on PATH, with Try Again). Once installed it stays: Arko keeps `~/.local/bin/arko` linked to its copy in
+Once installed, Command Line's page in Settings › Plugins shows whether `arko` is on
+PATH, or why it isn't, with Try Again, and holds Show the control pill and Programs you let in. Once installed it stays: Arko keeps `~/.local/bin/arko` linked to its copy in
 `~/Library/Application Support/Arko/Programs/cli/`, makes a new copy when the app brings a new version (checked against
 the signed digest), and runs its after-update actions once per version (`arko skills install --auto`,
-`arko skills refresh`, `arko computer refresh`). **Installed means control is on**: installing turns `cliControl` on
-(the sheet says so), unless you turned control off yourself. An Off you chose, with the control pill's Stop or the switch
-in Settings, stays off across launches; the pill's close button hides the pill without stopping control, and Settings › Advanced › Command line and automation › Show the control pill turns the pill off persistently. When the engine's control server stops itself (it couldn't
-start or listen, or its folder or file check failed), the setting turns off with it and Settings › Advanced shows why, but
-that Off isn't your choice: it is saved as the app's own (`setControlByApp`, an inferred setting). Every write of `cliControl` says whose it is: `setControlByUser` for the Settings switch and the pill's Stop, `setControlByApp` for anything the app decides by itself (a self-stop, Linux's first install), and `controlWriters.test.mjs` fails on any other writer. Counted, never the message:
-`usage_counts.cli_control_self_stop_<cause>` (`policy`, `listen`, `deadline`, `stopped`, `other`).
+`arko skills refresh`, `arko computer refresh`).
+
+**Program control is on by default**, even before you install the command. Use Settings › Advanced › Let programs
+control Arko, or Settings › Plugins › Command Line once installed. Turning it off there or choosing Stop on the
+control pill keeps it off across launches, installs and updates. Closing the pill only hides it.
+Older versions saved Off as the default. When a verified, approved Command Line starts with that old default
+and no recorded choice, Arko saves On. A legacy approval without control does not restore it.
+If the engine fails to start or stops listening, Arko records its own Off separately. Installing Command Line,
+updating an approved copy (automatically or in Settings) or migrating a legacy approval that included control
+restores that automatic Off to On. Once per install, the first launch of a build that turns plugins on after a
+browser update turns an installed Command Line and its control on even when either was off; a later Off is kept.
+Arko counts the cause in `usage_counts.cli_control_self_stop_<cause>` (`policy`, `listen`, `deadline`, `stopped`, `other`).
+
 An install you approved moves to the version this Arko pins by itself when the new version asks
 for nothing you hadn't approved (`spec/plugins-v3.md`, #3868), and Command Line's page in Settings ›
 Plugins then says "Updated by itself" and lists what's new. Python 0.4.0 to Bun 0.6.0 is such a move, and so is any later
@@ -56,16 +70,26 @@ it." Installing it moves the link to the new copy and points `CLI/current` into 
 keep working (`usage_counts.plugin_adoptions_waiting` counts these). There's no uninstall from
 Settings; removing the link brings it back at the next launch.
 
-On Linux, Settings › Advanced › Command line installs it from the package (`install.sh --version <app version> --sha256
-<digest>` with a `file://` URL), as before.
+On Linux, installing Command Line keeps the browser and CLI available under the same name. When Arko finds
+its packaged launcher in a system folder or under its own install prefix, it links `~/.local/bin/arko` to the
+runtime's `lib/arko/arko-launch` through `ProgramsV3/cli/.browser-launcher`. Moving the install updates that
+managed link. An isolated `cliBinDir` links directly to its own CLI. Both PATH orders and shells that cached the old path reach the same launcher.
+A different system program named `arko` still blocks linking. Systems without Arko's launcher keep a direct CLI link.
 
-`cliControl` (`state/app/cliControl.ts`) stays the stored key, the control pill stays in the app, and on Linux and in
-older data folders it means what it always did; Linux keeps its switch in Settings › Advanced. While it is on, `arko`
-reaches Arko two ways (`spec/automation.md`, `spec/control-socket.md`):
+Bare launches, URLs, files, `--incognito` and `--new-window` open the browser. A command such as `arko tabs`
+checks `$ARKO_CLI_HOME/current/bin/arko` first when `ARKO_CLI_HOME` is set, then
+`$ARKO_DATA_DIR/ProgramsV3/cli/current/bin/arko` when `ARKO_DATA_DIR` is set, then the legacy
+`${XDG_DATA_HOME:-$HOME/.local/share}/arko/cli/current/bin/arko` (when `ARKO_CLI_HOME` is unset), and finally
+the Command Line plugin's default store at
+`${XDG_DATA_HOME:-$HOME/.local/share}/arko-gpui/ProgramsV3/cli/current/bin/arko`. Adoption points the old install
+at the plugin, and disabling or withdrawing the plugin clears `current` so the launcher never runs a disabled copy.
+`usage_counts.plugin_programs_left_to_arko_launcher` counts links written to the browser launcher.
+
+While `cliControl` is on, `arko` reaches Arko two ways (`spec/automation.md`, `spec/control-socket.md`):
 - **The control socket** (`ArkoControl.sock`, mode 0600) carries the owner's methods. It has no token: the server
-  checks that the peer runs as the same user (`getpeereid`) and, on macOS, who the program is: a hardened program
+  checks that the peer runs as the same user (`getpeereid`) and who the program is: on macOS a hardened program
   signed with Arko's Team ID (the bundled `arko` and anything else Arko ships) gets in at once, and any other
-  program waits for you to allow it in the doorbell Arko shows (`spec/automation.md` › Who the program is). Linux and test instances admit every process of the user.
+  program waits for you to allow it in the doorbell Arko shows (`spec/automation.md` › Who the program is). On Linux the doorbell keys a program by its path and a SHA-256 of the file it runs (› Who the program is (Linux)). Test instances admit every process of the user.
 - **The engine's token connection** carries `arko browse`. It listens on loopback with a token written to
   `ArkoControl.json`, which the user's own processes can read. It is a full DevTools client of the browser, the same
   as a `--remote-debugging-port` client (the owner's decision, #2807): every CDP domain and method, every target
@@ -102,7 +126,7 @@ reaches Arko two ways (`spec/automation.md`, `spec/control-socket.md`):
 
   The engine records which tabs the command opened (`Target.createTarget`) for `arko browse set viewport`'s
   off-screen move and marks off-screen targets `arkoOffscreen: true` in `Target.getTargets` and
-  `Target.getTargetInfo`. It never closes a tab on its own: off-screen tabs are closed by the app, through ArkoCore's
+  `Target.getTargetInfo`. It never closes a tab on its own: off-screen tabs are closed by the app, through ArdiaCore's
   normal close, 5 s after the last connection ends (`state/automation/offscreen.ts`). `ac_cli_control`'s status
   counts commands by domain (`tokenCommands`), sent as `usage_counts.cli_cdp_commands_<domain>`.
 
@@ -167,6 +191,12 @@ reaches Arko two ways (`spec/automation.md`, `spec/control-socket.md`):
     once (more are refused), each has 3 s, one stops with an error if the page or the frame at the point navigates
     meanwhile, and one still running when its session detaches or its connection closes is called off.
 
+  A background tab lays out at its window's page area, the size it has when the person opens it, so a screenshot or
+  layout read from it matches what they'll see. On macOS the app keeps every tab bound to a window and not shown
+  (opened by the app, by `Target.createTarget` or in another profile's space) on a hidden shelf that follows the shown
+  page's slot as the window, sidebar or split changes (`hidden_pages/macos.rs`, #12388). Linux and Windows size a
+  hosted page only when it's shown (#10841, #12393).
+
   Background tabs the command attaches to keep drawing while its session is attached (`ac_cli_visible_tabs.cc`), and
   every engine-side state of a connection (sessions, visible holds, running hit tests, pending `Arko.*` replies)
   goes the moment the connection closes, so a command that crashes or is killed leaves nothing behind. The control socket's
@@ -184,6 +214,14 @@ reaches Arko two ways (`spec/automation.md`, `spec/control-socket.md`):
   `tabs.waitSettled`, `tabs.hitTest`, `tabs.click` and `tabs.screenshot` are answered by the engine in the browser
   process (`spec/control-socket.md` › Driving a tab from the engine), so `arko browse` can work against a normal running
   Arko without the token connection or `--remote-debugging-port`, and with no approval prompt per tab.
+  `tabs.handoff` hands a tab to the person for a step only they can do (a CAPTCHA, a passkey, a one-time code, a
+  site's sign-in approval) and answers when they press Done or Cancel, so an agent that refuses CAPTCHAs waits for
+  the person instead of failing (`spec/control-socket.md` › Handing a tab to the person). `tabs.challenge` names a
+  bot challenge on a tab without touching it, so the agent knows when to hand over (`spec/control-socket.md` › Seeing a
+  bot challenge). `tabs.clone` forks the person's tab into a background copy the agent owns, with its history,
+  session storage and scroll, so `arko browse tab clone --background` can try a form or page through results while
+  the person keeps reading, and `tabs.closeClone` closes only that copy (`spec/control-socket.md` › Forking a tab into
+  a background clone).
 
 ## The contract
 
@@ -210,10 +248,28 @@ reaches Arko two ways (`spec/automation.md`, `spec/control-socket.md`):
   wouldn't fit goes out summarized with `truncated: true`, and a decide request that wouldn't fit isn't sent (Arko uses
   its default). A reader that falls behind loses its oldest events, never a reply or a decide message and never its connection
   in the middle of a line; the next event it gets carries `dropped: <n>`. Details in `spec/control-socket.md` › The 1 MiB line.
+- **Launching, containers and private windows (#10520).** Arko needs no handshake of its own for `--launch`: the
+  command starts it (macOS `open -g -a Arko`, so it never takes focus; Linux the installed launcher) and retries
+  `hello` on `ArkoControl.sock` until it answers or its deadline passes, then says which of Arko not starting,
+  `cliControl` being off (`failed` "control is off") or a protocol mismatch stopped it, as every other connection error
+  does. `--container <id or name>` maps to `container` on `windows.create` and `apply`'s `open` op, and `profiles.containers`
+  lists them; an older Arko refuses the unknown field with `bad_request` naming it. `--private` maps to
+  `windows.create {private: true}`, which Arko refuses until the person turns on Let it open private windows (Command
+  Line's page in Settings › Plugins, or Settings › Advanced › Let programs open private windows where Command Line isn't
+  installed; `settings.set` and `config.json` can't). The private window belongs to the connection that opened it (the
+  session's daemon keeps that connection), every other connection still sees no such window or tab, only that
+  connection can close it, and it closes when that connection ends. Driving a private page (`arko browse snapshot`,
+  `click`) still needs the engine's token connection to let that one session into its own private target, which it
+  refuses today (`spec/control-socket.md` › Private stays private on the token connection too); until then a private
+  window is for pages the person finishes. The flags themselves live in the command (`plugins/cli`).
 - **Release smoke.** `scripts/release/cli-bootstrap-smoke.sh` checks that a fresh profile gets no `arko` until it installs
   Command Line, and that an installed one gets `arko` from the signed copy at the pinned version with `arko tabs`
-  answering. `scripts/release/token-smoke.sh` runs `arko browse` over the real token connection with the app's built-in
-  `arko`.
+  answering. Run `scripts/release/token-smoke.sh <scratch Arko.app> <pinned cli/bin/arko>` on macOS to check the
+  real token connection. It snapshots a local page with 1,000 buttons, clicks one and closes the tab with
+  `arko repl --close`. After three seconds to settle, the session daemon must average under 3% CPU for six seconds
+  with no commands running (#10923). The same session then handles the `arko browse` checks.
+  The React Native release smoke (`smoke.sh`, now on `release/legacy-desktop`) ran both. The GPUI release
+  smoke (`gpui-smoke.sh`) doesn't run them yet, so run them by hand on a candidate until it does.
 - **Telemetry.** The command's events go to the same service under `source = 'arko-cli'` (the dashboard's CLI health
   page reads them); the What's Sent copy in the app lists them, since the consent is the app's. A new CLI event needs
   that copy changed here.

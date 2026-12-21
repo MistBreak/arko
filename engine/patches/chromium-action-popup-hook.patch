@@ -4,7 +4,7 @@
  // found in the LICENSE file.
  
  #include "chrome/browser/extensions/api/extension_action/extension_action_api.h"
-+#include "arko/core/ac_hooks.h"  // nogncheck
++#include "ardia/core/ac_hooks.h"  // nogncheck
  
  #include <stddef.h>
  
@@ -18,7 +18,7 @@
  using content::WebContents;
  using extensions::browser_window_util::GetLastActiveBrowserWithProfile;
  
-+std::optional<bool> (*g_arko_open_action_popup)(
++std::optional<bool> (*g_ardia_open_action_popup)(
 +    BrowserWindowInterface& browser,
 +    const extensions::Extension& extension,
 +    ShowPopupCallback& callback,
@@ -31,9 +31,9 @@
                          const Extension& extension,
                          std::string* error,
                          ShowPopupCallback callback) {
-+  if (g_arko_open_action_popup) {
++  if (g_ardia_open_action_popup) {
 +    if (std::optional<bool> shown =
-+            g_arko_open_action_popup(browser, extension, callback, error)) {
++            g_ardia_open_action_popup(browser, extension, callback, error)) {
 +      return *shown;
 +    }
 +  }

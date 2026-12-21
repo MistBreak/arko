@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -144,10 +145,10 @@ test("publish.sh --dry-run of an Apple Silicon nightly makes the release, Arko-N
   const result = run(["--dry-run"]);
   assert.equal(result.status, 0, result.err + result.out);
   assert.deepEqual(result.commands, [
-    `+ gh release create v${version} -R arko-browser/arko --prerelease --latest=false --verify-tag --title Arko ${version} --notes-file <dist>/release-notes.md <dist>/Arko-${version}.dmg <dist>/Arko-${version}.zip <dist>/appcast.xml <dist>/Arko-${version}-symbols.tar.xz <dist>/Arko-${version}-uuids.txt`,
-    "+ gh release upload nightly -R arko-browser/arko --clobber <work>/Arko-Nightly.dmg",
-    `+ gh release edit nightly -R arko-browser/arko --notes The newest nightly, always as Arko-Nightly.dmg (https://mistbreak.github.io/arko/nightly). Now ${version}: its notes and source are at https://github.com/MistBreak/arko/releases/tag/v${version}. Every nightly's notes: https://mistbreak.github.io/arko/release-notes`,
-    "+ gh release upload v0.2.50 -R arko-browser/arko --clobber <work>/appcast.xml",
+    `+ gh release create v${version} -R MistBreak/arko --prerelease --latest=false --verify-tag --title Arko ${version} --notes-file <dist>/release-notes.md <dist>/Arko-${version}.dmg <dist>/Arko-${version}.zip <dist>/appcast.xml <dist>/Arko-${version}-symbols.tar.xz <dist>/Arko-${version}-uuids.txt`,
+    "+ gh release upload nightly -R MistBreak/arko --clobber <work>/Arko-Nightly.dmg",
+    `+ gh release edit nightly -R MistBreak/arko --notes The newest nightly, always as Arko-Nightly.dmg (https://mistbreak.github.io/arko/nightly). Now ${version}: its notes and source are at https://github.com/MistBreak/arko/releases/tag/v${version}. Every nightly's notes: https://mistbreak.github.io/arko/release-notes`,
+    "+ gh release upload v0.2.50 -R MistBreak/arko --clobber <work>/appcast.xml",
   ]);
   assert.match(result.out, /PASS {2}appcast for 0\.2\.52-nightly\.1 \(build 30, nightly\) merged onto the published feed \(2 nightly, 1 stable\)/);
   assert.doesNotMatch(result.out, /x86_64|appcast-x86_64/);
@@ -161,10 +162,10 @@ test("the first Intel nightly starts appcast-x86_64.xml and joins the Apple Sili
   assert.match(result.out, /note: no stable release carries appcast-x86_64\.xml yet: 0\.2\.52-nightly\.1 starts the x86_64 feed/);
   assert.match(result.out, /PASS {2}v0\.2\.52-nightly\.1 is published, so the x86_64 assets join it/);
   assert.deepEqual(result.commands, [
-    `+ gh release upload v${version} -R arko-browser/arko <dist>/Arko-${version}-x86_64.dmg <dist>/Arko-${version}-x86_64.zip <dist>/Arko-${version}-x86_64-symbols.tar.xz <dist>/Arko-${version}-x86_64-uuids.txt`,
-    `+ gh release upload v${version} -R arko-browser/arko --clobber <work>/appcast-x86_64.xml`,
-    "+ gh release upload nightly -R arko-browser/arko --clobber <work>/Arko-Nightly-x86_64.dmg",
-    "+ gh release upload v0.2.50 -R arko-browser/arko --clobber <work>/appcast-x86_64.xml",
+    `+ gh release upload v${version} -R MistBreak/arko <dist>/Arko-${version}-x86_64.dmg <dist>/Arko-${version}-x86_64.zip <dist>/Arko-${version}-x86_64-symbols.tar.xz <dist>/Arko-${version}-x86_64-uuids.txt`,
+    `+ gh release upload v${version} -R MistBreak/arko --clobber <work>/appcast-x86_64.xml`,
+    "+ gh release upload nightly -R MistBreak/arko --clobber <work>/Arko-Nightly-x86_64.dmg",
+    "+ gh release upload v0.2.50 -R MistBreak/arko --clobber <work>/appcast-x86_64.xml",
   ]);
   assert.doesNotMatch(result.gh, /release download \S+ -R \S+ -p appcast\.xml/);
   assert.match(result.out, /PASS {2}https:\/\/arko\.dev\/appcast-x86_64\.xml redirects to https:\/\/github\.com\/arko-browser\/arko\/releases\/latest\/download\/appcast-x86_64\.xml/);
@@ -179,7 +180,7 @@ test("an Intel nightly merges onto the latest release's appcast-x86_64.xml and p
   assert.match(result.gh, /gh release download v0\.2\.50 -R arko-browser\/arko -p appcast-x86_64\.xml/);
   assert.match(result.out, /merged onto the published feed \(2 nightly\)/);
   assert.doesNotMatch(result.out, /note: the latest release/);
-  assert.equal(result.commands.at(-1), "+ gh release upload v0.2.50 -R arko-browser/arko --clobber <work>/appcast-x86_64.xml");
+  assert.equal(result.commands.at(-1), "+ gh release upload v0.2.50 -R MistBreak/arko --clobber <work>/appcast-x86_64.xml");
 });
 
 test("an Intel publish never falls back to an older stable's feed when the latest release lost appcast-x86_64.xml, unless PUBLISH_FEED_FROM names it", (t) => {
@@ -207,7 +208,7 @@ test("an Intel publish that searched a full window of stable releases without th
   assert.deepEqual(full.commands, []);
   const started = setup(t, { arch: "x86_64", releasesWith }).run([], { ...realIntel, FEED_SEARCH_LIMIT: "2", PUBLISH_NEW_FEED: "1" });
   assert.match(started.out, /note: none of the newest 2 stable releases carries appcast-x86_64\.xml, and older ones weren't searched: 0\.2\.52-nightly\.1 starts the x86_64 feed/);
-  assert.equal(started.commands[0], `+ gh release upload v${version} -R arko-browser/arko <dist>/Arko-${version}-x86_64.dmg <dist>/Arko-${version}-x86_64.zip <dist>/Arko-${version}-x86_64-symbols.tar.xz <dist>/Arko-${version}-x86_64-uuids.txt`);
+  assert.equal(started.commands[0], `+ gh release upload v${version} -R MistBreak/arko <dist>/Arko-${version}-x86_64.dmg <dist>/Arko-${version}-x86_64.zip <dist>/Arko-${version}-x86_64-symbols.tar.xz <dist>/Arko-${version}-x86_64-uuids.txt`);
   const room = setup(t, { arch: "x86_64", releasesWith }).run(["--dry-run"], { FEED_SEARCH_LIMIT: "3" });
   assert.match(room.out, /note: no stable release carries appcast-x86_64\.xml yet/);
 });
@@ -271,8 +272,8 @@ test("a retried Intel publish skips the assets v<version> already has with the s
   const result = run([], realIntel);
   assert.match(result.out, new RegExp(`PASS {2}v${version.replaceAll(".", "\\.")} already has this Arko-${version.replaceAll(".", "\\.")}-x86_64\\.dmg \\(same SHA-256\\)`));
   assert.deepEqual(result.commands.slice(0, 2), [
-    `+ gh release upload v${version} -R arko-browser/arko <dist>/Arko-${version}-x86_64-symbols.tar.xz <dist>/Arko-${version}-x86_64-uuids.txt`,
-    `+ gh release upload v${version} -R arko-browser/arko --clobber <dist>/appcast-x86_64.xml`,
+    `+ gh release upload v${version} -R MistBreak/arko <dist>/Arko-${version}-x86_64-symbols.tar.xz <dist>/Arko-${version}-x86_64-uuids.txt`,
+    `+ gh release upload v${version} -R MistBreak/arko --clobber <dist>/appcast-x86_64.xml`,
   ]);
 });
 
@@ -299,7 +300,7 @@ test("an Apple Silicon stable carries the latest release's appcast-x86_64.xml in
 
   const none = setup(t, { arch: "arm64", version: stable, releasesWith: { "v0.2.50": { "appcast.xml": armFeed } } }).run(["--dry-run"]);
   assert.equal(none.status, 0, none.err + none.out);
-  assert.equal(create(none), `+ gh release create v${stable} -R arko-browser/arko --latest --verify-tag --title Arko ${stable} --notes-file <dist>/release-notes.md <dist>/Arko-${stable}.dmg <dist>/Arko-${stable}.zip <dist>/appcast.xml <dist>/Arko-${stable}-symbols.tar.xz <dist>/Arko-${stable}-uuids.txt`);
+  assert.equal(create(none), `+ gh release create v${stable} -R MistBreak/arko --latest --verify-tag --title Arko ${stable} --notes-file <dist>/release-notes.md <dist>/Arko-${stable}.dmg <dist>/Arko-${stable}.zip <dist>/appcast.xml <dist>/Arko-${stable}-symbols.tar.xz <dist>/Arko-${stable}-uuids.txt`);
   assert.doesNotMatch(none.out, /x86_64/);
   assert.deepEqual(none.commands.filter((line) => line !== create(none)), []);
 });
@@ -321,12 +322,12 @@ test("a retried Intel stable stops before uploading anything once a newer stable
 
   const current = setup(t, { arch: "x86_64", version: stable, latest: `v${stable}`, stables: [`v${stable}`, "v0.2.50"], releasesWith: { [`v${stable}`]: {}, "v0.2.50": {} } }).run(["--dry-run"]);
   assert.equal(current.status, 0, current.err + current.out);
-  assert.deepEqual(current.commands.at(-1), `+ gh release upload v${stable} -R arko-browser/arko --clobber <work>/appcast-x86_64.xml`);
+  assert.deepEqual(current.commands.at(-1), `+ gh release upload v${stable} -R MistBreak/arko --clobber <work>/appcast-x86_64.xml`);
 });
 
 test("an Apple Silicon stable lists the latest release's assets once, for both feeds", (t) => {
   const stable = "0.2.52";
-  const listings = (result) => result.gh.split("\n").filter((line) => line.startsWith("gh release view v0.2.50 -R arko-browser/arko --json assets")).length;
+  const listings = (result) => result.gh.split("\n").filter((line) => line.startsWith("gh release view v0.2.50 -R MistBreak/arko --json assets")).length;
   const none = setup(t, { arch: "arm64", version: stable, releasesWith: { "v0.2.50": { "appcast.xml": armFeed } } }).run(["--dry-run"]);
   assert.equal(none.status, 0, none.err + none.out);
   assert.equal(listings(none), 1, none.gh);
@@ -349,4 +350,118 @@ test("an Intel publish takes the latest release's own appcast-x86_64.xml even wh
   assert.match(result.gh, /gh release download v0\.2\.50 -R arko-browser\/arko -p appcast-x86_64\.xml/);
   assert.doesNotMatch(result.gh, /release list|release download v0\.2\.49/);
   assert.match(result.out, /merged onto the published feed \(2 nightly\)/);
+});
+
+function publishBoth(t, failure = "") {
+  const arm = setup(t, {
+    arch: "arm64",
+    releasesWith: {
+      "v0.2.50": { "appcast.xml": armFeed, "appcast-x86_64.xml": feed([item("0.2.50", 28, null, "Arko-0.2.50-x86_64.zip")]) },
+      [`v${version}`]: {},
+      nightly: {},
+    },
+  });
+  const intel = setup(t, { arch: "x86_64" });
+  const stub = (name, content) => writeFileSync(join(arm.state, "../bin", name), content);
+  const barrier = `
+arrive() { touch "$STUB_STATE/$1"; }
+await_marker() {
+  local deadline=$((SECONDS + 10))
+  until [ -f "$STUB_STATE/$1" ]; do
+    if [ "$SECONDS" -ge "$deadline" ]; then echo "missing $1" >&2; exit 1; fi
+    /bin/sleep 0.02
+  done
+}
+`;
+  stub("gh", gh.replace('  "release upload" |', `  "release upload")
+    ${barrier}
+    case "$tag/\${!#}" in
+      nightly/*/Arko-Nightly.dmg)
+        arrive uploading
+        await_marker polling
+        [ "$FAIL" != upload ] || exit 1 ;;
+      v0.2.50/*/appcast.xml) await_marker uploading ;;
+      v0.2.50/*/appcast-x86_64.xml)
+        await_marker polling
+        arrive intel
+        [ "$FAIL" != intel-upload ] || exit 1 ;;
+    esac
+    ;;
+  `));
+  stub("curl", curl.replace("exit 22", `
+${barrier}
+case "$url" in
+  */appcast.xml)
+    arrive polling
+    if [ "$FAIL" != upload ]; then await_marker intel; fi ;;
+  */nightly-intel) echo "${releases}/nightly/Arko-Nightly-x86_64.dmg"; exit ;;
+  */nightly) echo "${releases}/nightly/Arko-Nightly.dmg"; exit ;;
+  *.dmg) echo "Content-Length: 1"; exit ;;
+esac
+if [ "$FAIL" = "$ARKO_ARCH" ] && [[ "$url" = https://github.com/* ]]; then exit 22; fi
+echo "<sparkle:shortVersionString>${version}</sparkle:shortVersionString>"
+`));
+  stub("git", git.replace("push) exit 0", 'push) echo "${!#}" >> "$STUB_STATE/lock"; exit 0'));
+  const output = join(arm.state, "outputs");
+  writeFileSync(output, "");
+  const result = arm.run([], {
+    GITHUB_OUTPUT: output, PUBLISH_INTEL_DIST: intel.dist, STUB_TAG: "1", PUBLISH_LOCK: "", FAIL: failure,
+  });
+  const log = result.out + result.err;
+  assert.deepEqual(readFileSync(join(arm.state, "lock"), "utf8").trim().split("\n"), [
+    "0123456789abcdef0123456789abcdef01234567:refs/heads/release-lock", ":refs/heads/release-lock",
+  ], log);
+  assert.doesNotMatch(log, /missing (uploading|polling|intel)/);
+  return { ...result, log, output: readFileSync(output, "utf8"), calls: readFileSync(join(arm.state, "curl.log"), "utf8") };
+}
+
+for (const failure of ["", "arm64", "x86_64", "intel-upload", "upload"]) {
+  test(`one publish lock covers overlapping uploads and both CDN checks with ${failure || "no"} failure`, (t) => {
+    const result = publishBoth(t, failure);
+    assert.equal(result.status, ["arm64", "upload"].includes(failure) ? 1 : 0, result.log);
+    if (failure === "upload") {
+      assert.equal(result.output, "");
+      assert.doesNotMatch(result.gh, /x86_64/);
+      return;
+    }
+    const intelFailed = ["x86_64", "intel-upload"].includes(failure);
+    assert.equal(result.output, `intel_outcome=${intelFailed ? "failure" : "success"}\n`, result.log);
+    for (const arch of ["arm64", "x86_64"]) {
+      if (arch === "x86_64" && failure === "intel-upload") continue;
+      const name = `appcast${suffix(arch)}.xml`;
+      const url = `https://github.com/MistBreak/arko/releases/latest/download/${name}`;
+      assert.equal(result.calls.split(` ${url}\n`).length - 1, failure === arch ? 45 : 1, result.log);
+      assert.ok(result.log.includes(`PASS  https://mistbreak.github.io/arko/${name} lists ${version}`), result.log);
+      assert.ok(result.log.includes(`${failure === arch ? "FAIL" : "PASS"}  ${url} lists ${version}`), result.log);
+    }
+    assert.match(result.log, /released the publish lock .*\n$/);
+  });
+}
+
+test("both Linux asset lists reach the release only after each checksum passes", (t) => {
+  const { dist, run } = setup(t, { arch: "arm64", releasesWith: { "v0.2.50": { "appcast.xml": armFeed }, nightly: {} } });
+  const hash = createHash("sha256").update("x").digest("hex");
+  const tarballs = [];
+  for (const [cpu, suffix] of [["x64", ""], ["arm64", "-arm64"]]) {
+    const dir = join(dist, "linux" + suffix);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "provenance.txt"), `engine key ${"a".repeat(40)} (exact)\nrpm dropped\ndeb dropped\nflatpak dropped\n`);
+    const tarball = `Arko-${version}-linux-${cpu}.tar.xz`;
+    tarballs.push(join(dir, tarball));
+    for (const name of [tarball, `Arko-${version}-linux-${cpu}.AppImage`, `arko-bin-${version}${suffix}.src.tar.gz`, `arko-cli-${version}-linux-${cpu}.tar.gz`]) {
+      writeFileSync(join(dir, name), "x");
+      writeFileSync(join(dir, name + ".sha256"), hash + "  " + name + "\n");
+    }
+  }
+  const valid = run(["--dry-run"]);
+  assert.equal(valid.status, 0, valid.err);
+  for (const tarball of tarballs) {
+    assert.ok(valid.out.includes(tarball + ".sha256"));
+    writeFileSync(tarball, "bad");
+    const invalid = run([], { STUB_TAG: "1", PUBLISH_LOCK: "" });
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.err, /the Linux build .* can't ship/);
+    assert.doesNotMatch(invalid.gh, /release (create|upload|edit)/);
+    writeFileSync(tarball, "x");
+  }
 });

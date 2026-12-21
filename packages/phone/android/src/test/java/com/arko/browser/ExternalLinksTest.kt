@@ -76,4 +76,26 @@ class ExternalLinksTest {
         assertTrue(ExternalLinks.asksBeforeOpening(isMainFrame = false, hasGesture = true))
         assertFalse(ExternalLinks.asksBeforeOpening(isMainFrame = false, hasGesture = false))
     }
+
+    @Test
+    fun nonBrowserPackagesSkipsBrowsersAndArkoInOrder() {
+        val browsers = setOf("com.android.chrome", "org.mozilla.firefox")
+        assertEquals(
+            listOf("com.google.android.youtube", "org.schabi.newpipe"),
+            ExternalLauncher.nonBrowserPackages(
+                listOf("com.android.chrome", "com.arko.browser", "com.google.android.youtube", "com.google.android.youtube", "org.schabi.newpipe"),
+                browsers,
+                "com.arko.browser",
+            ),
+        )
+        assertEquals(
+            emptyList<String>(),
+            ExternalLauncher.nonBrowserPackages(
+                listOf("com.android.chrome", "com.arko.browser", "org.mozilla.firefox"),
+                browsers,
+                "com.arko.browser",
+            ),
+        )
+        assertEquals(emptyList<String>(), ExternalLauncher.nonBrowserPackages(listOf(""), browsers, "com.arko.browser"))
+    }
 }

@@ -6,7 +6,7 @@
 #
 # Needs the App's ID in ~/.config/arko/agents-app-id and its private key, base64-encoded, in the login keychain
 # (service arko-agents-key, account arko-agents); issue #5613 has the setup. Tokens last an hour, cover only
-# arko-browser/arko (LAND_REPO) with the App's permissions or LAND_APP_PERMISSIONS (contents=write,...), and are
+# MistBreak/arko (LAND_REPO) with the App's permissions or LAND_APP_PERMISSIONS (contents=write,...), and are
 # cached per App, repository and permissions in ~/.cache/arko-agents (mode 600). Exits 2 when the App isn't set up.
 set -euo pipefail
 case "${1:-}" in -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;; esac
@@ -18,7 +18,7 @@ if [ ! -s "$id_file" ]; then
   exit 2
 fi
 app_id=$(tr -d '[:space:]' < "$id_file")
-repo="${LAND_REPO:-arko-browser/arko}"
+repo="${LAND_REPO:-MistBreak/arko}"
 scope=$(printf '%s|%s|%s' "$app_id" "$repo" "${LAND_APP_PERMISSIONS:-}" | shasum -a 256 | cut -c1-16)
 cache="$cache_dir/token-$scope"
 if [ -s "$cache" ]; then

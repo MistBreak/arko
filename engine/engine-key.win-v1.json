@@ -12,16 +12,16 @@
   ],
   "files": [
     "engine/patches/series.py",
-    "apps/browser/windows/Arko/EngineApi.h",
-    "engine/arkocore/src/arko/core/ac_hooks.h",
-    "engine/arkocore/src/arko/core/ac_content_hooks.h",
-    "engine/arkocore/src/arko/core/ac_host_visibility.h",
-    "engine/arkocore/src/arko/core/ac_launch_switches.cc",
-    "engine/arkocore/src/arko/core/ac_launch_switches.h"
+    "apps/browser/windows/Ardia/EngineApi.h",
+    "engine/ardiacore/src/ardia/core/ac_hooks.h",
+    "engine/ardiacore/src/ardia/core/ac_content_hooks.h",
+    "engine/ardiacore/src/ardia/core/ac_host_visibility.h",
+    "engine/ardiacore/src/ardia/core/ac_launch_switches.cc",
+    "engine/ardiacore/src/ardia/core/ac_launch_switches.h"
   ],
   "resource_lists": [
-    "engine/patches/build/arko_resources.txt",
-    "scripts/windows/engine/arko_resources_win.txt"
+    "engine/patches/build/ardia_resources.txt",
+    "scripts/windows/engine/ardia_resources_win.txt"
   ],
   "excluded": [
     "engine/patches/build/tests",

@@ -39,7 +39,7 @@ export function launchArguments({ scratch, uiDir, ozone = "headless", screen = "
   ];
   if (ozone === "headless") args.push("--ozone-platform=headless", `--ozone-override-screen-size=${screen}`, "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader");
   else if (ozone) args.push(`--ozone-platform=${ozone}`);
-  if (uiDir) args.push(`--arko-ui-dir=${uiDir}`);
+  if (uiDir) args.push(`--ardia-ui-dir=${uiDir}`);
   return [...args, ...extraArgs];
 }
 

@@ -1,0 +1,93 @@
+{
+  "team": "U5L5T3NGVV",
+  "deploymentTarget": "26.0",
+  "deviceFamily": "1",
+  "identity": "replacement",
+  "appGroup": "group.com.arko.browser.ios",
+  "urlScheme": "arko",
+  "app": {
+    "target": "Arko",
+    "product": "Arko.app",
+    "bundleId": "com.arko.browser.ios",
+    "displayName": "Arko"
+  },
+  "extensions": [
+    {
+      "target": "ArkoShare",
+      "product": "ArkoShare.appex",
+      "bundleId": "com.arko.browser.ios.share",
+      "point": "com.apple.share-services",
+      "displayName": "Arko"
+    },
+    {
+      "target": "ArkoOpen",
+      "product": "ArkoOpen.appex",
+      "bundleId": "com.arko.browser.ios.open",
+      "point": "com.apple.ui-services",
+      "displayName": "Open in Arko"
+    },
+    {
+      "target": "ArkoWidgets",
+      "product": "ArkoWidgets.appex",
+      "bundleId": "com.arko.browser.ios.widgets",
+      "point": "com.apple.widgetkit-extension"
+    }
+  ],
+  "backgroundTasks": ["com.arko.browser.ios.sync"],
+  "backgroundModes": ["audio", "fetch"],
+  "alternateIcons": [
+    "AppIcon-midnight",
+    "AppIcon-daylight",
+    "AppIcon-plum",
+    "AppIcon-ocean",
+    "AppIcon-mono",
+    "AppIcon-noir",
+    "AppIcon-default-flat",
+    "AppIcon-midnight-flat",
+    "AppIcon-daylight-flat",
+    "AppIcon-plum-flat",
+    "AppIcon-ocean-flat",
+    "AppIcon-mono-flat",
+    "AppIcon-noir-flat",
+    "AppIcon-tinted-plum",
+    "AppIcon-tinted-plum-dark",
+    "AppIcon-tinted-blue",
+    "AppIcon-tinted-blue-dark",
+    "AppIcon-tinted-purple",
+    "AppIcon-tinted-purple-dark",
+    "AppIcon-tinted-pink",
+    "AppIcon-tinted-pink-dark",
+    "AppIcon-tinted-red",
+    "AppIcon-tinted-red-dark",
+    "AppIcon-tinted-orange",
+    "AppIcon-tinted-orange-dark",
+    "AppIcon-tinted-yellow",
+    "AppIcon-tinted-yellow-dark",
+    "AppIcon-tinted-green",
+    "AppIcon-tinted-green-dark"
+  ],
+  "widgetKinds": ["Search", "MacTabs", "SearchLockScreen", "SearchLockScreenRectangular", "VoiceSearchLockScreen"],
+  "controlKinds": ["com.arko.browser.ios.control.search", "com.arko.browser.ios.control.voice", "com.arko.browser.ios.control.incognito"],
+  "usageDescriptions": [
+    "NSCameraUsageDescription",
+    "NSFaceIDUsageDescription",
+    "NSLocationWhenInUseUsageDescription",
+    "NSMicrophoneUsageDescription",
+    "NSPhotoLibraryAddUsageDescription",
+    "NSSpeechRecognitionUsageDescription"
+  ],
+  "refusedInDefaultBrowser": [
+    "NSPhotoLibraryUsageDescription",
+    "NSLocationAlwaysUsageDescription",
+    "NSLocationAlwaysAndWhenInUseUsageDescription",
+    "NSHomeKitUsageDescription",
+    "NSBluetoothAlwaysUsageDescription",
+    "NSBluetoothPeripheralUsageDescription",
+    "NSHealthShareUsageDescription",
+    "NSHealthUpdateUsageDescription"
+  ],
+  "retiredFromExpo": {
+    "backgroundTasks": ["com.arko.browser.ios.share-outbox"],
+    "backgroundModes": ["processing"]
+  }
+}

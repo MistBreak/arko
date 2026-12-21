@@ -6,7 +6,7 @@ import ssl
 import sys
 import threading
 
-REPO = 'arko-browser/arko'
+REPO = 'MistBreak/arko'
 NAME = re.compile(r'[0-9A-Za-z][0-9A-Za-z._-]{0,127}')
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?')
 SCENARIO = re.compile(r'[a-z][a-z0-9-]{0,31}')
@@ -62,12 +62,15 @@ def handler(repository):
         def arko(self, path):
             if path in ('/rpm/arko.asc', '/rpm/arko.repo', '/rpm/arko-zypper.repo'):
                 return self.file(repository.root / path.rsplit('/', 1)[1])
+            cpu = 'arm64' if path.startswith('/rpm/stable/aarch64/') else 'x64'
+            prefix = 'arko-rpm-arm64-repodata-' if cpu == 'arm64' else 'arko-rpm-repodata-'
+            path = re.sub(r'^/rpm/stable/(x86_64|aarch64)/', '/rpm/stable/', path)
             match = re.fullmatch(r'/rpm/stable/repodata/(.+)', path)
             if match and NAME.fullmatch(match[1]):
-                return self.redirect(f'https://github.com/{REPO}/releases/latest/download/arko-rpm-repodata-{match[1]}')
-            match = re.fullmatch(r'/rpm/stable/Arko-([^/]+)-linux-x64\.rpm', path)
+                return self.redirect(f'https://github.com/{REPO}/releases/latest/download/{prefix}{match[1]}')
+            match = re.fullmatch(rf'/rpm/stable/Arko-([^/]+)-linux-{cpu}\.rpm', path)
             if match and VERSION.fullmatch(match[1]):
-                return self.redirect(f'https://github.com/{REPO}/releases/download/v{match[1]}/Arko-{match[1]}-linux-x64.rpm')
+                return self.redirect(f'https://github.com/{REPO}/releases/download/v{match[1]}/Arko-{match[1]}-linux-{cpu}.rpm')
             self.send(404, b'not found\n')
 
         def github(self, path):

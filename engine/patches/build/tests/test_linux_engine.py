@@ -15,11 +15,12 @@ from unittest import mock
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
 LINUX = REPO / 'scripts/linux'
-MAC_FETCH = 'packages/arkocore/scripts/fetch-engine.sh'
+MAC_FETCH = 'packages/ardiacore/scripts/fetch-engine.sh'
 DISPATCH = '''if [ "${1:-}" = --arch ]; then
   case "${2:-}" in
-    linux-x86_64) shift 2; exec "$root/scripts/linux/fetch-engine.sh" "$@" ;;
-    *) die "usage: fetch-engine.sh [--nearest] | fetch-engine.sh --arch linux-x86_64 [--nearest]" ;;
+    linux-x86_64) shift 2; exec "$root/scripts/linux/fetch-engine.sh" --cpu x64 "$@" ;;
+    linux-arm64|linux-aarch64) shift 2; exec "$root/scripts/linux/fetch-engine.sh" --cpu arm64 "$@" ;;
+    *) die "usage: fetch-engine.sh [--nearest] | fetch-engine.sh --arch linux-x86_64|linux-arm64 [--nearest]" ;;
   esac
 fi
 
@@ -67,7 +68,7 @@ def fake_runtime(directory, junk=True, elf=False):
         shutil.copyfile(ELF, directory / 'chrome')
         shutil.copyfile(ELF, directory / 'libEGL.so')
     with open(directory / 'chrome', 'ab') as engine:
-        engine.write(b'Arko hand-off: ')
+        engine.write(b'Ardia hand-off: ')
     (directory / 'chrome').chmod(0o755)
     if junk:
         for name in ('libEGL.so.TOC', 'libVkICD_mock_icd.so', 'libVkLayer_khronos_validation.so', 'chrome.debug', 'args.gn', 'build.ninja'):
@@ -85,7 +86,7 @@ class Fixture:
         self.root = root
         self.repo = root / 'repo'
         self.repo.mkdir()
-        self.env = {name: value for name, value in os.environ.items() if not name.startswith(('ARKOCORE_', 'AC_LOCK', 'GIT_'))}
+        self.env = {name: value for name, value in os.environ.items() if not name.startswith(('ARDIACORE_', 'AC_LOCK', 'GIT_'))}
         self.env.update(GIT_ENV)
         self.env['AC_LOCK_ROOT'] = str(root / 'locks')
         (root / 'locks').mkdir()
@@ -93,8 +94,8 @@ class Fixture:
             target = self.repo / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / relative, target)
-        (self.repo / 'packages/arkocore/prebuilt-engines-linux.tsv').write_text('')
-        (self.repo / '.gitignore').write_text('apps/browser/build-arkocore/\n')
+        (self.repo / 'packages/ardiacore/prebuilt-engines-linux.tsv').write_text('')
+        (self.repo / '.gitignore').write_text('apps/browser/build-ardiacore/\n')
         build = self.repo / 'engine/patches/build'
         build.mkdir(parents=True)
         (build / 'env.sh').write_text('export CHROMIUM_VERSION=156.0.1.2\n')
@@ -135,7 +136,7 @@ class Fixture:
 
     @property
     def store(self):
-        return self.repo / 'apps/browser/build-arkocore/prebuilt-linux-x86_64'
+        return self.repo / 'apps' / 'browser' / 'build-ardiacore' / 'prebuilt-linux-x86_64'
 
 
 class ArchiveMaker:
@@ -150,18 +151,18 @@ class ArchiveMaker:
         manifest.update(overrides)
         return json.dumps(manifest).encode()
 
-    def publish(self, key, members=None, manifest=None, sha=None, skip=(), row_key=None):
+    def publish(self, key, members=None, manifest=None, sha=None, skip=(), row_key=None, cpu='x64'):
         tag = runtime.release_tag(key)
         folder = self.assets / tag
         folder.mkdir(parents=True, exist_ok=True)
-        archive = folder / runtime.archive_name(key)
+        archive = folder / runtime.archive_name(key, cpu=cpu)
         with tarfile.open(archive, 'w:xz') as packed:
             def add(name, data=b'', kind=tarfile.REGTYPE, mode=0o644, link=''):
                 info = tarfile.TarInfo(name)
                 info.type, info.mode, info.linkname = kind, mode, link
                 info.size = len(data) if kind == tarfile.REGTYPE else 0
                 packed.addfile(info, io.BytesIO(data) if kind == tarfile.REGTYPE else None)
-            root = runtime.ARCHIVE_ROOT
+            root = runtime.archive_root(cpu)
             add(root, kind=tarfile.DIRTYPE, mode=0o755)
             for name in runtime.REQUIRED:
                 if name in skip:
@@ -171,7 +172,7 @@ class ArchiveMaker:
                     add(f'{root}/locales/en-US.pak', b'locale')
                 else:
                     add(f'{root}/{name}', b'runtime', mode=0o755 if name == 'chrome' else 0o644)
-            add(f'{root}/manifest.json', manifest if manifest is not None else self.manifest(key))
+            add(f'{root}/manifest.json', manifest if manifest is not None else self.manifest(key, target_cpu=cpu))
             for member in members or ():
                 add(**member)
         digest = sha or hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -307,7 +308,7 @@ class RuntimeSelectionTests(unittest.TestCase):
                 runtime.select(out)
             with self.assertRaisesRegex(ValueError, 'resources.pak'):
                 runtime.copy(out, pathlib.Path(scratch) / 'copy')
-            app_lib = pathlib.Path(scratch) / 'libarko_app_host.so'
+            app_lib = pathlib.Path(scratch) / 'libardia_app_host.so'
             app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
             with self.assertRaisesRegex(ValueError, 'resources.pak'):
                 packaging.package(out, app_lib, pathlib.Path(scratch) / 'a.tar.xz')
@@ -322,16 +323,16 @@ class RuntimeSelectionTests(unittest.TestCase):
             engine = fake_runtime(root / 'engine', junk=False)
             (engine / 'manifest.json').write_text('{"format": 1}')
             (engine / '.complete').write_text('x\n')
-            app_lib = root / 'libarko_app_host.so'
+            app_lib = root / 'libardia_app_host.so'
             app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
-            archive = packaging.package(engine, app_lib, root / 'arko.tar.xz')
+            archive = packaging.package(engine, app_lib, root / 'ardia.tar.xz')
             with tarfile.open(archive) as packed:
                 names = packed.getnames()
-            self.assertIn('arko/lib/arko/manifest.json', names)
-            self.assertIn('arko/lib/arko/arko', names)
-            self.assertIn('arko/lib/arko/libarko_app.so', names)
-            self.assertIn('arko/lib/arko/locales/en-US.pak', names)
-            self.assertNotIn('arko/lib/arko/.complete', names)
+            self.assertIn('ardia/lib/ardia/manifest.json', names)
+            self.assertIn('ardia/lib/ardia/ardia', names)
+            self.assertIn('ardia/lib/ardia/libardia_app.so', names)
+            self.assertIn('ardia/lib/ardia/locales/en-US.pak', names)
+            self.assertNotIn('ardia/lib/ardia/.complete', names)
             self.assertFalse([name for name in names if name.endswith(('.TOC', '.info'))])
 
 
@@ -343,11 +344,11 @@ class CpuTests(unittest.TestCase):
 
     def test_each_cpu_has_its_own_names_and_table(self):
         key = 'a' * 40
-        self.assertEqual(runtime.archive_name(key), 'ArkoCore-aaaaaaaaaaaa-linux-x64.tar.xz')
-        self.assertEqual(runtime.archive_name(key, 'arm64'), 'ArkoCore-aaaaaaaaaaaa-linux-arm64.tar.xz')
-        self.assertEqual(runtime.symbols_name(key, 'arm64'), 'ArkoCore-aaaaaaaaaaaa-linux-arm64-symbols.tar.xz')
+        self.assertEqual(runtime.archive_name(key), 'ArdiaCore-aaaaaaaaaaaa-linux-x64.tar.xz')
+        self.assertEqual(runtime.archive_name(key, 'arm64'), 'ArdiaCore-aaaaaaaaaaaa-linux-arm64.tar.xz')
+        self.assertEqual(runtime.symbols_name(key, 'arm64'), 'ArdiaCore-aaaaaaaaaaaa-linux-arm64-symbols.tar.xz')
         self.assertEqual((runtime.archive_root(), runtime.symbols_root()), (runtime.ARCHIVE_ROOT, runtime.SYMBOLS_ROOT))
-        self.assertEqual((runtime.archive_root('arm64'), runtime.symbols_root('arm64')), ('arkocore-linux-arm64', 'arkocore-linux-arm64-symbols'))
+        self.assertEqual((runtime.archive_root('arm64'), runtime.symbols_root('arm64')), ('ardiacore-linux-arm64', 'ardiacore-linux-arm64-symbols'))
         self.assertEqual(publisher.TABLES['x64'].name, 'prebuilt-engines-linux.tsv')
         self.assertEqual(publisher.TABLES['arm64'].name, 'prebuilt-engines-linux-arm64.tsv')
         self.assertEqual(set(publisher.TABLES), set(runtime.ELF_MACHINES))
@@ -406,7 +407,7 @@ class CpuTests(unittest.TestCase):
         self.assertEqual(publisher.binutils('arm64', 'aarch64'), {'strip': 'strip', 'objcopy': 'objcopy'})
         self.assertEqual(publisher.binutils('x64', 'aarch64'), {'strip': 'x86_64-linux-gnu-strip', 'objcopy': 'x86_64-linux-gnu-objcopy'})
         with self.assertRaisesRegex(publisher.PublishError, 'binutils-aarch64-linux-gnu'):
-            publisher.require_binutils('arm64', {'strip': 'arko-no-such-strip', 'objcopy': 'arko-no-such-objcopy'})
+            publisher.require_binutils('arm64', {'strip': 'ardia-no-such-strip', 'objcopy': 'ardia-no-such-objcopy'})
 
     def test_staging_refuses_another_target_cpu_and_names_the_root_by_cpu(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -420,8 +421,8 @@ class CpuTests(unittest.TestCase):
             self.assertFalse((root / 'refused').exists())
             (out / 'args.gn').write_text('target_cpu="arm64"\ntarget_os="linux"\n')
             publisher.stage_from_out(out, root, root / 'stage', 'arm64')
-            self.assertTrue((root / 'stage/arkocore-linux-arm64/chrome').is_file())
-            self.assertFalse((root / 'stage/arkocore-linux-x64').exists())
+            self.assertTrue((root / 'stage/ardiacore-linux-arm64/chrome').is_file())
+            self.assertFalse((root / 'stage/ardiacore-linux-x64').exists())
             self.assertEqual(json.loads((root / 'stage/facts.json').read_text())['chromium_version'], '158.0.8127.88')
 
 
@@ -462,7 +463,7 @@ class UploadTests(unittest.TestCase):
         self.built = self.fixture.git('rev-parse', 'HEAD')
         self.fixture.commit_other('main moved on')
         self.moved = self.fixture.git('rev-parse', 'HEAD')
-        self.table = self.fixture.repo / 'packages/arkocore/prebuilt-engines-linux-arm64.tsv'
+        self.table = self.fixture.repo / 'packages/ardiacore/prebuilt-engines-linux-arm64.tsv'
         archive, checksum = self.root / 'a.tar.xz', self.root / 'a.tar.xz.sha256'
         archive.write_bytes(b'archive')
         checksum.write_text(f'{"c" * 64}  a.tar.xz\n')
@@ -524,7 +525,10 @@ class PublisherTests(unittest.TestCase):
         self.root = pathlib.Path(self.scratch.name)
         self.fixture = Fixture(self.root)
         src = self.root / 'chromium/src'
-        self.out = fake_runtime(src / 'out/Release_GN_linux_x64', elf=True)
+        self.cpu = publisher.host_cpu()
+        self.engine = runtime.archive_root(self.cpu)
+        self.symbols = runtime.symbols_root(self.cpu)
+        self.out = fake_runtime(src / f'out/Release_GN_linux_{self.cpu}', elf=True)
         (self.out / 'args.gn').write_text('target_os="linux"\n')
         (src / 'chrome').mkdir()
         (src / 'chrome/VERSION').write_text('MAJOR=156\nMINOR=0\nBUILD=8078\nPATCH=47\n')
@@ -533,7 +537,7 @@ class PublisherTests(unittest.TestCase):
         self.scratch.cleanup()
 
     def publish(self, source, dest, *extra):
-        return run([self.fixture.repo / 'scripts/linux/publish-engine.sh', '--out', self.out, '--source', source, '--dest', dest, *extra], env=self.fixture.env)
+        return run([self.fixture.repo / 'scripts/linux/publish-engine.sh', '--out', self.out, '--source', source, '--dest', dest, '--cpu', self.cpu, *extra], env=self.fixture.env)
 
     def snapshot(self, directory):
         return {str(path.relative_to(directory)): (path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
@@ -545,28 +549,28 @@ class PublisherTests(unittest.TestCase):
         result = self.publish(self.fixture.repo, dest)
         self.assertEqual(result.returncode, 0, result.stderr)
         key, head = self.fixture.key(), self.fixture.git('rev-parse', 'HEAD')
-        archive = dest / f'ArkoCore-{key[:12]}-linux-x64.tar.xz'
+        archive = dest / runtime.archive_name(key, self.cpu)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         self.assertEqual(result.stdout.splitlines(), [str(archive), f'{key}\tengine-{key[:12]}\t{digest}'])
         self.assertEqual((dest / (archive.name + '.sha256')).read_text(), f'{digest}  {archive.name}\n')
         self.assertEqual(self.snapshot(self.out), before)
         self.assertTrue((self.root / 'locks/ac-chromium.lockf').exists())
         self.assertFalse((self.root / 'locks/ac-chromium.holder').exists())
-        self.assertEqual((self.fixture.repo / 'packages/arkocore/prebuilt-engines-linux.tsv').read_text(), '')
+        self.assertEqual((self.fixture.repo / 'packages/ardiacore/prebuilt-engines-linux.tsv').read_text(), '')
         with tarfile.open(archive) as packed:
             names = packed.getnames()
-            self.assertTrue(all(name == 'arkocore-linux-x64' or name.startswith('arkocore-linux-x64/') for name in names), names)
+            self.assertTrue(all(name == self.engine or name.startswith(f'{self.engine}/') for name in names), names)
             top = sorted(name.split('/')[1] for name in names if name.count('/') == 1)
             self.assertEqual(top, sorted(runtime.select(self.out) + ['manifest.json']))
-            self.assertNotIn('arkocore-linux-x64/locales/en-US.pak.info', names)
-            manifest = json.load(packed.extractfile('arkocore-linux-x64/manifest.json'))
-            chrome = packed.extractfile('arkocore-linux-x64/chrome').read()
-            self.assertTrue(packed.getmember('arkocore-linux-x64/chrome').mode & 0o111)
+            self.assertNotIn(f'{self.engine}/locales/en-US.pak.info', names)
+            manifest = json.load(packed.extractfile(f'{self.engine}/manifest.json'))
+            chrome = packed.extractfile(f'{self.engine}/chrome').read()
+            self.assertTrue(packed.getmember(f'{self.engine}/chrome').mode & 0o111)
             self.assertEqual({member.uid for member in packed.getmembers()}, {0})
         self.assertEqual(manifest['format'], 2)
         self.assertEqual(manifest['engine_key'], key)
         self.assertEqual(manifest['source_commit'], head)
-        self.assertEqual((manifest['target_os'], manifest['target_cpu']), ('linux', 'x64'))
+        self.assertEqual((manifest['target_os'], manifest['target_cpu']), ('linux', self.cpu))
         self.assertEqual(manifest['chromium_version'], '156.0.8078.47')
         self.assertEqual(manifest['args_gn_sha256'], hashlib.sha256(b'target_os="linux"\n').hexdigest())
         self.assertEqual(manifest['chrome_sha256'], hashlib.sha256(chrome).hexdigest())
@@ -581,38 +585,38 @@ class PublisherTests(unittest.TestCase):
         compiler = shutil.which('cc')
         if compiler:
             source = self.root / 'probe.c'
-            source.write_text('int arko_symbol_probe(int value) { return value + 1; }\nint main(int argc, char **argv) { return arko_symbol_probe(argc) - argc - 1; }\n')
+            source.write_text('int ardia_symbol_probe(int value) { return value + 1; }\nint main(int argc, char **argv) { return ardia_symbol_probe(argc) - argc - 1; }\n')
             subprocess.run([compiler, '-O0', '-Wl,--build-id', '-o', str(self.out / 'chrome'), str(source)], check=True)
         dest = self.root / 'dest'
         result = self.publish(self.fixture.repo, dest)
         self.assertEqual(result.returncode, 0, result.stderr)
         key = self.fixture.key()
-        symbols = dest / f'ArkoCore-{key[:12]}-linux-x64-symbols.tar.xz'
+        symbols = dest / runtime.symbols_name(key, self.cpu)
         digest = hashlib.sha256(symbols.read_bytes()).hexdigest()
         self.assertEqual((dest / (symbols.name + '.sha256')).read_text(), f'{digest}  {symbols.name}\n')
-        with tarfile.open(dest / f'ArkoCore-{key[:12]}-linux-x64.tar.xz') as packed:
-            build_id = json.load(packed.extractfile('arkocore-linux-x64/manifest.json'))['chrome_build_id']
+        with tarfile.open(dest / runtime.archive_name(key, self.cpu)) as packed:
+            build_id = json.load(packed.extractfile(f'{self.engine}/manifest.json'))['chrome_build_id']
         with tarfile.open(symbols) as packed:
             names = packed.getnames()
-            self.assertTrue(all(name == 'arkocore-linux-x64-symbols' or name.startswith('arkocore-linux-x64-symbols/') for name in names), names)
-            listed = json.load(packed.extractfile('arkocore-linux-x64-symbols/symbols.json'))
+            self.assertTrue(all(name == self.symbols or name.startswith(f'{self.symbols}/') for name in names), names)
+            listed = json.load(packed.extractfile(f'{self.symbols}/symbols.json'))
             self.assertEqual({entry['file'] for entry in listed}, {path.name for path in runtime.strippable(self.out)})
             self.assertIn({'file': 'chrome', 'build_id': build_id}, listed)
-            debug = packed.extractfile(f'arkocore-linux-x64-symbols/.build-id/{build_id[:2]}/{build_id[2:]}.debug').read()
+            debug = packed.extractfile(f'{self.symbols}/.build-id/{build_id[:2]}/{build_id[2:]}.debug').read()
             self.assertEqual(debug[:4], b'\x7fELF')
             self.assertEqual({member.uid for member in packed.getmembers()}, {0})
         if compiler:
-            self.assertIn(b'arko_symbol_probe', debug)
-            with tarfile.open(dest / f'ArkoCore-{key[:12]}-linux-x64.tar.xz') as packed:
-                self.assertNotIn(b'arko_symbol_probe', packed.extractfile('arkocore-linux-x64/chrome').read())
+            self.assertIn(b'ardia_symbol_probe', debug)
+            with tarfile.open(dest / runtime.archive_name(key, self.cpu)) as packed:
+                self.assertNotIn(b'ardia_symbol_probe', packed.extractfile(f'{self.engine}/chrome').read())
         if compiler and shutil.which('addr2line') and shutil.which('nm'):
             symbols_table = subprocess.run(['nm', str(self.out / 'chrome')], capture_output=True, text=True, check=True).stdout
             address = lambda name: int(next(line.split()[0] for line in symbols_table.splitlines() if line.endswith(f' {name}')), 16)
-            probe, entry = address('arko_symbol_probe'), address('main')
+            probe, entry = address('ardia_symbol_probe'), address('main')
             named = run([sys.executable, LINUX / 'symbolize.py', '--symbols', symbols, '--build-id', build_id, hex(entry), hex(probe + 1), hex(entry)])
             self.assertEqual(named.returncode, 0, named.stderr)
             lines = [line.split('\t') for line in named.stdout.splitlines()]
-            self.assertEqual(lines[:2], [[hex(entry), 'main'], [hex(probe + 1), 'arko_symbol_probe']])
+            self.assertEqual(lines[:2], [[hex(entry), 'main'], [hex(probe + 1), 'ardia_symbol_probe']])
             self.assertNotEqual(lines[2][1], 'main')
             missing = run([sys.executable, LINUX / 'symbolize.py', '--symbols', symbols, '--build-id', 'ab' * 20, '0x10'])
             self.assertEqual(missing.returncode, 1)
@@ -641,8 +645,8 @@ class PublisherTests(unittest.TestCase):
         self.assertIn('not built for arm64', result.stderr)
         for dest in ('dest-args', 'dest-elf'):
             self.assertFalse((self.root / dest).exists() and any((self.root / dest).iterdir()), dest)
-        self.assertFalse((self.fixture.repo / 'packages/arkocore/prebuilt-engines-linux-arm64.tsv').exists())
-        self.assertEqual((self.fixture.repo / 'packages/arkocore/prebuilt-engines-linux.tsv').read_text(), '')
+        self.assertFalse((self.fixture.repo / 'packages/ardiacore/prebuilt-engines-linux-arm64.tsv').exists())
+        self.assertEqual((self.fixture.repo / 'packages/ardiacore/prebuilt-engines-linux.tsv').read_text(), '')
 
     def test_dirty_checkout_is_refused(self):
         for index, relative in enumerate(('engine/version.txt', 'apps/browser/assets/offline-game-pipeline/version.txt')):
@@ -674,7 +678,7 @@ class PublisherTests(unittest.TestCase):
             result = self.publish(copy, self.root / f'dest{index}')
             self.assertEqual(result.returncode, 0, result.stderr)
             with tarfile.open(result.stdout.splitlines()[0]) as packed:
-                manifest = json.load(packed.extractfile('arkocore-linux-x64/manifest.json'))
+                manifest = json.load(packed.extractfile(f'{self.engine}/manifest.json'))
             self.assertEqual(manifest['engine_key'], key)
             self.assertEqual(manifest['source_commit'], expected)
             self.assertIn(warning, result.stderr)
@@ -683,7 +687,7 @@ class PublisherTests(unittest.TestCase):
         result = self.publish(copy, self.root / 'dest-changed')
         self.assertEqual(result.returncode, 0, result.stderr)
         with tarfile.open(result.stdout.splitlines()[0]) as packed:
-            manifest = json.load(packed.extractfile('arkocore-linux-x64/manifest.json'))
+            manifest = json.load(packed.extractfile(f'{self.engine}/manifest.json'))
         self.assertNotEqual(manifest['engine_key'], key)
         self.assertIsNone(manifest['source_commit'])
         (copy / 'engine/version.txt').write_text('two\n')
@@ -691,7 +695,7 @@ class PublisherTests(unittest.TestCase):
         result = self.publish(copy, self.root / 'dest-game')
         self.assertEqual(result.returncode, 0, result.stderr)
         with tarfile.open(result.stdout.splitlines()[0]) as packed:
-            manifest = json.load(packed.extractfile('arkocore-linux-x64/manifest.json'))
+            manifest = json.load(packed.extractfile(f'{self.engine}/manifest.json'))
         self.assertNotEqual(manifest['engine_key'], key)
         self.assertIsNone(manifest['source_commit'])
         self.assertEqual(manifest['engine_key'], self.fixture.commit_game('changed'))
@@ -713,8 +717,8 @@ class FetcherTests(unittest.TestCase):
         self.root = pathlib.Path(self.scratch.name)
         self.fixture = Fixture(self.root)
         self.assets = ArchiveMaker(self.root)
-        self.env = dict(self.fixture.env, ARKOCORE_PREBUILT_ASSETS=self.assets.assets.as_uri(),
-                        ARKOCORE_PREBUILT_LINUX_TABLE=str(self.assets.table), ARKOCORE_PREBUILT_TABLE_URL='none')
+        self.env = dict(self.fixture.env, ARDIACORE_PREBUILT_ASSETS=self.assets.assets.as_uri(),
+                        ARDIACORE_PREBUILT_LINUX_TABLE=str(self.assets.table), ARDIACORE_PREBUILT_TABLE_URL='none')
 
     def tearDown(self):
         self.scratch.cleanup()
@@ -761,7 +765,7 @@ class FetcherTests(unittest.TestCase):
         again = self.fetch()
         self.assertEqual(again.stdout, f'{engine}\n')
         self.assertIn('cached', again.stderr)
-        self.assertEqual((self.fixture.repo / 'packages/arkocore/prebuilt-engines-linux.tsv').read_text(), '')
+        self.assertEqual((self.fixture.repo / 'packages/ardiacore/prebuilt-engines-linux.tsv').read_text(), '')
         serves = run([sys.executable, '-I', self.fixture.repo / 'scripts/linux/runtime_files.py', 'serves', '--engine', engine, '--key', key])
         self.assertEqual(serves.returncode, 0, serves.stderr)
         other = run([sys.executable, '-I', self.fixture.repo / 'scripts/linux/runtime_files.py', 'serves', '--engine', engine, '--key', older])
@@ -799,6 +803,20 @@ class FetcherTests(unittest.TestCase):
         self.assertIn("build this commit's engine", result.stderr)
         self.assertIn(f'--nearest to use {older[:12]}', result.stderr)
         self.assertEqual(result.stdout, '')
+
+    def test_nearest_uses_the_key_before_the_last_engine_change(self):
+        tests = self.fixture.repo / 'engine/demo/tests'
+        tests.mkdir(parents=True)
+        (tests / 'fixture').write_text('test')
+        before = self.fixture.commit_engine('two')
+        self.assets.publish(before)
+        (self.fixture.repo / 'engine/engine-key.test-paths').write_text('engine/*/tests/**\n')
+        self.fixture.commit_other('exclude tests')
+        self.assert_fetched(self.fetch('--nearest'), before)
+        previous = self.fixture.key()
+        self.assets.publish(previous)
+        self.fixture.commit_engine('three')
+        self.assert_fetched(self.fetch('--nearest'), previous)
 
     def test_nearest_selects_the_closest_published_engine_with_a_warning(self):
         oldest = self.fixture.key()
@@ -898,6 +916,26 @@ class FetcherTests(unittest.TestCase):
         self.assertEqual(self.fetch('--help').returncode, 0)
         self.assertNotEqual(self.fetch('--bogus').returncode, 0)
         self.assertNotEqual(self.fetch('--nearest', 'extra').returncode, 0)
+        self.assertNotEqual(self.fetch('--cpu', 'riscv64').returncode, 0)
+        self.assertNotEqual(self.fetch('--arch', 'linux-arm64', '--cpu', 'x64', script=MAC_FETCH).returncode, 0)
+
+    def test_arm64_engine_can_be_fetched_verified_and_checked_with_serves(self):
+        key = self.fixture.key()
+        archive = self.assets.publish(key, cpu='arm64')
+        self.env.pop('ARDIACORE_PREBUILT_LINUX_TABLE')
+        table = self.assets.table.rename(self.fixture.repo / 'packages/ardiacore/prebuilt-engines-linux-arm64.tsv')
+        result = self.fetch('--arch', 'linux-arm64', script=MAC_FETCH)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        engine = pathlib.Path(result.stdout.strip())
+        self.assertEqual(engine, self.fixture.repo / 'apps' / 'browser' / 'build-ardiacore' / 'prebuilt-linux-arm64' / key[:12])
+        manifest = json.loads((engine / 'manifest.json').read_text())
+        self.assertEqual((manifest['engine_key'], manifest['target_cpu']), (key, 'arm64'))
+        archive.unlink()
+        again = self.fetch('--cpu', 'arm64')
+        self.assertEqual(again.stdout, result.stdout)
+        self.assertIn('cached', again.stderr)
+        self.assertTrue(runtime.serves(engine, key, table, cpu='arm64'))
+        self.assertFalse(runtime.serves(engine, key, table, cpu='x64'))
 
 
 class MacDispatchTests(unittest.TestCase):
@@ -905,7 +943,9 @@ class MacDispatchTests(unittest.TestCase):
         current = (REPO / MAC_FETCH).read_text()
         self.assertEqual(current.count(DISPATCH), 1)
         committed = subprocess.run(['git', 'show', f'HEAD:{MAC_FETCH}'], cwd=REPO, capture_output=True, text=True, check=True).stdout
-        self.assertEqual(current.replace(DISPATCH, ''), committed.replace(DISPATCH, ''))
+        start = committed.index('if [ "${1:-}" = --arch ]; then')
+        end = committed.index('nearest=0 describe=0\n')
+        self.assertEqual(current.replace(DISPATCH, ''), committed[:start] + committed[end:])
         self.assertLess(current.index(DISPATCH), current.index('nearest=0 describe=0\n'))
 
     def test_unknown_arch_fails_and_mac_usage_is_unchanged(self):

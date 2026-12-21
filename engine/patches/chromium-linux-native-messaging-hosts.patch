@@ -5,7 +5,7 @@
  #include "net/base/file_stream.h"
  
 +#if BUILDFLAG(IS_LINUX)
-+base::FilePath (*g_arko_native_messaging_manifest)(const std::string& host_name) = nullptr;
++base::FilePath (*g_ardia_native_messaging_manifest)(const std::string& host_name) = nullptr;
 +#endif
 +
  namespace extensions {
@@ -17,8 +17,8 @@
  
 +#if BUILDFLAG(IS_LINUX)
 +  if (result.empty() && allow_user_level_hosts &&
-+      g_arko_native_messaging_manifest) {
-+    result = g_arko_native_messaging_manifest(host_name);
++      g_ardia_native_messaging_manifest) {
++    result = g_ardia_native_messaging_manifest(host_name);
 +  }
 +#endif
 +

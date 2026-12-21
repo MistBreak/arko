@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -uo pipefail
-usage='usage: scripts/engine/linux-fixtures.sh [--shard I/N] [--jobs N] [--logs DIR]'
-jobs=$(nproc)
+usage='usage: scripts/engine/linux-fixtures.sh [--shard I/N | --only FILE,FILE...] [--list | --pure-python] [--jobs N] [--logs DIR]'
+jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 logs=""
+only=""
+list_only=0
+pure_python=0
 shard=1
 shards=1
 while [ $# -gt 0 ]; do
@@ -10,6 +13,9 @@ while [ $# -gt 0 ]; do
     -h|--help) echo "$usage"; exit 0 ;;
     --jobs) jobs=$2; shift 2 ;;
     --logs) logs=$2; shift 2 ;;
+    --only) only=$2; shift 2 ;;
+    --list) list_only=1; shift ;;
+    --pure-python) pure_python=1; shift ;;
     --shard) case "$2" in */*) shard=${2%/*}; shards=${2#*/} ;; *) echo "$usage" >&2; exit 64 ;; esac; shift 2 ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
@@ -20,66 +26,388 @@ if ! [[ "$shard" =~ ^[0-9]+$ && "$shards" =~ ^[0-9]+$ ]] || [ "$shard" -lt 1 ] |
 fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root" || exit 1
+export PYTHONDONTWRITEBYTECODE=1
+
+discover_shard_tasks() {
+  python3 -I -c '
+import ast, pathlib, sys
+
+shard = int(sys.argv[1])
+shards = int(sys.argv[2])
+group_order = {"chromium": 0, "patches": 1, "desktop": 2, "node": 3, "module": 4}
+weights = {
+    "arkocore-linux-import-1": 42,
+    "arkocore-linux-import-2": 41,
+    "arkocore-desktop-test_shared_ops-SharedDesktopOpsTests-test_window_tab_and_engine_ops_compile_and_pass_against_stubs": 39,
+    "arkocore-desktop-test_shared_ops-SharedDesktopOpsTests-test_desktop_tab_observer_media_session_with_sanitizers": 22,
+    "chromium-arko-test_cli_media_lean-CliMediaLeanTests-test_screenshot_fast_paths_compile_and_pass_under_sanitizers": 40,
+    "chromium-arko-test_cli_media_lean-CliMediaLeanTests-test_lean_mode_leases_respect_tab_and_frame_policy_under_sanitizers": 15,
+    "chromium-arko-test_cli_media_lean-CliMediaLeanTests-test_page_script_report_waits_for_commit_and_clears_on_release": 4,
+    "chromium-arko-test_cli_media_lean-CliMediaLeanTests-test_popup_lands_where_viz_copies_it_under_clip_and_max_edge": 2,
+    "chromium-arko-test_cli_agentic_track_b-CliAgenticTrackBTests-test_screenshot_som_ref_crop_and_hash_under_sanitizers": 41,
+    "chromium-arko-test_cli_agentic_track_b-CliAgenticTrackBTests-test_atomic_act_settle_observe_under_sanitizers": 24,
+    "chromium-arko-test_cli_agentic_track_b-CliAgenticTrackBTests-test_page_delta_and_ref_store_under_sanitizers": 11,
+    "chromium-arko-test_cli_agentic_track_b-CliAgenticTrackBTests-test_network_ring_and_page_signals_under_sanitizers": 12,
+    "chromium-arko-test_cli_fastpaths-CliFastpathsTests-test_page_reads_hit_probes_clicks_and_settles_take_their_fast_paths": 81,
+    "chromium-arko-test_cli_fastpaths-CliFastpathsTests-test_token_commands_dispatch_the_canonical_bytes_they_were_validated_as": 4,
+    "chromium-arko-test_cli_fastpaths-CliFastpathsTests-test_cdp_session_drops_events_without_copying_them_and_holds_a_queued_byte_budget": 8,
+    "patches-build-test_linux_engine-FetcherTests": 14,
+    "patches-build-test_linux_engine-PublisherTests": 9,
+    "patches-build-test_linux_engine-RuntimeSelectionTests": 2,
+    "patches-build-test_linux_engine-MacDispatchTests": 2,
+    "patches-build-test_linux_engine-UploadTests": 2,
+    "patches-build-test_linux_engine-CpuTests": 2,
+    "arkocore-linux-test_page_host_join": 49,
+    "arkocore-linux-test_document_close": 36,
+    "arkocore-linux-test_page_state": 35,
+    "arkocore-linux-test_hand_off": 46,
+    "arkocore-linux-test_utility_close-UtilityCloseTests-test_request_targets_renderer_but_ack_and_reject_cannot_cross_windows": 40,
+    "arkocore-linux-test_utility_close-UtilityCloseTests-test_private_window_close_requests_only_come_from_the_window_or_its_opener": 39,
+    "arkocore-linux-test_documents": 40,
+    "arkocore-linux-test_sync": 50,
+    "arkocore-linux-test_dialogs": 24,
+    "arkocore-linux-test_media_policy": 14,
+    "chromium-arko-test_cli_track_c-CliTrackCTests-test_mojo_snapshot_and_hit_probe_parity_and_fallback": 26,
+    "chromium-arko-test_cli_track_c-CliTrackCTests-test_agent_tab_interceptors_policy_and_host": 2,
+    "chromium-arko-test_cli_track_c-CliTrackCTests-test_mac_close_uses_the_browser_dialog_until_the_user_answers": 2,
+    "arkocore-linux-test_live": 27,
+    "arkocore-linux-test_launch_switches": 7,
+    "arkocore-linux-test_downloads": 15,
+    "arkocore-linux-test_calendar": 10,
+    "arkocore-linux-test_tab_glue": 12,
+    "arkocore-desktop-test_desktop_layer-StandaloneHeaderTests": 13,
+    "patches-build-test_platform_tooling": 8,
+    "arkocore-linux-test_page_messages": 29,
+    "chromium-arko-test_cookies_import": 8,
+    "chromium-arko-test_site_storage": 14,
+    "arkocore-linux-test_config_core": 12,
+    "chromium-arko-test_container_partitions": 3,
+    "chromium-arko-test_passwords_logins": 4,
+    "chromium-arko-test_secret_reply": 6,
+    "chromium-arko-test_reauth_linux": 5,
+    "chromium-arko-test_passwords_replace": 9,
+    "patches-build-test_browser_lifetime": 2,
+    "arkocore-linux-test_site_controls": 18,
+    "arkocore-linux-test_tab_sleep": 8,
+    "chromium-arko-test_passkey_defaults": 3,
+    "patches-build-test_linux_distro_packages": 4,
+    "arkocore-linux-test_document_validation": 7,
+    "arkocore-linux-test_page_commands": 14,
+    "chromium-arko-test_linux_port": 2,
+    "arkocore-desktop-test_desktop_layer-WebUIProcessPolicyTests": 5,
+    "arkocore-desktop-test_desktop_layer-DesktopProfileOpsTests": 14,
+}
+shared_builds = {
+    "arkocore-linux-test_document_close",
+    "arkocore-linux-test_hand_off",
+    "arkocore-linux-test_page_host_join",
+    "arkocore-linux-test_page_state",
+}
+imports = {"arkocore-linux-test_import", "arkocore-linux-test_import_followups", "arkocore-linux-test_import_zen"}
+
+split_classes = {"patches-build-test_linux_engine"}
+split_methods = shared_builds | imports | {
+    "arkocore-linux-test_documents",
+    "arkocore-linux-test_utility_close",
+    "arkocore-linux-test_sync",
+    "chromium-arko-test_cli_track_c",
+    "arkocore-desktop-test_shared_ops",
+    "chromium-arko-test_cli_media_lean",
+    "chromium-arko-test_cli_agentic_track_b",
+    "chromium-arko-test_cli_fastpaths",
+}
+
+def targets(kind, name, path):
+    if kind != "desktop" and name not in split_classes | split_methods:
+        return [path.name if kind in ("chromium", "patches") else path.stem]
+    tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+    result = []
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef) or not any(
+            (isinstance(base, ast.Attribute) and base.attr == "TestCase")
+            or (isinstance(base, ast.Name) and base.id in ("TestCase", "ImportFixture"))
+            for base in node.bases
+        ):
+            continue
+        target = f"{path.stem}.{node.name}"
+        if name in split_methods:
+            methods = [
+                f"{target}.{method.name}" for method in node.body
+                if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test")
+            ]
+            result.extend(methods or [target])
+        else:
+            result.append(target)
+    return result or [path.stem]
+
+tasks = []
+import_methods = []
+for kind, prefix, directory in [
+    ("chromium", "chromium-arko", "engine/chromium/src/chrome/browser/ardia/tests"),
+    ("patches", "patches-build", "engine/patches/build/tests"),
+    ("desktop", "arkocore-desktop", "engine/ardiacore-desktop/tests"),
+    ("module", "arkocore-linux", "engine/ardiacore-linux/tests"),
+]:
+    for path in sorted(pathlib.Path(directory).glob("test_*.py")):
+        name = f"{prefix}-{path.stem}"
+        methods = targets(kind, name, path)
+        if name in imports:
+            import_methods.extend(methods)
+            continue
+        if name in shared_builds:
+            tasks.append((kind, name, methods))
+            continue
+        for target in methods:
+            label = path.stem if target == path.name else target.replace(".", "-")
+            label = f"{prefix}-{label}"
+            if name in split_methods and name in weights:
+                weights[label] = weights[name] / len(methods)
+            tasks.append((kind, label, target))
+
+for i in range(min(2, len(import_methods))):
+    tasks.append(("module", f"arkocore-linux-import-{i + 1}", import_methods[i::2]))
+
+def needs_toolchain(task):
+    return task[1] == "arkocore-linux-test_live" or task[1].startswith("arkocore-linux-test_sync-")
+
+bootstrap = pathlib.Path("engine/ardiacore-linux/tests/bootstrap.test.mjs")
+node_task = ("node", "arkocore-linux-bootstrap", str(bootstrap)) if bootstrap.is_file() else None
+
+loads = [0] * shards
+buckets = [[] for _ in range(shards)]
+remaining = []
+
+if shards > 1:
+    pinned = [task for task in tasks if needs_toolchain(task)]
+    remaining = [task for task in tasks if not needs_toolchain(task)]
+    if pinned:
+        has_sync = any(task[2].split(".")[0] == "test_sync" for task in pinned)
+        loads[shards - 1] += 4 * (20 if has_sync else 15)
+        for task in pinned:
+            buckets[shards - 1].append(task)
+            loads[shards - 1] += weights.get(task[1], 2)
+else:
+    remaining = list(tasks)
+
+remaining.sort(key=lambda task: (-weights.get(task[1], 2), group_order[task[0]], task[1]))
+for task in remaining:
+    idx = min(range(shards), key=lambda i: (loads[i], i))
+    buckets[idx].append(task)
+    loads[idx] += weights.get(task[1], 2)
+
+if node_task is not None:
+    buckets[0].append(node_task)
+
+chosen = sorted(
+    buckets[shard - 1],
+    key=lambda task: (-weights.get(task[1], 2), group_order[task[0]], task[1]),
+)
+for kind, name, target in chosen:
+    if not isinstance(target, list):
+        print(f"{kind} {name} {target}")
+    elif sys.argv[3] == "1":
+        for method in target:
+            label = method.replace(".", "-")
+            print(f"{kind} arkocore-linux-{label} {method}")
+    else:
+        print(kind, name, *target)
+' "$1" "$2" "$list_only"
+}
+
+if [ -n "$only" ]; then
+  if [ "$pure_python" = 1 ]; then
+    python3 -I -c '
+import ast, pathlib, sys
+
+PURE_MODULES = {
+    "ast", "collections", "dataclasses", "functools", "itertools",
+    "json", "os", "pathlib", "re", "string", "textwrap", "typing", "unittest",
+}
+PURE_SUPPORT = {
+    "ROOT", "REPO", "SOURCE", "LINUX", "DESKTOP_SOURCE", "DESKTOP",
+    "FIXTURES", "method", "between", "inline_body",
+}
+FORBIDDEN_NAMES = {
+    "__import__", "compile", "eval", "exec", "execl", "execle", "execlp",
+    "execlpe", "execv", "execve", "execvp", "execvpe", "fork", "forkpty",
+    "popen", "posix_spawn", "posix_spawnp", "spawnl", "spawnle", "spawnlp",
+    "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe", "system",
+}
+
+def is_pure_file(path_str):
+    path = pathlib.Path(path_str)
+    if path.suffix != ".py" or not path.is_file():
+        return False
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+    except (OSError, UnicodeDecodeError, SyntaxError):
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name not in PURE_MODULES:
+                    return False
+        elif isinstance(node, ast.ImportFrom):
+            if node.level != 0:
+                return False
+            if node.module == "support":
+                if not node.names or any(alias.name not in PURE_SUPPORT for alias in node.names):
+                    return False
+            elif node.module in PURE_MODULES:
+                if any(alias.name == "*" or alias.name in FORBIDDEN_NAMES for alias in node.names):
+                    return False
+            else:
+                return False
+        elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
+            return False
+        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_NAMES:
+            return False
+    return True
+
+paths = [item for item in sys.argv[1].split(",") if item]
+sys.exit(0 if paths and all(is_pure_file(item) for item in paths) else 1)
+' "$only"
+    exit $?
+  fi
+  if [ "$list_only" = 1 ]; then
+    tr ',' '\n' <<<"$only"
+    exit 0
+  fi
+  [ -n "$logs" ] || logs=$(mktemp -d)
+  mkdir -p "$logs"
+  logs=$(cd "$logs" && pwd)
+  failed=()
+  names=()
+  start() {
+    local name=$1
+    shift
+    names+=("$name")
+    (
+      started=$(date +%s)
+      timeout 900 "$@" >"$logs/$name.log" 2>&1
+      echo "$? $(( $(date +%s) - started ))" >"$logs/$name.status"
+    ) &
+  }
+  report() {
+    wait
+    local name status seconds
+    for name in "${names[@]}"; do
+      read -r status seconds <"$logs/$name.status"
+      if [ "$status" -eq 0 ]; then
+        echo "ok    ${seconds}s  $name"
+      else
+        echo "FAIL  ${seconds}s  $name (exit $status, $logs/$name.log)"
+        tail -40 "$logs/$name.log" | sed 's/^/      /'
+        failed+=("$name")
+      fi
+    done
+    names=()
+  }
+  IFS=, read -ra picked <<<"$only"
+  for file in "${picked[@]}"; do
+    [ "${#names[@]}" -lt "$jobs" ] || report
+    [ -f "$file" ] || { echo "no fixture module $file" >&2; exit 64; }
+    name=${file//\//-}
+    # shellcheck disable=SC2016
+    case "$file" in
+      engine/ardiacore-linux/tests/*.py|engine/ardiacore-desktop/tests/*.py) start "$name" bash -c 'cd "$1" && exec python3 -m unittest "$2"' bash "$(dirname "$file")" "$(basename "$file" .py)" ;;
+      *.py) start "$name" python3 -m unittest discover -s "$(dirname "$file")" -p "$(basename "$file")" ;;
+      *.mjs) start "$name" node --test "$file" ;;
+      *) echo "$usage" >&2; exit 64 ;;
+    esac
+  done
+  report
+  if [ "${#failed[@]}" -gt 0 ]; then
+    echo "failed: ${failed[*]}"
+    exit 1
+  fi
+  echo "the ${#picked[@]} Linux engine fixture modules this change reaches passed"
+  exit 0
+fi
+
+task_list=$(discover_shard_tasks "$shard" "$shards") || exit 1
+if [ "$list_only" = 1 ]; then
+  [ -z "$task_list" ] || printf '%s\n' "$task_list"
+  exit 0
+fi
+
+chromium_modules=$(awk '$1 == "chromium" { print $3 }' <<<"$task_list")
+patches_modules=$(awk '$1 == "patches" { print $3 }' <<<"$task_list")
+desktop_targets=$(awk '$1 == "desktop" { print $3 }' <<<"$task_list")
+modules=$(awk '$1 == "module" { print $3 }' <<<"$task_list")
+
 [ -n "$logs" ] || logs=$(mktemp -d)
 mkdir -p "$logs"
-export PYTHONDONTWRITEBYTECODE=1
+logs=$(cd "$logs" && pwd)
 failed=()
-names=()
+started=$(date +%s)
+results=""
+if [ -n "$task_list" ]; then
+  # shellcheck disable=SC2016
+  results=$(printf '%s\n' "$task_list" | xargs -P "$jobs" -L 1 sh -c '
+    logs=$1 kind=$2 name=$3 target=$4
+    begun=$(date +%s)
+    case "$kind" in
+      chromium|patches)
+        dir=engine/patches/build/tests
+        if [ "$kind" = chromium ]; then dir=engine/chromium/src/chrome/browser/ardia/tests; fi
+        case "$target" in
+          *.py) timeout 900 python3 -m unittest discover -s "$dir" -p "$target" ;;
+          *) PYTHONPATH="$dir${PYTHONPATH:+:$PYTHONPATH}" timeout 900 python3 -m unittest "$target" ;;
+        esac ;;
+      desktop) cd engine/ardiacore-desktop/tests && timeout 900 python3 -m unittest "$target" ;;
+      node) timeout 900 node --test "$target" ;;
+      module)
+        shift 3
+        cd engine/ardiacore-linux/tests && timeout 600 python3 -m unittest "$@" ;;
+    esac >"$logs/$name.log" 2>&1
+    status=$?
+    echo "$status $kind $name $(( $(date +%s) - begun )) $(date +%s)"' sh "$logs")
+fi
 
-start() {
-  local name=$1
-  shift
-  names+=("$name")
-  (
-    started=$(date +%s)
-    timeout 900 "$@" >"$logs/$name.log" 2>&1
-    echo "$? $(( $(date +%s) - started ))" >"$logs/$name.status"
-  ) &
-}
+while read -r name; do
+  echo "FAIL  $name reported no result, so it never ran or its runner died ($logs/$name.log)"
+  failed+=("$name")
+done < <(awk 'NR == FNR { reported[$3] = 1; next } NF && !($2 in reported) { print $2 }' <(echo "$results") <(echo "$task_list"))
 
-report() {
-  wait
-  local name status seconds
-  for name in "${names[@]}"; do
-    read -r status seconds <"$logs/$name.status"
-    if [ "$status" -eq 0 ]; then
-      echo "ok    ${seconds}s  $name"
-    else
-      echo "FAIL  ${seconds}s  $name (exit $status, $logs/$name.log)"
+while read -r status kind name seconds _; do
+  [ -n "$status" ] || continue
+  if [ "$status" -eq 0 ]; then
+    echo "ok    ${seconds}s  $name"
+  else
+    echo "FAIL  ${seconds}s  $name (exit $status, $logs/$name.log)"
+    tail -40 "$logs/$name.log" | sed 's/^/      /'
+    failed+=("$name")
+  fi
+done <<<"$(awk '$2 == "node"' <<<"$results")"
+
+summarize_group() {
+  local kind=$1 label=$2 prefix=$3 items=$4 suffix=$5
+  [ -n "$items" ] || return 0
+  local group_results expected reported failures finished name
+  group_results=$(awk -v kind="$kind" '$2 == kind' <<<"$results")
+  expected=$(wc -w <<<"$items" | tr -d ' ')
+  reported=$(awk 'NF { count++ } END { print count + 0 }' <<<"$group_results")
+  failures=$(awk '$1 != 0 { print $3 }' <<<"$group_results")
+  if [ -z "$failures" ] && [ "$reported" -eq "$expected" ]; then
+    finished=$(awk 'BEGIN { last = 0 } $5 > last { last = $5 } END { print last }' <<<"$group_results")
+    echo "ok    $(( finished - started ))s  $label$suffix"
+    sort -k4,4nr <<<"$group_results" | awk -v prefix="$prefix" 'NR <= 5 { sub("^" prefix, "", $3); print "        " $4 "s  " $3 }'
+  else
+    for name in $failures; do
+      echo "FAIL  $label ${name#"$prefix"} ($logs/$name.log)"
       tail -40 "$logs/$name.log" | sed 's/^/      /'
       failed+=("$name")
-    fi
-  done
-  names=()
-}
-
-mine() {
-  awk -v shard="$shard" -v shards="$shards" '(NR - 1) % shards == shard - 1'
-}
-
-start arkocore-linux-bootstrap node --test engine/arkocore-linux/tests/bootstrap.test.mjs
-suites=$(printf '%s\n' patches-build-tests:engine/patches/build/tests chromium-arko-tests:engine/chromium/src/chrome/browser/arko/tests arkocore-desktop-tests:engine/arkocore-desktop/tests | mine)
-for suite in $suites; do
-  start "${suite%%:*}" python3 -m unittest discover -s "${suite#*:}"
-done
-report
-
-modules=$(cd engine/arkocore-linux/tests && ls test_*.py | sed 's/\.py$//' | mine)
-if [ -n "$modules" ]; then
-  started=$(date +%s)
-  results=$(cd engine/arkocore-linux/tests && printf '%s\n' $modules | xargs -P "$jobs" -I{} sh -c \
-    'begun=$(date +%s); timeout 600 python3 -m unittest {} >"$1/arkocore-linux-{}.log" 2>&1; echo "$? {} $(( $(date +%s) - begun ))"' sh "$logs")
-  module_failures=$(awk '$1 != 0 { print $2 }' <<<"$results")
-  if [ -z "$module_failures" ]; then
-    echo "ok    $(( $(date +%s) - started ))s  arkocore-linux-tests ($(wc -l <<<"$results") modules, shard $shard of $shards)"
-    sort -k3,3nr <<<"$results" | awk 'NR <= 5 { print "        " $3 "s  " $2 }'
-  else
-    for module in $module_failures; do
-      echo "FAIL  arkocore-linux-tests $module ($logs/arkocore-linux-$module.log)"
-      tail -40 "$logs/arkocore-linux-$module.log" | sed 's/^/      /'
-      failed+=("arkocore-linux-$module")
     done
   fi
+}
+
+summarize_group chromium chromium-arko-tests chromium-arko- "$chromium_modules" ""
+summarize_group patches patches-build-tests patches-build- "$patches_modules" ""
+summarize_group desktop arkocore-desktop-tests arkocore-desktop- "$desktop_targets" ""
+if [ -n "$modules" ]; then
+  module_count=$(wc -w <<<"$modules" | tr -d ' ')
+  summarize_group module arkocore-linux-tests arkocore-linux- "$modules" " ($module_count modules, shard $shard of $shards)"
 fi
 
 if [ "${#failed[@]}" -gt 0 ]; then

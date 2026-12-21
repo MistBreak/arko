@@ -108,8 +108,8 @@ def apply_actions(c, ch, database='sandbox'):
         n += change(c, a['id'], a['status'], stamp, a.get('snooze_until') or None)
     return n
 
-def visual(chip, heading, detail):
-    return f'<span class="chip">{html.escape(chip)}</span><h2>{html.escape(heading)}</h2><p>{html.escape(detail)}</p>'
+def visual(heading, detail):
+    return f'<h2>{html.escape(heading)}</h2><p>{html.escape(detail)}</p>'
 
 def refresh_holds(c):
     n = 0
@@ -125,20 +125,20 @@ def refresh_holds(c):
         if old: title = old['label']
         detail = last.split('—', 1)[-1].strip()[:500]
         upsert(c, dict(id=ident, kind='reply-hold', label=title,
-          preview_html=visual('Reply on hold', r['topic'] or 'Check the fix', 'Verify before saying it is fixed.'),
+          preview_html=visual(r['topic'] or 'Check the fix', 'Verify before saying it is fixed.'),
           report=f'What needs you\nThis reply is on hold.\n\nLatest saved pipeline check (may be old)\n{detail}\n\nNext step\nCheck the source and the latest release. Keep the reply as a draft until the claim is true.',
           source_links=[{'label': 'Original report', 'url': r['target_url']}] if r['target_url'] else []))
         n += 1
     return n
 
 def refresh_reviews(c):
-    result = subprocess.run(['gh', 'pr', 'list', '-R', 'arko-browser/arko', '--state', 'open', '--limit', '1000',
+    result = subprocess.run(['gh', 'pr', 'list', '-R', 'MistBreak/arko', '--state', 'open', '--limit', '1000',
       '--json', 'number,title,url,isDraft,author'], check=True, capture_output=True, text=True)
     rows = [r for r in json.loads(result.stdout) if not r['isDraft'] and r['author'].get('login') != 'mantrakp04']
     n = len(rows)
     if not n: return 0
     upsert(c, dict(id='review:outside-prs', kind='review', label=f'Review {n} outside pull requests',
-      preview_html=f'<span class="chip">Review backlog</span><h2>{n} open PRs</h2><p>From contributors and bots. Check the demo, comments and tests before merging.</p>',
+      preview_html=f'<h2>{n} open PRs</h2><p>From contributors and bots. Check the demo, comments and tests before merging.</p>',
       report=f'{n} open, non-draft pull requests from contributors and bots. This does not mean they are ready to merge.\n\nNext step\nPick a PR. Check the demo, unanswered review comments, linked issue and tests. Native changes still need a Mac check.\n\nOpen PRs\n' +
         '\n'.join(f'#{r["number"]} · {r["title"]}' for r in rows),
       source_links=[{'label': f'PR #{r["number"]}', 'url': r['url']} for r in rows]))

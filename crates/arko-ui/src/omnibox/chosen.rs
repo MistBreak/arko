@@ -1,7 +1,36 @@
 use arko_state::omnibox::suggest::{Suggestion, SuggestionVia};
+use arko_state::windows::Toast;
 use serde_json::{Map, Value, json};
 
 pub const SUGGESTION_CHOSEN_EVENT: &str = "suggestion_chosen";
+
+impl super::CommandPanel {
+    pub(crate) fn copy_highlighted_url(&self, cx: &mut gpui::App) -> Option<Toast> {
+        if !self.is_open() || self.typed.trim().is_empty() {
+            return None;
+        }
+        let (Suggestion::Page { url, .. } | Suggestion::Provider { url, .. }) = self.chosen()?
+        else {
+            return None;
+        };
+        if url.is_empty() || super::is_bookmarklet(url) {
+            return None;
+        }
+        let text = arko_state::omnibox::url::clean_url(url);
+        let message = if text != *url {
+            arko_telemetry::counts::count("url_copies_cleaned");
+            crate::popovers::menu_items::copied_link_message(url)
+        } else {
+            crate::i18n::t("Copied URL")
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        arko_telemetry::counts::count("url_copies");
+        Some(crate::popovers::toast::copied(
+            message,
+            crate::sidebar::motion_clock::now_ms(),
+        ))
+    }
+}
 
 pub fn suggestion_type(chosen: Option<&Suggestion>) -> &'static str {
     match chosen {

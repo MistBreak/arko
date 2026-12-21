@@ -4,7 +4,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
-#import "ArkoCore.h"
+#import "ArdiaCore.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -14,26 +14,34 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSDictionary *)onto:(NSDictionary *)payload;
 @end
 
+@class ArkoPiPOverlay;
+
 @interface ACPiPSource : NSObject
-@property(nonatomic, weak, nullable) ArkoCoreTab *tab;
+@property(nonatomic, weak, nullable) ArdiaCoreTab *tab;
 @property(nonatomic, readonly) uint64_t browserId;
 @property(nonatomic) BOOL seenByUser;
 @property(nonatomic, readonly) NSUInteger pictureInPictureSession;
 @property(nonatomic, readonly) BOOL inPictureInPicture;
+@property(nonatomic) BOOL showsDocument;
 @property(nonatomic, strong, nullable) ACPiPStamp *requestStamp;
-+ (nullable instancetype)forTab:(nullable ArkoCoreTab *)tab;
-+ (nullable instancetype)existingForTab:(nullable ArkoCoreTab *)tab;
++ (nullable instancetype)forTab:(nullable ArdiaCoreTab *)tab;
++ (nullable instancetype)existingForTab:(nullable ArdiaCoreTab *)tab;
+- (void)attachCaptionOverlay:(ArkoPiPOverlay *)overlay;
+- (void)receiveCaptions:(NSString *)json frame:(NSString *)frame main:(BOOL)main;
 - (BOOL)leftAppInPictureInPicture;
 - (void)emit:(NSString *)name payload:(nullable NSDictionary *)payload;
 - (void)exitPictureInPicture;
 - (void)seekPictureInPictureBy:(double)seconds;
 - (void)noteMediaFrame:(NSString *)frame main:(BOOL)main;
 - (void)setHostShown:(BOOL)shown;
+- (BOOL)raisePictureInPicture;
+- (void)keepBrowserKeyOnEntry:(NSWindow *)pip;
 - (void)setInPictureInPicture:(BOOL)active;
 - (void)reconsiderSight;
 - (BOOL)seenNow;
 - (BOOL)heldUntilBack;
 - (void)holdAutoPictureInPictureAfterEnd:(BOOL)appAsked;
+- (void)noteAppAsked:(BOOL)asked;
 @end
 
 @interface ACPiPLaunch : NSObject
@@ -53,6 +61,8 @@ extern "C" bool arko_pip_consume_activation(void);
 namespace arko_host {
 
 BOOL Background();
+void ChromeAppWindowFrom(NSWindow *_Nullable opener);
+void PreparePagePopup(NSWindow *_Nonnull popup, NSWindow *_Nullable opener);
 void NotePointer(NSEvent *_Nullable event, NSString *_Nonnull why);
 void LogActivation(NSString *_Nonnull what);
 void ReconsiderSight(NSWindow *_Nullable window);
@@ -74,24 +84,28 @@ inline bool ReplaceMethod(Class _Nullable cls, SEL _Nonnull sel, id _Nonnull (^_
 inline NSView *_Nullable ArkoWindowRootView(NSWindow *_Nullable window) { return window.contentView; }
 
 inline BOOL ACPiPIsChromeFramelessWindow(NSWindow *_Nullable window) {
-  Class core = NSClassFromString(@"ArkoCoreWindow");
+  Class core = NSClassFromString(@"ArdiaCoreWindow");
   return window && core && [core respondsToSelector:@selector(isChromeFramelessWindow:)] && [core isChromeFramelessWindow:(NSWindow *_Nonnull)window];
 }
 
 namespace arko_pip {
+
+NSDictionary *_Nonnull CaptionPreferences();
+void SetCaptionPreferences(NSDictionary *_Nonnull preferences);
 
 void WatchZoom();
 void RefreshPinchesFromOtherApps();
 NSWindow *_Nullable GrabbedWindow();
 void VideoEntered(ACPiPSource *_Nonnull view, NSString *_Nonnull host, ACPiPStamp *_Nonnull stamp);
 void DocumentEntered(ACPiPSource *_Nonnull view, ACPiPStamp *_Nonnull stamp);
-BOOL TabRequestedActivation(ACPiPSource *_Nonnull view, BOOL *_Nonnull fromOtherApp);
+BOOL TabRequestedActivation(ACPiPSource *_Nonnull view, BOOL chromePictureInPicture, BOOL *_Nonnull fromOtherApp);
 void Install();
-void NoteHostShown(ArkoCoreTab *_Nullable tab, BOOL shown);
-void NoteMediaFrame(ArkoCoreTab *_Nullable tab, NSString *_Nonnull frame, BOOL main);
-void TabChangedPictureInPicture(ArkoCoreTab *_Nonnull tab, NSDictionary *_Nonnull state);
-ACPiPStamp *_Nonnull BeginPictureInPictureRequest(ArkoCoreTab *_Nonnull tab);
-void EndPictureInPictureRequest(ArkoCoreTab *_Nonnull tab, ACPiPStamp *_Nonnull stamp, BOOL awaitingEntry);
-BOOL TabRequestedActivationFor(ArkoCoreTab *_Nonnull tab, BOOL *_Nonnull fromOtherApp);
+void NoteAutoPictureInPicture(BOOL enabled);
+void NoteHostShown(ArdiaCoreTab *_Nullable tab, BOOL shown);
+void NoteMediaFrame(ArdiaCoreTab *_Nullable tab, NSString *_Nonnull frame, BOOL main);
+void TabChangedPictureInPicture(ArdiaCoreTab *_Nonnull tab, NSDictionary *_Nonnull state);
+ACPiPStamp *_Nonnull BeginPictureInPictureRequest(ArdiaCoreTab *_Nonnull tab);
+void EndPictureInPictureRequest(ArdiaCoreTab *_Nonnull tab, ACPiPStamp *_Nonnull stamp, BOOL awaitingEntry);
+BOOL TabRequestedActivationFor(ArdiaCoreTab *_Nonnull tab, BOOL chromePictureInPicture, BOOL *_Nonnull fromOtherApp);
 
 }

@@ -1,0 +1,273 @@
+---
+title: "Install on Linux"
+description: "Install and update Arko on Arch Linux, Omarchy, Debian, Ubuntu, Fedora, openSUSE, NixOS and other Linux distributions."
+date: "2026-12-17"
+category: "Getting Started"
+categoryOrder: 0
+categoryIcon: "rocket"
+order: 3
+---
+# Install on Linux
+
+Arko runs on Wayland and X11. The examples below use x86-64 packages; on ARM64, swap `x64` for `arm64` in the file name. Choose one installation method.
+
+## Arch Linux
+
+On **x86-64** Arch and Omarchy, use Arko's signed pacman repository to get `arko-bin` with your system updates. You don't need an AUR helper.
+
+On **ARM64** (`aarch64`), skip repository setup and follow [Manual Arch installs](#manual-arch-installs). The repositories only serve `x86_64`.
+
+**Already have Arko?** Check who owns the browser and which repositories pacman uses.
+
+```bash
+pacman -Qo /usr/bin/arko
+pacman-conf --repo-list
+```
+
+- If `arko-bin` owns the browser and you see `arko` or `arko-nightly`, skip to [Update Arko](#update-arko).
+- If you installed `arko-bin` with `makepkg -si` and neither repository is listed, you can add the repository below and keep your installed package.
+- If no package owns an existing `/usr/bin/arko`, stop here. The tarball's `install.sh` puts files in the same locations as the pacman package. Keep using its built-in updater and avoid forcing an overwrite.
+
+### Verify the signing key
+
+Download the [public key](https://mistbreak.github.io/arko/arch/arko.asc) and display its fingerprint.
+
+```bash
+curl -fLSs https://mistbreak.github.io/arko/arch/arko.asc -o arko.asc
+gpg --show-keys --fingerprint arko.asc
+```
+
+Check that there is exactly one primary key (`pub`) and its full fingerprint matches the one below. You can also check it in [Arko's source repository](https://github.com/MistBreak/arko/blob/main/scripts/linux/linux-port.md#installing-on-linux).
+
+```text
+A7B4 D285 1BB4 4561 DD10 C03B 4847 42F0 A39B 0332
+```
+
+Stop if either check fails. Once verified, trust the key system-wide for pacman.
+
+```bash
+sudo pacman-key --add arko.asc
+sudo pacman-key --lsign-key A7B4D2851BB44561DD10C03B484742F0A39B0332
+```
+
+### Choose a channel
+
+Add **one** of these sections to the end of `/etc/pacman.conf`, after your distribution's repositories. Keep `$arch` exactly as shown.
+
+**Stable** is recommended for most people.
+
+```ini
+[arko]
+SigLevel = Required TrustedOnly
+Server = https://mistbreak.github.io/arko/arch/stable/$arch
+```
+
+**Nightly** gets new builds sooner and also receives newer stable releases.
+
+```ini
+[arko-nightly]
+SigLevel = Required TrustedOnly
+Server = https://mistbreak.github.io/arko/arch/nightly/$arch
+```
+
+Pacman follows the repository you chose. Set **Settings › General › Updates › Update channel** in Arko to match so you get the right notifications.
+
+### Install Arko
+
+On **Arch Linux**, upgrade your system and install Arko together.
+
+```bash
+sudo pacman -Syu --needed arko-bin
+```
+
+On **Omarchy**, update through Omarchy first.
+
+```bash
+omarchy update
+```
+
+After the update finishes and you've completed any reboot, install Arko.
+
+```bash
+sudo pacman -S --needed arko-bin
+```
+
+Run `pacman -Si arko-bin` and check that **Repository** shows the channel you selected.
+
+### Update Arko
+
+Run `sudo pacman -Syu` on Arch Linux or `omarchy update` on Omarchy. Restart Arko after the upgrade. If pacman doesn't offer the version in the notification, check that the repository matches your channel and that the package has been published.
+
+Omarchy can replace `/etc/pacman.conf` when you change channel or region, or run `omarchy refresh pacman`. Check `pacman-conf --repo-list` afterward. If the Arko repository is missing, [add its section again](#choose-a-channel). Omarchy's `pre-refresh-pacman` hook can also restore custom repositories.
+
+### Uninstall Arko
+
+Run `sudo pacman -R arko-bin` and remove the Arko section from `/etc/pacman.conf`. If you no longer use either Arko repository, remove the signing key.
+
+```bash
+sudo pacman-key --delete A7B4D2851BB44561DD10C03B484742F0A39B0332
+```
+
+### Manual Arch installs
+
+For ARM64 or manual updates, download `arko-bin-<version>.src.tar.gz` from [GitHub Releases](https://github.com/MistBreak/arko/releases). If the release offers a separate `arko-bin-<version>-arm64.src.tar.gz`, choose that file on ARM64.
+
+Unpack the archive and open the `arko-bin` directory. Check that `PKGBUILD` lists your architecture in `arch`. With `base-devel` installed, run `makepkg -si` as your regular user. Repeat with each new release.
+
+## Debian and Ubuntu
+
+On Debian 13, Ubuntu 24.04 or later, download the `.deb` from [GitHub Releases](https://github.com/MistBreak/arko/releases). Use the downloaded filename in place of the example.
+
+```bash
+sudo apt install ./Arko-<version>-linux-x64.deb
+```
+
+## Fedora and openSUSE
+
+For Stable, add Arko's signed RPM repository. On Fedora with DNF 5, run
+
+```bash
+sudo dnf config-manager addrepo --from-repofile=https://mistbreak.github.io/arko/rpm/arko.repo
+sudo dnf install arko
+```
+
+On RHEL 9 and related distributions with DNF 4 and `dnf-plugins-core`, run
+
+```bash
+sudo dnf config-manager --add-repo https://mistbreak.github.io/arko/rpm/arko.repo
+sudo dnf install arko
+```
+
+On openSUSE, run
+
+```bash
+sudo zypper addrepo https://mistbreak.github.io/arko/rpm/arko-zypper.repo
+sudo zypper install arko
+```
+
+For Nightly, download the new `.rpm` from [GitHub Releases](https://github.com/MistBreak/arko/releases) for each update. Import the signing key and check the downloaded file, replacing `<version>` with the version you downloaded.
+
+```bash
+sudo rpm --import https://mistbreak.github.io/arko/rpm/arko.asc
+rpm -K ./Arko-<version>-linux-x64.rpm
+```
+
+Only proceed if the digests and signatures are OK. Install the file with `sudo dnf install ./Arko-<version>-linux-x64.rpm` or `sudo zypper install ./Arko-<version>-linux-x64.rpm` on openSUSE.
+
+## Flatpak
+
+Download the `.flatpak` from [GitHub Releases](https://github.com/MistBreak/arko/releases). Substitute the downloaded filename and repeat with each new release.
+
+```bash
+flatpak install --user ./Arko-<version>-linux-x64.flatpak
+```
+
+## NixOS
+
+On **x86-64** NixOS or any Linux with Nix flakes enabled, Arko's flake packages the official Linux tarball. Nothing is compiled from source. To try Stable without installing it, run
+
+```bash
+nix run github:MistBreak/arko
+```
+
+For Nightly, quit Arko first and run `nix run github:MistBreak/arko#nightly`. Both channels use the same profile.
+
+### Install with a flake
+
+Add Arko as an input next to your `nixpkgs` input.
+
+```nix
+inputs.arko = {
+  url = "github:MistBreak/arko";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+```
+
+Add `arko` to your outputs function's arguments, for example `outputs = { nixpkgs, arko, ... }: ...`. Then add one of these modules to the matching `modules` list.
+
+For NixOS:
+
+```nix
+({ pkgs, ... }: {
+  environment.systemPackages = [ arko.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+})
+```
+
+For Home Manager:
+
+```nix
+({ pkgs, ... }: {
+  home.packages = [ arko.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+})
+```
+
+For Nightly, replace `.default` with `.nightly`. Install only one channel, because both provide the same commands and desktop files. Rebuild your configuration and run `arko`. Arko doesn't change your default browser.
+
+Arko needs a Vulkan driver. On NixOS, set `hardware.graphics.enable = true;` in your system configuration and install your GPU's drivers. On other distributions, install Vulkan drivers with the system package manager. Run a Secret Service provider such as GNOME Keyring in your desktop session. The browser uses Chromium's user namespace sandbox and won't start without it.
+
+### Update with Nix
+
+Nix updates Arko, not its built-in updater. In your configuration directory, run
+
+```bash
+nix flake update arko
+```
+
+Use your input's name if it isn't `arko`, then rebuild your configuration and restart Arko. To roll back, revert the change to `flake.lock` and rebuild.
+
+If you use `nix run`, quit Arko and add `--refresh`, for example `nix run --refresh github:MistBreak/arko`.
+
+The flake can trail a new release by a short time, so an update notification may arrive before `nix flake update` picks it up. To switch channels, change `.default` or `.nightly` in your configuration and set **Settings › General › Updates › Update channel** in Arko to match.
+
+## AppImage and tarball
+
+For a portable copy, download the [AppImage from GitHub Releases](https://github.com/MistBreak/arko/releases), make it executable with `chmod +x` and run it. Ubuntu 24.04 and later restrict the user namespaces it needs, so use the `.deb` there.
+
+For a system-wide install from the [tarball](https://mistbreak.github.io/arko/downloads/), replace `<version>` with the downloaded version.
+
+```bash
+tar xf Arko-<version>-linux-x64.tar.xz
+sudo ./arko/install.sh
+```
+
+### Use polkit for AppImage password prompts
+
+If Arko can't verify your login password when you choose **Show Code** or **Show Words** in Sync settings or reveal a saved password, an administrator can enable the desktop's polkit prompt. The AppImage includes the policy but never installs it. This optional setup works on immutable distributions with a writable `/etc`, even when `/usr` is read-only.
+
+You need polkit 126 or later with support for `/etc/polkit-1/actions` and a polkit authentication agent running in your active local desktop session.
+
+First check the version and whether the action is already registered.
+
+```bash
+pkaction --version
+pkaction --action-id dev.arko.linux.reauthenticate --verbose
+```
+
+Continue only if the second command reports **No action with action id**. Skip these steps if Arko is installed system-wide or `/etc/polkit-1/actions/dev.arko.linux.policy` already exists. A local policy can override a package's policy.
+
+**Never run the AppImage as root**, even to extract files. As your regular user, replace the filename below with your official download and extract just the policy.
+
+```bash
+image=$(realpath 'Arko-<version>-linux-x64.AppImage')
+arko_tmp=$(mktemp -d)
+policy=share/polkit-1/actions/dev.arko.linux.policy
+(cd "${arko_tmp:?}" && "$image" --appimage-extract "$policy")
+cat "$arko_tmp/squashfs-root/$policy"
+```
+
+Check that the file contains only `dev.arko.linux.reauthenticate`, with `auth_self` for active sessions and `no` for both other defaults. Stop if the file is missing or includes an update action. Install the reviewed file, reload polkit and verify that it reports the same defaults. The commands below use systemd. If the actions directory is new, polkit may miss changes until you reload it.
+
+```bash
+sudo install -D -o root -g root -m 0644 "$arko_tmp/squashfs-root/$policy" /etc/polkit-1/actions/dev.arko.linux.policy
+sudo systemctl kill --kill-whom=main --signal=HUP polkit.service
+pkaction --action-id dev.arko.linux.reauthenticate --verbose
+rm -r -- "${arko_tmp:?}"
+```
+
+To undo this change or before switching to a system package, remove only the file you installed here. After reloading, check that the action is gone.
+
+```bash
+sudo rm -- /etc/polkit-1/actions/dev.arko.linux.policy
+sudo systemctl kill --kill-whom=main --signal=HUP polkit.service
+pkaction --action-id dev.arko.linux.reauthenticate --verbose
+```

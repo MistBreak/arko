@@ -504,10 +504,11 @@ struct ProfileLookModifier: ViewModifier, Record {
 }
 
 enum SettingsUIModifiers {
-  static let names = ["arko.navigationBarBackButtonHidden", "arko.minListRowHeight", "arko.spaceBackdrop", "arko.settingsChrome", "arko.settingsPage", "arko.chromeSurface", "arko.settingsSwitchStyle", "arko.pressableStyle", "arko.legibleInk", "arko.profileLook", "arko.contentMargins", "arko.neverBounces", "arko.bouncesWhenLong", "arko.accessibilityFocusRequest", "arko.widthChange"]
+  static let names = ["arko.navigationBarBackButtonHidden", "arko.navigationBarHidden", "arko.minListRowHeight", "arko.spaceBackdrop", "arko.settingsChrome", "arko.settingsPage", "arko.chromeSurface", "arko.settingsSwitchStyle", "arko.pressableStyle", "arko.legibleInk", "arko.profileLook", "arko.contentMargins", "arko.neverBounces", "arko.bouncesWhenLong", "arko.accessibilityFocusRequest", "arko.widthChange"]
 
   static func register() {
     ViewModifierRegistry.register("arko.navigationBarBackButtonHidden") { params, context, _ in try BackButtonHiddenModifier(from: params, appContext: context) }
+    ViewModifierRegistry.register("arko.navigationBarHidden") { params, context, _ in try NavigationBarHiddenModifier(from: params, appContext: context) }
     ViewModifierRegistry.register("arko.minListRowHeight") { params, context, _ in try MinListRowHeightModifier(from: params, appContext: context) }
     ViewModifierRegistry.register("arko.spaceBackdrop") { params, context, _ in try SpaceBackdropModifier(from: params, appContext: context) }
     ViewModifierRegistry.register("arko.settingsChrome") { params, context, _ in try SettingsChromeModifier(from: params, appContext: context) }
@@ -551,6 +552,7 @@ public final class SettingsUIModule: Module {
 
     ExpoUIView(SettingsIconTileView.self)
     ExpoUIView(SettingsRowLabelView.self)
+    ExpoUIView(PageZoomStepperView.self)
     ExpoUIView(SettingsHeroContentView.self)
     ExpoUIView(SetupStepRowView.self)
     ExpoUIView(ColorSwatchView.self)

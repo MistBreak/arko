@@ -2,7 +2,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-repo=${ARKOCORE_PREBUILT_REPO:-arko-browser/arko}
+repo=${ARKOCORE_PREBUILT_REPO:-MistBreak/arko}
 assets=${ARKOCORE_PREBUILT_ASSETS:-https://github.com/$repo/releases/download}
 table="$here/../prebuilt-engines.tsv"
 store="$root/apps/browser/build-arkocore/prebuilt"
@@ -11,8 +11,9 @@ die() { echo "error: $*" >&2; exit 1; }
 
 if [ "${1:-}" = --arch ]; then
   case "${2:-}" in
-    linux-x86_64) shift 2; exec "$root/scripts/linux/fetch-engine.sh" "$@" ;;
-    *) die "usage: fetch-engine.sh [--nearest] | fetch-engine.sh --arch linux-x86_64 [--nearest]" ;;
+    linux-x86_64) shift 2; exec "$root/scripts/linux/fetch-engine.sh" --cpu x64 "$@" ;;
+    linux-arm64|linux-aarch64) shift 2; exec "$root/scripts/linux/fetch-engine.sh" --cpu arm64 "$@" ;;
+    *) die "usage: fetch-engine.sh [--nearest] | fetch-engine.sh --arch linux-x86_64|linux-arm64 [--nearest]" ;;
   esac
 fi
 
@@ -143,7 +144,7 @@ $version's engine anyway, or build the engine"
   if [ "$("$match_script" public-hash "$root" "$base")" = "$("$match_script" public-hash "$root")" ]; then
     echo "warning: using $version's engine; the engine's sources changed in $skipped commits since, and the app may not match it" >&2
   else
-    echo "warning: using $version's engine; the engine's sources changed in $skipped commits since, engine/arkocore/src/arko/core/public among them, so the app build stops unless ARKOCORE_ALLOW_PUBLIC_MISMATCH=1" >&2
+    echo "warning: using $version's engine; the engine's sources changed in $skipped commits since, engine/ardiacore/src/ardia/core/public among them, so the app build stops unless ARKOCORE_ALLOW_PUBLIC_MISMATCH=1" >&2
   fi
   entry=$found
 fi
@@ -170,7 +171,7 @@ if [ "$describe" = 1 ]; then
   exit 0
 fi
 if [ ! -f "$dest/.complete" ]; then
-  file="ArkoCore-${built:0:12}.tar.xz"
+  file="ArdiaCore-${built:0:12}.tar.xz"
   url="$assets/$(release_tag "$version")/$file"
   tmp="$store/.tmp-$$"
   rm -rf "$tmp" && mkdir -p "$tmp"

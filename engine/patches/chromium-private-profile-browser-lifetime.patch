@@ -21,7 +21,7 @@
 +
 +}
 +
-+namespace arko {
++namespace ardia {
 +
 +bool UsesBrowserOwnedPrivateProfileLifetime(const Profile* profile) {
 +  return profile->GetUserData(&kBrowserOwnedPrivateProfileLifetime) != nullptr;
@@ -38,7 +38,7 @@
    CHECK(browsers_and_subscriptions_for_testing_.empty());
 +  if (profile_->IsPrimaryOTRProfileWithRegularParent() &&
 +      !profile_->IsSystemProfile() &&
-+      !arko::UsesBrowserOwnedPrivateProfileLifetime(&profile_.get())) {
++      !ardia::UsesBrowserOwnedPrivateProfileLifetime(&profile_.get())) {
 +    profile_->SetUserData(&kBrowserOwnedPrivateProfileLifetime,
 +                          std::make_unique<base::SupportsUserData::Data>());
 +  }

@@ -17,8 +17,8 @@ VECTORS = CORE / 'tests/import-netscape-vectors.json'
 HOSTILE = REPO / 'scripts/security/hostile-inputs.mjs'
 SWIFT_CORE = REPO / 'packages/import/ios/Core'
 SWIFT_SOURCES = ['NetscapeBookmarks', 'Model']
-LINUX_SOURCE = REPO / 'engine/arkocore-linux/src'
-LINUX_SHIM = REPO / 'engine/arkocore-linux/tests/fixtures/import_base.h'
+LINUX_SOURCE = REPO / 'engine/ardiacore-linux/src'
+LINUX_SHIM = REPO / 'engine/ardiacore-linux/tests/fixtures/import_base.h'
 REQUIRED = set(filter(None, os.environ.get('ARKO_REQUIRE_IMPORT_CROSSCHECK', '').split(',')))
 WHITE_SPACE = set('\t\n\v\f\r \x85\xa0     　') | {chr(c) for c in range(0x2000, 0x200b)}
 PLATFORMS = {'swift', 'linux'}

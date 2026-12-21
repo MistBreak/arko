@@ -2,37 +2,23 @@ use std::sync::Arc;
 
 use arko_app::{AppCoordinator, CoordinatorConfig};
 use arko_engine::{BrowserEngine, MockBrowserEngine};
+use arko_state::WindowId;
 use arko_state::actions::{Action, NewTab};
-use arko_state::ids::IdGen;
-use arko_state::persistence::session::{LoadOptions, SessionData};
 use arko_state::settings::SettingsPatch;
 use arko_state::windows::WindowKind;
-use arko_state::{BrowserState, BrowserStore, WindowId};
 use arko_ui::UiHost;
 use serde_json::json;
 
+use crate::common::{fresh_store, pump};
+
 fn coordinator() -> Arc<AppCoordinator> {
-    let store = Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("close-counts"),
-    ));
+    let store = Arc::new(fresh_store("close-counts"));
     let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
     let app = AppCoordinator::new(store, engine, CoordinatorConfig::default());
     app.set_waker(|| {});
     app.start();
     pump(&app);
     app
-}
-
-fn pump(app: &AppCoordinator) {
-    for _ in 0..12 {
-        if app.pump().rounds == 0 {
-            break;
-        }
-    }
 }
 
 fn default_window(app: &AppCoordinator) -> Option<WindowId> {
@@ -187,13 +173,7 @@ fn a_closed_window_counts_the_tabs_its_heir_keeps_under_the_consent_it_closed_in
 fn blocked_autoplay_is_counted_at_most_once_a_second_per_tab() {
     let sharing = sharing_on("autoplay-blocked");
     let engine = Arc::new(MockBrowserEngine::started());
-    let store = Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("autoplay-counts"),
-    ));
+    let store = Arc::new(fresh_store("autoplay-counts"));
     let shared: Arc<dyn BrowserEngine> = engine.clone();
     let app = AppCoordinator::new(store, shared, CoordinatorConfig::default());
     app.set_waker(|| {});
@@ -309,13 +289,7 @@ fn a_new_tab_with_nothing_saved_isnt_counted_as_missing_its_history() {
 
 fn engine_counts_app(launch: &str) -> (Arc<MockBrowserEngine>, Arc<AppCoordinator>) {
     let engine = Arc::new(MockBrowserEngine::started());
-    let store = Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch(launch),
-    ));
+    let store = Arc::new(fresh_store(launch));
     let shared: Arc<dyn BrowserEngine> = engine.clone();
     let app = AppCoordinator::new(store, shared, CoordinatorConfig::default());
     app.set_waker(|| {});

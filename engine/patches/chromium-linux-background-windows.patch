@@ -1,4 +1,4 @@
-A Linux background instance (ARKO_BACKGROUND=1 or --arko-background) never asks the platform for activation:
+A Linux background instance (ARDIA_BACKGROUND=1 or --ardia-background) never asks the platform for activation:
 BrowserView::Show maps a hidden window inactive (maximizing it afterwards when its saved state was maximized, which
 Widget::ShowInactive would otherwise drop) and leaves an already visible one alone, and BrowserView::Activate keeps
 the active-browser bookkeeping but skips the platform activation. On X11 an inactive map sets _NET_WM_USER_TIME to 0
@@ -7,13 +7,13 @@ Linux, so the code is inert where Windows applies this patch (a `linux,win` line
 
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -444,6 +444,14 @@
+@@ -442,6 +442,14 @@
  
  namespace {
  
-+bool ArkoLinuxBackgroundInstance() {
++bool ArdiaLinuxBackgroundInstance() {
 +#if BUILDFLAG(IS_LINUX)
-+  return base::CommandLine::ForCurrentProcess()->HasSwitch("arko-background");
++  return base::CommandLine::ForCurrentProcess()->HasSwitch("ardia-background");
 +#else
 +  return false;
 +#endif
@@ -22,26 +22,26 @@ Linux, so the code is inert where Windows applies this patch (a `linux,win` line
  // The visible height of the shadow above the tabs. Clicks in this area are
  // treated as clicks to the frame, rather than clicks to the tab.
  const int kTabShadowSize = 2;
-@@ -2369,6 +2377,9 @@
+@@ -1844,6 +1852,9 @@
  
    // If the window is already visible, just activate it.
    if (browser_widget_->IsVisible()) {
-+    if (ArkoLinuxBackgroundInstance()) {
++    if (ArdiaLinuxBackgroundInstance()) {
 +      return;
 +    }
      browser_widget_->Activate();
      return;
    }
-@@ -2385,10 +2396,21 @@
+@@ -1860,10 +1871,21 @@
  
    // Guard against destruction by platform event handlers called during Show().
    auto weak_ptr = weak_ptr_factory_.GetWeakPtr();
 -  browser_widget_->Show();
-+  ui::mojom::WindowShowState arko_saved_state =
++  ui::mojom::WindowShowState ardia_saved_state =
 +      ui::mojom::WindowShowState::kDefault;
-+  if (ArkoLinuxBackgroundInstance()) {
-+    gfx::Rect arko_saved_bounds;
-+    GetSavedWindowPlacement(browser_widget_.get(), &arko_saved_bounds, &arko_saved_state);
++  if (ArdiaLinuxBackgroundInstance()) {
++    gfx::Rect ardia_saved_bounds;
++    GetSavedWindowPlacement(browser_widget_.get(), &ardia_saved_bounds, &ardia_saved_state);
 +    browser_widget_->ShowInactive();
 +  } else {
 +    browser_widget_->Show();
@@ -49,18 +49,18 @@ Linux, so the code is inert where Windows applies this patch (a `linux,win` line
    if (!weak_ptr) {
      return;
    }
-+  if (arko_saved_state == ui::mojom::WindowShowState::kMaximized) {
++  if (ardia_saved_state == ui::mojom::WindowShowState::kMaximized) {
 +    browser_widget_->Maximize();
 +  }
  
    OnWindowDidShow();
  
-@@ -2467,7 +2489,9 @@
+@@ -1958,7 +1980,9 @@
    // `BrowserView::Show()` does.
    BrowserActiveStateManager::From(browser_)->DidBecomeActive();
  #endif
 -  browser_widget_->Activate();
-+  if (!ArkoLinuxBackgroundInstance()) {
++  if (!ArdiaLinuxBackgroundInstance()) {
 +    browser_widget_->Activate();
 +  }
  }

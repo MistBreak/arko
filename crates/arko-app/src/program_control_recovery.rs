@@ -5,9 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arko_engine::{BrowserEngine, EngineError, EngineEvent, MockBrowserEngine, ServiceEvent};
 use arko_state::actions::Action;
 use arko_state::ids::IdGen;
-use arko_state::persistence::session::{LoadOptions, SessionData};
 use arko_state::settings::SettingsPatch;
-use arko_state::{BrowserState, BrowserStore};
 use serde_json::{Value, json};
 
 use crate::coordinator::{AppCoordinator, CoordinatorConfig};
@@ -31,13 +29,9 @@ impl Drop for Launch {
 
 fn launch(data: &Path, telemetry: bool) -> Launch {
     let telemetry = telemetry.then(|| crate::telemetry::test_client::start_isolated(true));
-    let store = Arc::new(BrowserStore::in_memory(
-        BrowserState::from_session(
-            SessionData::fresh(LoadOptions::default()),
-            1_795_000_000_000,
-        ),
-        IdGen::with_launch("ctlrec"),
-    ));
+    let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+        "ctlrec",
+    )));
     let engine = Arc::new(MockBrowserEngine::started());
     let generation = Arc::new(AtomicU64::new(1));
     let counter = generation.clone();
@@ -74,7 +68,7 @@ fn launch(data: &Path, telemetry: bool) -> Launch {
         _telemetry: telemetry,
     };
     run.pump();
-    run.app.start_plugins(&run.data, true);
+    run.app.start_plugins(&run.data, true, None);
     run.pump();
     run
 }
@@ -202,6 +196,8 @@ fn an_engine_without_a_control_server_leaves_control_on() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let dir = tempfile::tempdir().expect("data");
         let run = launch(dir.path(), false);
+        person(&run.app, false);
+        run.pump();
         let asked = Arc::new(AtomicU64::new(0));
         let counted = asked.clone();
         run.engine
@@ -258,7 +254,7 @@ const WRITERS: &[(&str, &str)] = &[
         "the Settings switch, the person's own choice",
     ),
     (
-        "arko-app/src/config_settings.rs",
+        "arko-app/src/config_settings/excluded.rs",
         "names cliControl only to refuse it from config.json",
     ),
 ];

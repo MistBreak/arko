@@ -5,15 +5,15 @@ diff --git a/chrome/browser/media/webrtc/media_capture_devices_dispatcher.cc b/c
  #include "chrome/browser/media/prefs/capture_device_ranking.h"
  #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
  #include "chrome/browser/media/webrtc/permission_bubble_media_access_handler.h"
-+#include "arko/core/ac_hooks.h"  // nogncheck
++#include "ardia/core/ac_hooks.h"  // nogncheck
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/common/chrome_switches.h"
  #include "chrome/common/pref_names.h"
-@@ -134,12 +135,21 @@
-   observers_.RemoveObserver(observer);
+@@ -122,12 +123,21 @@ void MediaCaptureDevicesDispatcher::RegisterProfilePrefs(
+                                std::string());
  }
  
-+bool (*g_arko_media_access_request)(
++bool (*g_ardia_media_access_request)(
 +    content::WebContents* web_contents,
 +    const content::MediaStreamRequest& request,
 +    content::MediaResponseCallback* callback) = nullptr;
@@ -24,8 +24,8 @@ diff --git a/chrome/browser/media/webrtc/media_capture_devices_dispatcher.cc b/c
      content::MediaResponseCallback callback,
      const extensions::Extension* extension) {
    CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
-+  if (g_arko_media_access_request &&
-+      g_arko_media_access_request(web_contents, request, &callback)) {
++  if (g_ardia_media_access_request &&
++      g_ardia_media_access_request(web_contents, request, &callback)) {
 +    return;
 +  }
  

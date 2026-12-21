@@ -3,5 +3,8 @@
 static ALLOCATIONS: arko_profile::strict::CountingAlloc = arko_profile::strict::CountingAlloc;
 
 fn main() {
-    std::process::exit(arko_app::run(std::env::args_os()));
+    arko_app::enter_pty_if_requested();
+    let code = arko_app::run(std::env::args_os());
+    arko_app::logging::flush();
+    std::process::exit(code);
 }

@@ -1,0 +1,38 @@
+id: no-raw-text-size
+language: rust
+severity: error
+message: "a number inside text_size(px(...)) bypasses Arko's typography scale"
+note: "Use primitives::tokens::type_size::{badge,tiny,caption,small,body,title,large}() (or TypeSize::*.points()) so custom font sizing and themes stay consistent."
+files:
+  - crates/arko-ui/src/**
+  - crates/arko-shell/src/**
+  - crates/arko-app/src/**
+ignores:
+  - crates/arko-ui/src/primitives/**
+  - crates/arko-ui/src/onboarding/mock.rs
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/arko-app/src/capture/**
+  - crates/arko-app/src/recorder.rs
+  - crates/arko-app/src/synthetic_input/**
+  - crates/arko-app/src/race_lab/**
+  - crates/arko-app/src/menu_test.rs
+  - crates/arko-app/src/test_fixtures.rs
+  - third_party/**
+rule:
+  all:
+    - pattern: $E.text_size(px($N))
+    - has:
+        field: arguments
+        has:
+          kind: call_expression
+          has:
+            field: arguments
+            has:
+              stopBy: end
+              any:
+                - kind: float_literal
+                - kind: integer_literal
+    - not:
+        matches: in-test-code

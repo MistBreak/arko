@@ -1,0 +1,6 @@
+{
+  "source": "crates/arko-sync/src/owner_check/platform.rs",
+  "stubs": {
+    "evaluate": "tracked:#5077"
+  }
+}

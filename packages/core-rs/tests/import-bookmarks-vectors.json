@@ -2,7 +2,7 @@
   "sources": {
     "rust": "packages/core-rs/crates/arko-import-core, the answer under expect",
     "swift": "run: packages/import/ios/Core/ChromiumBookmarks.swift (ChromiumBookmarks.load, which calls arko_import_chromium_bookmarks in libarko_apple and maps its tooLarge to the app's unreadable) on macOS 27.2, by tests/import-bookmarks/test_import_bookmarks.py",
-    "linux": "read from engine/arkocore-linux/src/arko/linux/ac_linux_import_readers.cc (ReadChromiumBookmarks, base::JSONReader with JSON_PARSE_RFC), not run"
+    "linux": "read from engine/ardiacore-linux/src/ardia/linux/ac_linux_import_readers.cc (ReadChromiumBookmarks, base::JSONReader with JSON_PARSE_RFC), not run"
   },
   "inputs": {
     "json": "the value, serialized compactly as UTF-8",

@@ -30,7 +30,7 @@ const std::vector<std::string> kHostileValues = {
     "javascript:alert(1)",
     "file:///C:/Windows/System32/cmd.exe",
     "https://evil.example/Arko-Setup-x64.exe",
-    "https://github.com.evil.example/arko-browser/arko/releases/download/x.exe",
+    "https://github.com.evil.example/MistBreak/arko/releases/download/x.exe",
     "https://github.com/MistBreak/arko/releases/download/../../evil.exe",
     "https://github.com/MistBreak/arko/releases/download/a%2f..%2fevil.exe",
     "https://github.com/MistBreak/arko/releases/download/a?b=c.exe",

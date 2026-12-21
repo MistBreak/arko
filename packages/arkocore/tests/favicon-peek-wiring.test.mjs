@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const favicons = read("../../../engine/chromium/src/chrome/browser/arko/ac_favicons.cc");
+const favicons = read("../../../engine/chromium/src/chrome/browser/ardia/ac_favicons.cc");
 const patch = read("../../../engine/patches/chromium-favicon-peek-without-recovery.patch");
 const flat = (text) => text.replace(/\s+/g, " ");
 

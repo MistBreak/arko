@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Our series on a Windows tree: the `chromium` lines of engine/patches/series that are for every platform or whose
 platforms include `win` (a `layer` line it would select, untagged or naming win, is refused unless it is a layer this
-script runs itself: engine/chromium and engine/arkocore-desktop), then the `chromium` lines of
+script runs itself: engine/chromium and engine/ardiacore-desktop), then the `chromium` lines of
 scripts/windows/engine/series-win (when it exists; its patches in scripts/windows/engine/patches, Windows only), each
 applied strictly (git apply), else with patch's fuzz.
 Apply stops at the first patch that fails (the rest are reported as not reached), so the patches in a tree are always the
@@ -12,11 +12,11 @@ the plan at the same place and with the same content, and refuses a tree an earl
 recorded copies back to where the plans part). Of the layers, engine/chromium runs as is (its
 chrome/browser/arko gets a Windows BUILD.gn made from the shared one (its shared sources less .mm and pip/, plus the
 portable files of its Mac block named in WINDOWS_FROM_MAC_BLOCK), and the files under src/chrome/browser/arko in place
-of the ones that are POSIX only), engine/arkocore
+of the ones that are POSIX only), engine/ardiacore
 gives the hook headers the patches include and ac_launch_switches (its Mac signature check answers no),
-engine/arkocore-desktop/src/arko/desktop, the host layer Linux and Windows share, is copied to //arko/desktop as is,
-the files //arko/win's BUILD.gn and linux-hooks.gn name from engine/arkocore-linux are copied to //arko/linux (the
-WebUI shell of --arko-shell=webui compiles the first as they are; linux-hooks.gn becomes //arko/linux's BUILD.gn,
+engine/ardiacore-desktop/src/ardia/desktop, the host layer Linux and Windows share, is copied to //arko/desktop as is,
+the files //arko/win's BUILD.gn and linux-hooks.gn name from engine/ardiacore-linux are copied to //arko/linux (the
+WebUI shell of --ardia-shell=webui compiles the first as they are; linux-hooks.gn becomes //arko/linux's BUILD.gn,
 the hook targets the `linux,win` patches depend on; with ARKO_LINUX_COMPILE_PROBE=1 the whole Linux layer is copied and
 linux-probe.gn's targets follow the hook targets for a compile probe, loaded only with the GN arg
 arko_linux_compile_probe=true), and
@@ -39,8 +39,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 PATCHES = os.path.join(REPO, 'engine', 'patches')
 WIN_PATCHES = os.path.join(HERE, 'patches')
-HOOK_HEADERS = ['arko/core/ac_hooks.h', 'arko/core/ac_content_hooks.h', 'arko/core/ac_host_visibility.h', 'arko/core/arko_page_snapshot.h']
-ARKO_LAYER = os.path.join(REPO, 'engine/chromium/src/chrome/browser/arko')
+HOOK_HEADERS = ['arko/core/ac_hooks.h', 'arko/core/ac_content_hooks.h', 'arko/core/ac_host_visibility.h', 'arko/core/ac_windowless_page.h', 'arko/core/arko_page_snapshot.h']
+ARKO_LAYER = os.path.join(REPO, 'engine/chromium/src/chrome/browser/ardia')
 LAUNCH_SWITCHES = 'arko/core/ac_launch_switches'
 LAYER_OVERLAY = os.path.join(HERE, 'src', 'chrome', 'browser', 'arko')
 LINUX_LAYER = os.path.join(REPO, 'engine', 'arkocore-linux', 'src', 'arko', 'linux')
@@ -59,14 +59,15 @@ ENGINES = ('mac', 'linux', 'win')
 WINDOWS_TAGS = ('all', 'win')
 SERIES_TAGS = ('all',) + ENGINES
 WINDOWS_FROM_MAC_BLOCK = ('ac_reauth.cc',)
+WINDOWS_OVERLAY_HEADERS = ('ac_cli_control_file_policy.h',)
 GN_PLATFORMS = {'is_mac': False, 'is_linux': False, 'is_win': True}
 GN_TOKEN = re.compile(r'\s*(\|\||&&|[!()]|[A-Za-z_][A-Za-z0-9_]*)')
-WINDOWS_OWN_LAYERS = ('engine/chromium', 'engine/arkocore-desktop')
+WINDOWS_OWN_LAYERS = ('engine/chromium', 'engine/ardiacore-desktop')
 GN_LEXEME = re.compile(r'\s+|#[^\n]*|"(?:[^"\\\n]|\\.)*"|[A-Za-z_][A-Za-z0-9_]*|[0-9]+|\+=|-=|==|!=|<=|>=|&&|\|\||[{}\[\](),.=<>!+-]')
 GN_NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 GN_BINARY = ('+', '-', '==', '!=', '<', '>', '<=', '>=', '&&', '||')
 LAYER_ASSERT = re.compile(r'^assert\(is_mac( \|\| is_linux)?\)$', re.M)
-LAYER_BUILD = 'engine/chromium/src/chrome/browser/arko/BUILD.gn'
+LAYER_BUILD = 'engine/chromium/src/chrome/browser/ardia/BUILD.gn'
 SERIES_REL = 'engine/patches/series'
 SERIES_WIN_REL = 'scripts/windows/engine/series-win'
 WIN_PATCHES_REL = 'scripts/windows/engine/patches'
@@ -156,9 +157,10 @@ def run(cmd, cwd):
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
 
 
-def applied(path, tree):
+def applied(path, tree, exact=True):
+    fuzz = ['-F0'] if exact else []
     return run(['git', 'apply', '--check', '-R', path], tree).returncode == 0 or \
-        run(['patch', '-p1', '--dry-run', '-R', '-s', '-f', '-i', path], tree).returncode == 0
+        run(['patch', '-p1', '--dry-run', '-R', '-s', '-f', *fuzz, '-i', path], tree).returncode == 0
 
 
 def apply_one(path, tree):
@@ -185,8 +187,8 @@ def layers(tree):
     for rel in HOOK_HEADERS:
         dst = os.path.join(tree, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copyfile(os.path.join(REPO, 'engine/arkocore/src', rel), dst)
-    print(f'engine/chromium: {replaced} files changed; {len(HOOK_HEADERS)} ArkoCore hook headers copied')
+        shutil.copyfile(os.path.join(REPO, 'engine/ardiacore/src', rel), dst)
+    print(f'engine/chromium: {replaced} files changed; {len(HOOK_HEADERS)} ArdiaCore hook headers copied')
     desktop_layer(tree)
     linux_layer(tree)
     win_layer(tree)
@@ -282,13 +284,18 @@ def chromium_layer(tree):
     source_root = os.path.join(REPO, 'engine/chromium/src')
     owned = os.path.join('chrome', 'browser', 'arko')
     changed = 0
+    favicons = {
+        os.path.join('components', 'resources', scale, 'chromium', 'favicon_product.png'):
+        os.path.join(source_root, 'chrome', 'app', 'theme', scale, 'common', 'favicon_ntp.png')
+        for scale in ('default_100_percent', 'default_200_percent')
+    }
     for rel, path in files_under(source_root).items():
         if rel == owned or rel.startswith(owned + os.sep):
             continue
         target = os.path.join(tree, rel)
         if not os.path.isfile(target):
             sys.exit(f'series_win.py: {rel} is not in the tree: engine/chromium/src replaces files, it adds none')
-        changed += copy_if_changed(path, target)
+        changed += copy_if_changed(favicons.get(rel, path), target)
     with tempfile.TemporaryDirectory() as scratch:
         work = os.path.join(scratch, 'arko')
         prepare_layer(work)
@@ -362,7 +369,7 @@ def arko_build_file():
     text = ''.join(line for line in text.splitlines(True) if not MAC_LAYER_LINE.search(line))
     text = text.replace('    "//arko/core:hooks",\n', '')
     text = text.replace('    "//arko/core:launch_switches",\n', '    "//arko/win:launch_switches",\n')
-    taken = ''.join(f'    "{name}",\n' for name in WINDOWS_FROM_MAC_BLOCK)
+    taken = ''.join(f'    "{name}",\n' for name in WINDOWS_FROM_MAC_BLOCK + WINDOWS_OVERLAY_HEADERS)
     text = text.replace('source_set("arko") {\n', f'if (is_win) {{\n  arko_sources += [\n{taken}  ]\n}}\n\nsource_set("arko") {{\n')
     return text[:text.index('config("exports_config")')].rstrip() + '\n'
 
@@ -618,7 +625,7 @@ def windows_sources(text):
 
 
 def launch_switches_source():
-    text = read_file(os.path.join(REPO, 'engine/arkocore/src', LAUNCH_SWITCHES + '.cc'), encoding='utf-8')
+    text = read_file(os.path.join(REPO, 'engine/ardiacore/src', LAUNCH_SWITCHES + '.cc'), encoding='utf-8')
     signed = re.compile(r'bool SignedForDistribution\(\) \{\n.*?\n\}\n', re.S)
     mock = ('  if (!CommandLine().HasSwitch(os_crypt::switches::kUseMockKeychain)) {\n'
             '    return "not on the mock keychain";\n  }\n')
@@ -650,14 +657,38 @@ def engine_calls(layer):
 
 
 def engine_calls_source(names):
-    lines = ['#include "arko/win/ac_calls.h"', '', 'extern "C" {']
-    lines += [f'void {name}(const char*, const char*, ac_engine_reply_t, void*);' for name in names]
-    lines += ['}', '', 'namespace arko_win {', '', 'ac_engine_call_t FindEngineCall(std::string_view name) {',
-              '  static constexpr struct {', '    std::string_view name;', '    ac_engine_call_t call;',
-              '  } kCalls[] = {']
-    lines += [f'      {{"{name}", &{name}}},' for name in names]
-    lines += ['  };', '  for (const auto& entry : kCalls) {', '    if (entry.name == name) {',
-              '      return entry.call;', '    }', '  }', '  return nullptr;', '}', '', '}', '']
+    ordered = sorted(set(names))
+    lines = ['#include <algorithm>', '#include <iterator>', '', '#include "arko/win/ac_calls.h"']
+    if ordered:
+        lines += ['', 'extern "C" {']
+        lines += [f'void {name}(const char*, const char*, ac_engine_reply_t, void*);' for name in ordered]
+        lines += ['}']
+    lines += ['', 'namespace arko_win {', '', 'ac_engine_call_t FindEngineCall(std::string_view name) {']
+    if not ordered:
+        lines += ['  return nullptr;', '}', '', '}', '']
+        return '\n'.join(lines)
+    lines += [
+        '  struct EngineCallEntry {',
+        '    std::string_view name;',
+        '    ac_engine_call_t call;',
+        '  };',
+        '  static constexpr EngineCallEntry kCalls[] = {',
+    ]
+    lines += [f'      {{"{name}", &{name}}},' for name in ordered]
+    lines += [
+        '  };',
+        '  const auto* end = std::end(kCalls);',
+        '  const auto* found = std::lower_bound(',
+        '      std::begin(kCalls), end, name,',
+        '      [](const EngineCallEntry& entry, std::string_view target) {',
+        '        return entry.name < target;',
+        '      });',
+        '  return found != end && found->name == name ? found->call : nullptr;',
+        '}',
+        '',
+        '}',
+        '',
+    ]
     return '\n'.join(lines)
 
 
@@ -688,7 +719,7 @@ def win_layer(tree):
             if rel not in wanted and rel not in generated:
                 os.remove(path)
     copied += write_if_changed(os.path.join(tree, LAUNCH_SWITCHES + '.cc'), launch_switches_source())
-    shutil.copyfile(os.path.join(REPO, 'engine/arkocore/src', LAUNCH_SWITCHES + '.h'),
+    shutil.copyfile(os.path.join(REPO, 'engine/ardiacore/src', LAUNCH_SWITCHES + '.h'),
                     os.path.join(tree, LAUNCH_SWITCHES + '.h'))
     print(f'arko/win: {len(wanted) + len(generated)} files, {len(names)} engine calls, {copied} changed')
 
@@ -757,7 +788,7 @@ def divergence(tree, plan):
             if position >= len(plan) or plan[position][0] != name:
                 planned = plan[position][0] if position < len(plan) else 'nothing'
                 return position, f'records {name} at place {position}, where the plan applies {planned}'
-            if not applied(plan[position][1], tree):
+            if not applied(plan[position][1], tree, exact=False):
                 return position, f'records {name} without its content, and the tree does not carry the current {name}'
         return None
     for position, (index, name, digest) in enumerate(entries):

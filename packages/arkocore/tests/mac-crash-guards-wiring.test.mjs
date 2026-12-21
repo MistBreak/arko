@@ -7,8 +7,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
-const delegate = read("../../../engine/arkocore/src/arko/core/ac_main_delegate.cc");
-const switchesSource = read("../../../engine/arkocore/src/arko/core/ac_feature_switches.cc");
+const delegate = read("../../../engine/ardiacore/src/ardia/core/ac_main_delegate.cc");
+const switchesSource = read("../../../engine/ardiacore/src/ardia/core/ac_feature_switches.cc");
 const clang = ["clang++"].find((name) => spawnSync(name, ["--version"]).status === 0);
 const softNavigationPatchName = "chromium-mac-soft-navigation-time-origin.patch";
 const softNavigationPatch = read(`../../../engine/patches/${softNavigationPatchName}`);
@@ -46,8 +46,8 @@ test("the dump mode and the user's own overrides hold when the real helper runs"
       [
         "-std=c++20", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined,address", "-g",
         "-I", fileURLToPath(new URL("./fixtures/feature-switches", import.meta.url)),
-        "-I", fileURLToPath(new URL("../../../engine/arkocore/src", import.meta.url)),
-        fileURLToPath(new URL("../../../engine/arkocore/src/arko/core/ac_feature_switches.cc", import.meta.url)),
+        "-I", fileURLToPath(new URL("../../../engine/ardiacore/src", import.meta.url)),
+        fileURLToPath(new URL("../../../engine/ardiacore/src/ardia/core/ac_feature_switches.cc", import.meta.url)),
         fileURLToPath(new URL("./feature-switches.test.cc", import.meta.url)),
         "-o", binary,
       ],
@@ -71,14 +71,14 @@ test("the helper takes the names from base and reads entries with Chromium's own
   const decides = functionBody(switchesSource, "bool CommandLineDecidesFeature(const base::CommandLine& command_line, std::string_view feature)");
   assert.match(decides, /EnableListDecidesFeature\(command_line\.GetSwitchValueASCII\(switches::kEnableFeatures\), feature\)/);
   assert.match(decides, /DisableListNamesFeature\(command_line\.GetSwitchValueASCII\(switches::kDisableFeatures\), feature\)/);
-  const enables = functionBody(switchesSource, "bool EnableListDecidesFeature(std::string_view value, std::string_view feature)");
+  const enables = functionBody(switchesSource, "bool EnableListDecidesFeature(");
   assert.match(enables, /base::FeatureList::ParseEnableFeatureString\(entry, &name, &study, &group, &params\)/);
   const disables = functionBody(switchesSource, "bool DisableListNamesFeature(std::string_view value, std::string_view feature)");
   assert.match(disables, /SameFeature\(entry\.substr\(0, entry\.find\('<'\)\), feature\)/);
   assert.ok(!/ParseEnableFeatureString/.test(disables), "Chromium reads --disable-features entries as Feature<Trial only");
   assert.match(switchesSource, /#include "base\/allocator\/partition_alloc_features\.h"/);
   assert.match(switchesSource, /#include "base\/feature_list\.h"/);
-  assert.match(read("../../../engine/arkocore/src/arko/core/BUILD.gn"), /"ac_feature_switches\.cc",\n\s+"ac_feature_switches\.h",/);
+  assert.match(read("../../../engine/ardiacore/src/ardia/core/BUILD.gn"), /"ac_feature_switches\.cc",\n\s+"ac_feature_switches\.h",/);
 });
 
 test("only the browser process adds the mode, before Chrome initializes its feature list; helpers inherit the browser's", () => {

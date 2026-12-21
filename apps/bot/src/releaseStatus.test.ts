@@ -246,9 +246,13 @@ test("macOS release edits one message through queued, stages, 60% bar, and Relea
   state.jobs[101] = [
     { name: "preflight", status: "completed", conclusion: "success" },
     { name: "checks", status: "completed", conclusion: "success" },
+    { name: "checks-macos", status: "completed", conclusion: "success" },
     { name: "build", status: "completed", conclusion: "success" },
+    { name: "port-sign", status: "completed", conclusion: "success" },
     { name: "sign", status: "completed", conclusion: "success" },
-    { name: "gpui-smoke", status: "in_progress", conclusion: null },
+    { name: "dmg", status: "completed", conclusion: "success" },
+    { name: "gpui-smoke", status: "completed", conclusion: "success" },
+    { name: "gpui-update-smoke", status: "in_progress", conclusion: null },
     { name: "publish", status: "queued", conclusion: null },
   ];
 
@@ -276,10 +280,15 @@ test("macOS release edits one message through queued, stages, 60% bar, and Relea
   state.jobs[101] = [
     { name: "preflight", status: "completed", conclusion: "success" },
     { name: "checks", status: "completed", conclusion: "success" },
+    { name: "checks-macos", status: "completed", conclusion: "success" },
     { name: "build", status: "completed", conclusion: "success" },
+    { name: "port-sign", status: "completed", conclusion: "success" },
     { name: "sign", status: "completed", conclusion: "success" },
+    { name: "dmg", status: "completed", conclusion: "success" },
     { name: "gpui-smoke", status: "completed", conclusion: "success" },
     { name: "publish", status: "completed", conclusion: "success" },
+    { name: "gpui-update-smoke", status: "completed", conclusion: "success" },
+    { name: "intel-publish", status: "in_progress", conclusion: null },
     { name: "iphone / release", status: "in_progress", conclusion: null },
   ];
 
@@ -494,6 +503,7 @@ test("failure and cancellation show Release paused without details, and reruns e
   state.jobs[401] = [
     { name: "preflight", status: "completed", conclusion: "success" },
     { name: "checks", status: "completed", conclusion: "success" },
+    { name: "checks-macos", status: "completed", conclusion: "success" },
     { name: "build", status: "completed", conclusion: "success" },
     { name: "sign", status: "in_progress", conclusion: null },
   ];
@@ -553,7 +563,7 @@ test("restart recovery edits the bot's existing status message instead of duplic
 test("ETag 304 caching, rate-limit backoff, and clean timer shutdown", async () => {
   let clock = Date.parse("2026-12-02T16:00:00Z");
   const channel = new FakeChannel();
-  const runsPath = "/repos/arko-browser/arko/actions/workflows/release.yml/runs";
+  const runsPath = "/repos/MistBreak/arko/actions/workflows/release.yml/runs";
   let forceRateLimit = false;
   let rateLimitHeaders: Record<string, string> = {};
 
@@ -651,7 +661,7 @@ test("zero-leak invariant strips all sensitive GitHub fields, URLs, SHAs, runner
           created_at: "2026-12-02T17:00:00Z",
           updated_at: "2026-12-02T17:00:30Z",
           html_url: "https://github.com/MistBreak/arko/actions/runs/987654321",
-          logs_url: "https://api.github.com/repos/arko-browser/arko/actions/runs/987654321/logs",
+          logs_url: "https://api.github.com/repos/MistBreak/arko/actions/runs/987654321/logs",
           head_sha: "deadbeef1234567890abcdef1234567890abcdef",
           head_branch: "secret/internal-hotfix-branch",
           actor: { login: "secret-maintainer-handle" },
@@ -863,7 +873,7 @@ test("anonymous polling budgets interval across all workflow and job requests an
       701: [{ name: "preflight", status: "in_progress", conclusion: null }],
     },
     overrides: {
-      "/repos/arko-browser/arko/actions/runs/701/jobs": () =>
+      "/repos/MistBreak/arko/actions/runs/701/jobs": () =>
         Response.json(
           { jobs: [{ name: "preflight", status: "in_progress", conclusion: null }] },
           { headers: { "X-RateLimit-Remaining": "8", "X-RateLimit-Reset": String(resetSeconds) } },
@@ -1040,7 +1050,7 @@ test("active runs pushed off page 1 keep polling by run ID until terminal", asyn
   const { fetcher } = makeGitHubMock({
     ...state,
     overrides: {
-      "/repos/arko-browser/arko/actions/runs/901": () =>
+      "/repos/MistBreak/arko/actions/runs/901": () =>
         Response.json({ event: "workflow_dispatch", ...byIdRun }),
     },
   });
@@ -1090,7 +1100,7 @@ test("completed success run renders terminal status even when jobs API returns 5
     },
     jobs: {},
     overrides: {
-      "/repos/arko-browser/arko/actions/runs/951/jobs": () => new Response("unavailable", { status: 503 }),
+      "/repos/MistBreak/arko/actions/runs/951/jobs": () => new Response("unavailable", { status: 503 }),
     },
   });
 
@@ -1635,9 +1645,9 @@ test("a failed release keeps its last measured progress when jobs are unavailabl
   const { fetcher } = makeGitHubMock({
     ...state,
     overrides: {
-      "/repos/arko-browser/arko/actions/runs/950/jobs": () =>
+      "/repos/MistBreak/arko/actions/runs/950/jobs": () =>
         jobsDown ? new Response("unavailable", { status: 503 }) : undefined,
-      "/repos/arko-browser/arko/actions/runs/951/jobs": () => new Response("unavailable", { status: 503 }),
+      "/repos/MistBreak/arko/actions/runs/951/jobs": () => new Response("unavailable", { status: 503 }),
     },
   });
   const tracker = new ReleaseStatusTracker(async () => channel, "tok", fetcher, () => clock);
@@ -1706,7 +1716,7 @@ test("ambiguous legacy embed stays unclaimed after one same-second run becomes t
       982: [{ name: "preflight", status: "in_progress", conclusion: null }],
     },
     overrides: {
-      "/repos/arko-browser/arko/actions/runs/982/jobs": () => {
+      "/repos/MistBreak/arko/actions/runs/982/jobs": () => {
         if (runBFails) {
           runBFails = false;
           return new Response("unavailable", { status: 503 });
@@ -1754,7 +1764,7 @@ test("failed Android and iOS runs render Release paused when jobs return 503 and
     },
     jobs: {},
     overrides: {
-      "/repos/arko-browser/arko/actions/runs/985/jobs": () => {
+      "/repos/MistBreak/arko/actions/runs/985/jobs": () => {
         if (failJobs) return new Response("unavailable", { status: 503 });
         return Response.json({
           jobs: [
@@ -1770,7 +1780,7 @@ test("failed Android and iOS runs render Release paused when jobs return 503 and
           ],
         });
       },
-      "/repos/arko-browser/arko/actions/runs/986/jobs": () => {
+      "/repos/MistBreak/arko/actions/runs/986/jobs": () => {
         if (failJobs) return new Response("unavailable", { status: 503 });
         return Response.json({
           jobs: [{ name: "publish", status: "completed", conclusion: "success" }],

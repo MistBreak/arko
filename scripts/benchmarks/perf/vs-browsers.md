@@ -3,6 +3,7 @@
 A cross-browser benchmark for mistbreak.github.io/arko on the release gate's rows (docs/perf/0.2.36-to-0.2.37.md) that can be
 measured the same way in any Chromium browser. Harness: `apps/browser/scripts/perf/xbench.mjs` (`--help`). Results:
 `apps/site/src/data/bench.json` (written by `xbench.mjs report`).
+Speedometer 3.1, which xbench doesn't run, has its own harness and write-up: [speedometer.md](speedometer.md).
 
 ## Results (2026-10-16)
 
@@ -110,7 +111,7 @@ so keys don't wake. xbench's CDP-driven switch doesn't click, so its row doesn't
 (Its switch, `ARKO_SWITCH_PREWARM`, went on 2026-10-26, after it shipped in 0.2.40.)
 
 **Same-site link click (GitHub issue #795, measured 2026-11-07).** A same-site click swaps the page's view, and the hide
-of the old one dropped its own compositor (ArkoCore hosts each page's NSView, so each has one) and its frame with it, so
+of the old one dropped its own compositor (ArdiaCore hosts each page's NSView, so each has one) and its frame with it, so
 the new view showed the page's root background until its first frame. Measured on a dev build in a hidden instance, the
 window recorded with ScreenCaptureKit at up to 120 fps, two same-site fixture pages with a white root and a full-page dark
 body, 10 link clicks a run: before `chromium-keep-old-frame-on-swap.patch`, 10 of 30 clicks showed the white root for

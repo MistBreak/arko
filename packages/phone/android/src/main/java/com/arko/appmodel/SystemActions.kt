@@ -1,4 +1,4 @@
-package com.mistbreak.github.io/arkomodel
+package com.arko.appmodel
 
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException

@@ -37,9 +37,9 @@ const OLD_TEST = {
   liveMock: "ARKO_LIVE_MOCK", calendarFixture: "ARKO_CALENDAR_FIXTURE",
 };
 const OLD_TEST_SWITCH = {
-  bluetoothChooser: "--arko-test-bluetooth-chooser", externalProtocolNoLaunch: "--arko-test-external-protocol-no-launch",
-  mediaRouteProvider: "--arko-test-media-route-provider", systemMediaPermission: "--arko-test-system-media-permission",
-  applyProfileGate: "--arko-apply-profile-gate",
+  bluetoothChooser: "--ardia-test-bluetooth-chooser", externalProtocolNoLaunch: "--ardia-test-external-protocol-no-launch",
+  mediaRouteProvider: "--ardia-test-media-route-provider", systemMediaPermission: "--ardia-test-system-media-permission",
+  applyProfileGate: "--ardia-apply-profile-gate",
 };
 const OLD_TRACE = { visibility: "ARKO_TRACE_VISIBILITY", pip: "ARKO_TRACE_PIP", pipZoom: "ARKO_PIP_ZOOM_TRACE" };
 
@@ -145,7 +145,7 @@ export function forBuild(binary, env) {
   for (const area of (ARKO_TRACE ?? "").split(",").filter(Boolean)) {
     if (OLD_TRACE[area]) out[OLD_TRACE[area]] = "1";
     if (area === "trafficLights" && data) out.ARKO_TRAFFIC_LIGHTS_LOG = `${data}/traffic-lights.log`;
-    if (area === "profileGate") switches.push("--arko-show-profile-gate");
+    if (area === "profileGate") switches.push("--ardia-show-profile-gate");
   }
   if (switches.length) out.ARKO_CHROMIUM_SWITCHES = [out.ARKO_CHROMIUM_SWITCHES, ...switches].filter(Boolean).join(" ");
   return out;

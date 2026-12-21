@@ -7,10 +7,10 @@
 #
 # The UUID and the offsets are what the crash records for the image: "Chromium Framework + 0x2e2334" is the offset
 # 0x2e2334 of that image's UUID, "Arko + 0x18828" is the offset 0x18828 of Arko's, and a leading + is accepted.
-# scripts/publish-engine.sh uploads ArkoCore-<tree:12>-uuids.txt (one "<uuid> <arch> <DWARF file>" row per image) and
-# ArkoCore-<tree:12>-symbols.tar.xz (the build's dSYMs) to each engine-<tree:12> prerelease; every Mac release and
+# scripts/publish-engine.sh uploads ArdiaCore-<tree:12>-uuids.txt (one "<uuid> <arch> <DWARF file>" row per image) and
+# ArdiaCore-<tree:12>-symbols.tar.xz (the build's dSYMs) to each engine-<tree:12> prerelease; every Mac release and
 # nightly v<version> carries Arko-<version>-uuids.txt and Arko-<version>-symbols.tar.xz, the app's own dSYM, packed
-# the same way. Intel builds have their own sidecars beside those (ArkoCore-<tree:12>-mac-x64-uuids.txt and
+# the same way. Intel builds have their own sidecars beside those (ArdiaCore-<tree:12>-mac-x64-uuids.txt and
 # Arko-<version>-x86_64-uuids.txt with their -symbols.tar.xz), and every lookup searches both architectures. Every
 # engine and app release is searched newest first, or --tag names one (engine-<tree:12> or v<version>). Each run
 # downloads into its own folder and moves only the image it checked into --cache (default dist/engine-symbols), under

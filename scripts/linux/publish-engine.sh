@@ -3,9 +3,9 @@ set -euo pipefail
 usage='usage: scripts/linux/publish-engine.sh --out <chromium out dir> --source <arko checkout> [--cpu x64|arm64] [--dest DIR] [--repo OWNER/NAME] [--upload]
 
 Packs a Linux Chromium build into the prebuilt engine archive CI fetches with
-packages/arkocore/scripts/fetch-engine.sh --arch linux-x86_64:
-ArkoCore-<key12>-linux-<cpu>.tar.xz and its .sha256, plus the symbols the
-stripping removes, ArkoCore-<key12>-linux-<cpu>-symbols.tar.xz and its .sha256
+packages/arkocore/scripts/fetch-engine.sh --arch linux-x86_64|linux-arm64:
+ArdiaCore-<key12>-linux-<cpu>.tar.xz and its .sha256, plus the symbols the
+stripping removes, ArdiaCore-<key12>-linux-<cpu>-symbols.tar.xz and its .sha256
 (scripts/linux/symbolize.py reads it), where key is the engine
 key of <source> (engine/engine-key.sh --platform linux),
 from a git checkout whose key paths are clean, or computed the same way over a
@@ -26,7 +26,7 @@ publishing refuses anything else, before and after stripping.
   --dest DIR       where the archive goes (default: a new temporary dir);
                    existing archives are never overwritten
   --repo SLUG      the GitHub repo for --upload (default: $ARKOCORE_PREBUILT_REPO
-                   or arko-browser/arko)
+                   or MistBreak/arko)
   --upload         create the engine-<key12> prerelease if needed, upload both
                    archives and their .sha256 files, and add the row to
                    packages/arkocore/prebuilt-engines-linux.tsv, or the arm64

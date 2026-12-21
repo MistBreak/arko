@@ -94,7 +94,7 @@ printf 'live\\t%s\\n' "$windows_feeds_live"
       TMPDIR: dirs.temp,
       LIBRARY,
       CORRUPT_READBACK: corruptReadback ? "1" : "",
-      REPO: "arko-browser/arko",
+      REPO: "MistBreak/arko",
       work,
       windows,
       stable_tag: "v0.2.51",
@@ -153,7 +153,7 @@ test("a feed that reads back wrong prints a restore command that survives spaces
   const calls = restore(dirs, output, "FAIL  v0.2.51 serves the windows-update-nightly.feed");
   const kept = join(dirs.temp, "windows-update-nightly.feed");
   assert.deepEqual(readFileSync(kept), envelope(7500));
-  assert.deepEqual(calls, [["release", "upload", "v0.2.51", "-R", "arko-browser/arko", "--clobber", kept]]);
+  assert.deepEqual(calls, [["release", "upload", "v0.2.51", "-R", "MistBreak/arko", "--clobber", kept]]);
 });
 
 test("a carried-over feed that reads back wrong is restored from the release it came from", (t) => {
@@ -164,7 +164,7 @@ test("a carried-over feed that reads back wrong is restored from the release it 
   const kept = join(dirs.temp, "windows-update-nightly.feed");
   assert.deepEqual(readFileSync(kept), envelope(7600, "0.2.52-nightly.1"));
   assert.deepEqual(calls[0].slice(0, 3), ["release", "download", "v0.2.51"]);
-  assert.deepEqual(calls.at(-1), ["release", "upload", "v0.2.52", "-R", "arko-browser/arko", "--clobber", kept]);
+  assert.deepEqual(calls.at(-1), ["release", "upload", "v0.2.52", "-R", "MistBreak/arko", "--clobber", kept]);
 });
 
 test("a listed live feed that isn't a signed envelope stops a publish whatever its channel", (t) => {

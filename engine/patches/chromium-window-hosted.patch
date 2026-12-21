@@ -1,18 +1,18 @@
 --- a/chrome/browser/ui/browser.cc
 +++ b/chrome/browser/ui/browser.cc
-@@ -612,7 +612,18 @@ void Browser::OnTabStripModelChanged(TabStripModel* tab_strip_model,
+@@ -613,7 +613,18 @@ void Browser::OnTabStripModelChanged(TabStripModel* tab_strip_model,
    OnActiveTabChanged(change, selection);
  }
  
-+// Arko: ArkoCore (engine/arkocore) keeps its windows open without tabs.
-+bool (*g_arko_keeps_window_without_tabs)(
++// Ardia: ArdiaCore (engine/ardiacore) keeps its windows open without tabs.
++bool (*g_ardia_keeps_window_without_tabs)(
 +    const BrowserWindowInterface* browser) = nullptr;
 +
  void Browser::TabStripEmpty() {
-+  // Arko: a window ArkoCore shows its own UI in stays open without tabs,
++  // Ardia: a window ArdiaCore shows its own UI in stays open without tabs,
 +  // unless it is closing.
-+  if (g_arko_keeps_window_without_tabs &&
-+      g_arko_keeps_window_without_tabs(this) &&
++  if (g_ardia_keeps_window_without_tabs &&
++      g_ardia_keeps_window_without_tabs(this) &&
 +      !UnloadController::From(this)->is_attempting_to_close_browser()) {
 +    return;
 +  }
@@ -25,18 +25,18 @@
  // found in the LICENSE file.
  
  #include "chrome/browser/ui/unload_controller.h"
-+#include "arko/core/ac_hooks.h"  // nogncheck
++#include "ardia/core/ac_hooks.h"  // nogncheck
  
  #include <algorithm>
  
-@@ -648,6 +649,12 @@ void UnloadController::OnTabStripModelChanged(
+@@ -690,6 +691,12 @@ void UnloadController::OnTabStripModelChanged(
  }
  
  void UnloadController::TabStripEmpty() {
-+  // Arko: see Browser::TabStripEmpty. The window stays open for new tabs.
++  // Ardia: see Browser::TabStripEmpty. The window stays open for new tabs.
 +  if (!is_attempting_to_close_browser() &&
-+      g_arko_keeps_window_without_tabs &&
-+      g_arko_keeps_window_without_tabs(browser_.get())) {
++      g_ardia_keeps_window_without_tabs &&
++      g_ardia_keeps_window_without_tabs(browser_.get())) {
 +    return;
 +  }
    // Set state_ here, so that extensions, etc, do not attempt to add tabs to the

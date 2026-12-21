@@ -207,7 +207,7 @@ def build_apple_library(scratch):
     modules = pathlib.Path(scratch) / 'modules'
     modules.mkdir()
     headers = ''.join(f'  header {json.dumps(str(CORE / "include" / name))}\n' for name in ('arko_core.h', 'arko_import.h'))
-    (modules / 'module.modulemap').write_text('module ArkoCoreRS {\n' + headers + '  export *\n}\n')
+    (modules / 'module.modulemap').write_text('module ArdiaCoreRS {\n' + headers + '  export *\n}\n')
     return modules, CORE / 'target/release/libarko_apple.a'
 
 

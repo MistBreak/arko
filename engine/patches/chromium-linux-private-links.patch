@@ -1,18 +1,18 @@
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -119,6 +119,11 @@
+@@ -121,6 +121,11 @@
  using content::WebContents;
  using WebExposedIsolationLevel = content::WebExposedIsolationLevel;
  
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-+bool (*g_arko_linux_off_the_record_navigation)(WebContents* source,
++bool (*g_ardia_linux_off_the_record_navigation)(WebContents* source,
 +                                                 const GURL& url) = nullptr;
 +#endif
 +
  namespace {
  
  struct AdditionalParams {
-@@ -879,6 +884,17 @@
+@@ -888,6 +893,17 @@
          params->browser->GetTabStripModel()->GetActiveWebContents();
    }
  
@@ -20,8 +20,8 @@
 +  if (params->disposition == WindowOpenDisposition::kOffTheRecord &&
 +      !params->contents_to_insert && params->source_contents &&
 +      !params->is_renderer_initiated && params->user_gesture &&
-+      g_arko_linux_off_the_record_navigation &&
-+      g_arko_linux_off_the_record_navigation(params->source_contents,
++      g_ardia_linux_off_the_record_navigation &&
++      g_ardia_linux_off_the_record_navigation(params->source_contents,
 +                                              params->url)) {
 +    return nullptr;
 +  }

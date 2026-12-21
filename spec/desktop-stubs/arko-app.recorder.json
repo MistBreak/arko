@@ -1,0 +1,6 @@
+{
+  "source": "crates/arko-app/src/recorder/platform.rs",
+  "stubs": {
+    "can_record": "tracked:#5077"
+  }
+}

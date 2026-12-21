@@ -1,6 +1,6 @@
-ArkoCore registers its own extension management policy providers on every profile's ManagementPolicy, before
-the profile loads any extension (//chrome/browser/arko, ac_scripts_policy.cc). Not a GN dependency: the function
-resolves at link time in the binary we build (ArkoCore's chrome_dll links that target).
+ArdiaCore registers its own extension management policy providers on every profile's ManagementPolicy, before
+the profile loads any extension (//chrome/browser/ardia, ac_scripts_policy.cc). Not a GN dependency: the function
+resolves at link time in the binary we build (ArdiaCore's chrome_dll links that target).
 
 --- a/chrome/browser/extensions/chrome_extension_system.cc
 +++ b/chrome/browser/extensions/chrome_extension_system.cc
@@ -8,7 +8,7 @@ resolves at link time in the binary we build (ArkoCore's chrome_dll links that t
  
  static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
  
-+namespace arko {
++namespace ardia {
 +void RegisterManagementPolicyProviders(Profile* profile,
 +                                        extensions::ManagementPolicy* policy);
 +}
@@ -21,7 +21,7 @@ resolves at link time in the binary we build (ArkoCore's chrome_dll links that t
      management_policy_->RegisterProvider(extension_install_policy_service);
    }
 +
-+  arko::RegisterManagementPolicyProviders(profile_, management_policy_.get());
++  ardia::RegisterManagementPolicyProviders(profile_, management_policy_.get());
  }
  
  void ChromeExtensionSystem::Shared::InitInstallGates() {

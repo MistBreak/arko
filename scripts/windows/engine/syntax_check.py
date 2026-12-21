@@ -3,7 +3,7 @@
 from the out dir's .ninja files with -fsyntax-only, so nothing under out/ is written and siso's state is untouched.
 Use it when the Windows tree is behind the checkout (its //arko/win copy or its series is older) and a full
 04-series.sh plus 05-build.sh would rebuild far more than the change: this checkout's scripts/windows/engine/src,
-engine/arkocore-linux/src and engine/arkocore-desktop/src are searched before the tree's own copies, so the
+engine/ardiacore-linux/src and engine/ardiacore-desktop/src are searched before the tree's own copies, so the
 checkout's headers win. A //arko/win source is named by its path under scripts/windows/engine/src (arko/win/...);
 any other file is checked as the tree source named by --as, so a patched scratch copy of a Chromium file compiles
 with that file's flags (and the same shadowing, for its //arko includes). The source goes last, after --, because
@@ -30,7 +30,7 @@ from pathlib import Path
 MODULE_FLAGS = {"-fmodules", "/clang:-fno-implicit-module-maps", "-fno-implicit-modules",
                 "-fmodules-local-submodule-visibility"}
 DROPPED_PREFIXES = ("-fmodule-file=", "-fmodule-map-file=", "-fmodule-name=", "/Fo", "/Fd", "/showIncludes")
-SHADOWED_ROOTS = ("scripts/windows/engine/src", "engine/arkocore-linux/src", "engine/arkocore-desktop/src")
+SHADOWED_ROOTS = ("scripts/windows/engine/src", "engine/ardiacore-linux/src", "engine/ardiacore-desktop/src")
 
 
 def ninja_variables(path):

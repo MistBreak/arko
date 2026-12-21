@@ -51,8 +51,9 @@ Counted per file.
 **`page_script.js`, parsed the same way:**
 - listeners: `addEventListener` called as a member, optionally, as the global `addEventListener(…)`, or through an
   alias bound as above (for example `const { addEventListener: listen } = EventTarget.prototype`), called directly, with
-  `.call`, or with `apply(alias, target, [name, …])`/`Reflect.apply`. A literal event name gets its own row; every call,
-  computed names included, counts toward the pinned total.
+  `.call`, or with `apply(alias, target, [name, …])`/`Reflect.apply`. A literal event name gets its own row.
+  The table counts aliases destructured from object arguments separately, whether the caller passes the object
+  inline or through a variable. Both counts include computed names.
 - messages: calls to a function named `send` or `post`, or to an alias of one bound as above, including a property of
   a locally declared object (`const bridge = { publish: send }; bridge.publish(…)`). A literal kind (string or template
   literal without substitutions) gets its own row; every call counts toward the pinned total.
@@ -70,8 +71,8 @@ resolved, and destructured aliases and computed names in these scripts are not g
 WebKit script message handlers (`method(userContentController:didReceiveScriptMessage:…)` or the same selector in
 `sel!(…)`), of URL scheme handlers (`webView:startURLSchemeTask:`) and of `ExternalPaths`/`ExternalItems` (files, links
 and text dropped or pasted from another app); a row per `impl Adapter for <Type>` sync adapter; and per area, a count
-of the control socket's `MethodSpec` entries in `control_protocol.rs` and its `SocketMethod` table entries in
-`control_ops/` (by the area before the first dot of `name`). Other Rust entry points (plugin channel
+of the control socket's `MethodSpec` entries in `control_protocol.rs` and its `SocketMethod` table
+entries in `control_ops/` (by the area before the first dot of the method name). Other Rust entry points (plugin channel
 methods, page message kinds inside a handler, Apple Events) need a hand-kept row.
 
 **Other tables, by pattern:** `ShellEvents.Channel` cases, exported sync adapters, `case "…":` in the plugin channel,
@@ -179,7 +180,7 @@ tests:
   `ArkoWebView+PageMessages.mm`, WebKit's `frameInfo` checks, the control socket's peer check, plugin pin and archive
   verification (`packages/shell/plugin-tests`), import readers (`packages/import`), native messaging cleanup and the
   launch environment. The boundary table lists them so a change there is still reviewed.
-- Linux's and Windows' native sinks. The Linux C++ guard has its own scenarios in `engine/arkocore-linux/tests`;
+- Linux's and Windows' native sinks. The Linux C++ guard has its own scenarios in `engine/ardiacore-linux/tests`;
   on Windows only the pure policies in `scripts/windows/engine/tests` (the updater, window policy and `tab.command`
   `evaluate` reply) run here, from `hostileInputs.test.mjs`, and the rest of the host needs a Windows build.
 - Anything that needs a real origin, such as the Chrome Web Store helper, or an OS prompt.

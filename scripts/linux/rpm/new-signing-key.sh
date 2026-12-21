@@ -17,7 +17,7 @@ and the key'"'"'s fingerprint. It never uploads anything or sets a secret: store
 the private key as the LINUX_RPM_GPG_PRIVATE_KEY repository secret yourself,
 then delete the file:
 
-  gh secret set LINUX_RPM_GPG_PRIVATE_KEY -R arko-browser/arko < <private file>
+  gh secret set LINUX_RPM_GPG_PRIVATE_KEY -R MistBreak/arko < <private file>
 
 It writes every public key first, keeping a copy of each file it replaces, and
 the private key last: when anything fails, every public key file is put back as

@@ -1,6 +1,6 @@
 package com.arko.phone
 
-import com.mistbreak.github.io/arkomodel.SystemLink
+import com.arko.appmodel.SystemLink
 import com.arko.sync.WorkManagerSyncScheduler
 
 object SyncOffer {

@@ -68,7 +68,7 @@ static CGImageRef CreateSRGBFrame(CGImageRef picture, NSMutableData *__autorelea
   return frame;
 }
 
-void ACCaptureTakeFrame(ArkoCoreTab *tab, ACCaptureReply reply) {
+void ACCaptureTakeFrame(ArdiaCoreTab *tab, ACCaptureReply reply) {
   NSView *page = tab.view;
   if (!page.window || page.isHiddenOrHasHiddenAncestor) {
     reply(@{@"taken" : @NO}, nil, nil);

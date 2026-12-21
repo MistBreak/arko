@@ -7,7 +7,7 @@ import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import { lookup } from "./lookup.js";
 
-export const REPOSITORY = "arko-browser/arko";
+export const REPOSITORY = "MistBreak/arko";
 export const REPOSITORY_URL = `https://github.com/${REPOSITORY}`;
 const run = promisify(execFile);
 const REF = "refs/heads/main";

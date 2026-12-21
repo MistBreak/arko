@@ -13,7 +13,7 @@ public enum SharedScript: String, Sendable {
   var global: String {
     switch self {
     case .sync: "ArkoSync"
-    case .core: "ArkoCore"
+    case .core: "ArdiaCore"
     }
   }
 }

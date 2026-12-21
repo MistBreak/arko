@@ -19,8 +19,9 @@ const mem1 = pick("memory-1");
 const powerScroll = pick("power-scroll");
 const powerSwitch = pick("power-switch");
 
-const title = "Arko vs Helium (2026) · Same privacy patches, Arc’s sidebar & faster launch";
-const description = `Arko vs Helium head-to-head on Mac (${cmp.date}): ${launchWin?.deltaText} cold launch (${launchWin?.arkoText} vs ${launchWin?.rivalText}), ${mem1?.deltaText} at 1 tab, ${powerScroll?.deltaText} scrolling power, plus Arc’s vertical sidebar, one-click Arc import, encrypted Sync, arko CLI, and iPhone & Android apps.`;
+const title = "Arko vs Helium · Features and Mac benchmarks";
+const description =
+  "Compare Arko and Helium on tabs, privacy, extensions and sync. See measured startup time, memory use and power consumption on the same Mac.";
 
 const highlights = [
   { figure: launchWin?.deltaText ?? "1.6× faster", label: `Cold launch to window (${launchWin?.arkoText} vs ${launchWin?.rivalText})` },
@@ -31,10 +32,10 @@ const highlights = [
 
 const featureRows = [
   { label: "Privacy foundation", arko: "Helium’s privacy patches + full uBlock Origin built in", helium: "Helium privacy patches + uBlock Origin" },
-  { label: "Sidebar & workspace UX", arko: "Arc vertical sidebar, spaces, nested folders, favorites, 3-pane Split View, Peek, Little Arko", helium: "Classic horizontal tabs" },
-  { label: "One-click Arc migration", arko: "Spaces, pinned tabs, nested folders, splits, themes, passwords, cookies, ATC rules", helium: "Standard Chromium import" },
-  { label: "Visual craft & themes", arko: "Dia-inspired look, per-profile gradient themes, optional Arc layout", helium: "Minimal Chromium chrome" },
-  { label: "End-to-end encrypted Sync", arko: "Syncs via your own iCloud Drive or local folder — zero Arko server", helium: "Local only" },
+  { label: "Tabs and workspaces", arko: "Arc vertical sidebar, spaces, nested folders, favorites, 3-pane Split View, Peek, Little Arko", helium: "Classic horizontal tabs" },
+  { label: "Import from Arc", arko: "Spaces, pinned tabs, nested folders, splits, themes, passwords, cookies, ATC rules", helium: "Standard Chromium import" },
+  { label: "Layout and themes", arko: "Gradient themes for each profile and an optional Arc layout", helium: "Minimal Chromium chrome" },
+  { label: "End-to-end encrypted Sync", arko: "iCloud Drive or a folder you choose", helium: "Local only" },
   { label: "Agent automation", arko: "Official arko CLI (arko browse & arko computer) for Claude Code & Codex", helium: "Manual DevTools" },
   { label: "Mobile companion apps", arko: "iPhone & iPad (TestFlight) + Android (signed APK)", helium: "Desktop only" },
   { label: "Desktop platforms", arko: "macOS, Windows (x64 & Arm64), Linux (x86-64)", helium: "macOS, Windows, Linux" },
@@ -44,16 +45,16 @@ const faq = [
   {
     question: "Does Arko include Helium’s privacy patches?",
     answer:
-      "Yes. Arko builds directly on Chromium with Helium’s privacy patches and full uBlock Origin built in, stripping Google’s background services while adding Arc’s sidebar, Dia’s polish, and native Mac performance.",
+      "Yes. Arko uses Helium’s Chromium patches to remove Google background services. It also includes uBlock Origin.",
   },
   {
     question: "How does Arko perform against Helium?",
-    answer: `On ${cmp.machine} (${cmp.date}), Arko beat Helium in ${cmp.wins} of ${cmp.total} interleaved tests — including ${launchWin?.deltaText} cold launch (${launchWin?.arkoText} vs ${launchWin?.rivalText}), ${mem1?.deltaText} at 1 tab (${mem1?.arkoText} vs ${mem1?.rivalText}), ${powerScroll?.deltaText} while scrolling, and higher Speedometer 3 score.`,
+    answer: `On ${cmp.machine} (${cmp.date}), Arko beat Helium in ${cmp.wins} of ${cmp.total} interleaved tests — including ${launchWin?.deltaText} cold launch (${launchWin?.arkoText} vs ${launchWin?.rivalText}), ${mem1?.deltaText} at 1 tab (${mem1?.arkoText} vs ${mem1?.rivalText}) and ${powerScroll?.deltaText} while scrolling.`,
   },
   {
-    question: "Why pick Arko if you like Helium’s clean Chromium philosophy?",
+    question: "What does Arko add to Helium’s foundation?",
     answer:
-      "You keep the same fast, de-Googled, ad-free Chromium core with zero built-in AI, and gain Arc’s vertical sidebar, one-click Arc migration, gradient themes, encrypted iCloud/folder Sync, iPhone & Android apps, and the official arko CLI for your coding agents.",
+      "Arko adds a sidebar with nested folders, Arc import and encrypted sync with your phone. The optional CLI lets you automate browser tasks.",
   },
 ];
 
@@ -69,12 +70,9 @@ const jsonLd = [
   <main id="main">
     <section class="intro" aria-labelledby="vs-helium-title">
       <div class="wrap">
-        <p class="label kicker">Head-to-head comparison · {cmp.date}</p>
         <h1 class="poster" id="vs-helium-title">Arko vs Helium.</h1>
         <p class="lede">
-          Arko builds on Helium’s own de-Googled Chromium privacy patches and full uBlock Origin, adding Arc’s sidebar, Dia’s
-          polish, one-click Arc migration, encrypted Sync, mobile apps, and the <code>arko</code> CLI — winning {cmp.wins} of{" "}
-          {cmp.total} interleaved Mac benchmarks against Helium.
+          Both browsers include uBlock Origin and share Helium’s privacy patches. Arko adds vertical tabs, Arc import and encrypted sync with your phone. Arko led in {cmp.wins} of {cmp.total} tests on the same Mac.
         </p>
         <div class="cta">
           <DownloadButton location="vs_helium" />
@@ -96,7 +94,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="features-title">
       <div class="wrap">
-        <h2 class="poster" id="features-title">Features &amp; architecture</h2>
+        <h2 class="poster" id="features-title">How the browsers differ</h2>
         <div class="table-wrap">
           <table class="cmp">
             <colgroup>
@@ -129,7 +127,7 @@ const jsonLd = [
 
     <section class="block" aria-labelledby="bench-title">
       <div class="wrap">
-        <h2 class="poster" id="bench-title">All {cmp.total} measured benchmarks</h2>
+        <h2 class="poster" id="bench-title">Results from {cmp.total} tests</h2>
         <p class="note">
           Measured on {cmp.machine} ({cmp.date}). {cmp.arkoVersion} vs {cmp.rivalVersion}. Interleaved cold runs, medians of
           repeated runs.{" "}

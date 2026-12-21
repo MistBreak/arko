@@ -8,7 +8,7 @@ version="${2:?$usage}"
 build="${3:?$usage}"
 out="${4:?$usage}"
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
-repo="arko-browser/arko"
+repo="MistBreak/arko"
 die() { echo "error: $*" >&2; exit 1; }
 case "$out" in *.tar.xz) ;; *) die "$out doesn't end in .tar.xz" ;; esac
 [ ! -e "$out" ] || die "$out already exists"

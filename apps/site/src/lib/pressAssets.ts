@@ -27,6 +27,8 @@ export const MARK_SVGS: Record<string, string> = {
 const svgToPng = (svg: string) => sharp(Buffer.from(svg), { density: 144 }).resize({ width: 2048 }).png({ compressionLevel: 9 }).toBuffer();
 
 const builders: Record<string, () => Promise<Buffer> | Buffer> = {
+  "arko-app-icon.svg": () =>
+    readFileSync(`${siteRoot}/src/assets/app-icon.svg`),
   "arko-app-icon.png": () =>
     readFileSync(`${repoRoot}/crates/arko-app/resources/AppIcon.appiconset/icon_512x512_2x.png`),
   "arko-mark-painted.png": () =>
