@@ -740,6 +740,12 @@ else
   run plutil -replace CFBundleIdentifier -string com.arko.browser "$contents/Info.plist"
   app_name=Arko
 fi
+chat_bundle="$contents/Resources/Plugins/arko-chat"
+run mkdir -p "$chat_bundle/src"
+run cp "$repo/extras/plugins/arko-chat/plugin.json" "$chat_bundle/"
+for module in chat.ts panel.tsx run.ts; do
+  run cp "$repo/extras/plugins/arko-chat/src/$module" "$chat_bundle/src/"
+done
 run cp "$crate/resources/Arko.sdef" "$contents/Resources/Arko.sdef"
 if [[ $dry -eq 0 ]]; then
   xmllint --noout "$contents/Resources/Arko.sdef"

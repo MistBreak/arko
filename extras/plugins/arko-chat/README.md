@@ -1,6 +1,6 @@
 # Arko Chat
 
-将整个 `arko-chat` 文件夹复制到 `~/.config/arko/plugins/`，重新打开 Arko，在「设置 → 插件」查看权限并启用 Arko Chat。启用插件或重启浏览器后，普通窗口右侧会自动展开 Arko Chat。点击顶部地址栏右侧的「AI」可收起或重新打开对话框。若看不到按钮，请在「设置 → 外观」关闭极简模式，并将地址栏设为顶部工具栏。切换工具、关闭面板或新建对话会清空当前会话。
+macOS 版 Arko 随应用提供 Chat，普通窗口启动后默认显示右侧面板。点击顶部地址栏右侧的「AI」可收起或重新打开。若希望以后启动时不再显示，在「设置 → 插件」关闭 Arko Chat，重新启用也在这里操作。若看不到顶部按钮，请在「设置 → 外观」关闭极简模式，并将地址栏设为顶部工具栏。切换工具、关闭面板或新建对话会清空当前会话。只有发送消息时才会启动所选工具。
 
 ## 使用本机工具
 
@@ -26,3 +26,7 @@
 ## 检查
 
 在本目录运行 `bun test`。测试使用模拟进程事件，无需登录或调用模型。
+
+## macOS 打包
+
+打包脚本将清单和三个源码模块放在 `Contents/Resources/Plugins/arko-chat`。插件管理器只对内容校验通过的内置副本提供默认开启状态。旧版同名插件继续保留在原目录。修改清单或运行时代码后，请按 `plugins/official/tree.rs` 的目录摘要格式更新 `crates/arko-app/src/plugins/v3/bundled.rs` 中的 `PAYLOAD`，并运行 `packaged_chat_supersedes_old_copies_and_respects_disable`。

@@ -8,6 +8,11 @@ legacy manifest 2 plugin host. Code: `crates/arko-app/src/plugins/v3/`.
 - `<data>/Plugins/<id>/plugin.json` (installed copies, `Manager::install_from`)
 - `~/.config/arko/plugins/<id>/plugin.json` (development folders, shared with manifest 2)
 
+On macOS, the app also ships Arko Chat in `Contents/Resources/Plugins/arko-chat`.
+The verified copy takes precedence over same-ID installed and development folders. Its right dock opens
+by default in regular windows. Only an explicit send starts a model process. Turning it off in Settings
+persists across launches. Default access applies only to the verified in-memory modules.
+
 Discovery only takes folders whose `plugin.json` says `"manifest": 3`, and manifest 2 discovery
 (`PluginFolders::list`) skips those folders, so one folder never loads twice. An installed copy wins
 over a config folder with the same id. The id must equal the folder name.

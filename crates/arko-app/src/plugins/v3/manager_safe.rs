@@ -210,6 +210,7 @@ impl Manager {
         self.plugins
             .lock()
             .iter()
+            .filter(|(id, _)| !self.is_bundled(id))
             .filter_map(|(id, entry)| match &entry.running {
                 Some(running) => Some(Tracked {
                     id: id.clone(),
@@ -250,7 +251,7 @@ impl Manager {
     }
 
     pub fn plugins_would_run(&self) -> bool {
-        let found = super::super::discovery::discover(&self.roots());
+        let found = self.discovered();
         let book = self.book.lock();
         found.iter().any(|found| {
             found.manifest.as_ref().is_ok_and(|manifest| {

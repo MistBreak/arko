@@ -94,6 +94,7 @@ impl IntactCacheEntry {
 }
 
 pub struct Manager {
+    bundled: Option<super::bundled::Bundled>,
     config: ManagerConfig,
     env: Arc<dyn V3Env>,
     ui: Arc<dyn UiSink>,
@@ -147,11 +148,17 @@ impl Manager {
         env: Arc<dyn V3Env>,
         ui: Arc<dyn UiSink>,
     ) -> Arc<Self> {
-        let book = if config.persist_grants {
+        let mut book = if config.persist_grants {
             GrantBook::load(&config.data_dir)
         } else {
             GrantBook::in_memory()
         };
+        let bundled = super::bundled::Bundled::packaged();
+        if let Some(plugin) = &bundled
+            && let Ok(manifest) = &plugin.found.manifest
+        {
+            book.default_on(manifest);
+        }
         let pillar_shared =
             pillars::Shared::new(&config.data_dir, Arc::clone(&env), config.persist_grants);
         let programs = Arc::new(super::programs::Linker::new(
@@ -168,6 +175,7 @@ impl Manager {
             &discovery::roots(&config.data_dir, &config.config_dir)[1].0,
         );
         Arc::new(Manager {
+            bundled,
             config,
             env,
             ui,
@@ -520,7 +528,7 @@ impl Manager {
             (entry.found.dir.clone(), entry.found.source, manifest)
         };
         let (manifest, launch_pin) = self.runtime_manifest(id, &dir, manifest)?;
-        let effective = {
+        let mut effective = {
             let book = self.book.lock();
             let grants = book
                 .get(id)
@@ -529,6 +537,9 @@ impl Manager {
         };
         if !effective.enabled {
             return Err("it's turned off or asks for new access".into());
+        }
+        if source == Source::Bundled {
+            effective.private_windows = false;
         }
         self.refresh_official_approval(id, &manifest, launch_pin.is_some());
         let storage_dir = host::storage::storage_dir(&self.config.data_dir, id);
@@ -586,7 +597,11 @@ impl Manager {
                     )
                 }),
         );
-        let mut config = RuntimeConfig::new(Arc::new(DirectorySource::new(dir.clone())))
+        let modules_source: Arc<dyn arko_shell::ModuleSource> = match &self.bundled {
+            Some(plugin) if plugin.found.id == id => plugin.modules.clone(),
+            _ => Arc::new(DirectorySource::new(dir.clone())),
+        };
+        let mut config = RuntimeConfig::new(modules_source)
             .widgets(Arc::new(widgets))
             .image_loader(super::image_loader::plugin_image_loader(
                 &ctx,

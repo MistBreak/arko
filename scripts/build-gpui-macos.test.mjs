@@ -323,6 +323,17 @@ test("a dev bundle compiles the Debug icon instead and is named Arko Dev", onMac
   assert.match(steps, /CFBundleDisplayName -string Arko\\ Dev/);
 });
 
+test("the macOS app includes the Arko Chat manifest and runtime modules", onMac, (t) => {
+  const { app } = realPackage(t, ["--brand", "release"]);
+  const packaged = join(app, "Contents/Resources/Plugins/arko-chat");
+  const source = join(root, "extras/plugins/arko-chat");
+  assert.deepEqual(readdirSync(packaged).sort(), ["plugin.json", "src"]);
+  assert.deepEqual(readdirSync(join(packaged, "src")).sort(), readdirSync(join(source, "src")).sort());
+  for (const name of ["plugin.json", ...readdirSync(join(source, "src")).map((file) => join("src", file))]) {
+    assert.deepEqual(readFileSync(join(packaged, name)), readFileSync(join(source, name)));
+  }
+});
+
 test("real release packaging copies Assets.car and AppIcon.icns and sets both icon keys in Info.plist", onMac, (t) => {
   const { app } = realPackage(t, ["--brand", "release"]);
   const resources = join(app, "Contents/Resources");

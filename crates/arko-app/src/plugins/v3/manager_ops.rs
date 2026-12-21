@@ -154,6 +154,9 @@ impl Manager {
         let mut manifest =
             super::super::manifest::parse(&text).map_err(|problems| problems.join("; "))?;
         super::super::extension_access::load(source, &mut manifest)?;
+        if self.is_bundled(&manifest.id) {
+            return Err("This plugin ships with Arko and cannot be replaced.".into());
+        }
         let target = self.roots()[0].0.join(&manifest.id);
         let _serial = self.lifecycle.lock();
         self.stop_locked(&manifest.id, false);
@@ -178,6 +181,9 @@ impl Manager {
     pub(super) fn uninstall_locked(&self, id: &str) -> Result<(), String> {
         if !valid_id(id) {
             return Err(format!("{id:?} isn't a plugin id"));
+        }
+        if self.is_bundled(id) {
+            return Err("This plugin ships with Arko. Turn it off in Settings instead.".into());
         }
         self.disable_locked(id);
         self.unlink_programs(id, true);
@@ -561,8 +567,15 @@ impl Manager {
             .and_then(|running| running.pillars.clone())
     }
 
+    pub(super) fn is_bundled(&self, id: &str) -> bool {
+        self.bundled.as_ref().is_some_and(|p| p.found.id == id)
+    }
+
     pub(super) fn discovered(&self) -> Vec<super::super::discovery::Found> {
         let mut found = super::super::discovery::discover(&self.roots());
+        if let Some(plugin) = &self.bundled {
+            plugin.overlay(&mut found);
+        }
         let known = self
             .plugins
             .lock()

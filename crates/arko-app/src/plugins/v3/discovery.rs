@@ -10,6 +10,7 @@ pub const MAX_V3_PLUGINS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
+    Bundled,
     Installed,
     Config,
 }

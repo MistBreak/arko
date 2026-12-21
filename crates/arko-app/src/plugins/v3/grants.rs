@@ -115,6 +115,7 @@ struct Stored {
 }
 
 pub struct GrantBook {
+    bundled: Option<(String, Grants)>,
     path: Option<PathBuf>,
     plugins: BTreeMap<String, Grants>,
     landed: u64,
@@ -123,6 +124,7 @@ pub struct GrantBook {
 impl GrantBook {
     pub fn in_memory() -> Self {
         GrantBook {
+            bundled: None,
             path: None,
             plugins: BTreeMap::new(),
             landed: 0,
@@ -140,6 +142,7 @@ impl GrantBook {
             .filter(|(id, _)| super::manifest::valid_id(id))
             .collect();
         GrantBook {
+            bundled: None,
             path: Some(path),
             plugins,
             landed: 0,
@@ -150,8 +153,18 @@ impl GrantBook {
         self.landed
     }
 
+    pub(super) fn default_on(&mut self, manifest: &ManifestV3) {
+        self.bundled = Some((
+            manifest.id.clone(),
+            Grants::all_access(manifest.capability_hash(), Activation::Enabled),
+        ));
+    }
+
     pub fn get(&self, id: &str) -> Option<&Grants> {
-        self.plugins.get(id)
+        self.plugins.get(id).or_else(|| {
+            let (name, grants) = self.bundled.as_ref()?;
+            (name == id).then_some(grants)
+        })
     }
 
     pub fn set(
@@ -223,7 +236,7 @@ impl GrantBook {
     }
 
     pub fn turn_off(&mut self, id: &str) -> Result<bool, String> {
-        let Some(mut grants) = self.plugins.get(id).cloned() else {
+        let Some(mut grants) = self.get(id).cloned() else {
             return Ok(false);
         };
         if !grants.is_enabled() {
@@ -260,9 +273,15 @@ impl GrantBook {
             self.landed += 1;
             return Ok(());
         };
+        let mut plugins = self.plugins.clone();
+        if let Some((id, _)) = &self.bundled
+            && plugins.get(id).is_some_and(Grants::is_enabled)
+        {
+            plugins.remove(id);
+        }
         let stored = Stored {
             version: 1,
-            plugins: self.plugins.clone(),
+            plugins,
         };
         let written = serde_json::to_vec_pretty(&stored)
             .map_err(std::io::Error::other)
