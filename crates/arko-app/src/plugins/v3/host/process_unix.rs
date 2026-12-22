@@ -373,6 +373,25 @@ fn merged(login: &str, current: &str) -> String {
     seen.join(":")
 }
 
+fn fallback_bins(home: Option<&Path>) -> String {
+    let mut dirs = Vec::new();
+    if let Some(home) = home {
+        for suffix in [".local/bin", ".bun/bin", ".cargo/bin"] {
+            dirs.push(home.join(suffix).to_string_lossy().into_owned());
+        }
+    }
+    for system in [
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+    ] {
+        dirs.push(system.to_owned());
+    }
+    dirs.join(":")
+}
+
 fn login_output(text: &str) -> Option<String> {
     let (_, rest) = text.rsplit_once(PATH_MARK)?;
     let (path, _) = rest.split_once(PATH_END)?;
@@ -466,9 +485,10 @@ pub fn login_path() -> Option<String> {
             {
                 return Some(current);
             }
+            let fallback = fallback_bins(crate::plugins::folders::home_dir().as_deref());
             Some(match ask_login_shell() {
-                Some(login) => merged(&login, &current),
-                None => current,
+                Some(login) => merged(&merged(&login, &current), &fallback),
+                None => merged(&current, &fallback),
             })
         })
         .clone()
@@ -552,6 +572,11 @@ pub(crate) mod tests {
     #[test]
     fn the_merged_search_path_keeps_order_and_drops_repeats() {
         assert_eq!(merged("/a:/b", "/b:/c::"), "/a:/b:/c");
+        let with_home = merged("/usr/bin", &fallback_bins(Some(Path::new("/Users/tester"))));
+        assert_eq!(
+            with_home,
+            "/usr/bin:/Users/tester/.local/bin:/Users/tester/.bun/bin:/Users/tester/.cargo/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/bin"
+        );
     }
 
     fn pid_gone(pid: i32) -> bool {
