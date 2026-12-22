@@ -2,7 +2,7 @@
   "manifest": 3,
   "id": "arko-chat",
   "name": "Arko Chat",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "main": "src/panel.tsx",
   "description": "在右侧与本机 AI 工具或本地模型服务对话，按需分享页面，确认后操作浏览器。",
   "capabilities": {

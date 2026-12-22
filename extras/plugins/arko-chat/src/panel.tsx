@@ -1,6 +1,6 @@
 import type { ViewContext } from "arko/ui";
 import { registerDock, unregister, notify } from "arko/chrome";
-import { Favicon, Icon, LiquidGlass, Markdown, TextInput } from "arko/widgets";
+import { Favicon, Icon, LiquidGlass, Markdown, TextInput, ToolbarPill } from "arko/widgets";
 import { active, activeChanged, open, updated } from "arko/tabs";
 import { call } from "arko/browser";
 import {
@@ -37,12 +37,10 @@ let handle = 0,
 let generation = 0;
 let current: { result: Promise<string>; stop: () => void } | undefined;
 const watchers = new Map<number, (shown: boolean) => void>();
-const toolbarPill =
-  "flex flex-row shrink-0 items-center justify-center gap-1.5 w-16 h-7 rounded-full border text-xs font-medium whitespace-nowrap cursor-pointer ";
 const headerIconButton =
-  "flex items-center justify-center size-7 rounded-lg hover:bg-surface-hover active:bg-selected cursor-pointer";
+  "flex items-center justify-center size-7 rounded-full hover:bg-surface-hover active:bg-selected cursor-pointer";
 const starterPill =
-  "flex flex-row items-center justify-center gap-2 h-9 px-4 rounded-full bg-surface/80 hover:bg-surface-hover active:bg-selected border border-border/60 shadow-2xs text-[13px] text-foreground cursor-pointer";
+  "flex flex-row items-center justify-center gap-2 h-9 px-4 rounded-full bg-surface/85 hover:bg-surface-hover active:bg-selected border border-border/60 hover:border-border shadow-2xs text-[13px] text-foreground cursor-pointer";
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function isWebTab(tab: Tab | null | undefined): tab is Tab {
@@ -124,20 +122,7 @@ export function Toolbar(_props?: {}, cx?: ViewContext<{}>) {
     }
     watchers.set(cx.viewId, setShown);
   }
-  return (
-    <div
-      class={
-        toolbarPill +
-        (shown
-          ? "bg-foreground hover:opacity-90 border-foreground text-background"
-          : "bg-surface/90 hover:bg-surface-hover border-border/60 text-foreground")
-      }
-      onClick={() => void toggle()}
-    >
-      <Icon name="Sparkles" size={12} color={shown ? "background" : "accent"} />
-      <div>Chat</div>
-    </div>
-  );
+  return <ToolbarPill icon="Sparkles" label="Chat" active={shown} onClick={() => void toggle()} />;
 }
 
 async function capture(tab: Tab) {
@@ -380,26 +365,21 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
 
   return (
     <div class="relative flex flex-col size-full bg-background text-foreground">
-      <div
-        class={
-          "flex flex-row items-center justify-between shrink-0 h-[41px] pl-2.5 pr-2 " +
-          (messages.length ? "border-b border-border/50" : "")
-        }
-      >
+      <div class="flex flex-row items-center justify-between shrink-0 h-[41px] pl-2.5 pr-2 bg-surface/30 border-b border-border/45">
         <div
-          class="flex flex-row items-center gap-1.5 h-7 px-2.5 rounded-lg hover:bg-surface-hover active:bg-selected cursor-pointer min-w-0"
+          class="flex flex-row items-center gap-1.5 h-7 pl-2.5 pr-2 rounded-full bg-surface/65 hover:bg-surface-hover active:bg-selected border border-border/50 hover:border-border/85 cursor-pointer min-w-0"
           onClick={() => !busy && show(!menu)}
         >
           <div class={dotClass(providerInfo?.state)} />
-          <div class="text-[13px] font-medium text-foreground truncate">{provider}</div>
-          <Icon name="ChevronDown" size={11} color="muted" />
+          <div class="text-[12.5px] font-medium text-foreground truncate">{provider}</div>
+          <Icon name="ChevronDown" size={10} color="muted" />
         </div>
-        <div class="flex flex-row items-center gap-0.5 shrink-0">
+        <div class="flex flex-row items-center gap-1 shrink-0">
           <div class={headerIconButton} onClick={() => reset(provider)}>
-            <Icon name="Plus" size={14} color="muted" />
+            <Icon name="Plus" size={13} color="muted" />
           </div>
           <div class={headerIconButton} onClick={() => void toggle()}>
-            <Icon name="XMark" size={13} color="muted" />
+            <Icon name="XMark" size={12} color="muted" />
           </div>
         </div>
       </div>

@@ -1,15 +1,18 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use arko_theme::tokens::{TypeSize, radius, space};
 use gpui::{
     AnyElement, App, ClickEvent, Element, ElementId, Image, ImageFormat, InteractiveElement,
     IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Pixels, Point, Refineable, ScrollDelta, ScrollEvent, SharedString, SharedUri,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use serde_json::{Value as JsonValue, json};
+
+use crate::hover_motion::{HoverMotion, apply_animated_style, attach_press_release};
 
 use crate::runtime::{Coalesce, EventSink};
 use crate::snapshot::{MAX_DEPTH, Node, NodeKind, Snapshot};
@@ -80,7 +83,7 @@ impl Materializer<'_> {
                 if let Some(color) = self.palette.get("foreground") {
                     element = element.text_color(color);
                 }
-                self.finish(element, index, node, style)
+                self.finish(element, index, node, style, walk.window, walk.cx)
             }
             NodeKind::Image(source) => {
                 let resolved = match (resolve_image_source(source), self.image_loader) {
@@ -90,8 +93,15 @@ impl Materializer<'_> {
                     _ => None,
                 };
                 match resolved {
-                    Some(image_source) => self.finish(gpui::img(image_source), index, node, style),
-                    None => self.finish(div(), index, node, style),
+                    Some(image_source) => self.finish(
+                        gpui::img(image_source),
+                        index,
+                        node,
+                        style,
+                        walk.window,
+                        walk.cx,
+                    ),
+                    None => self.finish(div(), index, node, style, walk.window, walk.cx),
                 }
             }
             NodeKind::Widget(widget) => {
@@ -224,7 +234,7 @@ impl Materializer<'_> {
             element = element.child(self.node(*child, depth + 1, walk));
             walk.path.truncate(parent);
         }
-        self.finish(element, index, node, style)
+        self.finish(element, index, node, style, walk.window, walk.cx)
     }
 
     fn finish<E>(
@@ -233,23 +243,52 @@ impl Materializer<'_> {
         index: u32,
         node: &Node,
         style: Option<&CompiledStyle>,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement
     where
         E: Element + InteractiveElement + Styled + 'static,
     {
+        let handlers = node.handlers;
+        let id = self.element_id(index, node);
+        let motion = HoverMotion::state_for(&id, style, window, cx);
         if let Some(style) = style {
             element.style().refine(&style.base);
-            if let Some(hover) = &style.hover {
-                let hover = hover.clone();
-                element = element.hover(move |base| refined(base, &hover));
+            if let Some(state) = &motion {
+                let clickable = handlers.click.is_some() || handlers.mouse_down.is_some();
+                apply_animated_style(&mut element, style, state, clickable, window, cx);
             }
         }
-        let handlers = node.handlers;
         let generation = self.snapshot.generation;
         if let Some(handler) = handlers.mouse_down {
             let sink = self.sink.clone();
+            let down = motion.clone();
+            element = element.on_mouse_down(
+                MouseButton::Left,
+                move |event: &MouseDownEvent, win, app| {
+                    if let Some(state) = &down {
+                        let reduce = app.reduce_motion();
+                        state.update(app, |m, _| m.set_pressed(true, Instant::now(), reduce));
+                        win.refresh();
+                    }
+                    sink.send(
+                        generation,
+                        handler,
+                        &mouse_payload(event.position, event.modifiers, Some(event.click_count)),
+                    );
+                },
+            );
+        }
+        if let Some(handler) = handlers.mouse_up {
+            let sink = self.sink.clone();
+            let up = motion.clone();
             element =
-                element.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, _| {
+                element.on_mouse_up(MouseButton::Left, move |event: &MouseUpEvent, win, app| {
+                    if let Some(state) = &up {
+                        let reduce = app.reduce_motion();
+                        state.update(app, |m, _| m.set_pressed(false, Instant::now(), reduce));
+                        win.refresh();
+                    }
                     sink.send(
                         generation,
                         handler,
@@ -257,16 +296,12 @@ impl Materializer<'_> {
                     );
                 });
         }
-        if let Some(handler) = handlers.mouse_up {
-            let sink = self.sink.clone();
-            element = element.on_mouse_up(MouseButton::Left, move |event: &MouseUpEvent, _, _| {
-                sink.send(
-                    generation,
-                    handler,
-                    &mouse_payload(event.position, event.modifiers, Some(event.click_count)),
-                );
-            });
-        }
+        element = attach_press_release(
+            element,
+            motion.clone(),
+            handlers.mouse_down.is_some(),
+            handlers.mouse_up.is_some(),
+        );
         if let Some(handler) = handlers.mouse_move {
             let sink = self.sink.clone();
             element = element.on_mouse_move(move |event: &MouseMoveEvent, _, _| {
@@ -301,10 +336,7 @@ impl Materializer<'_> {
         if !needs_id {
             return element.into_any_element();
         }
-        let mut element = element.id(self.element_id(index, node));
-        if let Some(active) = style.and_then(|style| style.active.clone()) {
-            element = element.active(move |base| refined(base, &active));
-        }
+        let mut element = element.id(id);
         if let Some(handler) = handlers.click {
             let sink = self.sink.clone();
             element = element.on_click(move |event: &ClickEvent, _, _| {
@@ -321,13 +353,25 @@ impl Materializer<'_> {
         }
         if let Some(handler) = handlers.hover {
             let sink = self.sink.clone();
-            element = element.on_hover(move |hovered: &bool, _, _| {
+            let motion_hover = motion;
+            element = element.on_hover(move |hovered: &bool, win, app| {
+                if let Some(state) = &motion_hover {
+                    let reduce = app.reduce_motion();
+                    state.update(app, |m, _| m.set_hovered(*hovered, Instant::now(), reduce));
+                    win.refresh();
+                }
                 sink.send_coalesced(
                     generation,
                     handler,
                     &json!({ "hovered": *hovered }),
                     Coalesce::Latest,
                 );
+            });
+        } else if let Some(state) = motion {
+            element = element.on_hover(move |hovered: &bool, win, app| {
+                let reduce = app.reduce_motion();
+                state.update(app, |m, _| m.set_hovered(*hovered, Instant::now(), reduce));
+                win.refresh();
             });
         }
         element.into_any_element()
@@ -529,11 +573,6 @@ pub fn resolve_image_source(source: &str) -> Option<ImageKind> {
         return Some(ImageKind::Inline(image));
     }
     local_image_path(source).map(ImageKind::File)
-}
-
-fn refined(mut base: StyleRefinement, extra: &StyleRefinement) -> StyleRefinement {
-    base.refine(extra);
-    base
 }
 
 fn finite(value: f32) -> f32 {

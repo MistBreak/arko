@@ -31,6 +31,7 @@ pub const STANDARD_WIDGETS: &[&str] = &[
     "PinnedFolder",
     "TabGroup",
     "TabHoverCard",
+    "ToolbarPill",
 ];
 
 #[derive(Clone)]

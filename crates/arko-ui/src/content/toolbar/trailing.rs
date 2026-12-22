@@ -1,6 +1,7 @@
 use super::{
-    Bar, EXTENSION_GLYPH, PaneBadges, ToolbarAction, ToolbarPlan, Trailing, TrailingItems,
-    action_button, note_press, pane_owns_incognito, trailing_layout,
+    Bar, EXTENSION_GLYPH, PaneBadges, ToolbarAction, ToolbarPlan, ToolbarSlotContext, Trailing,
+    TrailingItems, action_button, note_press, pane_owns_incognito, trailing_layout,
+    with_toolbar_slot_context,
 };
 use crate::chrome_slots::{self, SlotId};
 use crate::msg::Msg;
@@ -134,18 +135,25 @@ impl ToolbarPlan {
 }
 
 pub(super) fn leading(
-    c: &Chrome,
+    bar: &Bar,
     tab: Option<&Tab>,
     plan: &ToolbarPlan,
     controls: gpui::Div,
     navigation: impl FnOnce(gpui::Div) -> gpui::Div,
 ) -> gpui::Div {
+    let c = bar.c;
     let window_id = c.window.id.as_str();
     if slot_needed(
         SlotId::ToolbarLeading,
         window_id,
         tab.map(|t| t.id.as_str()),
     ) {
+        let slot_ctx = ToolbarSlotContext {
+            ink: bar.ink,
+            accent: c.p.accent,
+            button_height: bar.row.extension_button,
+            glass: c.look.glass,
+        };
         controls.child(
             div()
                 .absolute()
@@ -154,21 +162,23 @@ pub(super) fn leading(
                 .h_full()
                 .w(px(plan.field_left))
                 .overflow_hidden()
-                .child(chrome_slots::compose(
-                    SlotId::ToolbarLeading,
-                    window_id,
-                    tab.map(|t| t.id.as_str()),
-                    || {
-                        navigation(
-                            div()
-                                .relative()
-                                .flex_none()
-                                .w(px((plan.field_left - plan.leading_extra).max(0.)))
-                                .h(px(toolbar::row(c.state.settings.compact_toolbar).height)),
-                        )
-                        .into_any_element()
-                    },
-                )),
+                .child(with_toolbar_slot_context(slot_ctx, || {
+                    chrome_slots::compose(
+                        SlotId::ToolbarLeading,
+                        window_id,
+                        tab.map(|t| t.id.as_str()),
+                        || {
+                            navigation(
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .w(px((plan.field_left - plan.leading_extra).max(0.)))
+                                    .h(px(toolbar::row(c.state.settings.compact_toolbar).height)),
+                            )
+                            .into_any_element()
+                        },
+                    )
+                })),
         )
     } else {
         navigation(controls)
@@ -201,6 +211,12 @@ pub(super) fn trailing(
             .top(top)
             .into_any_element();
     }
+    let slot_ctx = ToolbarSlotContext {
+        ink: bar.ink,
+        accent: bar.c.p.accent,
+        button_height: row.extension_button,
+        glass: bar.c.look.glass,
+    };
     div()
         .id("plugin-toolbar-scroll")
         .map(window_menu::guard)
@@ -213,12 +229,18 @@ pub(super) fn trailing(
         .right(px(layout.items_right))
         .top(top)
         .h(px(row.extension_button))
-        .child(div().flex_none().child(chrome_slots::compose(
-            SlotId::ToolbarTrailing,
-            window,
-            Some(tab.id.as_str()),
-            || controls.into_any_element(),
-        )))
+        .child(
+            div()
+                .flex_none()
+                .child(with_toolbar_slot_context(slot_ctx, || {
+                    chrome_slots::compose(
+                        SlotId::ToolbarTrailing,
+                        window,
+                        Some(tab.id.as_str()),
+                        || controls.into_any_element(),
+                    )
+                })),
+        )
         .into_any_element()
 }
 
@@ -286,14 +308,22 @@ pub(super) fn trailing_row(
             let window = c.window.id.as_str();
             let key = Some(tab.id.as_str());
             if id == "toolbar-trailing" && slot_needed(SlotId::ToolbarExtensions, window, key) {
-                target.child(chrome_slots::compose(SlotId::ToolbarExtensions, window, key, || {
-                    let inner = div()
-                        .id("toolbar-extension-actions")
-                        .h(px(row.extension_button))
-                        .flex()
-                        .items_center()
-                        .gap(px(row.item_gap));
-                    append(inner).into_any_element()
+                let slot_ctx = ToolbarSlotContext {
+                    ink: bar.ink,
+                    accent: c.p.accent,
+                    button_height: row.extension_button,
+                    glass: c.look.glass,
+                };
+                target.child(with_toolbar_slot_context(slot_ctx, || {
+                    chrome_slots::compose(SlotId::ToolbarExtensions, window, key, || {
+                        let inner = div()
+                            .id("toolbar-extension-actions")
+                            .h(px(row.extension_button))
+                            .flex()
+                            .items_center()
+                            .gap(px(row.item_gap));
+                        append(inner).into_any_element()
+                    })
                 }))
             } else {
                 append(target)

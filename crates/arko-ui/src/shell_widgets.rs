@@ -30,6 +30,7 @@ mod card_faces;
 mod group_faces;
 mod tab_faces;
 mod thumbnail;
+mod toolbar_pill;
 
 pub const MAX_MARKDOWN_BYTES: usize = 256 * 1024;
 pub const MAX_LIST_ITEMS: usize = 100_000;
@@ -1712,29 +1713,7 @@ pub fn plugin_widgets(policy: &WidgetPolicy) -> NativeWidgetRegistry {
     registry
 }
 
-pub fn shell_palette(p: &crate::look::Palette) -> arko_shell::ThemePalette {
-    let mut palette = arko_shell::ThemePalette::empty();
-    for (name, color) in [
-        ("background", p.card),
-        ("surface", p.panel),
-        ("surface-hover", p.row_hover),
-        ("selected", p.row_selected),
-        ("selection", p.selection),
-        ("elevated", p.popover_fill),
-        ("foreground", p.text),
-        ("muted", p.text_secondary),
-        ("accent", p.accent),
-        ("accent-foreground", p.on_accent),
-        ("border", p.divider),
-        ("subtle", p.group_fill),
-        ("danger", p.destructive),
-        ("warning", p.warning),
-        ("success", p.success),
-    ] {
-        palette.set(name, color);
-    }
-    palette
-}
+pub use toolbar_pill::shell_palette;
 
 fn register_widgets(
     registry: &mut NativeWidgetRegistry,
@@ -1765,6 +1744,7 @@ fn register_widgets(
     registry.register("PinnedFolder", Arc::new(group_faces::PinnedFolderWidget))?;
     registry.register("TabGroup", Arc::new(group_faces::TabGroupWidget))?;
     registry.register("TabHoverCard", Arc::new(card_faces::TabHoverCardWidget))?;
+    registry.register("ToolbarPill", Arc::new(toolbar_pill::ToolbarPillWidget))?;
     for slot in SlotId::ALL {
         registry.register_slot(slot.as_str(), Arc::new(SlotContent(*slot)))?;
     }

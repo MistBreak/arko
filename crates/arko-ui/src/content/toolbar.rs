@@ -683,16 +683,13 @@ pub fn dark_site_glass(ink: &ToolbarInk) -> bool {
 
 mod address_glass;
 use crate::primitives::tokens::space;
-use address_glass::address_face;
+pub use address_glass::{
+    ToolbarSlotContext, current_toolbar_slot_context, with_toolbar_slot_context,
+};
+use address_glass::{address_face, site_aware_glass_lit};
 
 pub fn glass_lit(ink: &ToolbarInk, look: &crate::look::Look) -> Hsla {
-    let lift = crate::primitives::theme_bridge::hsla(crate::primitives::glass::painted_glass_lift(
-        &look.theme,
-        crate::primitives::glass::GlassState::Rest,
-        crate::primitives::glass::GlassState::Lit,
-        look.glass_tint,
-    ));
-    glass_rest(ink).blend(lift)
+    site_aware_glass_lit(ink, look)
 }
 
 pub fn glass_rest(ink: &ToolbarInk) -> Hsla {
@@ -929,12 +926,7 @@ fn address(
         .flex()
         .items_center()
         .cursor_pointer()
-        .child(address_face(
-            ink,
-            c.look,
-            row.field_radius,
-            hovered || blank,
-        ))
+        .child(address_face(tab.id.as_str(), ink, c.look, row.field_radius, hovered || blank))
         .on_hover(move |hovered, window, cx| emit.send(Msg::UrlHover(*hovered), window, cx))
         .map(|field| {
             let open = send_all(c.emit, focus_first(Msg::OPEN_COMMAND_BAR));
@@ -1101,11 +1093,14 @@ fn address(
         .w(px(width.max(0.0)))
         .h(px(row.field))
         .on_mouse_down(MouseButton::Right, window_menu::control_press)
-        .child(chrome_slots::compose(
-            SlotId::ToolbarOmnibox,
-            window.as_str(),
-            key,
-            || field,
+        .child(with_toolbar_slot_context(
+            ToolbarSlotContext {
+                ink: *ink,
+                accent: c.p.accent,
+                button_height: row.extension_button,
+                glass: c.look.glass,
+            },
+            || chrome_slots::compose(SlotId::ToolbarOmnibox, window.as_str(), key, || field),
         ));
     (field.into_any_element(), overflow)
 }
@@ -1843,7 +1838,7 @@ fn stock_pane_bar(
         }
         controls.children(reload)
     };
-    controls = trailing::leading(c, tab, &plan, controls, navigation);
+    controls = trailing::leading(&bar, tab, &plan, controls, navigation);
     if show_field && field_tab.is_none() && edge.incognito > 0.0 {
         controls = controls.child(
             div()

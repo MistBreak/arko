@@ -8,7 +8,7 @@ use super::manifest;
 use crate::plugins::official::tree_pinned;
 
 const ID: &str = "arko-chat";
-const PAYLOAD: &str = "96b31e6a28429bc3c1dee1ec0b3a5928ed491a8c64c5b5b401591bc4d3abc276";
+const PAYLOAD: &str = "5cc158c29bdb275fec2b37c36b162280c02fb10518aef62f19ed837b0417c436";
 
 pub(super) struct Bundled {
     pub found: Found,

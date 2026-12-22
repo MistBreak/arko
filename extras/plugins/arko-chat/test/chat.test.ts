@@ -278,6 +278,7 @@ mock.module("arko/widgets", () => ({
   Icon: (props: unknown) => ({ widget: "Icon", ...(props as object) }),
   Markdown: (props: unknown) => ({ widget: "Markdown", ...(props as object) }),
   Favicon: (props: unknown) => ({ widget: "Favicon", ...(props as object) }),
+  ToolbarPill: (props: unknown) => ({ widget: "ToolbarPill", ...(props as object) }),
 }));
 const activeTab = mock(() => tab);
 mock.module("arko/tabs", () => ({
@@ -307,9 +308,10 @@ test("starts closed like Dia and clicking Chat slides the right dock open and cl
   const button = render();
   expect(registerDock).toHaveBeenCalledTimes(0);
   expect(state).toBe(false);
-  expect(button.class).toContain("bg-surface/90");
-  expect(button.children[0].name).toBe("Sparkles");
-  expect(button.children[1].children).toBe("Chat");
+  expect(button.widget).toBe("ToolbarPill");
+  expect(button.icon).toBe("Sparkles");
+  expect(button.label).toBe("Chat");
+  expect(button.active).toBe(false);
   button.onClick();
   button.onClick();
   await Promise.resolve();
@@ -322,12 +324,12 @@ test("starts closed like Dia and clicking Chat slides the right dock open and cl
     view: manifest.contributes.slots[0].view,
   });
   expect(state).toBe(true);
-  expect(plugin[manifest.contributes.slots[0].export]().class).toContain("bg-foreground");
+  expect(plugin[manifest.contributes.slots[0].export]().active).toBe(true);
   button.onClick();
   await Promise.resolve();
   expect(unregister).toHaveBeenCalledWith(7);
   expect(state).toBe(false);
-  expect(plugin[manifest.contributes.slots[0].export]().class).toContain("bg-surface/90");
+  expect(plugin[manifest.contributes.slots[0].export]().active).toBe(false);
 });
 
 test("renders centered Dia-style welcome, borderless glass composer and live site context", async () => {

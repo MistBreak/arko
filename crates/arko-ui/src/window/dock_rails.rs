@@ -4,7 +4,6 @@ use std::time::Instant;
 
 use arko_state::docks::{DockEdge, DockOp, Docks};
 use arko_state::{Action, WindowId};
-use arko_theme::motion::{duration, ease};
 use gpui::{
     AnyElement, App, Context, DragMoveEvent, IntoElement, ParentElement, Render, SharedString,
     Styled, Window, div, prelude::*,
@@ -20,7 +19,7 @@ use crate::window::place_at::PlaceAt;
 
 pub const HEADER: f32 = 28.0;
 pub const SPLITTER: f32 = 6.0;
-pub const APPEAR_MS: f32 = duration::ms(duration::BASE);
+pub const APPEAR_MS: f32 = 210.0;
 
 #[derive(Clone)]
 pub struct RailPlan {
@@ -52,7 +51,7 @@ impl RightSlide {
         if t >= 1.0 {
             return (self.to, false);
         }
-        let eased = ease::out_cubic(t);
+        let eased = 1.0 - (1.0 - t).powi(4);
         (self.from + (self.to - self.from) * eased, true)
     }
 }
