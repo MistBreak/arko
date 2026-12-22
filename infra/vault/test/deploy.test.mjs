@@ -43,7 +43,7 @@ test("the deployed environment passes the service's own config check with verifi
   const config = readConfig(envWith(SAMPLE));
   assert.equal(config.requireEmailVerification, true);
   assert.equal(config.verificationWebhook, SAMPLE[SECRETS.vaultVerificationWebhook]);
-  assert.equal(config.baseURL, "https://vault.mistbreak.github.io/arko");
+  assert.equal(config.baseURL, "https://vault.arko.dev");
   assert.equal(config.clientIpHeader, "fly-client-ip");
 });
 

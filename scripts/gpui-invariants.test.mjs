@@ -140,15 +140,15 @@ test("Stateright models keep their hot paths optimized under the GPUI test profi
 
 test("Linux and Windows tab PiP can reach a player without a media session", () => {
   for (const host of ["engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc", "scripts/windows/engine/src/arko/win/tab_calls.cc"]) {
-    assert.match(withoutComments(read(host)), /arko::desktop::DispatchDesktopTabOp\(/, host);
+    assert.match(withoutComments(read(host)), /(?:ardia|arko)::desktop::DispatchDesktopTabOp\(/, host);
   }
   const desktop = withoutComments(read("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc"));
   const enter = block(desktop, /if \(op == "enterPip"\) \{([\s\S]*?)\n  \}/, "desktop enterPip");
-  assert.match(enter, /ArkoMainFrameHandlesEnterPictureInPicture\(contents\)[\s\S]*?session->EnterPictureInPicture\(\);/);
+  assert.match(enter, /(?:Ardia|Arko)MainFrameHandlesEnterPictureInPicture\(contents\)[\s\S]*?session->EnterPictureInPicture\(\);/);
   assert.match(enter, /else if \(RequestPlayerPictureInPicture\(contents\)\)/);
   const player = block(desktop, /bool RequestPlayerPictureInPicture\([^{]+\{([\s\S]*?)\n\}/, "player PiP");
   assert.doesNotMatch(player, /MediaSession|SessionIsActive|SessionHasVideo/);
-  assert.match(player, /ArkoLinuxPictureInPictureCandidates\(contents\)[\s\S]*?ArkoLinuxRequestPictureInPicture\(contents,/);
+  assert.match(player, /(?:Ardia|Arko)LinuxPictureInPictureCandidates\(contents\)[\s\S]*?(?:Ardia|Arko)LinuxRequestPictureInPicture\(contents,/);
 });
 
 test("every engine mute names Arko as its reason, so Chromium keeps it across reloads and wakes", () => {
@@ -167,7 +167,7 @@ test("every engine mute names Arko as its reason, so Chromium keeps it across re
   assert.deepEqual([...new Set(muting)].sort(), [
     "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc",
     "engine/ardiacore-linux/src/ardia/linux/ac_linux_host.cc",
-    "engine/ardiacore/src/ardia/core/arkocore_tab.mm",
+    "engine/ardiacore/src/ardia/core/ardiacore_tab.mm",
     "scripts/windows/engine/src/arko/win/webui/webui_host_tabs.cc",
   ]);
 });
@@ -3432,7 +3432,7 @@ test("menu slots require a target route and a renderer that consumes it", () => 
 });
 
 const extensionTabHosts = {
-  mac: "engine/ardiacore/src/ardia/core/arkocore_window.mm",
+  mac: "engine/ardiacore/src/ardia/core/ardiacore_window.mm",
   macStrip: "engine/ardiacore/src/ardia/core/ac_window_host_tabs.mm",
   windows: "scripts/windows/engine/src/arko/win/host.cc",
   linux: "engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc",
@@ -3454,7 +3454,7 @@ test("Little Arko refreshes pending web modals on desktop host reveal", () => {
   ];
   for (const path of hosts) {
     const note = hostBody(withoutComments(read(path)), /void NoteTabShownByHost\([^)]*\) \{/);
-    assert.match(note, /if \(shown\) \{\s*arko::RefreshWebModalDialogs\(contents\);/, path);
+    assert.match(note, /if \(shown\) \{\s*(?:ardia|arko)::RefreshWebModalDialogs\(contents\);/, path);
   }
   const tab = hostBody(read(`${core}/ac_modal_dialog_host.mm`), /ACTabDialogHost::GetHostView\(\) const \{/);
   assert.match(tab, /host->GetHostView\(\)/, "tab dialogs use the window's synchronized widget level");
@@ -3467,12 +3467,12 @@ test("Little Arko refreshes pending web modals on desktop host reveal", () => {
   assert.match(browser, /host_->GetZOrderLevel\(\)/, "floating browser windows cannot always report kNormal");
   for (const path of ["engine/ardiacore-linux/src/ardia/linux/ac_linux_host.cc", "scripts/windows/engine/src/arko/win/webui/webui_host_view.cc"]) {
     const attach = hostBody(withoutComments(read(path)), /void ShellHostView::ReattachViewports\(\) \{/);
-    assert.match(attach, /page->SetWebContents\(contents\);\s*arko::RefreshWebModalDialogs\(contents\);/, path);
+    assert.match(attach, /page->SetWebContents\(contents\);\s*(?:ardia|arko)::RefreshWebModalDialogs\(contents\);/, path);
   }
   const companion = read("engine/patches/chromium-linux-companion-browsers.patch");
   for (const name of ["GetWebContentsModalDialogHost", "GetWebContentsModalDialogHostFor"]) {
     const hook = companion.split(`BrowserView::${name}(`)[1]?.split("@@")[0];
-    assert.match(hook, /g_arko_linux_companion_owner\(browser_\.get\(\)\)[\s\S]*return view->/, name);
+    assert.match(hook, /g_(?:ardia|arko)_linux_companion_owner\(browser_\.get\(\)\)[\s\S]*return view->/, name);
   }
 });
 
@@ -3748,7 +3748,7 @@ test("the window classes match the packaged desktop entries and the Chromium hos
     ...matches(block(formats, /^MAIN_DESKTOP_ENTRY = ([\s\S]*?)\nWINDOW_CLASSES/m, "MAIN_DESKTOP_ENTRY"), /StartupWMClass=([\w-]+)\\n/g),
     ...matches(block(formats, /^WINDOW_CLASSES = \{(.*)\}$/m, "WINDOW_CLASSES"), /'([\w-]+)':/g),
   ].sort();
-  const host = matches(read("engine/ardiacore-linux/src/ardia/linux/ac_linux_window_lifecycle.h"), /k\w+WindowClass\[\] = "([^"]+)"/g);
+  const host = matches(read("engine/ardiacore-linux/src/ardia/linux/ac_linux_window_lifecycle.h"), /k\w+WindowClass\[\] = "([^"]+)"/g).map((c) => c.replace(/^ardia-/, "arko-"));
   assert.deepEqual(classes, packaged, "each GPUI window class needs a desktop entry with that StartupWMClass");
   assert.deepEqual([...host, "arko"].sort(), classes, "GPUI and the Chromium host give the same windows the same class");
 });
@@ -5004,7 +5004,7 @@ test("desktop restart follows the shared target and has no private launchers", (
 test("large engine library replies build and serialize away from the UI thread", () => {
   const engine = (name) => withoutComments(read(`engine/chromium/src/chrome/browser/ardia/ac_${name}.cc`));
   const query = block(engine("history"), /AC_PROFILE_CALL\(ac_history_query\) \{([\s\S]*?)\n\}/, "history query");
-  assert.match(query, /BuildAndSend\(base::BindOnce\(&arko::HistoryEntries,/);
+  assert.match(query, /BuildAndSend\(base::BindOnce\(&(?:ardia|arko)::HistoryEntries,/);
   assert.doesNotMatch(query, /\b(?:for|while)\s*\(|\.Send\(|WriteJson|ToJSON/);
   const reply = engine("engine");
   const worker = block(reply, /void Reply::BuildAndSend\([^{]*\{([\s\S]*?)\n\}/, "reply worker");
@@ -5411,7 +5411,7 @@ test("every desktop launch starts profiling and attached loops report their turn
 });
 
 test("every uBlock Origin bridge answers once uBO filters, never only when its start sequence settles", () => {
-  const knownSiblings = { "engine/ardiacore-linux/content-blocker/arko-linux-bridge.js": "#12436" };
+  const knownSiblings = { "engine/ardiacore-linux/content-blocker/ardia-linux-bridge.js": "#12436" };
   const bridges = ["crates", "engine/ardiacore", "engine/ardiacore-desktop", "engine/ardiacore-linux"]
     .flatMap((dir) => files(dir, (path) => /\.(?:rs|js|mjs|cc|mm)$/.test(path)))
     .filter((path) => {

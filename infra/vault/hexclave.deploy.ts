@@ -2,7 +2,7 @@ import { POSTGRES_17_7, SECRETS, SERVICES } from "../shared";
 
 export const deploymentGroupId = "vault";
 
-export const VAULT_URL = "https://vault.mistbreak.github.io/arko";
+export const VAULT_URL = "https://vault.arko.dev";
 
 export const deploy = ({ secret, service }: any) => ({
   services: {

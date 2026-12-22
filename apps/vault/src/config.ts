@@ -31,7 +31,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   const secret = env.BETTER_AUTH_SECRET ?? "";
   if (secret.length < 32) throw new ConfigError("BETTER_AUTH_SECRET must be at least 32 characters");
   const baseURL = env.BETTER_AUTH_URL ?? "";
-  if (!/^https?:\/\/[^/\s]+$/.test(baseURL)) throw new ConfigError("BETTER_AUTH_URL must be an origin like https://vault.mistbreak.github.io/arko");
+  if (!/^https?:\/\/[^/\s]+$/.test(baseURL)) throw new ConfigError("BETTER_AUTH_URL must be an origin like https://vault.arko.dev");
   if (!env.DATABASE_URL && !env.PGHOST) throw new ConfigError("set DATABASE_URL or PGHOST, PGUSER, PGPASSWORD and PGDATABASE");
   const port = Number(env.PORT ?? "3000");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new ConfigError("PORT must be a port number");
