@@ -647,6 +647,9 @@ stage_binary() {
   if [[ $dry -eq 1 ]] || ! cp -c "$binary" "$contents/MacOS/arko" 2>/dev/null; then
     run cp "$binary" "$contents/MacOS/arko"
   fi
+  if [[ $release -eq 1 && -x /usr/bin/strip ]]; then
+    run /usr/bin/strip -x "$contents/MacOS/arko"
+  fi
   for shim in libarko_translate.dylib libarko_popovers.dylib; do
     shim_dylib="$(dirname "$binary")/$shim"
     if [[ -f "$shim_dylib" ]]; then
@@ -680,6 +683,7 @@ fi
 staging="$staging_root/Arko.app"
 contents="$staging/Contents"
 run mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
+run python3 -I "$repo/scripts/release/official-plugins.py" bundle macos-arm64 "$contents/Resources/OfficialPlugins"
 if [[ -z "$cargo_pid" ]]; then
   stage_binary
 fi

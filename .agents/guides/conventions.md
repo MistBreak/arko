@@ -285,9 +285,8 @@ writeDocument(DOC, versionedJson(data, VERSION));
 
 ## Workspaces
 
-- Two pnpm workspaces. The root one is the website demo and its packages (`apps/browser`, `packages/*`
-  but `packages/phone`), on react-native-web; the Mac app is Rust (`crates/`, Cargo). `apps/phone` is its own workspace with `packages/phone`,
-  on the phone's Expo and React Native, with its own lockfile (apps/phone/ARCHITECTURE.md › Layout). They share only `@arko/core`,
+- The root pnpm workspace holds the shared web packages (`apps/browser`, `packages/*`
+  but `packages/phone`); the Mac app is Rust (`crates/`, Cargo). Native mobile apps live in `apps/iphone`, `apps/android`, and `packages/phone`. They share `@arko/core`,
   plain TypeScript linked into the phone.
 - A package belongs to one workspace, never both. Install each from its own root under `scripts/agent/locked pod`.
 
@@ -295,11 +294,9 @@ writeDocument(DOC, versionedJson(data, VERSION));
 
 - Components are `PascalCase.tsx`; every other module is `camelCase.ts`. Tests sit next to the code as
   `camelCase.test.mjs` (or `PascalCase.test.mjs` for a component). A platform's twin of a file adds its suffix:
-  `.macos`, `.ios`, `.windows`, `.linux`, `.win`, `.mac`, `.desktop`, `.web`, `.native`. The site demo
-  (`packages/demo`) resolves `.web.*` first.
+  `.macos`, `.ios`, `.windows`, `.linux`, `.win`, `.mac`, `.desktop`, `.web`, `.native`.
 - At most 400 lines per TS/TSX file (`apps/browser/src`, `packages/*/src`), 600 per native file (`crates/**/*.rs`,
-  `packages/phone` for iPhone's Swift and Android's Kotlin and Java alike, `engine/arkocore/src`, `engine/chromium/src`). Tests, fixtures and generated files (`packages/core/src/bangList.ts`,
-  `packages/demo/src/shims/web/symbols/data.ts`, `apps/browser/src/lib/emojiData.ts` from `apps/browser/scripts/emoji-data.mjs`)
+  `packages/phone` for iPhone's Swift and Android's Kotlin and Java alike, `engine/ardiacore/src`, `engine/chromium/src`). Tests, fixtures and generated files (`packages/core/src/bangList.ts`)
   are exempt, and so is `packages/arkocore/ios/page_script.js`: it is
   injected as one closure into every frame, and its helpers share builtins captured before page code runs, so
   splitting it would need a bundling step. So is
@@ -328,7 +325,7 @@ writeDocument(DOC, versionedJson(data, VERSION));
 ## Translation layer (GPUI or JS ↔ ArkoCore ↔ `ac_*`)
 
 - **One way to call the engine:** on the Mac, `crates/arko-engine`'s command table (`commands.rs`); in the shared UI,
-  `engine.call("downloads.pause", args)`, typed from one table (`packages/arkocore/src/engine/api.ts`). Both dispatch
+  `engine.call("downloads.pause", args)`, typed from `crates/arko-engine/src/commands.rs`. Both dispatch
   by name to the matching `ac_*` call. Only secrets
   (`callWithSecret`) and views get dedicated functions.
 - **One error model:** engine errors reject with `{code, message}` (`ERR_ENGINE`, `ERR_UNKNOWN_CALL`,
@@ -341,14 +338,14 @@ writeDocument(DOC, versionedJson(data, VERSION));
   adopt ids and Chrome's int tab ids stay internal, resolved by one native registry. Per-tab operations live on the
   tab's API.
 - **One `PageEngine` protocol** for the Chromium and WebKit page engines: same method names, one event table.
-- **One host module per domain** in the shared UI (`ArkoTabs`, `ArkoDownloads`, `ArkoExtensions`, `ArkoProfiles`,
-  …), generated from `packages/hostapi`.
+- **One host module per domain** in the programmable shell (`ArkoTabs`, `ArkoDownloads`, `ArkoExtensions`, `ArkoProfiles`,
+  …), defined through `crates/arko-shell`.
 - **One authority per rule:** the engine's off-the-record flag alone decides private profiles; one helper builds
   profile directory names.
 
 ## Environment variables
 
-Read once, in one place: the GPUI app reads the environment at start in `crates/arko-app/src/cli.rs` (`LaunchConfig`),
+Read once, in one place: the GPUI app reads the environment at start in `crates/arko-app/src/cli` (`LaunchConfig`),
 and the shared UI gets it from `platform/launchConfig.ts`. No `getenv`, `ProcessInfo…environment`, `base::Environment` or `process.env` anywhere
 else in app or engine code (scripts and tests outside the app runtime are free to). The engine reads command-line
 switches, never the environment: the app passes `--arko-test=<list>`, `--arko-trace=<list>`,
@@ -359,8 +356,8 @@ still counts:
 
 | File | Read | Why |
 | --- | --- | --- |
-| `engine/arkocore/src/arko/core/ac_main_delegate.cc` | `base::Environment` in `EnvironmentThatOpensTheProfile` and `KeepRealProfileClosed` (2 lines, 3 reads) | The profile gate checks for `SSLKEYLOGFILE` and unsets it outside a mock-keychain instance, so nothing records the TLS keys of the real profile. It guards against the environment, so it has to read it. |
-| `engine/chromium/src/chrome/browser/arko/ac_scripts_policy.cc` | `getenv("HOME")` | Expands `~` in a user script path the way the shell does. |
+| `engine/ardiacore/src/ardia/core/ac_main_delegate.cc` | `base::Environment` in `EnvironmentThatOpensTheProfile` and `KeepRealProfileClosed` (2 lines, 3 reads) | The profile gate checks for `SSLKEYLOGFILE` and unsets it outside a mock-keychain instance, so nothing records the TLS keys of the real profile. It guards against the environment, so it has to read it. |
+| `engine/chromium/src/chrome/browser/ardia/ac_scripts_policy.cc` | `getenv("HOME")` | Expands `~` in a user script path the way the shell does. |
 
 | Variable | Value | What it does |
 | --- | --- | --- |
@@ -390,14 +387,14 @@ still counts:
 
 `apps/browser/src/conventions.test.mjs` runs in `pnpm -C apps/browser test` and in `.github/workflows/conventions.yml`
 on every pull request and push to `main` (plain `node`, no install, no paths filter), and checks, per file. Every rule above `comments` covers `apps/browser/src`,
-`packages/*/{src,ios}` and `engine/{arkocore,chromium}/src`. `comments`, `bare-sleep` and `expiring-skip` cover every
-file git tracks in a language the scanners read (`scripts/ci/conventions/scanners.mjs`): JS/TS (and
+`packages/*/{src,ios}` and `engine/{ardiacore,chromium}/src`. `comments`, `bare-sleep` and `expiring-skip` cover every
+file git tracks in a language the scanners read (`apps/browser/scripts/conventions/scanners.mjs`): JS/TS (and
 `tsconfig*.json`), Swift, C/C++/Objective-C/Mojo/Java, Kotlin and Gradle, Rust, CSS, shell (by extension or shebang),
 PowerShell, Python, YAML (in a workflow or `action.yml`, `run:` as the shell that step uses and an
 `actions/github-script` `script:` as JS; elsewhere a block scalar is text), TOML, GN, Ruby
 (`Podfile`, `.podspec`), Dockerfiles, HTML, Astro and XML. Left out: `node_modules`, lockfiles, `gradlew`, `fixtures/`
 folders outside the scopes above, any folder holding its own `LICENSE` or `COPYING` (a third-party copy), files whose
-first lines say they are generated, and `packages/arkocore/src/engine/generated`. Outside the first scope, JS held in
+first lines say they are generated, and `packages/phone/ios/ArkoKit/Sources/ArkoShared/Scripts/arko-core.js`. Outside the first scope, JS held in
 strings isn't scanned: there, those strings are test fixtures.
 
 | Rule | What it counts |
@@ -451,7 +448,7 @@ owner and a date, in this form:
   `test.todo(`, `describe.skip(` and `skip: true` have no place for it and count. Python `@unittest.skip("…")`,
   `@pytest.mark.skip(reason="…")` and an unconditional `@pytest.mark.xfail(reason="…")`, Swift Testing
   `.disabled("…")`, JUnit `@Ignore("…")`/`@Disabled("…")` and Rust `#[ignore = "…"]` take the same string.
-- A list entry (`apps/browser/scripts/sim/known.json` › `failing`): `"owner": "@<login>", "expires": "<YYYY-MM-DD>"`.
+- A list entry (`apps/browser/src/conventions-baseline.json` › `failing`): `"owner": "@<login>", "expires": "<YYYY-MM-DD>"`.
 - A skip on a condition (`{ skip: !onMac && "needs a Mac" }`, `skipIf`, `.disabled(if:)`, `t.skip()` inside a test)
   names an environment, not a debt, and needs neither. `.only` never belongs in a commit.
 
@@ -462,5 +459,5 @@ diagnostic under `pnpm -C apps/browser test`) and passes. Fix the case, or move 
 `--expired` runs only this part (`--summary <file>` appends a Markdown list), and
 `.github/workflows/expiring-skips.yml` runs it every Monday and shows the lapsed dates in the run's summary.
 
-React Compiler isn't enabled (`apps/browser/babel.config.js` uses `babel-preset-expo` alone), so the check has no
+React Compiler isn't enabled (`apps/browser/src/conventions.test.mjs` scans plain JS/TS), so the check has no
 bail-out rule.

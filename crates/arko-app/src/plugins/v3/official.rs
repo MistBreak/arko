@@ -360,13 +360,26 @@ pub fn download(package: &Package<'_>, transport: &dyn Download) -> Result<Downl
         archive: scratch.join(file),
         scratch,
     };
-    let fetched = transport.download(
-        url,
-        &downloaded.archive,
-        &package.cancel,
-        &mut |_, _| {},
-        &package.limits,
-    );
+    let fetched = if url.starts_with("file:") {
+        let path = url::Url::parse(url)
+            .ok()
+            .and_then(|url| url.to_file_path().ok())
+            .ok_or(NOT_FOR_PLATFORM)?;
+        legacy::copy_local(
+            path.parent().ok_or(NOT_FOR_PLATFORM)?,
+            file,
+            &downloaded.archive,
+            &package.limits,
+        )
+    } else {
+        transport.download(
+            url,
+            &downloaded.archive,
+            &package.cancel,
+            &mut |_, _| {},
+            &package.limits,
+        )
+    };
     package.go_on()?;
     fetched.map_err(|failure| failure.detail)?;
     Ok(downloaded)

@@ -99,8 +99,13 @@ function dist() {
   };
 }
 
+const rawSiteUrl = process.env.SITE_URL ?? "https://mistbreak.github.io/arko";
+const parsedSiteUrl = new URL(rawSiteUrl);
+const siteBase = parsedSiteUrl.pathname.replace(/\/$/, "");
+
 export default defineConfig({
-  site: process.env.SITE_URL ?? "https://mistbreak.github.io/arko",
+  site: parsedSiteUrl.origin,
+  ...(siteBase ? { base: siteBase } : {}),
   output: "static",
   trailingSlash: "ignore",
   build: { inlineStylesheets: "auto", assets: "_assets" },

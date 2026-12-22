@@ -5465,12 +5465,21 @@ impl BrowserWindowView {
         } else {
             crate::window::dock_rails::plan(&browser.docks, private)
         };
+        let (right_dock_appear, dock_rail_moving) = crate::window::dock_rails::sync_right_slide(
+            self.window_id.as_str(),
+            &mut dock_plans,
+            &browser.docks,
+            page_full || private || !stock_shown || crate::chrome_slots::muted(SlotId::DockRight),
+            self.reduce_motion(cx),
+            now,
+        );
         if stock_shown && !dock_plans.is_empty() {
-            crate::window::dock_rails::reserve(
+            crate::window::dock_rails::reserve_with_right_appear(
                 &mut dock_plans,
                 &browser.docks,
                 &mut layout,
                 extension_room,
+                right_dock_appear,
             );
         } else {
             layout.reserve_side_panel_room(extension_room);
@@ -5483,7 +5492,7 @@ impl BrowserWindowView {
             &mut layout,
             active_id.as_ref(),
             now,
-            side_panel.is_some() && panel_motion.moving,
+            side_panel.is_some() && panel_motion.moving || dock_rail_moving,
             window,
         );
         self.pager_tint(window, cx, now);
@@ -5589,6 +5598,7 @@ impl BrowserWindowView {
             || swipe_motion
             || overlay_motion
             || panel_motion.moving
+            || dock_rail_moving
             || share_moving
             || toolbar_moving
         {

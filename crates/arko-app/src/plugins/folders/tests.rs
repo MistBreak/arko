@@ -186,3 +186,23 @@ fn a_pinned_windows_plugin_folder_is_offered_with_its_release_url() {
         assert!(entry.v3 && entry.reserved_programs.iter().any(|p| p == "arko"));
     }
 }
+
+#[test]
+fn command_line_is_only_offered_from_a_present_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir
+        .path()
+        .join("Arko Nightly.app/Contents/Resources/OfficialPlugins");
+    let cli = || {
+        pin_with_source(PIN_TEXT, "macos-arm64", Some(&source))
+            .into_iter()
+            .find(|entry| entry.name == "cli")
+            .unwrap()
+    };
+    assert_eq!(cli().url, None);
+    std::fs::create_dir_all(&source).unwrap();
+    let archive = source.join(cli().file.unwrap());
+    std::fs::write(&archive, []).unwrap();
+    let url = url::Url::parse(&cli().url.unwrap()).unwrap();
+    assert_eq!(url.to_file_path().unwrap(), archive);
+}

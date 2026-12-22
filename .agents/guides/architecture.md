@@ -12,30 +12,30 @@ Arko is a desktop and mobile browser aiming for full feature and visual parity w
   - `arko-telemetry`: consent-gated metrics (`usage_counts`, timings, error events).
   - `arko-profile`: timing probes and profiler helpers.
   - `arko-shell`: Plugins v3 programmable shell, standalone of `arko-ui`/`arko-app`: a QuickJS VM per runtime on its own worker thread (100 ms turn watchdog, heap limit), in-process `oxc` TS/TSX transpile, the interned class-string/fluent style compiler, owned `Snapshot` arenas, the total `Snapshot` -> GPUI materializer (`ShellView`), `HostModule`s, the `NativeWidgetRegistry`, and the `arko-shell.d.ts` generator.
-  - `arko-engine`: bridge to ArkoCore (`build.rs` compiles `src/macos/bridge.mm` against `engine/arkocore/src/arko/core/public/ArkoCore.h`; `commands.rs` call table; `events.rs` events; `src/page_script.js` Chromium page script). `--mock-engine` (`ARKO_MOCK_ENGINE=1`) runs the UI without Chromium.
-- **ArkoCore (`engine/`)**: Chromium framework with Arko's native layer linked in. Chromium owns the process (`NSApp` is `BrowserCrApplication`) and the app runs inside its run loop. Passwords, autofill, extensions, zoom, and search engines call Chrome's services directly through `//chrome/browser/arko` (`engine/chromium`), exported as plain C (`ac_*`); ArkoCore's window/tab layer is `//arko/core` (`engine/arkocore`). Never script `chrome://` pages.
-- **Shared cores**: `packages/core` (pure TS omnibox parsing and suggestions, shared with phone), `packages/plugin-sdk`, `packages/sync`, and `packages/core-rs` (Rust cores for sync, import, update, migration linked by GPUI and phone).
-- **Phone (`apps/phone`, `packages/phone`)**: Expo app for iPhone and Android with its own lockfile and native Swift/Kotlin modules. See `apps/phone/AGENTS.md`.
+  - `arko-engine`: bridge to ArkoCore (`build.rs` compiles `src/macos/bridge.mm` against `engine/ardiacore/src/ardia/core/public/ArdiaCore.h`; `commands.rs` call table; `events.rs` events; `src/page_script.js` Chromium page script). `--mock-engine` (`ARKO_MOCK_ENGINE=1`) runs the UI without Chromium.
+- **ArkoCore (`engine/`)**: Chromium framework with Arko's native layer linked in. Chromium owns the process (`NSApp` is `BrowserCrApplication`) and the app runs inside its run loop. Passwords, autofill, extensions, zoom, and search engines call Chrome's services directly through `//chrome/browser/arko` (`engine/chromium`), exported as plain C (`ac_*`); ArkoCore's window/tab layer is `//arko/core` (`engine/ardiacore`). Never script `chrome://` pages.
+- **Shared cores**: `packages/core` (pure TS omnibox parsing and suggestions, shared with phone), `crates/arko-shell`, `packages/sync`, and `packages/core-rs` (Rust cores for sync, import, update, migration linked by GPUI and phone).
+- **Phone (`apps/iphone`, `apps/android`, `packages/phone`)**: native iPhone and Android apps and Swift/Kotlin modules. See `apps/iphone/AGENTS.md`.
 - **Site, docs, dashboard, videos**: `apps/site` (mistbreak.github.io/arko, Astro), `apps/docs` (docs.mistbreak.github.io/arko, Doccupine), `apps/dashboard` (telemetry and triage), `apps/videos` (Remotion), `infra/` (deploy configs), `extras/` (Raycast extension).
-- **CLI**: the `arko` command lives in `arko-browser/plugins` (`plugins/cli`), pinned in `apps/browser/official-plugins.json` as the Command Line plugin.
+- **CLI**: `apps/browser/official-plugins.json` pins the Command Line plugin. For macOS packaging, put the Arko plugin archive in `target/arko-cli-<version>/cli-plugin-<version>-macos-arm64.tar.gz`. The bundler verifies its SHA-256 and layout before copying it into `Contents/Resources/OfficialPlugins`. Builds without the archive skip the offer. The upstream Ardia archive claims a different command.
 - **Patched npm dependencies**: live in `patches/` (`patchedDependencies` in `pnpm-workspace.yaml`). To edit one: `pnpm patch <pkg>@<version> --edit-dir <scratch>`, edit, then `scripts/agent/locked pod -- pnpm patch-commit <scratch>` and inspect the diff (drop bogus `deleted file` entries if pnpm emits them, then reinstall under the same lock).
 
 ## ArkoCore Code Map
 
-Engine files live in `engine/arkocore/src/arko/core` (macOS calls through `crates/arko-engine`; shared web UI calls through `apps/browser/src`).
+Engine files live in `engine/ardiacore/src/ardia/core` (macOS calls through `crates/arko-engine`; shared web UI calls through `apps/browser/src`).
 
 | Concern | Engine | Shared Web UI |
 | --- | --- | --- |
 | Windows, tab ownership | `ac_browser.h` (`WindowHost` in `ac_window_host*.mm`, `ACWebContentsDelegate` in `ac_web_contents_delegate.mm`, `TabBridge` in `ac_tab_bridge*.mm`), `ac_browser_window*.mm` | `state/tabs/chromeTabs.ts`, `state/tabs/liveTabs.ts` |
 | Tab activation | `arkocore_window.mm` `-activateTab:`, `ac_window_host_tabs.mm` `ActiveTabChanged` | same |
-| Focus guard (hidden instances) | `ac_window_host.mm` (`WindowHost` activation) | `crates/arko-app/src/cli.rs`, `boot.rs` |
+| Focus guard (hidden instances) | `ac_window_host.mm` (`WindowHost` activation) | `crates/arko-app/src/cli`, `boot.rs` |
 | Fullscreen | `ac_browser_window_exclusive_access.mm` (`ExclusiveAccessContext`), `ac_window_host_tabs.mm` `FullscreenChanged` | `components/window/ContentCard.tsx`, `state/tabs/pageState.ts` |
-| Picture in Picture | `ac_picture_in_picture.mm`; background instances hide in-process PiP windows with `ac_invisible_window.mm`, whose `alphaValue` KVO pin unregisters on `NSWindowWillCloseNotification`; Dia controls in `engine/chromium/.../arko/pip/`; auto-PiP hook in `engine/arkocore/apply.sh` | `state/media/pip.ts` |
+| Picture in Picture | `ac_picture_in_picture.mm`; background instances hide in-process PiP windows with `ac_invisible_window.mm`, whose `alphaValue` KVO pin unregisters on `NSWindowWillCloseNotification`; Dia controls in `engine/chromium/.../arko/pip/`; auto-PiP hook in `engine/ardiacore/apply.sh` | `state/media/pip.ts` |
 | Passwords and autofill | `ac_password_prompt.mm`, `ac_browser_window.h` (`ACAutofillBubbleHandler`), `ac_autofill_trigger.mm` | `components/site/Prompts.tsx`, `site/Autofill.tsx` |
 | Screen and tab sharing | `arkocore_tab_media.mm` (`TabSharingDelegateFor`), `ac_desktop_capture.mm` | `components/media/ShareBar.tsx`, `SharePicker.tsx` |
 | Restore and discard | `engine/chromium/.../ac_tab_restore.cc`, `ac_tab_restore_history.cc` | `state/tabs/tabLifecycle.ts`, `state/windows/windows.ts` |
 | Permissions | `ac_permissions.mm` | `state/site/permissions.ts`, `Prompts.tsx` |
-| Page script | `ac_page_channel.mm`, `ac_page_channel_held.mm`, `renderer/ac_content_renderer_client.cc` | `packages/arkocore/src/WebView.tsx` (`onPageMessage`) |
+| Page script | `ac_page_channel.mm`, `ac_page_channel_held.mm`, `renderer/ac_content_renderer_client.cc` | `crates/arko-engine/src/page_script.js` (`onPageMessage`) |
 
 ### Call Paths and Conventions
 
@@ -47,7 +47,7 @@ Engine files live in `engine/arkocore/src/arko/core` (macOS calls through `crate
   1. Write `AC_PROFILE_CALL(ac_<domain>_<verb>)` (or `AC_ARGS_CALL`) in `engine/chromium/src/chrome/browser/arko/ac_<domain>.cc` (add new files to `BUILD.gn`; `ac_engine.exports` exports every `ac_*`). Private-window calls carry `offTheRecord: true` and are refused unless marked `arko::OffTheRecord::kAllow`.
   2. Rebuild incrementally (`scripts/agent/engine-build`).
   3. Wire into `crates/arko-engine` (`commands.rs`, `src/macos/bridge.mm`, `desktop.rs`, `mock.rs`).
-- **Page scripts**: macOS Chromium uses `crates/arko-engine/src/page_script.js`; macOS WebKit uses `crates/arko-app/assets/webkit/*.js`; Linux engine copies `packages/arkocore/ios/page_script.js` (`engine/arkocore-linux/copies.tsv`, an engine-key input).
+- **Page scripts**: macOS Chromium uses `crates/arko-engine/src/page_script.js`; macOS WebKit uses `crates/arko-app/assets/webkit/*.js`; Linux engine copies `packages/arkocore/ios/page_script.js` (`engine/ardiacore-linux/copies.tsv`, an engine-key input).
 - **Keyboard shortcuts**: macOS menu and defaults live in `crates/arko-state/src/commands.rs`, `crates/arko-ui/src/keybindings.rs`, and `crates/arko-app/src/app_commands.rs`.
 - **High-contention shared files**: re-read right before editing and keep edits small and additive in `app_commands.rs`, `control_protocol.rs`, `settings.rs`, `ArkoCore.h`, `arkocore_*.mm`, `ac_browser*.mm`, `commands.ts`, `App.tsx`, `theme.ts`.
 

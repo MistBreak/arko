@@ -213,6 +213,7 @@ struct Entry {
 struct PanelEntry {
     id: u64,
     panel: DockPanel,
+    header: bool,
 }
 
 #[derive(Clone)]
@@ -637,6 +638,15 @@ pub fn register(contribution: Contribution, cx: &mut App) -> SlotHandle {
 }
 
 pub fn register_dock_panel(edge: DockEdge, panel: DockPanel, cx: &mut App) -> SlotHandle {
+    register_dock_panel_with_header(edge, panel, true, cx)
+}
+
+pub fn register_dock_panel_with_header(
+    edge: DockEdge,
+    panel: DockPanel,
+    header: bool,
+    cx: &mut App,
+) -> SlotHandle {
     if let Err(why) = check_panel(&panel) {
         return refused(why);
     }
@@ -671,10 +681,36 @@ pub fn register_dock_panel(edge: DockEdge, panel: DockPanel, cx: &mut App) -> Sl
                 table.revisions[SlotId::dock(known).index()] += 1;
             }
         }
-        table.panels[edge_index(edge)].push(PanelEntry { id, panel });
+        table.panels[edge_index(edge)].push(PanelEntry { id, panel, header });
         table.revisions[SlotId::dock(edge).index()] += 1;
     });
     SlotHandle { id }
+}
+
+pub fn register_dock_panel_checked_with_header(
+    edge: DockEdge,
+    panel: DockPanel,
+    header: bool,
+    cx: &mut App,
+) -> Result<SlotHandle, Refusal> {
+    check_panel(&panel)?;
+    let handle = register_dock_panel_with_header(edge, panel, header, cx);
+    if handle.id == 0 {
+        return Err(Refusal::Full);
+    }
+    Ok(handle)
+}
+
+pub fn dock_has_header(id: u64) -> bool {
+    with_table(|table| {
+        table
+            .panels
+            .iter()
+            .flatten()
+            .find(|entry| entry.id == id)
+            .is_none_or(|entry| entry.header)
+    })
+    .unwrap_or(true)
 }
 
 pub fn set_muted(slot: SlotId, muted: bool, cx: &mut App) -> bool {

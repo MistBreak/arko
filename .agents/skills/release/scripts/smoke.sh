@@ -155,7 +155,10 @@ console.log(`pid ${instance.pid} port ${instance.port} data ${instance.data} log
   || { echo "error: the app didn't start" >&2; exit 1; }
 pid="$(sed -n 's/^pid \([0-9]*\) .*/\1/p' <<<"$launched")"
 [ -n "$pid" ] || { echo "error: the app didn't start ($launched)" >&2; exit 1; }
-sleep 8
+for _ in $(seq 1 80); do
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 0.1
+done
 
 locked="$("$work/windows" --locked)"
 access="$("$work/windows" --access)"
@@ -171,7 +174,10 @@ check "the browser's child processes are the bundle's own helpers (a renderer am
 log stream --style compact --predicate "process == \"runningboardd\" AND eventMessage CONTAINS \":$pid]\" AND eventMessage CONTAINS \"termination reported\"" \
   > "$work/exit.log" 2>/dev/null &
 logger=$!
-sleep 1
+for _ in $(seq 1 10); do
+  kill -0 "$logger" 2>/dev/null || break
+  sleep 0.1
+done
 touch "$work/quit-marker"
 "$work/quit" "$pid" >/dev/null || true
 tenths=0

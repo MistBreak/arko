@@ -38,6 +38,7 @@ pub struct DockMount {
     pub id: String,
     pub title: String,
     pub edge: DockEdge,
+    pub header: bool,
 }
 
 pub struct SlotMount {
@@ -242,6 +243,7 @@ impl UiState {
                     id,
                     title,
                     edge,
+                    header,
                 } = *mount;
                 let (owner, shown) = mount_view(view, cx);
                 let panel = DockPanel {
@@ -250,8 +252,9 @@ impl UiState {
                     owner: owner.clone().into(),
                     view: shown.clone().into(),
                 };
-                let outcome = chrome_slots::register_dock_panel_checked(edge, panel, cx)
-                    .map(|handle| self.keep(owner, handle, Some(shown), Some(id)));
+                let outcome =
+                    chrome_slots::register_dock_panel_checked_with_header(edge, panel, header, cx)
+                        .map(|handle| self.keep(owner, handle, Some(shown), Some(id)));
                 if outcome.is_ok() {
                     arko_telemetry::plugins_v3::note(
                         arko_telemetry::plugins_v3::Event::DockPanelRegistered,

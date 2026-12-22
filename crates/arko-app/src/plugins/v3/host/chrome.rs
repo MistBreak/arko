@@ -91,11 +91,17 @@ pub fn dock_mount(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<
         .and_then(Value::as_str)
         .and_then(DockEdge::parse)
         .ok_or("edge must be left, right, top or bottom")?;
+    let header = match options.get("header") {
+        None => true,
+        Some(Value::Bool(header)) => *header,
+        Some(_) => return Err("header must be a boolean".into()),
+    };
     Ok(DockMount {
         view: view_of(ctx, options)?,
         id: id.to_owned(),
         title: title.to_owned(),
         edge,
+        header,
     })
 }
 
@@ -200,7 +206,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
             Signature::new()
                 .param(
                     "options",
-                    "{ id: string; title: string; edge: \"left\" | \"right\" | \"top\" | \"bottom\"; view: string; export?: string; props?: unknown }",
+                    "{ id: string; title: string; edge: \"left\" | \"right\" | \"top\" | \"bottom\"; view: string; export?: string; props?: unknown; header?: boolean }",
                 )
                 .returns("number"),
             move |args, responder| {

@@ -309,6 +309,17 @@ fn resolve_prefers_draft_then_unchosen_preset_then_settings() {
 }
 
 #[test]
+fn fresh_and_ardia_presets_default_to_the_top_toolbar() {
+    let cx = cx();
+    for source in [Source::Fresh, Source::Ardia, Source::Dia] {
+        let mut flow = Flow::new();
+        flow.choose_source(Some(source));
+        assert_eq!(flow.resolve("addressBar", &cx), json!("toolbar"));
+        assert_eq!(flow.resolve("commandBarPlacement", &cx), json!("field"));
+    }
+}
+
+#[test]
 fn layout_tag_names_the_matching_browser() {
     let cx = cx();
     let mut flow = Flow::new();

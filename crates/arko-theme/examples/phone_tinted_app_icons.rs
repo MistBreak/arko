@@ -11,10 +11,7 @@ const IOS_SIDE: u32 = 1024;
 const PICTURE_SIDE: u32 = 240;
 const ADAPTIVE_SIDE: u32 = 432;
 const ADAPTIVE_MARK_SIDE: u32 = 260;
-const IPHONE_CATALOGS: [&str; 2] = [
-    "apps/phone/ios/App/Assets.xcassets",
-    "apps/iphone/App/Assets.xcassets",
-];
+const IPHONE_CATALOGS: [&str; 1] = ["apps/iphone/App/Assets.xcassets"];
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -129,11 +126,10 @@ fn write_choice(root: &Path, color: ProfileColor, dark: bool) {
             ),
         );
     }
-    write_png(
-        &root.join(format!("apps/phone/assets/appIcons/{id}.png")),
-        &picture,
-        true,
-    );
+    let legacy_phone_icons = root.join("apps/phone/assets/appIcons");
+    if legacy_phone_icons.exists() {
+        write_png(&legacy_phone_icons.join(format!("{id}.png")), &picture, true);
+    }
 
     let launcher = root.join("packages/phone/android/res-launcher");
     let plate = rasterize(&palette.render_plate_svg(ADAPTIVE_SIDE), ADAPTIVE_SIDE);

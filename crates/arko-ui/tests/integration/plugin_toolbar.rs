@@ -339,8 +339,8 @@ fn crowded_trailing_actions_scroll_without_swiping_tabs_or_covering_leading_cont
     let _clock = crate::common::SteppedClock::start();
     let browser = open(cx);
     browser.new_tab(cx, "https://example.org/");
-    let order = arko_ui::sidebar::model::sections(&browser.state(), browser.window.as_str())
-        .ordered_tabs();
+    let order =
+        arko_ui::sidebar::model::sections(&browser.state(), browser.window.as_str()).ordered_tabs();
     browser.act(
         cx,
         arko_state::Action::ActivateTab {
@@ -406,6 +406,44 @@ fn crowded_trailing_actions_scroll_without_swiping_tabs_or_covering_leading_cont
     assert!(browser.bounds(cx, "tool-0").unwrap().origin.x < first.origin.x);
     swipe(&browser, cx, field.center());
     assert_eq!(browser.active(), order[1]);
+}
+
+#[gpui::test]
+fn trailing_pill_button_fits_unclipped_beside_the_address_bar(cx: &mut TestAppContext) {
+    let _clock = crate::common::SteppedClock::start();
+    let browser = open(cx);
+    let pill = cx.update(|cx| {
+        chrome_slots::register(
+            Contribution::new(
+                "chat",
+                SlotId::ToolbarTrailing,
+                Composition::Append,
+                |_, _| {
+                    div()
+                        .debug_selector(|| "chat-pill".to_owned())
+                        .w(gpui::px(64.))
+                        .h_full()
+                        .flex_none()
+                        .into_any_element()
+                },
+            ),
+            cx,
+        )
+    });
+    for layout in [TabLayout::Sidebar, TabLayout::Top] {
+        for compact in [false, true] {
+            set_toolbar(&browser, cx, layout, compact);
+            browser.settle(cx);
+            let field = browser.bounds(cx, "url-field").unwrap();
+            let scroll = browser.bounds(cx, "plugin-toolbar-scroll").unwrap();
+            let button = browser.bounds(cx, "chat-pill").unwrap();
+            assert!(field.right() <= scroll.origin.x);
+            assert_eq!(button.size.width, gpui::px(64.));
+            assert!(scroll.size.width >= button.size.width);
+            assert!(button.right() <= scroll.right());
+        }
+    }
+    cx.update(|cx| assert!(pill.dispose(cx)));
 }
 
 #[gpui::test]

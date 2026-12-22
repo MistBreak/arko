@@ -15,7 +15,7 @@ When a bug or feature belongs in the engine, make the change in the same branch,
   - Run `apply.sh` / `engine-build` with `--as <you>` and the same `AC_LOCK_ROOT` (pass per command, never `export AC_LOCK_ROOT`, which also moves cargo/xcodebuild locks).
   - Copy the built `Chromium Framework.framework` out under the lock (`ditto`), then release `--release <you>`.
   - `apply.sh` copies the entire working tree's `engine/` files; verify `engine/patches/series.py check` before building.
-  - Never put new code straight into the Chromium checkout — it belongs in `engine/chromium/src` (`//chrome/browser/arko`) or `engine/arkocore/src` (`//arko/core`), or as a patch listed in `engine/patches/series`.
+  - Never put new code straight into the Chromium checkout — it belongs in `engine/chromium/src` (`//chrome/browser/arko`) or `engine/ardiacore/src` (`//arko/core`), or as a patch listed in `engine/patches/series`.
 - **Check version alignment**: compare `engine/patches/build/env.sh` against the local tree's `chrome/VERSION` before trusting a tree.
 - **Fast read-only C++ syntax check**: read `defines`/`include_dirs`/`cflags`/`cflags_cc` from `out/.../obj/chrome/browser/arko/arko.ninja`, strip `-fmodules*`/`-fprofile*`/modulemap flags, prepend `-I<scratch>`, and run the tree's `clang -fsyntax-only` without touching `out/`.
 - **Platform engine keys**: `engine/engine-key.sh --platform macos|linux` hashes only that platform's inputs. macOS-only changes keep Linux's key, and vice versa; Windows sources live under `scripts/windows/engine/` so they never move macOS's key.

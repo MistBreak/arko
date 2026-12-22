@@ -1092,3 +1092,22 @@ fn a_start_refused_by_safe_mode_leaves_no_lasting_start_failure() {
     );
     app.retire_plugins_v3();
 }
+
+#[test]
+fn bundled_official_installs_offline_and_still_checks_the_pin() {
+    let bench = bench();
+    let good = archive("1.0.0", "");
+    let mut cli = entry(&good, None);
+    let path = bench.scratch.root.join(cli.file.as_ref().unwrap());
+    cli.url = Some(url::Url::from_file_path(&path).unwrap().into());
+    bench.manager.set_official_catalog(vec![cli]);
+    std::fs::write(&path, archive("9.9.9", "")).unwrap();
+    let offline = Served(Vec::new());
+    let wrong = bench.manager.install_official("cli", &offline).unwrap_err();
+    assert!(wrong.contains("doesn't match"), "{wrong}");
+    assert!(read_receipts(&bench.data).is_empty());
+    std::fs::write(&path, good).unwrap();
+    let installed = bench.manager.install_official("cli", &offline).unwrap();
+    assert_eq!(installed.version, "1.0.0");
+    assert!(installed.folder.join("bin/arko").is_file());
+}

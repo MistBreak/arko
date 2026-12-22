@@ -1425,6 +1425,32 @@ mod tests {
                 .inferred
                 .contains(&"sleepUnusedTabsAfter:4hByDefault".to_owned())
         );
+
+        let mut layout_saved = json!({
+            "addressBar": "sidebar",
+            "commandBarPlacement": "centred"
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let mut layout_meta = SettingsMeta::default();
+        layout_meta.chosen.push("addressBar".into());
+        layout_meta.chosen.push("commandBarPlacement".into());
+        assert!(with_retired_defaults(
+            &mut layout_saved,
+            &mut layout_meta,
+            false
+        ));
+        assert!(!layout_saved.contains_key("addressBar"));
+        assert!(!layout_saved.contains_key("commandBarPlacement"));
+        layout_saved.insert("addressBar".into(), json!("sidebar"));
+        layout_meta.chosen.push("addressBar".into());
+        assert!(!with_retired_defaults(
+            &mut layout_saved,
+            &mut layout_meta,
+            false
+        ));
+        assert_eq!(layout_saved.get("addressBar"), Some(&json!("sidebar")));
     }
 
     #[test]

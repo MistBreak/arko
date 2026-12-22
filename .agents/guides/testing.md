@@ -7,12 +7,12 @@ results; a cold run spends most of its time in `swift test`'s first build. Each 
 | Package | Command | What runs |
 | --- | --- | --- |
 | `apps/browser` | `pnpm --filter @arko/browser test` | Every `src/**/*.test.mjs` under the test loader (below) |
-| `apps/phone` | `pnpm -C apps/phone test` | `node --test` over `src/**/*.test.ts` and `scripts/*.test.mjs`. Checks runs `typecheck` and `test` as `phone typecheck and node tests`. Screens, gestures, motion and looks are proven on a real phone or a simulator, not in tests |
-| `packages/core` | `pnpm --filter @arko/core test` | `apps/phone/scripts/bundle-shared.mjs --check`, then `src/**/*.test.ts` |
-| `packages/sync` | `pnpm --filter @arko/sync test` | `swift test`, `node --test`, the shared bundle check, the companion tests against that bundle (`test:bundle`), then the rename's launch migration end to end (`scripts/legacy-migration-e2e.mjs`) |
+| `apps/iphone` | `cd apps/iphone/ArkoUI && swift test` | Swift package tests for the native iPhone UI (`apps/iphone/AGENTS.md`). Screens, gestures, motion and looks are proven on a real phone or a simulator |
+| `packages/core` | `pnpm --filter @arko/core test` | `scripts/mobile/build-core.sh --check`, then `src/**/*.test.ts` |
+| `packages/sync` | `pnpm --filter @arko/sync test` | `swift test`, `node --test`, companion sync tests, and Rust core checks (`packages/core-rs`) |
 | `packages/import` | `pnpm --filter @arko/import test` | `swift test` |
-| `packages/shell` | `pnpm --filter @arko/shell test` | `swift test` (the updater's channel switch among them) |
-| `packages/shaders` | `pnpm --filter @arko/shaders test` | `scripts/meadow.mjs --check` |
+| `crates/arko-shell` | `cargo test -p arko-shell` | Plugins v3 QuickJS runtime, TSX compiler, and snapshot materializer |
+| `packages/shaders` | `pnpm --filter @arko/shaders test` | Shader validation checks (`packages/shaders`) |
 | `packages/arkocore` | `pnpm --filter @arko/arkocore test` | `node --test` on the engine API table, page events and the WebKit page script, then the native programs in `tests/`, each compiled with `clang++` (the transfer ledger under ThreadSanitizer) |
 | `extras/raycast-arko` | `node --test extras/raycast-arko/src/scripts.test.ts` | The AppleScript quoting and parsing |
 
@@ -37,7 +37,6 @@ holds the rest.
 | Release smoke test | `.claude/skills/release/scripts/smoke.sh` (the `release` skill) | Every release, whole |
 | Engine patches | `python3 engine/patches/series.py check` | The patch series reproduces the Chromium tree (`spec/engine/build.md`) |
 | Native perf | `node scripts/benchmarks/desktop/native-bench.mjs --app <Release app> --out <dir>` | Launch, idle, memory, tab and window latency; the release perf gate (`scripts/benchmarks/perf/README.md`) |
-| JS perf | `node apps/browser/scripts/perf/js-bench.mjs run --app <Release app> --bundle <main.jsbundle> --label <name>` | What each interaction costs the JS thread (`scripts/benchmarks/perf/README.md`) |
 
 ## CI
 
@@ -99,8 +98,8 @@ holds the rest.
 
 ## iPhone password filling
 
-Use a scratch sync chain and a development or simulator build made by
-`scripts/agent/run -- apps/phone/scripts/build-sim-app <name> --commit <sha> --lab on` on a Mac. Enable simulated
+Use a scratch sync chain and a development or simulator build made with
+`scripts/mobile/build-core.sh` and `xcodebuild` (`apps/iphone/AGENTS.md`) on a Mac. Enable simulated
 Face ID through the device session, then turn on Settings › Passwords › Fill Passwords from Your Mac. Leave the
 system's AutoFill providers off: the app's page-menu action must work without the old credential-provider route.
 Keep all fixture data, recordings and build output in the task's temporary directory.
@@ -184,7 +183,7 @@ with `launch(app, { instance, test, trace, switches })` in `scripts/lib/instance
 - **`appDialog`**: `confirm` and `prompt` write their options (and `kind`) to `<data dir>/dialog.json` and answer from
   `dialog.json.pick` (deleted): `confirm` (with `,suppress` to tick the suppression box) or anything else to cancel; a
   prompt's answer is the text, empty to cancel. With no pick file they run as usual (background mode cancels).
-  `apps/browser/scripts/menus-test.mjs` drives both.
+  `crates/arko-app/src/menu_test.rs` covers menu dispatch.
 - **`fakeFullScreenMs`**: length of the acted-out full-screen transition (the window takes the screen's frame as it
   starts and its old frame back on the way out, as AppKit does). Dev actions (`devWindow`): `fakeFullScreen:<1|0>[:<ms>]`,
   `fakeFullScreenMs:<ms>`, `fakeOcclusion:<visible|occluded|off>` (macOS's occlusion state; a test window otherwise
@@ -293,19 +292,12 @@ lose or leak data, or when the bug is invisible by eye and has shipped before.
 
 | File | Kept | Why |
 | --- | --- | --- |
-| `apps/browser/src/state/browser/privacy.test.mjs` | Private windows and incognito: nothing in `session.json`, `downloads.json` or favicon files, no history, no closed-tab records, no dragging tabs across; history time-range clearing; profile deletion queues Chrome's data and keeps shared data | Privacy and data loss. 0.2.11 shipped private tabs saved to disk and a deleted profile's data left behind |
-| `apps/browser/src/state/session/session.test.mjs` | v1 → v2 migration; `hydrate` repairing a damaged session; reopened windows keeping back/forward (0.2.12); shared profile data across a reload; `history.json`'s hand-written serializer; pinned tabs unloading on ⌘W, parking with a closed window, coming back once, surviving a relaunch (0.2.2, 0.2.8) | Session and history persistence |
-| `apps/browser/src/state/tabs/tabs.test.mjs` | Opener placement and close → activate rules; group contiguity; broken splits dropped; clean-up and abandoned New Tab cleanup never closing a window or the shown tab; Chrome's echo of the app's own tab switch; an extension's default search engine; the mini player staying closed (0.2.12) | Core behaviour that's hard to see by eye |
-| `apps/browser/src/state/tabs/navigation.test.mjs` | Back on a tab a link opened, with no history of its own, closes it and shows the opener (opened in front, and opened behind then switched to); back on the first of two links opened behind shows the opener, not the other link; a page with history, a pinned tab, a tab with no opener and a tab whose opener is gone all stay; back does nothing on a link-opened tab whose opener closed, even when the opener's opener adopts it, while a link opened in a split pane closes back to its opener like any other; a tab opened by hand beside the current one (nextToCurrent placement) offers no back-close once it has a page; back on a Peek with no history of its own ends the Peek and shows the tab it was opened from (a Peek whose page has history goes back in the page instead, a Peek opened from a pinned tab leaves the pin alone, and a Peek expanded into a tab closes back to its opener like any other link-opened tab) | #857: Back was a dead end on a tab a link opened |
-| `apps/browser/src/components/omnibox/inline.test.mjs` | Every interleaving of typing and inline completion; stale completions never applied | 0.1.6: fast typing dropped or reordered letters |
-| `apps/browser/src/state/sync/adapters.test.mjs`, `engine.test.mjs` | Bookmark delete-vs-add and move cycles, parked pinned tabs, passwords (newest wins); a crash right after a batch lands; nothing published before its journal is on disk | Sync data loss (0.2.11) |
-| `apps/browser/src/state/sync/pairs.test.mjs` | Two in-memory Macs, every ordered pair of pinned-tab edits (pin, unpin, re-pin, row/tile, moves into groups, new groups, group unpin/re-pin/delete/restyle, rename, loaded pages, a member's page, a trip away and back, and a page copied to a new mirror before its window closes, profile moves) and lifecycle steps (park and reopen, a mirror window, a relaunch through the saved session, a snapshot collecting tombstones 46 days on) in six schedules (one after the other, concurrent, concurrent with a third Mac running the shipped 0.2.38 pinned adapter and scope from `fixtures`, either Mac's log delayed, a third Mac joining from the folder after B's delayed log, A's first log 44 days late while B compacts and a third Mac joins from that snapshot, without the ops that compact again), 7,402 runs in about 8 s: all Macs converge on the same pins, names, icons and group styles, every record names a group that exists, nothing pinned or kept regular is lost, the Mac that unpins a group keeps it, windows, splits and groups stay whole and ordered, each edit's outcome holds (renames, restyles, the page a Mac navigated to is sent, the later explicit choice), and nothing is sent once settled. Fourteen more cases: a member waiting for a group that never comes stands alone after 90 days on an idle Mac; seven page changes (a member navigated behind another window, copied to a new mirror whose window then closes, copied to a third window, a new group's mirror navigated before its first sync, navigated and unpinned then re-pinned elsewhere, a tile navigated then moved into a group, a mirror copy navigated in front), each with and without an edit from the other Mac, sent exactly as the shipped 0.2.38 adapter sends them, checked side by side; a Mac keeps the regular group it unpinned when the other restyles the pinned one; and, as documented in `packages/sync/sync.md`, two Macs showing a pin at different pages, the page-change-versus-unpin conflict and three compaction residuals. The settle checks let a pin two Macs show at different pages keep sending; anything else must go quiet | Concurrent pinned-tab sync (0.2.40) |
-| `apps/browser/src/state/telemetry/sanitize.test.mjs` | URLs, hosts, paths, user names, quoted text, emails, dev hosts and NSException reasons never leave the Mac | Privacy: telemetry must never carry what the user browsed |
-| `apps/browser/src/boundaries.test.mjs`, `hostileInputs.test.mjs`, `state/site/hidingRuleSink.test.mjs`, `packages/arkocore/tests/page-script-synthetic-input.test.mjs` | Every place page, sync, other-app, plugin or socket data enters the browser is in the boundary table with its guard; one shared list of hostile inputs through each guard, checked at the sink; picked hiding rules compile under the pinned uBlock Origin to one plain cosmetic rule; the page script ignores made-up input (`scripts/security/security-testing.md`) | 0.2.48: a picked selector with a line break became an extra filter line |
+| `crates/arko-state/tests/integration` | Private windows and incognito isolation, session persistence and migrations, tab opener/close/group/split invariants, pinned-tab sync convergence, telemetry sanitization | Core state, privacy, and data-loss invariants across reloads and sync |
+| `apps/browser/src/boundaries.test.mjs`, `hostileInputs.test.mjs` | Every place page, sync, other-app, plugin or socket data enters the browser is in the boundary table with its guard; one shared list of hostile inputs through each guard, checked at the sink (`scripts/security/security-testing.md`) | 0.2.48: a picked selector with a line break became an extra filter line |
 | `packages/core/src/url.test.ts` | Typed text → URL (`resolveInput`, `fixupUrl`); IDN homograph spoofing stays punycode; tracking parameters stripped without touching the rest; `arko://` shown, never `chrome://` | URL parsing and security |
 | `packages/core/src/suggest.test.ts` | Inline completion never fills a long sign-in URL; free text never autocompletes; open tabs switchable; frecency ranking; a newer fetch aborts the older one | Omnibox ranking |
 | `packages/sync` | The 9 convergence cases above, and the crypto's 5 (`packages/sync/sync.md` › Tests) | Sync correctness and encryption |
-| `packages/import/tests/ImportTests.swift` | Importing never writes to the source profile, never leaves its data folder, decrypts logins only with the right key and only after consent | Another browser's data and secrets |
+| `crates/arko-import-readers`, `packages/import` | Importing never writes to the source profile, never leaves its data folder, decrypts logins only with the right key and only after consent | Another browser's data and secrets |
 | `extras/raycast-arko` | Tab and profile ids, and what's typed into New Tab, are quoted in the AppleScript it sends; its answer reads back into the right tabs and profiles; a profile name matches whole, then by a start only one profile has, ignoring case, and a start several share names them instead of picking one | Script injection; New Window opening the wrong profile |
 
 ## Promises: the tests that guard closed bugs
@@ -353,7 +345,7 @@ prints each row with its tests.
 | The rest of `pinnedClose`, `openers`, `idn`, `suggest`, `sanitize`, sync and import | Variations of a kept case |
 | `profile-pager-race-test.mjs` | Loaded the pager's source with its dependencies mocked; `profile-swipe-test.mjs` runs the same races against the real app |
 | `profile-motion-stall-test.mjs`, `profile-swipe-replay.mjs` (and the owner's trackpad recording) | One-off investigation harnesses for the native pager, done in 0.2.18 |
-| `packages/import/src/index.test.ts`, Swift tests for file imports, Firefox and Chromium parsing (Dia tabs have tests again: `DiaTabsTests.swift`) | The JS wrapper is a thin bridge; parsing failures show in the importer's own result |
+| Legacy JS import bridge (`packages/import`), Swift tests for file imports, Firefox and Chromium parsing (Dia tabs have tests again: `DiaTabsTests.swift`) | The JS wrapper is a thin bridge; parsing failures show in the importer's own result |
 
 
 ## GPUI CI

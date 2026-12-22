@@ -65,7 +65,7 @@ const METADATA_REV = FROM_COMMIT ?? (ARGS.includes("--from-head") ? "HEAD" : nul
 const repoFile = (path) => (METADATA_REV ? git(["show", `${METADATA_REV}:${path}`]).toString() : readFileSync(REPO + path, "utf8"));
 
 const SOURCE_FILE = /\.(?:tsx?|mjs|js|swift|h|m|mm|cc|mojom)$/;
-const SCOPE_FILE = /^(?:apps\/browser\/src\/|packages\/[^/]+\/(?:src|ios)\/|engine\/(?:arkocore|chromium)\/src\/)/;
+const SCOPE_FILE = /^(?:apps\/browser\/src\/|packages\/[^/]+\/(?:src|ios)\/|engine\/(?:ardiacore|arkocore|chromium)\/src\/)/;
 const ANDROID_SOURCE = /^packages\/[^/]+\/android\/.*\.(?:kt|java)$/;
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$|(?:^|\/)(?:test-native|fixtures|tests|Tests)\/|(?:^|\/)test-(?:loader|hooks)\.mjs$/;
 

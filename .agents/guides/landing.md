@@ -73,8 +73,8 @@ larger non-UI PRs wait for visual proof in the description or `visual-proof-waiv
 description (`bodyHTML`) on every run, so editing the description re-checks it. A file list GitHub can't page to the
 end (no cursor, a cursor that doesn't move, or a changed total count) waits instead of passing.
 
-- **UI files.** `crates/arko-ui/src/**` and `crates/arko-theme/src/**` Rust; `apps/browser/src/components/**`;
-  `apps/phone/src`, `assets`, `ios` and `android` source, layouts and images; `apps/site/src/**` pages, components,
+- **UI files.** `crates/arko-ui/src/**` and `crates/arko-theme/src/**` Rust;
+  `apps/iphone`, `apps/android`, and `packages/phone` source, layouts and images; `apps/site/src/**` pages, components,
   styles, scripts and assets. Android XML counts only under UI resource directories (`res/layout*`,
   `drawable*`, `values*`, `color*`, `anim*`, `menu*`, `navigation*`, `mipmap*`, `font*`). Tests and snapshots never
   count (`tests/`, `test/`, `__tests__/`, `__snapshots__/`, `androidTest/`, `tests.rs`, `*_test.rs`, `*.test.*`,

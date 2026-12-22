@@ -121,6 +121,22 @@ pub fn parse_pin(text: &str) -> Vec<PinEntry> {
 }
 
 fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
+    let source = std::env::var("ARKO_INSTANCE")
+        .ok()
+        .and_then(|text| super::official::instance_source(&text))
+        .or_else(|| {
+            let exe = std::env::current_exe().ok()?;
+            Some(
+                exe.parent()?
+                    .parent()?
+                    .join("Resources")
+                    .join(OFFICIAL_FOLDER),
+            )
+        });
+    pin_with_source(text, platform, source.as_deref())
+}
+
+fn pin_with_source(text: &str, platform: &str, source: Option<&Path>) -> Vec<PinEntry> {
     let Ok(doc) = serde_json::from_str::<Value>(text) else {
         return Vec::new();
     };
@@ -138,16 +154,25 @@ fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
                 .and_then(Value::as_str)
                 .filter(|f| is_component(f))
                 .map(str::to_owned);
-            let url = plugin
-                .get("release")
-                .and_then(Value::as_str)
-                .zip(file.as_deref())
-                .map(|(release, file)| format!("{}/{file}", release.trim_end_matches('/')))
-                .filter(|u| {
-                    url::Url::parse(u).is_ok_and(|u| {
-                        u.scheme() == "https" && u.host_str().is_some_and(|h| !h.is_empty())
+            let url = if artifact.get("bundled") == Some(&Value::Bool(true)) {
+                source
+                    .zip(file.as_deref())
+                    .map(|(dir, file)| dir.join(file))
+                    .filter(|path| path.is_file())
+                    .and_then(|path| url::Url::from_file_path(path).ok())
+                    .map(String::from)
+            } else {
+                plugin
+                    .get("release")
+                    .and_then(Value::as_str)
+                    .zip(file.as_deref())
+                    .map(|(release, file)| format!("{}/{file}", release.trim_end_matches('/')))
+                    .filter(|u| {
+                        url::Url::parse(u).is_ok_and(|u| {
+                            u.scheme() == "https" && u.host_str().is_some_and(|h| !h.is_empty())
+                        })
                     })
-                });
+            };
             let mut trusted: Vec<String> = plugin
                 .get("trusted")
                 .and_then(|t| t.get("artifacts"))

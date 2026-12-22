@@ -49,6 +49,20 @@ fn launch_stamped(doc: &Value, state: &arko_state::state::BrowserState) -> Value
             .entry("tabStripMode")
             .or_insert_with(|| json!("classic"));
     }
+    if let Some(inferred) = out
+        .get_mut("settingsMeta")
+        .and_then(|m| m.get_mut("inferred"))
+        .and_then(Value::as_array_mut)
+    {
+        for tag in [
+            "addressBar:diaToolbarDefault",
+            "commandBarPlacement:diaFieldDefault",
+        ] {
+            if !inferred.iter().any(|v| v.as_str() == Some(tag)) {
+                inferred.push(json!(tag));
+            }
+        }
+    }
     let stamp = |row: &mut Value| {
         let listed = row.get("id").and_then(Value::as_str).map(str::to_owned);
         if listed.is_some_and(|id| shown.contains(&id)) {

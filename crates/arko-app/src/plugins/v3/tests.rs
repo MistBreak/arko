@@ -419,9 +419,7 @@ fn your_own_plugin_gets_a_row_one_switch_grants_what_it_declares_and_remove_take
             .detail("notes")
             .is_some_and(|on| on.enabled && on.active)
     );
-    let identity = route
-        .removal_identity("notes")
-        .expect("Arko can remove it");
+    let identity = route.removal_identity("notes").expect("Arko can remove it");
     assert!(!identity.official);
     assert!(route.remove("notes", &identity).removed);
     assert!(route.detail("notes").is_none());
@@ -477,9 +475,7 @@ fn removing_your_plugin_checks_the_plugin_json_on_disk_not_the_one_read_before()
     let route = super::settings_route::Route {
         v3: Some(&world.manager),
     };
-    let asked = route
-        .removal_identity("notes")
-        .expect("Arko can remove it");
+    let asked = route.removal_identity("notes").expect("Arko can remove it");
     std::fs::write(
         dir.join("plugin.json"),
         manifest("notes", json!({ "process": ["git"] })).to_string(),
@@ -509,9 +505,7 @@ fn removing_your_plugin_refuses_when_its_version_or_main_changed_while_asking() 
         let route = super::settings_route::Route {
             v3: Some(&world.manager),
         };
-        let asked = route
-            .removal_identity("notes")
-            .expect("Arko can remove it");
+        let asked = route.removal_identity("notes").expect("Arko can remove it");
         let mut edited = first;
         edited[field] = changed;
         std::fs::write(dir.join("plugin.json"), edited.to_string()).unwrap();
@@ -1434,6 +1428,7 @@ fn replacing_a_dock_panel_keeps_one_view_mounted(cx: &mut TestAppContext) {
                 id: "dock.panel".into(),
                 title: title.into(),
                 edge: arko_state::docks::DockEdge::Right,
+                header: true,
             }),
             None,
         )
@@ -1623,9 +1618,8 @@ fn opencode_side_chat_streams_follows_the_active_tab_and_leaves_no_process_behin
         state.borrow().registrations("plugin:opencode-sidechat"),
         1 + 2 + 1
     );
-    let shown = cx.update(|_| {
-        arko_ui::chrome_slots::shown_dock_panels(&arko_state::docks::Docks::default())
-    });
+    let shown = cx
+        .update(|_| arko_ui::chrome_slots::shown_dock_panels(&arko_state::docks::Docks::default()));
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].0, arko_state::docks::DockEdge::Right);
     let Ok(panel) = shown[0].1.view.clone().downcast::<ShellView>() else {

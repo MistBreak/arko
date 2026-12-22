@@ -1,7 +1,10 @@
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use arko_state::docks::{DockEdge, DockOp, Docks};
 use arko_state::{Action, WindowId};
+use arko_theme::motion::{duration, ease};
 use gpui::{
     AnyElement, App, Context, DragMoveEvent, IntoElement, ParentElement, Render, SharedString,
     Styled, Window, div, prelude::*,
@@ -17,6 +20,7 @@ use crate::window::place_at::PlaceAt;
 
 pub const HEADER: f32 = 28.0;
 pub const SPLITTER: f32 = 6.0;
+pub const APPEAR_MS: f32 = duration::ms(duration::BASE);
 
 #[derive(Clone)]
 pub struct RailPlan {
@@ -25,6 +29,36 @@ pub struct RailPlan {
     pub panels: Vec<DockPanel>,
     pub handles: Vec<u64>,
     pub active: usize,
+    pub slide: Option<(f32, f32)>,
+}
+
+#[derive(Clone)]
+struct RightSlide {
+    shown: bool,
+    from: f32,
+    to: f32,
+    started: Instant,
+    span_ms: f32,
+    width: f32,
+    cached: Option<RailPlan>,
+}
+
+impl RightSlide {
+    fn at(&self, now: Instant) -> (f32, bool) {
+        if self.span_ms <= 0.0 {
+            return (self.to, false);
+        }
+        let t = now.saturating_duration_since(self.started).as_secs_f32() * 1000.0 / self.span_ms;
+        if t >= 1.0 {
+            return (self.to, false);
+        }
+        let eased = ease::out_cubic(t);
+        (self.from + (self.to - self.from) * eased, true)
+    }
+}
+
+crate::window::forget::window_state! {
+    static RIGHT_SLIDES: HashMap<String, RightSlide>;
 }
 
 impl RailPlan {
@@ -75,9 +109,87 @@ pub fn plan(docks: &Docks, private: bool) -> Vec<RailPlan> {
                 panels,
                 handles,
                 active,
+                slide: None,
             })
         })
         .collect()
+}
+
+pub fn sync_right_slide(
+    window: &str,
+    plans: &mut Vec<RailPlan>,
+    docks: &Docks,
+    instant_hide: bool,
+    reduce_motion: bool,
+    now: Instant,
+) -> (Option<f32>, bool) {
+    RIGHT_SLIDES.with(|slides| {
+        let mut slides = slides.borrow_mut();
+        let live_right = plans
+            .iter()
+            .find(|plan| plan.edge == DockEdge::Right)
+            .cloned();
+        let full_width = docks.rail(DockEdge::Right).size_or(DockEdge::Right) as f32;
+        let moved_elsewhere = live_right.is_none()
+            && slides
+                .get(window)
+                .and_then(|s| s.cached.as_ref())
+                .is_some_and(|cached| {
+                    cached.panels.iter().any(|old| {
+                        plans
+                            .iter()
+                            .filter(|p| p.edge != DockEdge::Right)
+                            .flat_map(|p| p.panels.iter())
+                            .any(|other| other.id == old.id)
+                    })
+                });
+        let force_instant = instant_hide || moved_elsewhere;
+        let shown = live_right.is_some() && !force_instant;
+        let state = slides
+            .entry(window.to_owned())
+            .or_insert_with(|| RightSlide {
+                shown,
+                from: if shown { 1.0 } else { 0.0 },
+                to: if shown { 1.0 } else { 0.0 },
+                started: now,
+                span_ms: 0.0,
+                width: full_width,
+                cached: live_right.clone(),
+            });
+        if state.shown != shown {
+            let instant = reduce_motion || (force_instant && !shown);
+            let (at, _) = state.at(now);
+            state.from = if instant {
+                if shown { 1.0 } else { 0.0 }
+            } else {
+                at
+            };
+            state.to = if shown { 1.0 } else { 0.0 };
+            state.started = now;
+            state.span_ms = if instant { 0.0 } else { APPEAR_MS };
+            state.shown = shown;
+            if instant && !shown {
+                state.cached = None;
+            }
+        }
+        if let Some(right) = live_right {
+            state.cached = Some(right);
+            state.width = full_width;
+        }
+        let (appear, moving) = state.at(now);
+        if !shown && !moving {
+            state.cached = None;
+        }
+        if !shown
+            && moving
+            && !plans.iter().any(|p| p.edge == DockEdge::Right)
+            && let Some(closing) = state.cached.clone()
+        {
+            plans.push(closing);
+        }
+        let gliding = moving || (appear > 0.0 && appear < 0.999);
+        (gliding.then_some(appear), moving)
+    })
 }
 
 pub fn reserve(
@@ -86,15 +198,53 @@ pub fn reserve(
     layout: &mut ChromeLayout,
     side_room: f32,
 ) -> Option<Rect> {
+    reserve_with_right_appear(plans, docks, layout, side_room, None)
+}
+
+pub fn reserve_with_right_appear(
+    plans: &mut [RailPlan],
+    docks: &Docks,
+    layout: &mut ChromeLayout,
+    side_room: f32,
+    right_appear: Option<f32>,
+) -> Option<Rect> {
     let mut sizes = [0.0; 4];
+    let mut sliding_right_width = None;
     for plan in plans.iter() {
-        sizes[edge_slot(plan.edge)] = docks.rail(plan.edge).size_or(plan.edge) as f32;
+        let size = docks.rail(plan.edge).size_or(plan.edge) as f32;
+        if plan.edge == DockEdge::Right && right_appear.is_some() {
+            sliding_right_width = Some(size);
+        } else {
+            sizes[edge_slot(plan.edge)] = size;
+        }
     }
-    let (rects, side) = layout.reserve_docks_and_side_panels(sizes, side_room);
+    let gap = layout.frame.split_gap.max(0.0);
+    let animated_right = match (sliding_right_width, right_appear) {
+        (Some(full_width), Some(appear)) if full_width.is_finite() && full_width > 0.0 => {
+            ((full_width + gap) * appear.clamp(0.0, 1.0)).max(0.0)
+        }
+        _ => 0.0,
+    };
+    let (rects, side) = layout.reserve_docks_and_side_panels(sizes, side_room + animated_right);
     for plan in plans.iter_mut() {
-        plan.rect = rects[edge_slot(plan.edge)];
+        if plan.edge == DockEdge::Right
+            && let Some(full_width) = sliding_right_width
+        {
+            let reveal = animated_right.min(side.map_or(0.0, |s| s.w));
+            let clip_x = layout.card.right();
+            plan.rect =
+                (reveal > 0.0).then(|| Rect::new(clip_x, layout.card.y, reveal, layout.card.h));
+            plan.slide = (reveal > 0.0).then_some((gap, full_width));
+        } else {
+            plan.rect = rects[edge_slot(plan.edge)];
+            plan.slide = None;
+        }
     }
-    side
+    side.map(|s| {
+        let rest_w = (s.w - animated_right).max(0.0);
+        Rect::new(s.right() - rest_w, s.y, rest_w, s.h)
+    })
+    .filter(|s| s.w > 0.0)
 }
 
 fn edge_slot(edge: DockEdge) -> usize {
@@ -229,6 +379,12 @@ pub fn rail(
         .get(plan.active)
         .map(|panel| crate::chrome_slots::Portal::new(panel.view.clone()));
     let lit = plan.lit(crate::chrome_slots::highlighted());
+    let show_header = !(plan.panels.len() == 1
+        && plan
+            .handles
+            .first()
+            .copied()
+            .is_some_and(|id| !crate::chrome_slots::dock_has_header(id)));
     let element = div()
         .id(SharedString::from(format!("dock-rail-{}", edge.as_str())))
         .debug_selector(move || format!("dock-rail-{}", edge.as_str()))
@@ -255,14 +411,17 @@ pub fn rail(
                 },
             );
         })
-        .child(header(plan, host, window, p))
+        .when(show_header, |this| {
+            this.child(header(plan, host, window, p))
+        })
         .child(
             div()
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
                 .overflow_hidden()
-                .rounded_b(px(radius))
+                .when(show_header, |this| this.rounded_b(px(radius)))
+                .when(!show_header, |this| this.rounded(px(radius)))
                 .children(body),
         )
         .child(splitter(edge, p))
@@ -275,6 +434,23 @@ pub fn rail(
 
 pub fn placed(plan: &RailPlan, element: AnyElement) -> Option<AnyElement> {
     let rect = plan.rect?;
+    if let Some((gap, full_width)) = plan.slide {
+        return Some(
+            div()
+                .place_at(rect)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(gap))
+                        .top_0()
+                        .w(px(full_width))
+                        .h(px(rect.h))
+                        .child(element),
+                )
+                .into_any_element(),
+        );
+    }
     Some(div().place_at(rect).child(element).into_any_element())
 }
 
@@ -320,6 +496,57 @@ mod tests {
             assert_eq!(rail.lit(Some(row + 1)), None, "other rows leave it alone");
             assert!(chrome_slots::set_highlight(None, cx));
             assert!(handle.dispose(cx));
+        });
+    }
+
+    #[gpui::test]
+    fn right_dock_slides_in_and_out_over_the_base_duration(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let t0 = Instant::now();
+            let docks = Docks::default();
+            let mut empty = plan(&docks, false);
+            assert_eq!(
+                sync_right_slide("w-dock-slide", &mut empty, &docks, false, false, t0),
+                (None, false)
+            );
+            let panel = DockPanel {
+                id: "arko-chat.right".into(),
+                title: "Arko Chat".into(),
+                owner: "plugin:arko-chat".into(),
+                view: cx.new(|_| Blank).into(),
+            };
+            let handle =
+                chrome_slots::register_dock_panel_with_header(DockEdge::Right, panel, false, cx);
+            assert!(!chrome_slots::dock_has_header(handle.id()));
+            let mut opening = plan(&docks, false);
+            let (appear, moving) =
+                sync_right_slide("w-dock-slide", &mut opening, &docks, false, false, t0);
+            assert_eq!(appear, Some(0.0));
+            assert!(moving);
+            let t_mid = t0 + std::time::Duration::from_millis(75);
+            let (mid, moving) =
+                sync_right_slide("w-dock-slide", &mut opening, &docks, false, false, t_mid);
+            assert!(moving);
+            assert!(mid.is_some_and(|v| v > 0.4 && v < 1.0));
+            let t_open = t0 + std::time::Duration::from_millis(400);
+            let (settled, moving) =
+                sync_right_slide("w-dock-slide", &mut opening, &docks, false, false, t_open);
+            assert_eq!((settled, moving), (None, false));
+            assert!(handle.dispose(cx));
+            let mut closing = plan(&docks, false);
+            assert!(closing.is_empty());
+            let (closing_at, moving) =
+                sync_right_slide("w-dock-slide", &mut closing, &docks, false, false, t_open);
+            assert!(moving);
+            assert_eq!(closing_at, Some(1.0));
+            assert_eq!(closing.len(), 1);
+            let t_done = t_open + std::time::Duration::from_millis(400);
+            let mut done = plan(&docks, false);
+            assert_eq!(
+                sync_right_slide("w-dock-slide", &mut done, &docks, false, false, t_done),
+                (None, false)
+            );
+            assert!(done.is_empty());
         });
     }
 }

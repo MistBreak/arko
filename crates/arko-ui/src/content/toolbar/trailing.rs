@@ -14,6 +14,13 @@ use arko_state::windows::Popover;
 use arko_theme::layout::toolbar;
 use gpui::{AnyElement, MouseButton, div, prelude::*};
 
+pub const TRAILING_PILL_WIDTH: f32 = 64.0;
+
+fn pill_extra_slots(row: &toolbar::ToolbarRow) -> usize {
+    let pitch = row.extension_button + row.item_gap;
+    (((TRAILING_PILL_WIDTH + row.item_gap) / pitch).ceil() as usize).saturating_sub(1)
+}
+
 pub(super) fn slot_needed(slot: SlotId, window: &str, key: Option<&str>) -> bool {
     chrome_slots::shown_for(slot, window, key)
         || chrome_slots::inspection::inspecting(slot)
@@ -54,7 +61,14 @@ impl ToolbarPlan {
         let leading = leading_width(c, tab);
         let inline = |slot| chrome_slots::inline_count(slot, window, key);
         if tab.is_some() {
-            let mut extra = inline(SlotId::ToolbarExtensions) + inline(SlotId::ToolbarTrailing);
+            let trailing = inline(SlotId::ToolbarTrailing);
+            let mut extra = inline(SlotId::ToolbarExtensions)
+                + trailing
+                + if trailing > 0 {
+                    pill_extra_slots(row)
+                } else {
+                    0
+                };
             if extra == 0
                 && self.items.count() == 0
                 && [SlotId::ToolbarTrailing, SlotId::ToolbarExtensions]
@@ -169,10 +183,15 @@ pub(super) fn trailing(
     layout: Trailing,
 ) -> AnyElement {
     let row = bar.row;
-    let controls = trailing_row(bar, tab, actions, items, "toolbar-trailing");
     let window = bar.c.window.id.as_str();
-    let top = px(row.center - row.extension_button / 2.0);
     let key = Some(tab.id.as_str());
+    let has_stock = items.count() > 0 || slot_needed(SlotId::ToolbarExtensions, window, key);
+    let trailing_inline = chrome_slots::inline_count(SlotId::ToolbarTrailing, window, key);
+    let controls = trailing_row(bar, tab, actions, items, "toolbar-trailing")
+        .when(has_stock && trailing_inline > 0, |this| {
+            this.mr(px(row.item_gap))
+        });
+    let top = px(row.center - row.extension_button / 2.0);
     if !slot_needed(SlotId::ToolbarTrailing, window, key)
         && !chrome_slots::shown_for(SlotId::ToolbarExtensions, window, key)
     {

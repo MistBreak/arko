@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -34,17 +35,25 @@ def desktop():
         ROOT / "extras/raycast-arko/assets/icon.png",
     ):
         tile_512.save(dest)
-    action = ROOT / "apps/phone/ios/Action/Assets.xcassets/AppIcon.appiconset/OpenInArko.png"
-    mask = Image.open(OUT / "new-tab-mark-512.png").resize((606, 606), LZ)
-    image = Image.new("RGBA", (1024, 1024))
-    image.paste(mask, (209, 209))
-    image.save(action)
+    for action in (
+        ROOT / "apps/phone/ios/Action/Assets.xcassets/AppIcon.appiconset/OpenInArko.png",
+        ROOT / "apps/iphone/Extensions/Action/Assets.xcassets/AppIcon.appiconset/OpenInArko.png",
+    ):
+        if action.parent.exists():
+            mask = Image.open(OUT / "new-tab-mark-512.png").resize((606, 606), LZ)
+            image = Image.new("RGBA", (1024, 1024))
+            image.paste(mask, (209, 209))
+            image.save(action)
 
 
 def web():
     tile = Image.open(SOURCE / "app-icon.png").convert("RGBA")
     tile.resize((256, 256), LZ).save(ROOT / "apps/site/src/assets/app-icon.png")
     shutil.copyfile(SOURCE / "app-icon.svg", ROOT / "apps/site/src/assets/app-icon.svg")
+    mark = Image.open(SOURCE / "mark.png").convert("RGBA")
+    mark.resize((512, 512), LZ).save(ROOT / "apps/site/src/assets/arko-mark.png")
+    if (ROOT / "apps/dashboard/public/arko-mark.png").parent.exists():
+        mark.resize((256, 256), LZ).save(ROOT / "apps/dashboard/public/arko-mark.png")
     tile.resize((64, 64), LZ).save(ROOT / "apps/site/public/favicon.png")
     tile.save(ROOT / "apps/site/public/favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)])
     tile.resize((128, 128), LZ).save(ROOT / "apps/dashboard/public/app-icon.png")
@@ -53,13 +62,33 @@ def web():
         shutil.copyfile(OUT / "apple-touch-icon.png", ROOT / folder / ("apple-icon.png" if folder == "apps/docs" else "apple-touch-icon.png"))
     shutil.copyfile(ROOT / "apps/site/public/favicon.ico", ROOT / "apps/docs/public/favicon.ico")
     shutil.copyfile(ROOT / "apps/site/public/favicon.png", ROOT / "apps/docs/icon.png")
+    mark_svg = (ROOT / "apps/site/src/assets/arko-mark.svg").read_text().strip()
+    inner_paths = re.search(r"<svg[^>]*>(.*)</svg>", mark_svg, re.DOTALL).group(1)
+    for logo_name in ("logo-light.svg", "logo-dark.svg"):
+        logo_path = ROOT / "apps/docs/public" / logo_name
+        if logo_path.exists():
+            old = logo_path.read_text()
+            updated = re.sub(
+                r'(<g transform="[^"]+">).*?(</g>)',
+                rf"\1{inner_paths}\2",
+                old,
+                count=1,
+                flags=re.DOTALL,
+            )
+            logo_path.write_text(updated)
 
 
 def engine():
+    if not (ENGINE / "chrome/app/theme/chromium").exists():
+        return
     tile = Image.open(SOURCE / "app-icon.png").convert("RGBA")
     theme = ENGINE / "chrome/app/theme/chromium"
     logos = list(ENGINE.glob("**/chromium/product_logo*.png"))
-    logos.extend(theme.parent / f"default_{density}_percent/common/favicon_ntp.png" for density in (100, 200))
+    logos.extend(
+        p
+        for density in (100, 200)
+        if (p := theme.parent / f"default_{density}_percent/common/favicon_ntp.png").exists()
+    )
     for path in logos:
         with Image.open(path) as old:
             size = old.width
@@ -85,6 +114,9 @@ def engine():
 
 
 if __name__ == "__main__":
+    import sys
+
     desktop()
     web()
-    engine()
+    if "--engine" in sys.argv[1:]:
+        engine()

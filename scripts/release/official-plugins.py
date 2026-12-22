@@ -63,6 +63,7 @@ Install fetches the pinned plugin folder for the current platform and checks it 
 Every byte a script takes from a release goes through fetch(), which refuses an artifact whose SHA-256 isn't the pinned
 one, a plugin folder that isn't <name>/ with its plugin.json, and a standalone command that isn't arko-cli-<version>/.
 
+  bundle <platform> <out>       stage available local plugin archives with their pinned hashes
   check                         the pin file is well formed, and apps/cli/install.sh is the pinned installer
   published <name> <artifact>   exits 0 when that artifact has a pinned SHA-256, 1 while it isn't published yet
   describe                      one provenance line per pinned plugin: name, version and the macOS folder's SHA-256
@@ -296,6 +297,10 @@ def download(source, out=None, cancel=None, proxies=None):
     return digest
 
 
+def bundle_source(plugin):
+    return ROOT / "target" / f"arko-{plugin['name']}-{plugin['version']}"
+
+
 def fetch(plugin, key, out, origin=None):
     import http.client
     import urllib.error
@@ -305,6 +310,8 @@ def fetch(plugin, key, out, origin=None):
         fail(f"{plugin['name']} {plugin['version']} pins no {key} artifact")
     if artifact.get("sha256") is None:
         fail(f"{plugin['name']} {plugin['version']} has no SHA-256 for {artifact['file']}: publish it from its repo, then run official-plugins.py pin {plugin['name']} {plugin['version']}")
+    if origin is None and artifact.get("bundled"):
+        origin = str(bundle_source(plugin))
     source = artifact_source(origin, plugin["release"], artifact["file"])
     out = Path(out)
     partial = out.with_name(out.name + ".partial")
@@ -734,6 +741,9 @@ def main():
     one.add_argument("name")
     one.add_argument("artifact", choices=sorted(ARTIFACTS))
     one.add_argument("out")
+    bundle = commands.add_parser("bundle")
+    bundle.add_argument("platform", choices=sorted(ARTIFACTS))
+    bundle.add_argument("out", type=Path)
     every = commands.add_parser("fixtures")
     every.add_argument("out")
     commands.add_parser("signed-pin")
@@ -764,6 +774,18 @@ def main():
     if args.command == "describe":
         for plugin in pin["plugins"]:
             print(f"plugin {plugin['name']} {plugin['version']} {(plugin['artifacts'].get('macos-arm64') or {}).get('sha256')}")
+        return
+    if args.command == "bundle":
+        for plugin in pin["plugins"]:
+            artifact = plugin["artifacts"].get(args.platform, {})
+            if not artifact.get("bundled") or not artifact.get("sha256"):
+                continue
+            origin = bundle_source(plugin)
+            if not args.origin and not (origin / artifact["file"]).is_file():
+                print(f"Skipping optional {plugin['title']}: missing {origin / artifact['file']}", file=sys.stderr)
+                continue
+            args.out.mkdir(parents=True, exist_ok=True)
+            fetch(plugin, args.platform, args.out / artifact["file"], args.origin)
         return
     if args.command == "fetch":
         fetch(plugin_of(pin, args.name), args.artifact, args.out, args.origin)

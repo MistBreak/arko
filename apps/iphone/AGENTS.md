@@ -74,7 +74,7 @@ Rust and packaging
   profile `mobile`) and generates the Swift. It hashes its inputs and skips the build when nothing changed.
   `--force` rebuilds, `--device-only` skips the simulator slice, and `--check` builds nothing and fails when the
   framework is stale.
-- `.github/workflows/mobile-core.yml`: fmt, clippy, tests and cargo-deny (a checksum-pinned binary) on Linux, then
+- `.github/workflows/ios.yml`: fmt, clippy, tests and cargo-deny (a checksum-pinned binary) on Linux, then
   the xcframework build and the `ArkoMobileCore` simulator tests on macOS.
 
 ## Build and test

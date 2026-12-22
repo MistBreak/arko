@@ -411,6 +411,7 @@ impl Manager {
                     id: dock.id.clone(),
                     title: dock.title.clone(),
                     edge: dock.edge,
+                    header: true,
                 }),
                 None,
             ));

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Arko is a macOS-first Chromium browser (GPUI/Rust desktop app in `crates/`, ArkoCore Chromium framework in `engine/`, Expo phone app in `apps/phone/`, shared cores in `packages/`).
+Arko is a macOS-first Chromium browser (GPUI/Rust desktop app in `crates/`, ArkoCore Chromium framework in `engine/`, native phone apps in `apps/iphone/` and `apps/android/`, shared cores in `packages/`).
 
 This file holds universal rules and pointers. Read the domain guide in `.agents/guides/` or the nearest nested `AGENTS.md` before working in that area.
 
@@ -20,7 +20,7 @@ This file holds universal rules and pointers. Read the domain guide in `.agents/
 - **No comments in code.** Never write comments (`//`, `/* */`, `#`, `<!-- -->`, doc comments) in any source, script, or config file. Name things so code reads itself and put the "why" in the commit message. Only tool-read directives stay: shebangs, license headers, compiler/linter/type directives (`@ts-expect-error`, `eslint-disable`, `#pragma`, `swiftlint:`, `# noqa`), and a script's `--help` header. Enforced by `node apps/browser/src/conventions.test.mjs`.
 - **The Chromium build cache is sacred.** Never delete or clean `~/chromium-build/chromium_git/chromium/src/out`, and never run `gclient sync` or `gn clean` (a full rebuild costs ~5 hours). When a fix belongs in `engine/`, make it in-branch, run an incremental build via `scripts/agent/engine-build` under the chromium lock (or Engine CI for Linux/Windows), and publish the updated engine rather than hacking around it in UI code.
 - **Never steal focus or touch user data.** Launch test builds only as hidden instances (`open -g -n --env ARKO_BACKGROUND=1 --env ARKO_DATA_DIR=<short scratch dir under ~> ...`). Never touch live profiles, keychain, sync folders, the general pasteboard, `~/Downloads`, `~/Documents`, or `~/Desktop`, and never click system permission dialogs. Scrub `Chromium/Singleton*` and `Chromium/arko-profile-owner` and disable sync before launching on any copied profile.
-- **AI only through the plugin.** The base browser contains and runs zero AI code. AI ships as an opt-in first-party plugin using public extension points only. Phone exceptions (Browse for Me, Pinch to Summarize) are documented in `apps/phone/`.
+- **AI only through the plugin.** The base browser contains and runs zero AI code. AI ships as an opt-in first-party plugin using public extension points only. Phone exceptions (Browse for Me, Pinch to Summarize) are documented in `apps/iphone/AGENTS.md`.
 - **No attribution lines.** Commit messages and PR descriptions carry no `Co-Authored-By: Claude...`, `Generated with ...`, or session-link lines.
 - **No unrequested releases or public deploys.** Never cut/publish a release, deploy outside CI, or post publicly unless explicitly asked. Scheduled/background jobs stop at an open PR for review.
 
@@ -36,7 +36,7 @@ Every change must look right, run faster, fail gracefully, and pipe cleanly.
 - **Verify on the real path when you can.** When the toolchain and compute are available and the user wants local verification, start fixes from a failing real-path test or real-input reproduction (`cua-driver` or `ARKO_TEST_INPUT=1` control socket), confirm it fails with the fix reverted, and attach before/after proof for user-visible changes. Otherwise local verification is optional: push and let CI verify. When running checks locally, run them in proportion:
   - Rust (`crates/`): `scripts/gpui-checks.sh --touched fmt lint clippy test` (via `scripts/agent/run`); also run `--ci --runner ubuntu` when touching `cfg(not(macos))` paths.
   - Shared packages (`packages/`): `node apps/browser/src/conventions.test.mjs`, package tests, and `tsrs` typecheck.
-  - Phone (`apps/phone`, `packages/phone`): build full iOS/Android app targets for native Swift/Kotlin changes; keep iPhone and Android at feature parity (`apps/phone/AGENTS.md`).
+  - Phone (`apps/iphone`, `apps/android`, `packages/phone`): build full iOS/Android app targets for native Swift/Kotlin changes; keep iPhone and Android at feature parity (`apps/iphone/AGENTS.md`).
   - Security & telemetry: add boundary rows in `apps/browser/src/boundaries.json` for untrusted inputs, and add consent-gated counts/timings/error events (`crates/arko-telemetry`) with zero URLs, titles, or free text.
 - **Issues first, clean git hygiene, manual merge on green gate.** Every PR closes an issue (`Closes #N`). Use a git worktree (`scripts/agent/worktree-setup <dir>`) for isolated PRs, keep per-agent `CARGO_TARGET_DIR` inside `target/<name>`, stage only your own hunks, never pipe `git push` through `tail`/`head`, avoid polling GitHub (use `scripts/agent/land --watch <pr>`), label `land` only when completely ready, and merge by hand (`gh pr merge <pr> --squash`) once the Land gate is green.
 
@@ -53,7 +53,7 @@ Load the relevant guide or skill on demand before starting work in that area:
 | Multi-OS test lab on Apple Silicon Macs (macOS arm64/x86_64, Tart Linux X11/Wayland, Windows 11 ARM64 VM) | `.agents/guides/test-lab.md` |
 | Worktrees, opt-in push guard, stacked PRs, PR media, landing, second-opinion reviews | `.agents/guides/git-and-prs.md` |
 | Nightly/stable releases, perf gate, site deploys, symbolication | `.agents/guides/releasing.md` |
-| Phone (iOS + Android) rules & known gaps | `apps/phone/AGENTS.md` |
+| Phone (iOS + Android) rules & known gaps | `apps/iphone/AGENTS.md` |
 | Arko maintainer skills (`release`, `stats`) | `.agents/skills/<name>/SKILL.md` |
 | Personal workflow and generic design, motion, or language skills | Each contributor's own user skills directory, never this repo (repo rules win on any conflict) |
 | CLI & native GUI skills (`arko`, `cua-driver`) | Installed/updated via `arko skills install --auto` |
@@ -61,9 +61,9 @@ Load the relevant guide or skill on demand before starting work in that area:
 ## Repo Map
 
 - `crates/`: GPUI desktop app (`arko-app`, `arko-ui`, `arko-state`, `arko-theme`, `arko-telemetry`, `arko-profile`, `arko-engine`, `arko-shell`); `third_party/gpui/` vendored GPUI fork.
-- `engine/`: ArkoCore (`engine/chromium` `//chrome/browser/arko`, `engine/arkocore` `//arko/core`, `engine/arkocore-linux`, `engine/patches`).
+- `engine/`: ArkoCore (`engine/chromium` `//chrome/browser/arko`, `engine/ardiacore` `//arko/core`, `engine/ardiacore-linux`, `engine/patches`).
 - `spec/`: cross-cutting product specs (`dia-parity.md`, `dia-spec.md`, `privacy.md`, `config.md`, `control-socket.md`, `automation.md`, `cli.md`, `feedback.md`, `omnibox-ux.md`, `peek-motion.md`, `plugins-v3.md`, `onboarding-redesign.md`, `engine/`, `known-issues/`, `research/`).
 - `assets/brand/`: Arko brand marks and icon build scripts.
-- `apps/phone/`, `packages/phone/`: Expo iOS + Android apps (`apps/phone/AGENTS.md`, `ARCHITECTURE.md`) and native Swift/Kotlin modules.
-- `apps/browser/` (conventions, boundaries, official-plugins pin), `packages/{arkocore,core,core-rs,import,plugin-sdk,sync}`: shared cores, plugin SDK, sync, and engine helper scripts.
+- `apps/iphone/`, `apps/android/`, `packages/phone/`: native iOS + Android apps (`apps/iphone/AGENTS.md`) and native Swift/Kotlin modules.
+- `apps/browser/` (conventions, boundaries, official-plugins pin), `packages/{arkocore,core,core-rs,import,mobile-core,sync}`: shared cores, mobile FFI, sync, and engine helper scripts.
 - `apps/site/` (`mistbreak.github.io/arko`, with release notes in `src/content/release-notes/`), `apps/docs/` (`docs.mistbreak.github.io/arko`), `apps/dashboard/`, `apps/videos/`, `infra/`, `extras/`, `scripts/`, `patches/`, `version.env`.

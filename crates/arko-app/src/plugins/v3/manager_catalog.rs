@@ -355,7 +355,9 @@ impl Manager {
         let receipts = official::read_receipts(&self.config.data_dir);
         for plugin in shown {
             let entry = official::entry(catalog, &plugin.name);
-            let newest = entry.map(|entry| entry.version.clone());
+            let newest = entry
+                .filter(|entry| entry.url.is_some())
+                .map(|entry| entry.version.clone());
             match receipts.get(&plugin.name) {
                 Some(receipt) if self.intact_cached(&plugin.name, receipt) => {
                     plugin.state = OfficialPluginState::Installed;
@@ -364,7 +366,11 @@ impl Manager {
                         newest.filter(|_| !official::up_to_date(catalog, &receipts, &plugin.name));
                 }
                 Some(_) => {
-                    plugin.state = OfficialPluginState::Available;
+                    plugin.state = if newest.is_some() {
+                        OfficialPluginState::Available
+                    } else {
+                        OfficialPluginState::Unsupported
+                    };
                     plugin.version = None;
                     plugin.update = None;
                 }

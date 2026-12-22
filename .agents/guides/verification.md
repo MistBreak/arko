@@ -121,7 +121,7 @@ Run the same pass on the before and the after capture, read both the sheet and t
 
 ## Launch Variables Quick Reference
 
-The GPUI app (`crates/arko-app/src/cli.rs`) and engine (`ac_launch_switches.cc`, `scripts/lib/instance.mjs`) share this launch contract (`ARKO_TEST` and `ARKO_TRACE` apply only to non-distribution builds on a scratch `ARKO_DATA_DIR` with `--use-mock-keychain`):
+The GPUI app (`crates/arko-app/src/cli`) and engine (`ac_launch_switches.cc`, `scripts/lib/instance.mjs`) share this launch contract (`ARKO_TEST` and `ARKO_TRACE` apply only to non-distribution builds on a scratch `ARKO_DATA_DIR` with `--use-mock-keychain`):
 
 - `ARKO_DATA_DIR=<dir>`: isolated profile, documents, defaults, mock keychain, Sparkle state (Debug builds require it). Legacy and WebUI Linux builds (0.2.50 and earlier) ignore it and take the profile from `--user-data-dir` and XDG, so run them under `env -i` with a scratch `HOME` and XDG dirs plus `--user-data-dir` (see [Never Steal Focus](#never-steal-focus-hidden-instances)).
 - `ARKO_BACKGROUND=1`: hidden test instance (background-only, layer `-1000000`, logged menus/panels).

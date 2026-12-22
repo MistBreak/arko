@@ -29,7 +29,7 @@ def fit(image, size, fraction, bottom=False):
 
 native_mac, _ = capture_mac_icon(MAC / "AppIcon.icon")
 tile = Image.open(SOURCE / "app-icon.png").convert("RGBA")
-square = gradient("C5D9EA 9BB9D2")
+square = gradient("251D20 171216")
 square.paste(tile, mask=tile)
 square.save(OUT / "tile-square-1024.png")
 square.resize((180, 180), LZ).save(OUT / "apple-touch-icon.png")
@@ -50,7 +50,7 @@ for scale in (1, 2, 3):
     for name in ["green", *PROFILES]:
         parts = base
         if name != "green":
-            colors = (*PROFILES[name], "FFF1CF FFD581" if name in ("orange", "yellow") else SUN)
+            colors = (*PROFILES[name], "FFF5E0 D8875E" if name in ("orange", "yellow") else SUN)
             parts = [layer(part, color) for part, color in zip(PARTS, colors)]
         prefix = "ntp-mark" if name == "green" else f"ntp-mark-{name}"
         full = Image.new("RGBA", (100 * scale, 100 * scale))

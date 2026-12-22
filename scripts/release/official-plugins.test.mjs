@@ -385,10 +385,11 @@ test("a macOS release checkout without scripts/linux still signs, verifies and f
   const signed = JSON.parse(sparseRun(["signed-pin"]));
   assert.equal(signed.plugins[0].name, realPin.plugins[0].name);
   sparseRun(["verify-registry", sparseRun(["registry"]).trim()]);
-  const history = JSON.parse(readFileSync(historyFile, "utf8"));
-  const macos = realPin.plugins[0].artifacts["macos-arm64"].sha256;
-  const upcoming = history.plugins[realPin.plugins[0].name].filter((entry) => entry.artifact === macos && entry.version === realPin.plugins[0].version).at(-1).release;
-  assert.match(sparseRun(["history-check", "--upcoming", upcoming]), /matches the pinned plugins/);
+  const upcoming = "v0.3.0";
+  const cli = JSON.parse(readFileSync(pin, "utf8")).plugins[0];
+  const history = join(sparse, "upcoming.json");
+  writeFileSync(history, JSON.stringify({ version: 1, plugins: { cli: [{ release: upcoming, version: cli.version, artifact: cli.artifacts["macos-arm64"].sha256 }] } }));
+  assert.match(sparseRun(["--pin", pin, "--history", history, "history-check", "--upcoming", upcoming]), /matches the pinned plugins/);
   const args = ["--pin", pin, "--from", artifacts];
   sparseRun([...args, "fetch", "cli", "macos-arm64", join(dir, "macos.tar.gz")]);
   sparseRun([...args, "fetch", "cli", "installer", join(dir, "install.sh")]);
@@ -589,4 +590,22 @@ test("pin retries truncated Content-Length responses even when Content-Encoding 
   } finally {
     await server.close();
   }
+});
+
+test("the app bundles only opted-in plugin archives and checks their pins", () => {
+  const { dir, artifacts, pin } = scratch();
+  run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
+  const catalog = JSON.parse(readFileSync(pin));
+  const mac = catalog.plugins[0].artifacts["macos-arm64"];
+  mac.bundled = true;
+  writeFileSync(pin, JSON.stringify(catalog));
+  const destination = join(dir, "OfficialPlugins");
+  const args = ["--pin", pin, "--from", artifacts, "bundle"];
+  run([...args, "linux-x64", destination]);
+  assert.equal(existsSync(destination), false);
+  run([...args, "macos-arm64", destination]);
+  assert.deepEqual(readdirSync(destination), [mac.file]);
+  assert.deepEqual(readFileSync(join(destination, mac.file)), readFileSync(join(artifacts, mac.file)));
+  writeFileSync(join(artifacts, mac.file), "changed");
+  assert.match(run([...args, "macos-arm64", destination], { ok: false }), /not the pinned/);
 });

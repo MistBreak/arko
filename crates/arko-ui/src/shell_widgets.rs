@@ -563,12 +563,49 @@ impl NativeWidget for VirtualListWidget {
 
 pub struct MarkdownWidget;
 
-fn spans_text(spans: &[Span]) -> SharedString {
+fn styled_spans(spans: &[Span], code_bg: Hsla, accent: Hsla) -> gpui::StyledText {
     let mut out = String::new();
+    let mut highlights = Vec::new();
     for span in spans {
+        if span.text.is_empty() {
+            continue;
+        }
+        let start = out.len();
         out.push_str(&span.text);
+        let end = out.len();
+        let mut highlight = gpui::HighlightStyle::default();
+        let mut marked = false;
+        if span.bold {
+            highlight.font_weight = Some(FontWeight::SEMIBOLD);
+            marked = true;
+        }
+        if span.italic {
+            highlight.font_style = Some(gpui::FontStyle::Italic);
+            marked = true;
+        }
+        if span.code {
+            highlight.background_color = Some(code_bg);
+            marked = true;
+        }
+        if span.url.is_some() {
+            highlight.color = Some(accent);
+            highlight.underline = Some(gpui::UnderlineStyle {
+                thickness: px(1.0),
+                color: Some(accent),
+                wavy: false,
+            });
+            marked = true;
+        }
+        if marked {
+            highlights.push((start..end, highlight));
+        }
     }
-    SharedString::from(out)
+    let styled_text = gpui::StyledText::new(out);
+    if highlights.is_empty() {
+        styled_text
+    } else {
+        styled_text.with_highlights(highlights)
+    }
 }
 
 pub(crate) fn markdown_heading_size(level: u8) -> f32 {
@@ -581,63 +618,83 @@ pub(crate) fn markdown_heading_size(level: u8) -> f32 {
     }
 }
 
-fn block(block: &Block, text: Hsla, muted: Hsla, code: Hsla, depth: usize) -> AnyElement {
+struct MarkdownInks {
+    text: Hsla,
+    muted: Hsla,
+    code: Hsla,
+    border: Hsla,
+    accent: Hsla,
+}
+
+fn block(block: &Block, inks: &MarkdownInks, depth: usize) -> AnyElement {
     match block {
         Block::Heading { level, spans } => div()
             .text_size(px(markdown_heading_size(*level)))
+            .line_height(gpui::relative(1.35))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(text)
-            .child(spans_text(spans))
+            .text_color(inks.text)
+            .child(styled_spans(spans, inks.code, inks.accent))
             .into_any_element(),
         Block::Paragraph(spans) => div()
             .text_size(px(crate::primitives::tokens::type_size::body()))
-            .text_color(text)
-            .child(spans_text(spans))
+            .line_height(gpui::relative(1.58))
+            .text_color(inks.text)
+            .child(styled_spans(spans, inks.code, inks.accent))
             .into_any_element(),
         Block::Code { text: body, .. } => div()
             .p(px(space::M))
             .rounded(px(concentric(radius::control(), 2.0)))
-            .bg(code)
+            .bg(inks.code)
+            .border_1()
+            .border_color(inks.border)
             .text_size(px(crate::primitives::tokens::type_size::small()))
+            .line_height(gpui::relative(1.5))
             .font_family(crate::look::mono_font())
-            .text_color(text)
+            .text_color(inks.text)
             .child(SharedString::from(body.clone()))
             .into_any_element(),
         Block::List { ordered, items } => div()
             .flex()
             .flex_col()
-            .gap(px(space::XXS))
+            .gap(px(space::XS))
             .children(items.iter().enumerate().map(|(index, item)| {
                 let marker = if *ordered {
                     format!("{}.", index + 1)
                 } else {
                     item.marker.clone()
                 };
+                let words = styled_spans(&item.spans, inks.code, inks.accent);
                 div()
                     .flex()
                     .gap(px(space::S))
                     .pl(px(12.0 * item.depth as f32))
                     .text_size(px(crate::primitives::tokens::type_size::body()))
-                    .text_color(text)
-                    .child(div().text_color(muted).child(SharedString::from(marker)))
-                    .child(spans_text(&item.spans))
+                    .line_height(gpui::relative(1.58))
+                    .text_color(inks.text)
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(inks.muted)
+                            .child(SharedString::from(marker)),
+                    )
+                    .child(div().flex_1().min_w_0().child(words))
             }))
             .into_any_element(),
         Block::Quote(blocks) if depth < 4 => div()
             .pl(px(space::ML))
             .border_l_2()
-            .border_color(muted)
+            .border_color(inks.border)
             .flex()
             .flex_col()
             .gap(px(space::S))
             .children(
                 blocks
                     .iter()
-                    .map(|inner| self::block(inner, text, muted, code, depth + 1)),
+                    .map(|inner| self::block(inner, inks, depth + 1)),
             )
             .into_any_element(),
         Block::Quote(_) => div().into_any_element(),
-        Block::Rule => div().h(px(1.0)).bg(muted).into_any_element(),
+        Block::Rule => div().h(px(1.0)).bg(inks.border).into_any_element(),
     }
 }
 
@@ -652,9 +709,13 @@ impl NativeWidget for MarkdownWidget {
 
     fn render(&self, cx: WidgetContext<'_>, _: &mut Window, _: &mut App) -> AnyElement {
         let source = clip(cx.prop_str("source").unwrap_or(""), MAX_MARKDOWN_BYTES);
-        let text = color(&cx, "foreground");
-        let muted = color(&cx, "muted");
-        let code = color(&cx, "surface-hover");
+        let inks = MarkdownInks {
+            text: color(&cx, "foreground"),
+            muted: color(&cx, "muted"),
+            code: color(&cx, "surface-hover"),
+            border: color(&cx, "border"),
+            accent: color(&cx, "accent"),
+        };
         let blocks = parse_markdown(source);
         styled(
             div()
@@ -664,7 +725,7 @@ impl NativeWidget for MarkdownWidget {
                 .gap(px(space::M)),
             cx.style,
         )
-        .children(blocks.iter().map(|item| block(item, text, muted, code, 0)))
+        .children(blocks.iter().map(|item| block(item, &inks, 0)))
         .into_any_element()
     }
 }

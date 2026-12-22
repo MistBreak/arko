@@ -331,8 +331,8 @@ impl Source {
                 "tabSwitcherView": "none",
             })),
             Source::Ardia | Source::Fresh => object(json!({
-                "addressBar": "sidebar",
-                "commandBarPlacement": "centred",
+                "addressBar": "toolbar",
+                "commandBarPlacement": "field",
                 "newTabPosition": "nextToCurrent",
                 "newTabButtonPosition": "bottom",
             })),

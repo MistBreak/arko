@@ -1,7 +1,7 @@
 # Kill switches
 
 A speed change people can feel ships behind a switch, so a release that turns out slow or broken on some Macs can be
-backed out without another build. `apps/browser/src/platform/killSwitches.ts` is the registry; `apps/site/public/switches.json`
+backed out without another build. `crates/arko-engine/src/launch.rs` reads runtime switches; `apps/site/public/switches.json`
 (served at `https://mistbreak.github.io/arko/switches.json`) says which are off.
 
 ## Rules

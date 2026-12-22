@@ -39,7 +39,7 @@ test("nginx proxies /docs and rate-limits /docs APIs to the Hexclave docs servic
 
   const dockerfile = readFileSync(new URL("infra/docs/Dockerfile", root), "utf8");
   const buildStage = dockerfile.split(/^FROM /m)[1];
-  assert.match(buildStage, /^ENV .*NEXT_PUBLIC_SITE_URL=https:\/\/arko\.dev\/docs$/m);
+  assert.match(buildStage, /^ENV .*NEXT_PUBLIC_SITE_URL=https:\/\/mistbreak\.github\.io\/arko\/docs$/m);
   assert.ok(buildStage.indexOf("NEXT_PUBLIC_SITE_URL") < buildStage.indexOf("npm run build"));
 });
 

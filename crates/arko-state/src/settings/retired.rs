@@ -23,32 +23,51 @@ pub struct RetiredDefault {
     pub old: RetiredValue,
     pub applied: &'static str,
     pub waits_for_sync: bool,
+    pub reset_chosen: bool,
 }
 
-pub const RETIRED_DEFAULTS: [RetiredDefault; 4] = [
+pub const RETIRED_DEFAULTS: [RetiredDefault; 6] = [
     RetiredDefault {
         key: "hideToolbarWhileScrolling",
         old: RetiredValue::Bool(true),
         applied: "hideToolbarWhileScrolling:offByDefault",
         waits_for_sync: false,
+        reset_chosen: false,
     },
     RetiredDefault {
         key: "cmdClickCreatesTabGroup",
         old: RetiredValue::Bool(true),
         applied: "cmdClickCreatesTabGroup:offByDefault",
         waits_for_sync: true,
+        reset_chosen: false,
     },
     RetiredDefault {
         key: "unloadProfilesAfter",
         old: RetiredValue::Str("never"),
         applied: "unloadProfilesAfter:15mByDefault",
         waits_for_sync: false,
+        reset_chosen: false,
     },
     RetiredDefault {
         key: "sleepUnusedTabsAfter",
         old: RetiredValue::Str("never"),
         applied: "sleepUnusedTabsAfter:4hByDefault",
         waits_for_sync: false,
+        reset_chosen: false,
+    },
+    RetiredDefault {
+        key: "addressBar",
+        old: RetiredValue::Str("sidebar"),
+        applied: "addressBar:diaToolbarDefault",
+        waits_for_sync: false,
+        reset_chosen: true,
+    },
+    RetiredDefault {
+        key: "commandBarPlacement",
+        old: RetiredValue::Str("centred"),
+        applied: "commandBarPlacement:diaFieldDefault",
+        waits_for_sync: false,
+        reset_chosen: true,
     },
 ];
 
@@ -62,11 +81,11 @@ pub fn with_retired_defaults(
         if meta.inferred.iter().any(|k| k == retired.applied) {
             continue;
         }
-        let nobody_chose_old = saved
+        let retire_old = saved
             .get(retired.key)
             .is_some_and(|value| retired.old.matches(value))
-            && !meta.chosen_here(retired.key);
-        if !nobody_chose_old {
+            && (retired.reset_chosen || !meta.chosen_here(retired.key));
+        if !retire_old {
             meta.inferred.push(retired.applied.to_owned());
             changed = true;
             continue;
