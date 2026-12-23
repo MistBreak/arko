@@ -153,6 +153,8 @@
   "appearance.showFullUrl": ["address", "url", "https"],
   "advanced.commandScrollZoom": ["scroll wheel", "mouse wheel", "command scroll", "cmd scroll", "ctrl scroll", "mouse zoom", "wheel zoom", "accidental zoom", "page zoom", "pinch", "bettermouse"],
   "advanced.chromeSettings": ["chrome://settings", "font", "font size", "fonts", "accessibility", "languages", "chrome settings"],
+  "advanced.quicProtocol": ["quic", "http3", "http/3", "udp", "proxy", "vpn", "clash", "surge", "stuck loading", "spinning"],
+  "advanced.resetNetwork": ["reset network", "flush sockets", "proxy", "connection pool", "stuck loading", "spinning"],
   "advanced.memorySaver": ["sleep", "sleeping tabs", "tab sleeping", "discard", "hibernate", "memory", "ram", "inactive tabs", "unload", "suspend", "performance", "moderate", "balanced", "maximum", "memory savings", "profiles", "launch", "extensions", "lazy", "defer", "load profiles when opened", "idle", "inactive", "timeout", "unload inactive profiles"],
   "advanced.keepActiveSites": ["sleep", "never sleep", "keep awake", "exceptions", "discard", "hibernate", "memory saver", "memory", "always keep these sites active"],
   "advanced.busyTabWarnings": ["cpu", "processor", "energy", "power", "battery", "busy", "background tabs", "high cpu", "fan", "hot", "sleep tab", "keep running"],

@@ -78,6 +78,8 @@ for helper in "$fwv"/Helpers/*"Alerts).app"; do
     [[ "$(plutil -extract "$key" raw "$helper/Contents/Info.plist")" == Arko ]] || die "$(basename "$helper") has $key $(plutil -extract "$key" raw "$helper/Contents/Info.plist" 2>&1), not Arko: the notification prompt names it"
   done
 done
+python3 -I "$root/scripts/lib/rebrand_chromium_paks.py" --verify "$fwv/Resources" \
+  || die "the framework's pak resources still carry upstream branding (above)"
 while IFS= read -r -d '' code; do
   details="$(codesign -dvv "$code" 2>&1)"
   [[ "$details" == *"TeamIdentifier=U5L5T3NGVV"* && "$details" == *"Authority=Developer ID Application"* \

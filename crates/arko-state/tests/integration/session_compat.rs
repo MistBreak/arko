@@ -42,6 +42,7 @@ fn launch_stamped(doc: &Value, state: &arko_state::state::BrowserState) -> Value
             ("pipCaptionWeight", json!("medium")),
             ("pipCaptionPosition", json!("bottom")),
             ("pipCaptionLines", json!(2)),
+            ("quicProtocol", json!(true)),
         ] {
             settings.entry(key).or_insert(value);
         }

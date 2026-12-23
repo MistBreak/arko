@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from phone_app_icons import MAC, ROOT, SOURCE
+from phone_app_icons import MAC, ROOT, SOURCE, _mark_paths, render_svg_to_png
 
 OUT = ROOT / "output/brand/arko/final"
 UI = ROOT / "crates/arko-ui/assets"
@@ -46,6 +46,137 @@ def desktop():
             image.save(action)
 
 
+def paint_layers():
+    paths = _mark_paths()
+    sail_parts = [segment.strip() + "Z" for segment in paths["sun"].split("Z") if segment.strip()]
+    main_sail, jib_sail = sail_parts[0], sail_parts[1]
+    defs = (
+        '<defs>'
+        '<filter id="p" x="-6%" y="-6%" width="112%" height="112%" color-interpolation-filters="sRGB">'
+        '<feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="14" result="en"/>'
+        '<feDisplacementMap in="SourceGraphic" in2="en" scale="11" xChannelSelector="R" yChannelSelector="G" result="rg"/>'
+        '<feTurbulence type="fractalNoise" baseFrequency="0.88" numOctaves="4" seed="25" result="fg"/>'
+        '<feColorMatrix type="saturate" values="0" in="fg" result="mg"/>'
+        '<feComponentTransfer in="mg" result="sg"><feFuncR type="linear" slope="0.6" intercept="0.2"/><feFuncG type="linear" slope="0.56" intercept="0.2"/><feFuncB type="linear" slope="0.52" intercept="0.2"/><feFuncA type="linear" slope="0.24" intercept="0"/></feComponentTransfer>'
+        '<feBlend mode="soft-light" in="sg" in2="rg" result="t1"/>'
+        '<feComposite in="t1" in2="rg" operator="in"/>'
+        '</filter>'
+        '<linearGradient id="gs" x1="52%" y1="15%" x2="24%" y2="63%"><stop offset="0%" stop-color="#FCF3DF"/><stop offset="38%" stop-color="#EFC08D"/><stop offset="78%" stop-color="#CC7D5C"/><stop offset="100%" stop-color="#8B4842"/></linearGradient>'
+        '<linearGradient id="gb" x1="18%" y1="62%" x2="54%" y2="80%"><stop offset="0%" stop-color="#9DC2B7"/><stop offset="55%" stop-color="#527B80"/><stop offset="100%" stop-color="#283F4B"/></linearGradient>'
+        '<linearGradient id="gf" x1="86%" y1="62%" x2="28%" y2="82%"><stop offset="0%" stop-color="#699396"/><stop offset="48%" stop-color="#355364"/><stop offset="100%" stop-color="#1E2B38"/></linearGradient>'
+        '</defs>'
+    )
+    box = (132, 144, 892, 816)
+    size = (822, 727)
+    paint_dir = ROOT / "apps/site/src/assets/paint"
+    layers = {
+        "sun.png": f'<path d="{paths["sun"]}" fill="url(#gs)"/>',
+        "hills.png": f'<path d="{paths["back"]}" fill="url(#gb)"/><path d="{paths["front"]}" fill="url(#gf)"/>',
+        "sail-main.png": f'<path d="{main_sail}" fill="url(#gs)"/>',
+        "sail-jib.png": f'<path d="{jib_sail}" fill="url(#gs)"/>',
+        "wave-back.png": f'<path d="{paths["back"]}" fill="url(#gb)"/>',
+        "wave-front.png": f'<path d="{paths["front"]}" fill="url(#gf)"/>',
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        for filename, body in layers.items():
+            svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">{defs}<g filter="url(#p)">{body}</g></svg>\n'
+            raw_path = tmp_dir / filename
+            render_svg_to_png(svg, raw_path, 1024)
+            Image.open(raw_path).convert("RGBA").crop(box).resize(size, LZ).save(paint_dir / filename)
+
+
+def og_card():
+    paths = _mark_paths()
+    font_b64 = base64.b64encode((ROOT / "apps/site/src/assets/fonts/allo-core.woff2").read_bytes()).decode()
+    icon_b64 = base64.b64encode((ROOT / "apps/site/src/assets/app-icon.png").read_bytes()).decode()
+    og_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200" width="1200" height="1200">'
+        '<defs>'
+        '<style>'
+        f'@font-face {{ font-family: "AlloOG"; src: url("data:font/woff2;base64,{font_b64}") format("woff2"); font-weight: 100 900; }}'
+        '.headline { font-family: "AlloOG", -apple-system, sans-serif; font-weight: 760; font-size: 118px; fill: #121A24; letter-spacing: -3.8px; }'
+        '.brand { font-family: "AlloOG", -apple-system, sans-serif; font-weight: 740; font-size: 46px; fill: #121A24; letter-spacing: -1.4px; }'
+        '</style>'
+        '<linearGradient id="sky" x1="0%" y1="0%" x2="100%" y2="100%">'
+        '<stop offset="0%" stop-color="#F4EFE6"/>'
+        '<stop offset="52%" stop-color="#EFE2CE"/>'
+        '<stop offset="100%" stop-color="#DEC0A1"/>'
+        '</linearGradient>'
+        '<radialGradient id="glow" cx="76%" cy="56%" r="44%">'
+        '<stop offset="0%" stop-color="#FFF6E3" stop-opacity="0.92"/>'
+        '<stop offset="45%" stop-color="#F2C894" stop-opacity="0.48"/>'
+        '<stop offset="100%" stop-color="#DEC0A1" stop-opacity="0"/>'
+        '</radialGradient>'
+        '<linearGradient id="sea-far" x1="0%" y1="0%" x2="100%" y2="100%">'
+        '<stop offset="0%" stop-color="#B9D3CA" stop-opacity="0.55"/>'
+        '<stop offset="100%" stop-color="#6E9497" stop-opacity="0.65"/>'
+        '</linearGradient>'
+        '<linearGradient id="sea-mid" x1="100%" y1="0%" x2="0%" y2="100%">'
+        '<stop offset="0%" stop-color="#7EA6A5" stop-opacity="0.72"/>'
+        '<stop offset="100%" stop-color="#355364" stop-opacity="0.82"/>'
+        '</linearGradient>'
+        '<linearGradient id="gs" x1="52%" y1="15%" x2="24%" y2="63%">'
+        '<stop offset="0%" stop-color="#FCF3DF"/>'
+        '<stop offset="38%" stop-color="#EFC08D"/>'
+        '<stop offset="78%" stop-color="#CC7D5C"/>'
+        '<stop offset="100%" stop-color="#8B4842"/>'
+        '</linearGradient>'
+        '<linearGradient id="gb" x1="18%" y1="62%" x2="54%" y2="80%">'
+        '<stop offset="0%" stop-color="#9DC2B7"/>'
+        '<stop offset="55%" stop-color="#527B80"/>'
+        '<stop offset="100%" stop-color="#283F4B"/>'
+        '</linearGradient>'
+        '<linearGradient id="gf" x1="86%" y1="62%" x2="28%" y2="82%">'
+        '<stop offset="0%" stop-color="#699396"/>'
+        '<stop offset="48%" stop-color="#355364"/>'
+        '<stop offset="100%" stop-color="#1E2B38"/>'
+        '</linearGradient>'
+        '<filter id="pastel" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">'
+        '<feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="2" seed="14" result="en"/>'
+        '<feDisplacementMap in="SourceGraphic" in2="en" scale="9" xChannelSelector="R" yChannelSelector="G" result="rg"/>'
+        '<feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="4" seed="25" result="fg"/>'
+        '<feColorMatrix type="saturate" values="0" in="fg" result="mg"/>'
+        '<feComponentTransfer in="mg" result="sg"><feFuncR type="linear" slope="0.58" intercept="0.2"/><feFuncG type="linear" slope="0.55" intercept="0.2"/><feFuncB type="linear" slope="0.52" intercept="0.2"/><feFuncA type="linear" slope="0.22" intercept="0"/></feComponentTransfer>'
+        '<feBlend mode="soft-light" in="sg" in2="rg" result="t1"/>'
+        '<feComposite in="t1" in2="rg" operator="in"/>'
+        '</filter>'
+        '<filter id="canvas" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">'
+        '<feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="3" seed="7" result="n"/>'
+        '<feColorMatrix type="saturate" values="0" in="n" result="m"/>'
+        '<feComponentTransfer in="m" result="g"><feFuncR type="linear" slope="0.4" intercept="0.3"/><feFuncG type="linear" slope="0.4" intercept="0.3"/><feFuncB type="linear" slope="0.4" intercept="0.3"/><feFuncA type="linear" slope="0.075" intercept="0"/></feComponentTransfer>'
+        '<feBlend mode="soft-light" in="g" in2="SourceGraphic"/>'
+        '</filter>'
+        '<clipPath id="card"><rect width="1200" height="630"/></clipPath>'
+        '</defs>'
+        '<g clip-path="url(#card)">'
+        '<g filter="url(#canvas)">'
+        '<rect width="1200" height="630" fill="url(#sky)"/>'
+        '<rect width="1200" height="630" fill="url(#glow)"/>'
+        '<path d="M-40 510 C240 472 470 538 720 498 C920 466 1080 484 1240 512 L1240 660 L-40 660 Z" fill="url(#sea-far)" filter="url(#pastel)"/>'
+        '<path d="M-40 558 C260 592 540 524 830 546 C1000 560 1115 542 1240 530 L1240 660 L-40 660 Z" fill="url(#sea-mid)" filter="url(#pastel)"/>'
+        '</g>'
+        '<g transform="translate(598 34) scale(0.56)" filter="url(#pastel)">'
+        f'<path d="{paths["sun"]}" fill="url(#gs)"/>'
+        f'<path d="{paths["back"]}" fill="url(#gb)"/>'
+        f'<path d="{paths["front"]}" fill="url(#gf)"/>'
+        '</g>'
+        '<text x="76" y="218" class="headline">Room to</text>'
+        '<text x="76" y="330" class="headline">browse.</text>'
+        f'<image x="78" y="422" width="68" height="68" href="data:image/png;base64,{icon_b64}"/>'
+        '<text x="164" y="472" class="brand">Arko</text>'
+        '</g>'
+        '</svg>\n'
+    )
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as handle:
+        tmp_png = Path(handle.name)
+    try:
+        render_svg_to_png(og_svg, tmp_png, 1200)
+        Image.open(tmp_png).convert("RGB").crop((0, 0, 1200, 630)).save(ROOT / "apps/site/public/og.png", optimize=True)
+    finally:
+        tmp_png.unlink(missing_ok=True)
+
+
 def web():
     tile = Image.open(SOURCE / "app-icon.png").convert("RGBA")
     tile.resize((256, 256), LZ).save(ROOT / "apps/site/src/assets/app-icon.png")
@@ -76,6 +207,8 @@ def web():
                 flags=re.DOTALL,
             )
             logo_path.write_text(updated)
+    paint_layers()
+    og_card()
 
 
 def engine():

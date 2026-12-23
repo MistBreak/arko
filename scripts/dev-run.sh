@@ -161,6 +161,7 @@ bundle_current() {
   [[ -x "$app/Contents/Frameworks/Chromium Framework.framework/Chromium Framework" ]] || return 1
   local input
   for input in "$resources/Info.plist" "$entitlements_file" "$repo/scripts/build-gpui-macos.sh" \
+    "$repo/scripts/lib/rebrand_chromium_paks.py" \
     "$repo/packages/arkocore/prebuilt-engines.tsv" "$repo/engine/patches/series"; do
     [[ ! "$input" -nt "$stamp" ]] || return 1
   done

@@ -131,6 +131,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "mouseShortcuts",
     "mouseGestures",
     "middleClickAutoscroll",
+    "quicProtocol",
     "openLinksInLittleArko",
     "openLinksInApps",
     "littleArkoOpensNewTabLinks",

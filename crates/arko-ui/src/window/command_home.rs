@@ -29,6 +29,7 @@ pub fn home_on(platform: arko_state::platform::Platform, command: Command) -> Co
         | RestoreClosed
         | CopyDiagnostics
         | CopyLastFreeze
+        | ResetNetwork
         | VideoTour
         | ReleaseNotes
         | TaskManager

@@ -107,6 +107,7 @@ pub const FLUENT_METHODS: &[FluentMethod] = &[
     flag("content_between", "content-between"),
     flag("relative", "relative"),
     flag("absolute", "absolute"),
+    flag("occlude", "occlude"),
     flag("overflow_hidden", "overflow-hidden"),
     flag("overflow_x_hidden", "overflow-x-hidden"),
     flag("overflow_y_hidden", "overflow-y-hidden"),

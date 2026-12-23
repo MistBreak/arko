@@ -457,6 +457,7 @@ impl AppCoordinator {
         self.apply_command_scroll_zoom(state.settings.command_scroll_zoom);
         self.apply_mouse_gestures(state.settings.mouse_gestures);
         self.apply_middle_click_autoscroll(state.settings.middle_click_autoscroll);
+        self.apply_quic_protocol(state.settings.quic_protocol);
         self.apply_page_scroll_bars(state.settings.page_scroll_bars);
     }
 

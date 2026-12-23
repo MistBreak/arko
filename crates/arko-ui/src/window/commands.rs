@@ -1614,6 +1614,7 @@ impl BrowserWindowView {
             | Command::RestoreClosed
             | Command::CopyDiagnostics
             | Command::CopyLastFreeze
+            | Command::ResetNetwork
             | Command::VideoTour
             | Command::ReleaseNotes
             | Command::TaskManager

@@ -136,6 +136,7 @@ pub use platform::messaging as native_messaging;
 pub mod native_popover;
 pub mod native_ui;
 pub mod net;
+pub mod network_recovery;
 pub mod new_tab_links;
 pub mod new_tab_pages;
 pub mod notifications;
@@ -186,6 +187,7 @@ pub mod profiling;
 pub mod program_control;
 mod program_control_caller;
 pub mod prompts;
+pub mod quic_protocol;
 mod quote_link;
 #[cfg(test)]
 mod race_lab;

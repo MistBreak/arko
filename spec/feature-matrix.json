@@ -744,6 +744,11 @@
       "iphone": "desktop-only:desktop-dual-engine",
       "android": "desktop-only:desktop-dual-engine"
     },
+    "quicProtocol": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-devtools-and-engine",
+      "android": "desktop-only:desktop-devtools-and-engine"
+    },
     "readerFont": {
       "desktop": "implemented",
       "iphone": "implemented",
@@ -1502,6 +1507,11 @@
       "desktop": "implemented",
       "iphone": "implemented",
       "android": "implemented"
+    },
+    "resetNetwork": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-devtools-and-engine",
+      "android": "desktop-only:desktop-devtools-and-engine"
     },
     "restoreArcFolders": {
       "desktop": "implemented",

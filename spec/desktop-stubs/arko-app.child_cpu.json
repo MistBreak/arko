@@ -1,6 +1,7 @@
 {
   "source": "crates/arko-app/src/child_cpu/platform.rs",
   "stubs": {
-    "process_tree_footprint_bytes": "tracked:#5077"
+    "process_tree_footprint_bytes": "tracked:#5077",
+    "terminate_network_service": "tracked:#5077"
   }
 }

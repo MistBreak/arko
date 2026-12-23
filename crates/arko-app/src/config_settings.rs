@@ -172,6 +172,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("mouseShortcuts", "must be an object"),
     ("mouseGestures", "must be true or false"),
     ("middleClickAutoscroll", "must be true or false"),
+    ("quicProtocol", "must be true or false"),
     ("openLinksInLittleArko", "must be true or false"),
     ("openLinksInApps", "must be true or false"),
     ("littleArkoOpensNewTabLinks", "must be true or false"),

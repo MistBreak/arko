@@ -324,8 +324,8 @@ mod macos {
         run.check("Little Arko opens on screen", little.is_some());
         if let Some(little) = little.as_deref() {
             run.check(
-                "Little Arko floats above other apps' windows (NSFloatingWindowLevel, kCGWindowLayer 3)",
-                level(little) == FLOATING_LEVEL,
+                "Little Arko opens at the normal window level so clicking behind it brings that window forward",
+                level(little) == NORMAL_LEVEL,
             );
             run.check(
                 "Little Arko stays on screen when another app takes focus",
@@ -334,6 +334,10 @@ mod macos {
             run.check(
                 "Little Arko answers AXFloatingWindow, which AeroSpace tracks instead of treating as a popup",
                 subrole(little).as_deref() == Some("AXFloatingWindow"),
+            );
+            run.check(
+                "Keep Window on Top pins Little Arko to the floating level",
+                rig.toggle_keep_on_top() && rig.settle_until(|| level(little) == FLOATING_LEVEL),
             );
         }
 
@@ -386,12 +390,19 @@ mod macos {
         run.check("Little Arko opens again", little_again.is_some());
         if let (Some(settings), Some(little)) = (settings.as_deref(), little_again.as_deref()) {
             run.check(
-                "Settings already open rises to the floating level when Little Arko opens",
-                level(settings) == FLOATING_LEVEL,
+                "Little Arko opened again starts at the normal level",
+                level(little) == NORMAL_LEVEL,
             );
             run.check(
-                "Little Arko opened after Settings still floats",
-                level(little) == FLOATING_LEVEL,
+                "Settings stays at the normal level while Little Arko is unpinned",
+                level(settings) == NORMAL_LEVEL,
+            );
+            run.check(
+                "Keep Window on Top pins Little Arko and raises Settings to the floating level",
+                rig.toggle_keep_on_top()
+                    && rig.settle_until(|| {
+                        level(little) == FLOATING_LEVEL && level(settings) == FLOATING_LEVEL
+                    }),
             );
         }
         let intro = rig.open_intro_stand_in();

@@ -353,7 +353,12 @@ pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
         let level: isize = unsafe { msg_send![&*ns, level] };
         let on = level != FLOATING_LEVEL;
         let next = if on { FLOATING_LEVEL } else { NORMAL_LEVEL };
-        let _: () = unsafe { msg_send![&*ns, setLevel: next] };
+        unsafe {
+            if on {
+                let _: () = msg_send![&*ns, setHidesOnDeactivate: false];
+            }
+            let _: () = msg_send![&*ns, setLevel: next];
+        }
         return Some(on);
     }
     let on = !window.is_kept_on_top();

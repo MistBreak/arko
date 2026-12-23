@@ -1180,6 +1180,12 @@ pub const ROWS: &[Row] = &[
     row("advanced.chromeSettings", Advanced, "Browsing", "Chromium settings", Button("Open Chromium Settings", Act::Url("chrome://settings")))
         .says("Chrome's own settings, for fonts, languages and more.")
         .keys("chrome://settings font font size fonts accessibility languages chrome settings"),
+    row("advanced.quicProtocol", Advanced, "Browsing", "QUIC (HTTP/3) protocol", Toggle("quicProtocol"))
+        .explains("Turn off if new tabs hang while streaming video through a proxy or VPN. Takes effect after you quit and reopen Arko.")
+        .keys("quic http3 http/3 udp proxy vpn clash surge sing-box stuck loading spinning video youtube"),
+    row("advanced.resetNetwork", Advanced, "Browsing", "Network connections", Button("Reset Network Connections", Act::Command("resetNetwork")))
+        .says("Restarts the network service to clear stalled proxy sockets without closing tabs.")
+        .keys("reset network flush sockets proxy stuck loading spinning connection pool dns quic"),
     row("advanced.memorySaver", Advanced, "Performance", "Memory Saver", Control::Custom(C::MemorySaver))
         .explains("How hard Arko works to free memory.")
         .keys("sleep sleeping tabs tab sleeping discard hibernate memory ram inactive tabs unload suspend performance moderate balanced maximum memory savings profiles launch extensions lazy defer load profiles when opened idle inactive timeout unload inactive profiles"),

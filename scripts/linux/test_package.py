@@ -378,6 +378,24 @@ class LinuxGpuiPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'staged tree holds VERSION 0.3.0, not 0.4.0'):
                 package.pack_staged(staged, root / 'wrong-ver.tar.xz', version='0.4.0', fast=True)
 
+    def test_stage_runtime_rebrands_v5_webstore_and_locale_paks(self):
+        sys.path.insert(0, str(HERE.parent / 'lib'))
+        import gzip
+        import test_rebrand_chromium_paks as pak_helper
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            engine = make_fake_engine(root / 'engine')
+            (engine / 'resources.pak').write_bytes(
+                pak_helper.build_v5_pak([(14291, gzip.compress(pak_helper.SAMPLE_WEBSTORE_JS, compresslevel=9, mtime=0))])
+            )
+            (engine / 'locales/en-US.pak').write_bytes(
+                pak_helper.build_v5_pak([(102, b'Ardia')])
+            )
+            app_lib = root / 'libarko_app_host.so'
+            app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
+            staged = package.stage_runtime(engine, app_lib, root / 'staged/arko', version='0.3.0')
+            package.rebrand_chromium_paks.verify_tree(staged / 'lib/arko')
+
 
 if __name__ == '__main__':
     unittest.main()

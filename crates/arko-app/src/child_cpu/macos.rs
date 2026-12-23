@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
 use crate::busy_tabs::CpuReading;
-use crate::child_cpu::{argv_of, is_gpu_command, is_renderer_command};
+use crate::child_cpu::{
+    argv_of, is_gpu_command, is_network_service_command, is_renderer_command,
+};
 
 #[derive(Clone, Copy)]
 struct Branch {
@@ -181,6 +183,37 @@ pub fn gpu_processes() -> Vec<(i32, Vec<String>)> {
     }
     *known = alive;
     found
+}
+
+pub fn terminate_network_service(hint_pid: Option<i32>) -> bool {
+    let me = std::process::id() as i32;
+    let mut candidates = Vec::new();
+    if let Some(pid) = hint_pid.filter(|pid| *pid > 1) {
+        candidates.push(pid);
+    }
+    for pid in children(me) {
+        if pid > 1 && !candidates.contains(&pid) {
+            candidates.push(pid);
+        }
+    }
+    for pid in candidates {
+        let Some(bsd) = bsd_info(pid).filter(|bsd| bsd.ppid == me) else {
+            continue;
+        };
+        let Some(argv) = command_args(pid) else {
+            continue;
+        };
+        if !is_network_service_command(&argv) {
+            continue;
+        }
+        if bsd_info(pid).map(|again| (again.ppid, again.started)) != Some((me, bsd.started)) {
+            continue;
+        }
+        if unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn sample() -> Option<Vec<CpuReading>> {

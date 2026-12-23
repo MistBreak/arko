@@ -1695,6 +1695,15 @@
   "synced": true
  },
  {
+  "key": "quicProtocol",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "openLinksInLittleArko",
   "schema": {
    "type": "boolean"

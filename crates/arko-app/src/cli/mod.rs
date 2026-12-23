@@ -440,6 +440,8 @@ impl LaunchConfig {
         options.extra_switches = self.switches.clone();
         options.tab_freezing = self.engine_flags.tab_freezing;
         options.native_share_picker = platform::native_share_picker();
+        options.disable_quic =
+            crate::quic_protocol::disabled_at_launch(&self.data_dir, self.scratch);
         options.page_full_screen_without_key_window = crate::adopt::TEST_BUILD
             && self.scratch
             && self.background

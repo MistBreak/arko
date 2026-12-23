@@ -811,6 +811,7 @@ if [[ $bundle_framework -eq 1 ]]; then
         plutil -replace CFBundleName -string "$app_name" "$helper/Contents/Info.plist"
         plutil -replace CFBundleDisplayName -string "$app_name" "$helper/Contents/Info.plist"
       done
+      python3 -I "$repo/scripts/lib/rebrand_chromium_paks.py" "$contents/Frameworks/$framework_name"
     fi
   fi
 fi

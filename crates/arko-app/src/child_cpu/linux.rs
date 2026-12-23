@@ -88,3 +88,72 @@ pub fn process_tree_footprint_bytes() -> Option<u64> {
         stat_of,
     ))
 }
+
+fn cmdline_args(pid: u32) -> Option<Vec<String>> {
+    let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let trimmed = bytes.strip_suffix(&[0]).unwrap_or(&bytes);
+    Some(
+        trimmed
+            .split(|byte| *byte == 0)
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect(),
+    )
+}
+
+pub fn terminate_network_service(hint_pid: Option<i32>) -> bool {
+    let me = std::process::id();
+    let Some((_, me_started)) = stat_of(me) else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    let stats: HashMap<u32, (u32, u64)> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .filter_map(|pid| Some((pid, stat_of(pid)?)))
+        .collect();
+    let edges: Vec<(u32, u32)> = stats.iter().map(|(&pid, &(ppid, _))| (pid, ppid)).collect();
+    let mut verified = HashMap::from([(me, me_started)]);
+    let mut descendants = Vec::new();
+    for (pid, ppid) in collect_descendants(me, &edges, MAX_DEPTH, MAX_CHILDREN) {
+        let (Some(&parent_started), Some(&(_, started))) = (verified.get(&ppid), stats.get(&pid))
+        else {
+            continue;
+        };
+        if started < parent_started {
+            continue;
+        }
+        verified.insert(pid, started);
+        descendants.push((pid, ppid, started));
+    }
+    if let Some(hint) = hint_pid
+        .and_then(|pid| u32::try_from(pid).ok())
+        .filter(|pid| *pid > 1)
+        && let Some(pos) = descendants.iter().position(|(pid, _, _)| *pid == hint)
+    {
+        let favored = descendants.remove(pos);
+        descendants.insert(0, favored);
+    }
+    for (pid, ppid, started) in descendants {
+        let Ok(raw_pid) = i32::try_from(pid) else {
+            continue;
+        };
+        let Some(argv) = cmdline_args(pid) else {
+            continue;
+        };
+        if !crate::child_cpu::is_network_service_command(&argv) {
+            continue;
+        }
+        if stat_of(pid) != Some((ppid, started)) {
+            continue;
+        }
+        if unsafe { libc::kill(raw_pid, libc::SIGTERM) } == 0 {
+            return true;
+        }
+    }
+    false
+}

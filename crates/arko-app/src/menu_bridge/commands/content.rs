@@ -302,6 +302,10 @@ impl AppCoordinator {
                 self.copy_text(self.diagnostics());
                 ran
             }
+            Command::ResetNetwork => {
+                self.reset_network_connections(window);
+                ran
+            }
             Command::ReleaseNotes => self.open_release_notes(window),
             Command::ReportProblem => {
                 if crate::report::hub().is_some() {

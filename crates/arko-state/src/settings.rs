@@ -519,6 +519,7 @@ settings! {
     mouse_shortcuts: "mouseShortcuts" => IndexMap<String, Vec<String>> = IndexMap::new(), any, true;
     mouse_gestures: "mouseGestures" => bool = false, any, true;
     middle_click_autoscroll: "middleClickAutoscroll" => bool = false, any, true;
+    quic_protocol: "quicProtocol" => bool = true, any, true;
     open_links_in_little_arko: "openLinksInLittleArko" => bool = true, any, false;
     open_links_in_apps: "openLinksInApps" => bool = true, any, true;
     little_arko_opens_new_tab_links: "littleArkoOpensNewTabLinks" => bool = true, any, true;

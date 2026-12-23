@@ -123,6 +123,7 @@ pub struct CompiledStyle {
     pub base: StyleRefinement,
     pub hover: Option<StyleRefinement>,
     pub active: Option<StyleRefinement>,
+    pub occlude: bool,
     pub needs_id: bool,
     pub applied: u32,
     pub unknown: Vec<SharedString>,
@@ -130,7 +131,10 @@ pub struct CompiledStyle {
 
 impl CompiledStyle {
     pub fn is_empty(&self) -> bool {
-        self.base == StyleRefinement::default() && self.hover.is_none() && self.active.is_none()
+        self.base == StyleRefinement::default()
+            && self.hover.is_none()
+            && self.active.is_none()
+            && !self.occlude
     }
 
     pub fn retained_bytes(&self) -> usize {
@@ -289,6 +293,11 @@ pub fn compile(classes: &str, palette: &ThemePalette) -> CompiledStyle {
     let mut compiled = CompiledStyle::default();
     for token in clip_classes(classes).split_whitespace() {
         let (variant, body) = split_variant(token);
+        if matches!(variant, Variant::Base) && body == "occlude" {
+            compiled.occlude = true;
+            compiled.applied += 1;
+            continue;
+        }
         let target = match variant {
             Variant::Base => &mut compiled.base,
             Variant::Hover => compiled.hover.get_or_insert_with(StyleRefinement::default),
@@ -600,24 +609,18 @@ fn apply_keyword(token: &str, style: &mut StyleRefinement) -> bool {
         "flex-nowrap" => style.flex_wrap = Some(FlexWrap::NoWrap),
         "flex-wrap-reverse" => style.flex_wrap = Some(FlexWrap::WrapReverse),
         "flex-1" => {
-            style.flex_grow = Some(1.0);
-            style.flex_shrink = Some(1.0);
+            (style.flex_grow, style.flex_shrink) = (Some(1.0), Some(1.0));
             style.flex_basis = Some(relative(0.0).into());
         }
         "flex-auto" => {
-            style.flex_grow = Some(1.0);
-            style.flex_shrink = Some(1.0);
+            (style.flex_grow, style.flex_shrink) = (Some(1.0), Some(1.0));
             style.flex_basis = Some(Length::Auto);
         }
         "flex-initial" => {
-            style.flex_grow = Some(0.0);
-            style.flex_shrink = Some(1.0);
+            (style.flex_grow, style.flex_shrink) = (Some(0.0), Some(1.0));
             style.flex_basis = Some(Length::Auto);
         }
-        "flex-none" => {
-            style.flex_grow = Some(0.0);
-            style.flex_shrink = Some(0.0);
-        }
+        "flex-none" => (style.flex_grow, style.flex_shrink) = (Some(0.0), Some(0.0)),
         "grow" => style.flex_grow = Some(1.0),
         "grow-0" => style.flex_grow = Some(0.0),
         "shrink" => style.flex_shrink = Some(1.0),
@@ -649,20 +652,17 @@ fn apply_keyword(token: &str, style: &mut StyleRefinement) -> bool {
         "relative" => style.position = Some(Position::Relative),
         "absolute" => style.position = Some(Position::Absolute),
         "overflow-hidden" => {
-            style.overflow.x = Some(Overflow::Hidden);
-            style.overflow.y = Some(Overflow::Hidden);
+            (style.overflow.x, style.overflow.y) = (Some(Overflow::Hidden), Some(Overflow::Hidden))
         }
         "overflow-visible" => {
-            style.overflow.x = Some(Overflow::Visible);
-            style.overflow.y = Some(Overflow::Visible);
+            (style.overflow.x, style.overflow.y) =
+                (Some(Overflow::Visible), Some(Overflow::Visible))
         }
         "overflow-clip" => {
-            style.overflow.x = Some(Overflow::Clip);
-            style.overflow.y = Some(Overflow::Clip);
+            (style.overflow.x, style.overflow.y) = (Some(Overflow::Clip), Some(Overflow::Clip))
         }
         "overflow-scroll" => {
-            style.overflow.x = Some(Overflow::Scroll);
-            style.overflow.y = Some(Overflow::Scroll);
+            (style.overflow.x, style.overflow.y) = (Some(Overflow::Scroll), Some(Overflow::Scroll))
         }
         "overflow-x-hidden" => style.overflow.x = Some(Overflow::Hidden),
         "overflow-y-hidden" => style.overflow.y = Some(Overflow::Hidden),
@@ -684,8 +684,7 @@ fn apply_keyword(token: &str, style: &mut StyleRefinement) -> bool {
             })
         }
         "truncate" => {
-            style.overflow.x = Some(Overflow::Hidden);
-            style.overflow.y = Some(Overflow::Hidden);
+            (style.overflow.x, style.overflow.y) = (Some(Overflow::Hidden), Some(Overflow::Hidden));
             style.text.white_space = Some(WhiteSpace::Nowrap);
             style.text.text_overflow = Some(TextOverflow::Truncate(SharedString::new_static("…")));
         }
@@ -1211,6 +1210,7 @@ pub const KEYWORD_TOKENS: &[&str] = &[
     "content-stretch",
     "relative",
     "absolute",
+    "occlude",
     "overflow-hidden",
     "overflow-visible",
     "overflow-clip",
@@ -1309,9 +1309,10 @@ mod tests {
     #[test]
     fn class_string_compiles_every_family() {
         let compiled = style(
-            "flex flex-col gap-2 p-4 rounded-lg bg-surface text-sm truncate cursor-pointer hover:bg-surface-hover",
+            "flex flex-col gap-2 p-4 rounded-lg bg-surface text-sm truncate occlude cursor-pointer hover:bg-surface-hover",
         );
         assert!(compiled.unknown.is_empty(), "{:?}", compiled.unknown);
+        assert!(compiled.occlude);
         let base = &compiled.base;
         assert_eq!(base.display, Some(Display::Flex));
         assert_eq!(base.flex_direction, Some(FlexDirection::Column));

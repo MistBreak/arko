@@ -1,20 +1,20 @@
 # Arko Chat
 
-macOS 版 Arko 随应用内置 Chat，顶部地址栏右侧常驻「Chat」胶囊入口。与 Dia 一致，启动浏览器时默认不展开面板；点击顶部地址栏右侧的「Chat」胶囊按钮即可从右侧滑出或收起面板。可在「设置 → 插件」关闭或重新启用 Arko Chat。切换工具、关闭面板或新建对话会清空当前会话。打开面板只会无进程检测本机工具与本地服务状态，只有发送消息时才会发起请求。
+macOS 版 Arko 随应用内置 Chat，顶部地址栏右侧常驻「Chat」胶囊入口。与 Dia 一致，启动浏览器时默认不展开面板；点击顶部地址栏右侧的「Chat」胶囊按钮即可从右侧滑出或收起面板。可在「设置 → 插件」关闭或重新启用 Arko Chat。顶部工具胶囊旁常驻模型选择器，可在对话过程中随时切换具体模型或输入自定义模型 ID；切换工具、关闭面板或新建对话会清空当前会话。打开面板只会无进程检测本机工具与本地服务状态，只有发送消息或手动点击「刷新列表」时才会发起请求。
 
 ## 使用本机工具与本地服务
 
-| 菜单 | 运行方式 |
+| 菜单 | 运行方式与模型选择 |
 | --- | --- |
-| Antigravity | `agy --print`（自动查找 `~/.local/bin` 与 `Antigravity.app`） |
-| Codex | `codex exec` |
-| Claude | `claude -p` |
-| Gemini | `gemini -p` |
-| DeepSeek | `dsh headless`（支持 `DeepSeek Harness.app` 内置 CLI 与本机 `dsh`） |
-| Kimi、智谱 GLM、千问 | `opencode run --model`（自动查找 `~/.opencode/bin/opencode`） |
+| Antigravity | `agy --print`（自动查找 `~/.local/bin` 与 `Antigravity.app`，支持切换 `--model` 与通过 `agy models` 刷新模型列表） |
+| Codex | `codex exec`（支持切换 `--model`，自动识别 `~/.codex/config.toml` 默认模型） |
+| Claude | `claude -p`（支持切换 `--model`，自动识别 `~/.claude/settings.json` 模型配置） |
+| Gemini | `gemini -p`（支持切换 `--model`，自动识别 `~/.gemini/settings.json` 默认模型） |
+| DeepSeek | `dsh headless`（支持 `DeepSeek Harness.app` 内置 CLI 与本机 `dsh`，可通过 `--patch` 切换 V3 / R1 / Flash 模型） |
+| Kimi、智谱 GLM、千问 | `opencode run --model`（内置常用预设，支持自动读取 OpenCode 配置或调用 `opencode models` 刷新列表） |
 | Ollama | 本机 `http://127.0.0.1:11434`（自动列出已拉取模型，免命令行登录） |
 | LM Studio | 本机 `http://127.0.0.1:1234`（自动读取已加载模型，免命令行登录） |
-| 自定义 API | OpenAI `/v1/chat/completions` 或 Anthropic `/v1/messages` 兼容接口，支持一键导入 `~/.claude/settings.json`（如 CC Switch）或 `~/.gemini/.env` 配置 |
+| 自定义 API | OpenAI `/v1/chat/completions` 或 Anthropic `/v1/messages` 兼容接口，支持一键导入 `~/.claude/settings.json`（如 CC Switch）或 `~/.gemini/.env` 配置，并可从 `/v1/models` 刷新模型列表 |
 
 独立网页封装桌面端（如 `ChatGPT.app`、`Claude.app`、`Gemini.app`、`Kimi.app`、`Qianwen.app`）的沙盒登录态不会自动同步给对应 CLI。面板会自动检测并优先选中本机已就绪的本地服务或 CLI；若某个 CLI 登录过期，会提示对应的终端登录命令并提供一键切换到已就绪工具重试。
 

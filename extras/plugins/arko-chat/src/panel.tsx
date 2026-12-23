@@ -4,33 +4,50 @@ import { Favicon, Icon, LiquidGlass, Markdown, TextInput, ToolbarPill } from "ar
 import { active, activeChanged, open, updated } from "arko/tabs";
 import { call } from "arko/browser";
 import {
+  allowsDefaultModel,
+  canRefreshModels,
   checkTarget,
   cliProviders,
   command,
+  displayModelLabel,
   explainFailure,
   httpProviders,
   isHttpProvider,
+  isOpenCodeProvider,
+  modelOptionsFor,
   pageOf,
   pickDefaultProvider,
   proposal,
   providers,
   request,
+  resolveModel,
   sameTab,
 } from "./chat";
 import type {
   EndpointConfig,
   Message,
+  ModelOption,
   Provider,
   ProviderState,
   ProviderStatus,
   Snapshot,
   Tab,
 } from "./chat";
-import { importLocalEndpoint, loadPrefs, probeLocal, run, runHttp, savePrefs } from "./run";
+import {
+  importLocalEndpoint,
+  loadPrefs,
+  prepareDshPatch,
+  probeLocal,
+  refreshProviderModels,
+  run,
+  runHttp,
+  savePrefs,
+} from "./run";
 
 type Turn = Message & {
   page?: { title: string; url: string };
 };
+type MenuKind = "provider" | "model" | null;
 
 let handle = 0,
   changing = false;
@@ -64,6 +81,14 @@ function badgeClass(state?: ProviderState) {
   if (state === "installed") return "text-[11px] font-medium text-accent";
   if (state === "auth" || state === "setup") return "text-[11px] font-medium text-warning";
   return "text-[11px] text-muted";
+}
+
+function modelPlaceholder(provider: Provider) {
+  if (isOpenCodeProvider(provider)) return "输入 服务商/模型（如 moonshotai/kimi-k2.5）…";
+  if (provider === "Ollama") return "输入本地模型名（如 qwen2.5:7b）…";
+  if (provider === "LM Studio") return "输入 LM Studio 已加载模型 ID…";
+  if (provider === "自定义 API") return "输入模型 ID（如 gpt-4.1 / claude-sonnet-4-5）…";
+  return "留空使用默认，或输入自定义模型 ID…";
 }
 
 function proposalMeta(item: NonNullable<ReturnType<typeof proposal>>) {
@@ -139,8 +164,10 @@ async function capture(tab: Tab) {
 export default function Chat(_props: {}, cx: ViewContext<{}>) {
   const [provider, select] = cx.useState<Provider>("Antigravity");
   const [statuses, setStatuses] = cx.useState<Partial<Record<Provider, ProviderStatus>>>({});
-  const [menu, show] = cx.useState(false);
+  const [menu, show] = cx.useState<MenuKind>(null);
   const [models, setModels] = cx.useState<Record<string, string>>({});
+  const [discovered, setDiscovered] = cx.useState<Record<string, ModelOption[]>>({});
+  const [refreshingModels, setRefreshingModels] = cx.useState(false);
   const [endpoint, setEndpoint] = cx.useState<EndpointConfig>({
     baseUrl: "",
     model: "",
@@ -159,18 +186,24 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
   const origin = cx.useRef<Tab | null>(null);
   const wired = cx.useRef(false);
 
-  const openCodeNamed = ["Kimi", "智谱 GLM", "千问"].includes(provider);
-  const localServer = provider === "Ollama" || provider === "LM Studio";
   const customApi = provider === "自定义 API";
+  const localServer = provider === "Ollama" || provider === "LM Studio";
   const providerInfo = statuses[provider];
-  const detectedModels = providerInfo?.models || [];
-  const model = customApi ? endpoint.model : models[provider] || detectedModels[0] || "";
+  const providerDiscovered = discovered[provider];
+  const modelOptions = modelOptionsFor(provider, providerInfo, providerDiscovered);
+  const model = resolveModel(provider, models, providerInfo, endpoint, providerDiscovered);
+  const activeModelLabel = displayModelLabel(provider, model, modelOptions, providerInfo);
   const webTab = isWebTab(liveTab) ? liveTab : null;
   const canSend = Boolean(draft.trim()) && !busy && !pending;
   const fallback = providers.find((item) => item !== provider && statuses[item]?.state === "ready");
-  const apiReady = Boolean(endpoint.baseUrl.trim() && endpoint.model.trim());
+  const apiReady = Boolean(endpoint.baseUrl.trim() && model.trim());
+  const refreshable = canRefreshModels(provider, endpoint);
 
-  async function refreshStatuses(customOverride?: EndpointConfig, savedProvider?: Provider, currentModels?: Record<string, string>) {
+  async function refreshStatuses(
+    customOverride?: EndpointConfig,
+    savedProvider?: Provider,
+    currentModels?: Record<string, string>,
+  ) {
     try {
       const found = await probeLocal(customOverride ?? endpoint);
       setStatuses(found);
@@ -204,36 +237,95 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
       .then(async () => {
         const prefs = await loadPrefs();
         const loadedModels = prefs.models || {};
+        const loadedDiscovered = prefs.discovered || {};
         const loadedCustom = prefs.custom || { baseUrl: "", model: "", apiKey: "", anthropic: false };
         if (prefs.models) setModels(loadedModels);
+        if (prefs.discovered) setDiscovered(loadedDiscovered);
         if (prefs.custom) setEndpoint(loadedCustom);
         await refreshStatuses(loadedCustom, prefs.provider, loadedModels);
       })
       .catch(() => {});
   }
 
-  function persist(nextProvider: Provider, nextModels = models, nextCustom = endpoint) {
-    void savePrefs({ provider: nextProvider, models: nextModels, custom: nextCustom });
+  function persist(
+    nextProvider: Provider,
+    nextModels = models,
+    nextCustom = endpoint,
+    nextDiscovered = discovered,
+  ) {
+    void savePrefs({
+      provider: nextProvider,
+      models: nextModels,
+      discovered: nextDiscovered,
+      custom: nextCustom,
+    });
   }
 
   function reset(next: Provider) {
     if (lock.current) return;
+    const nextReady = Boolean(endpoint.baseUrl.trim() && (endpoint.model.trim() || models[next]?.trim()));
     select(next);
-    show(false);
+    show(null);
     attach(null);
     setMessages([]);
     propose(undefined);
     report("");
     edit("");
-    if (next === "自定义 API" && !apiReady) setEditingApi(true);
+    if (next === "自定义 API" && !nextReady) setEditingApi(true);
     persist(next);
   }
 
   function updateModel(value: string) {
     if (busy) return;
+    if (customApi) {
+      const nextCustom = { ...endpoint, model: value };
+      const nextModels = { ...models, [provider]: value };
+      setEndpoint(nextCustom);
+      setModels(nextModels);
+      persist(provider, nextModels, nextCustom);
+      void refreshStatuses(nextCustom);
+      return;
+    }
     const nextModels = { ...models, [provider]: value };
     setModels(nextModels);
     persist(provider, nextModels, endpoint);
+  }
+
+  function chooseModel(value: string) {
+    updateModel(value);
+    show(null);
+  }
+
+  async function refreshModelsList() {
+    if (busy || refreshingModels) return;
+    setRefreshingModels(true);
+    report("");
+    try {
+      const list = await refreshProviderModels(provider, providerInfo?.bin, endpoint);
+      await refreshStatuses();
+      if (list.length) {
+        const nextDiscovered = { ...discovered, [provider]: list };
+        setDiscovered(nextDiscovered);
+        const firstId = list[0]?.id || "";
+        if (!allowsDefaultModel(provider) && !model && firstId) {
+          if (customApi) {
+            const nextCustom = { ...endpoint, model: firstId };
+            setEndpoint(nextCustom);
+            persist(provider, models, nextCustom, nextDiscovered);
+          } else {
+            const nextModels = { ...models, [provider]: firstId };
+            setModels(nextModels);
+            persist(provider, nextModels, endpoint, nextDiscovered);
+          }
+        } else {
+          persist(provider, models, endpoint, nextDiscovered);
+        }
+      }
+    } catch (error) {
+      report(explainFailure(provider, describe(error)).message);
+    } finally {
+      setRefreshingModels(false);
+    }
   }
 
   function updateEndpoint(patch: Partial<EndpointConfig>) {
@@ -263,7 +355,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
     lock.current = true;
     wait(true);
     report("");
-    show(false);
+    show(null);
     try {
       await task();
     } catch (error) {
@@ -315,9 +407,10 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
       const history: Message[] = next.map((item) => ({ role: item.role, text: item.text }));
       const prompt = request(history, page);
       if (current) throw Error("请等待上一次回复结束");
+      const dshPatch = provider === "DeepSeek" && model ? await prepareDshPatch(model) : undefined;
       const task = isHttpProvider(provider)
         ? runHttp(provider, model, prompt, endpoint)
-        : run(command(provider, model, prompt), providerInfo?.bin);
+        : run(command(provider, model, prompt, dshPatch), providerInfo?.bin);
       current = task;
       edit("");
       attach(null);
@@ -365,16 +458,35 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
 
   return (
     <div class="relative flex flex-col size-full bg-background text-foreground">
-      <div class="flex flex-row items-center justify-between shrink-0 h-[41px] pl-2.5 pr-2 bg-surface/30 border-b border-border/45">
-        <div
-          class="flex flex-row items-center gap-1.5 h-7 pl-2.5 pr-2 rounded-full bg-surface/65 hover:bg-surface-hover active:bg-selected border border-border/50 hover:border-border/85 cursor-pointer min-w-0"
-          onClick={() => !busy && show(!menu)}
-        >
-          <div class={dotClass(providerInfo?.state)} />
-          <div class="text-[12.5px] font-medium text-foreground truncate">{provider}</div>
-          <Icon name="ChevronDown" size={10} color="muted" />
+      <div class="flex flex-row items-center justify-between gap-1.5 shrink-0 h-[41px] pl-2.5 pr-2 bg-surface/30 border-b border-border/45">
+        <div class="flex flex-row items-center gap-1.5 min-w-0 flex-1">
+          <div
+            class={
+              "flex flex-row items-center gap-1.5 h-7 pl-2.5 pr-2 rounded-full border cursor-pointer shrink-0 max-w-[116px] " +
+              (menu === "provider"
+                ? "bg-selected border-border"
+                : "bg-surface/65 hover:bg-surface-hover active:bg-selected border-border/50 hover:border-border/85")
+            }
+            onClick={() => !busy && show(menu === "provider" ? null : "provider")}
+          >
+            <div class={dotClass(providerInfo?.state)} />
+            <div class="text-[12.5px] font-medium text-foreground truncate">{provider}</div>
+            <Icon name="ChevronDown" size={10} color="muted" />
+          </div>
+          <div
+            class={
+              "flex flex-row items-center gap-1 h-7 pl-2.5 pr-2 rounded-full border cursor-pointer min-w-0 flex-1 max-w-[152px] " +
+              (menu === "model"
+                ? "bg-selected border-border"
+                : "bg-surface/45 hover:bg-surface-hover active:bg-selected border-border/45 hover:border-border/85")
+            }
+            onClick={() => !busy && show(menu === "model" ? null : "model")}
+          >
+            <div class="text-[12px] font-medium text-muted truncate flex-1">{activeModelLabel}</div>
+            <Icon name="ChevronDown" size={10} color="muted" />
+          </div>
         </div>
-        <div class="flex flex-row items-center gap-1 shrink-0">
+        <div class="flex flex-row items-center gap-0.5 shrink-0">
           <div class={headerIconButton} onClick={() => reset(provider)}>
             <Icon name="Plus" size={13} color="muted" />
           </div>
@@ -384,66 +496,17 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
         </div>
       </div>
 
-      {openCodeNamed ? (
-        <div class="flex flex-col gap-1 mx-3 mt-1 px-3 py-2 rounded-xl bg-surface/75 border border-border/60 shrink-0">
-          <div class="flex flex-row items-center justify-between gap-2">
-            <div class="text-[11px] font-medium text-muted">OpenCode 模型</div>
-            <div class="text-[11px] text-muted">
-              {messages.length ? "新建对话后可更换" : "格式：provider/model"}
-            </div>
+      {localServer && !model ? (
+        <div class="flex flex-row items-center justify-between gap-2 mx-3 mt-1 px-3 py-1.5 rounded-xl bg-surface/75 border border-border/60 shrink-0">
+          <div class="text-[11.5px] text-muted truncate">
+            {providerInfo?.hint || "点击上方模型菜单选择或输入本地模型"}
           </div>
-          <TextInput
-            class="border-0 px-0 h-6"
-            value={model}
-            placeholder="例如 moonshot/kimi-k2…"
-            onChange={(v: string) => {
-              if (!messages.length) updateModel(v);
-            }}
-          />
-        </div>
-      ) : null}
-
-      {localServer ? (
-        <div class="flex flex-col gap-1.5 mx-3 mt-1 px-3 py-2 rounded-xl bg-surface/75 border border-border/60 shrink-0">
-          <div class="flex flex-row items-center justify-between gap-2">
-            <div class="text-[11px] font-medium text-muted">{provider + " 本地模型"}</div>
-            <div
-              class="flex flex-row items-center gap-1 text-[11px] text-muted hover:text-foreground cursor-pointer"
-              onClick={() => !busy && void refreshStatuses()}
-            >
-              <Icon name="Reload" size={10} color="muted" />
-              <div>刷新</div>
-            </div>
+          <div
+            class="text-[11px] font-medium text-accent hover:opacity-80 cursor-pointer shrink-0"
+            onClick={() => !busy && show("model")}
+          >
+            选择模型
           </div>
-          {detectedModels.length ? (
-            <div class="flex flex-row flex-wrap gap-1">
-              {detectedModels.slice(0, 6).map((item) => {
-                const picked = item === model;
-                return (
-                  <div
-                    key={item}
-                    class={
-                      "px-2 py-0.5 rounded-full text-[11px] cursor-pointer border " +
-                      (picked
-                        ? "bg-foreground text-background border-foreground font-medium"
-                        : "bg-background/60 hover:bg-surface-hover border-border/60 text-muted hover:text-foreground")
-                    }
-                    onClick={() => !messages.length && updateModel(item)}
-                  >
-                    {item}
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
-          <TextInput
-            class="border-0 px-0 h-6"
-            value={model}
-            placeholder={provider === "Ollama" ? "模型名（如 qwen2.5:7b）…" : "已加载的模型 ID…"}
-            onChange={(v: string) => {
-              if (!messages.length) updateModel(v);
-            }}
-          />
         </div>
       ) : null}
 
@@ -452,14 +515,13 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
           <div class="flex flex-row items-center justify-between gap-2 mx-3 mt-1 px-3 py-1.5 rounded-xl bg-surface/70 border border-border/60 shrink-0">
             <div class="flex flex-row items-center gap-1.5 min-w-0">
               <div class="size-1.5 rounded-full bg-success shrink-0" />
-              <div class="text-[12px] text-foreground font-medium truncate">{endpoint.model}</div>
-              <div class="text-[11px] text-muted truncate">{hostOf(endpoint.baseUrl)}</div>
+              <div class="text-[11.5px] text-muted truncate">{hostOf(endpoint.baseUrl)}</div>
             </div>
             <div
               class="text-[11px] font-medium text-muted hover:text-foreground cursor-pointer shrink-0"
               onClick={() => !busy && setEditingApi(true)}
             >
-              编辑
+              接口设置
             </div>
           </div>
         ) : (
@@ -500,9 +562,9 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
             />
             <TextInput
               class="border-0 bg-background/70 px-2.5 h-7 rounded-lg"
-              value={endpoint.model}
+              value={model}
               placeholder="模型 ID（如 gpt-4.1 / claude-sonnet-4-5）"
-              onChange={(v: string) => updateEndpoint({ model: v })}
+              onChange={(v: string) => updateModel(v)}
             />
             <div class="flex flex-row items-center gap-2">
               <div class="flex-1 min-w-0">
@@ -599,7 +661,9 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
           {busy ? (
             <div class="flex flex-row items-center gap-2 px-1 py-0.5">
               <Icon name="Sparkles" size={12} color="accent" />
-              <div class="text-[12px] font-medium text-muted">{provider + " 正在思考…"}</div>
+              <div class="text-[12px] font-medium text-muted">
+                {provider + (model ? " · " + activeModelLabel : "") + " 正在思考…"}
+              </div>
             </div>
           ) : null}
         </div>
@@ -740,14 +804,15 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
 
       {menu ? (
         <div
-          class="absolute top-[41px] inset-x-0 bottom-0"
-          onClick={() => show(false)}
+          class="absolute top-[41px] inset-x-0 bottom-0 occlude"
+          onClick={() => show(null)}
         />
       ) : null}
-      {menu ? (
-        <div class="absolute top-[43px] left-2.5 w-[236px] rounded-2xl border border-border/80 shadow-lg overflow-hidden">
+
+      {menu === "provider" ? (
+        <div class="absolute top-[43px] left-2.5 w-[240px] rounded-2xl border border-border/80 shadow-lg overflow-hidden occlude">
           <LiquidGlass radius={16} />
-          <div class="relative flex flex-col p-1.5 gap-0.5 max-h-[348px] overflow-y-scroll bg-elevated/92">
+          <div class="relative flex flex-col p-1.5 gap-0.5 max-h-[360px] overflow-y-scroll bg-elevated/92">
             <div class="flex flex-row items-center justify-between px-2.5 pt-1 pb-0.5">
               <div class="text-[11px] font-medium text-muted">本机 CLI 工具</div>
               <div
@@ -770,7 +835,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                       ? "bg-selected font-medium text-foreground"
                       : "text-foreground hover:bg-surface-hover")
                   }
-                  onClick={() => (chosen ? show(false) : reset(name))}
+                  onClick={() => (chosen ? show("model") : reset(name))}
                 >
                   <div class="flex flex-row items-center gap-2 min-w-0">
                     <div class={dotClass(info?.state)} />
@@ -798,7 +863,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                       ? "bg-selected font-medium text-foreground"
                       : "text-foreground hover:bg-surface-hover")
                   }
-                  onClick={() => (chosen ? show(false) : reset(name))}
+                  onClick={() => (chosen ? show("model") : reset(name))}
                 >
                   <div class="flex flex-row items-center gap-2 min-w-0">
                     <div class={dotClass(info?.state)} />
@@ -811,8 +876,108 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                 </div>
               );
             })}
-            <div class="px-2.5 pt-1.5 pb-1 mt-0.5 border-t border-border/50 text-[11px] text-muted">
-              切换工具将开启新对话
+            <div class="flex flex-row items-center justify-between px-2.5 pt-1.5 pb-1 mt-0.5 border-t border-border/50">
+              <div class="text-[11px] text-muted">切换工具将开启新对话</div>
+              <div
+                class="text-[11px] font-medium text-accent hover:opacity-80 cursor-pointer"
+                onClick={() => show("model")}
+              >
+                选择模型 →
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {menu === "model" ? (
+        <div class="absolute top-[43px] left-2.5 right-2.5 rounded-2xl border border-border/80 shadow-lg overflow-hidden occlude">
+          <LiquidGlass radius={16} />
+          <div class="relative flex flex-col p-2 gap-1.5 bg-elevated/92">
+            <div class="flex flex-row items-center justify-between px-1.5 pt-0.5">
+              <div class="text-[11px] font-medium text-muted">{provider + " 模型"}</div>
+              <div class="flex flex-row items-center gap-2.5">
+                {customApi ? (
+                  <div
+                    class="text-[11px] text-muted hover:text-foreground cursor-pointer"
+                    onClick={() => {
+                      show(null);
+                      setEditingApi(true);
+                    }}
+                  >
+                    接口设置
+                  </div>
+                ) : null}
+                {refreshable ? (
+                  <div
+                    class="flex flex-row items-center gap-1 text-[11px] text-muted hover:text-foreground cursor-pointer"
+                    onClick={() => void refreshModelsList()}
+                  >
+                    <Icon name="Reload" size={10} color="muted" />
+                    <div>{refreshingModels ? "刷新中…" : "刷新列表"}</div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <TextInput
+              class="border-0 bg-background/75 px-2.5 h-7 rounded-lg"
+              value={model}
+              placeholder={modelPlaceholder(provider)}
+              onChange={(v: string) => updateModel(v)}
+              onSubmit={() => show(null)}
+            />
+
+            <div class="flex flex-col gap-0.5 max-h-[268px] overflow-y-scroll">
+              {allowsDefaultModel(provider) ? (
+                <div
+                  key="__default__"
+                  class={
+                    "flex flex-row items-center justify-between h-8 px-2.5 rounded-lg text-[12.5px] cursor-pointer " +
+                    (!model.trim()
+                      ? "bg-selected font-medium text-foreground"
+                      : "text-foreground hover:bg-surface-hover")
+                  }
+                  onClick={() => chooseModel("")}
+                >
+                  <div class="truncate">默认模型</div>
+                  <div class="flex flex-row items-center gap-1.5 shrink-0">
+                    <div class="text-[11px] text-muted max-w-[128px] truncate">
+                      {providerInfo?.defaultModel || "跟随工具默认"}
+                    </div>
+                    {!model.trim() ? <Icon name="Check" size={12} color="accent" /> : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {modelOptions.map((option) => {
+                const chosen = option.id === model.trim();
+                return (
+                  <div
+                    key={option.id}
+                    class={
+                      "flex flex-row items-center justify-between min-h-8 py-1 px-2.5 rounded-lg text-[12.5px] cursor-pointer gap-2 " +
+                      (chosen
+                        ? "bg-selected font-medium text-foreground"
+                        : "text-foreground hover:bg-surface-hover")
+                    }
+                    onClick={() => chooseModel(option.id)}
+                  >
+                    <div class="flex flex-col min-w-0 flex-1">
+                      <div class="truncate">{option.label}</div>
+                      {option.detail && option.detail !== option.label ? (
+                        <div class="text-[10.5px] text-muted truncate">{option.detail}</div>
+                      ) : null}
+                    </div>
+                    {chosen ? <Icon name="Check" size={12} color="accent" /> : null}
+                  </div>
+                );
+              })}
+
+              {!allowsDefaultModel(provider) && !modelOptions.length ? (
+                <div class="px-2.5 py-2 text-[11.5px] leading-relaxed text-muted">
+                  {providerInfo?.hint || "可在上方直接输入模型 ID，或点击右上角刷新列表"}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>

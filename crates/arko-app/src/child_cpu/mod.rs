@@ -3,7 +3,7 @@ use std::cell::Cell;
 use crate::busy_tabs::CpuReading;
 use crate::platform::child_cpu as platform;
 
-pub use platform::{gpu_processes, sample};
+pub use platform::{gpu_processes, sample, terminate_network_service};
 
 thread_local! {
     static SHARED_FOOTPRINT: Cell<Option<u64>> = const { Cell::new(None) };
@@ -44,6 +44,19 @@ pub fn is_renderer_command(line: &str) -> bool {
 
 pub fn is_gpu_command(argv: &[String]) -> bool {
     argv.iter().skip(1).any(|arg| arg == "--type=gpu-process")
+}
+
+pub fn is_network_service_command(argv: &[String]) -> bool {
+    let mut utility = false;
+    let mut network = false;
+    for arg in argv.iter().skip(1) {
+        if arg == "--type=utility" {
+            utility = true;
+        } else if arg == "--utility-sub-type=network.mojom.NetworkService" {
+            network = true;
+        }
+    }
+    utility && network
 }
 
 pub fn argv_of(procargs: &[u8]) -> Option<Vec<String>> {
@@ -108,6 +121,30 @@ mod tests {
         assert!(!is_gpu_command(&argv(&[HELPER, "--type=renderer"])));
         assert!(!is_gpu_command(&argv(&[HELPER, "--type=gpu-processing"])));
         assert!(!is_gpu_command(&argv(&["--type=gpu-process"])));
+    }
+
+    #[test]
+    fn only_the_network_service_utility_reads_as_the_network_service() {
+        assert!(is_network_service_command(&argv(&[
+            HELPER,
+            "--type=utility",
+            "--utility-sub-type=network.mojom.NetworkService",
+            "--lang=en-US"
+        ])));
+        assert!(!is_network_service_command(&argv(&[
+            HELPER,
+            "--type=utility",
+            "--utility-sub-type=storage.mojom.StorageService"
+        ])));
+        assert!(!is_network_service_command(&argv(&[
+            HELPER,
+            "--type=renderer",
+            "--utility-sub-type=network.mojom.NetworkService"
+        ])));
+        assert!(!is_network_service_command(&argv(&[
+            "--type=utility",
+            "--utility-sub-type=network.mojom.NetworkService"
+        ])));
     }
 
     #[test]

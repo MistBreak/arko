@@ -12,7 +12,7 @@ if (!stable && !nightly) {
   process.exit(64);
 }
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-const repo = "arko-browser/arko";
+const repo = "MistBreak/arko";
 const assets = JSON.parse(execFileSync("gh", ["release", "view", `v${version}`, "-R", repo, "--json", "assets"], { encoding: "utf8" })).assets;
 const releasePath = `${root}/apps/site/src/data/release.json`;
 const release = JSON.parse(readFileSync(releasePath, "utf8"));
@@ -22,8 +22,11 @@ if (assets.some((asset) => asset.name === linuxName)) release.linux = version;
 else console.log(`note: v${version} has no ${linuxName}, so the Linux download stays on ${release.linux}`);
 
 if (nightly) {
+  const nightlyDmg = assets.find((asset) => asset.name === `Arko-${version}.dmg` || asset.name === `Arko-${version}-arm64.dmg`);
+  if (nightlyDmg) release.nightly = version;
+  if (assets.some((asset) => asset.name === `Arko-${version}-x86_64.dmg` || asset.name === `Arko-${version}-x64.dmg`)) release.nightlyIntel = version;
   writeFileSync(releasePath, `${JSON.stringify(release)}\n`);
-  console.log(`site: Linux ${release.linux}; the Mac download stays on ${release.version}`);
+  console.log(`site: Nightly ${release.nightly ?? "unchanged"}; Linux ${release.linux}; the Mac download stays on ${release.version}`);
   process.exit(0);
 }
 

@@ -123,7 +123,7 @@ impl Materializer<'_> {
                         .snapshot
                         .nodes
                         .get(*child as usize)
-                        .and_then(|child| child.key.as_deref());
+                        .and_then(|n| n.key.as_deref());
                     push_segment(walk.path, key, position);
                     children.push(self.node(*child, depth + 1, walk));
                     walk.path.truncate(parent);
@@ -229,7 +229,7 @@ impl Materializer<'_> {
                 .snapshot
                 .nodes
                 .get(*child as usize)
-                .and_then(|child| child.key.as_deref());
+                .and_then(|n| n.key.as_deref());
             push_segment(walk.path, key, position);
             element = element.child(self.node(*child, depth + 1, walk));
             walk.path.truncate(parent);
@@ -254,6 +254,9 @@ impl Materializer<'_> {
         let motion = HoverMotion::state_for(&id, style, window, cx);
         if let Some(style) = style {
             element.style().refine(&style.base);
+            if style.occlude {
+                element = element.occlude();
+            }
             if let Some(state) = &motion {
                 let clickable = handlers.click.is_some() || handlers.mouse_down.is_some();
                 apply_animated_style(&mut element, style, state, clickable, window, cx);
@@ -608,25 +611,14 @@ pub fn scroll_payload(event: &ScrollEvent) -> JsonValue {
     })
 }
 
-pub fn modifiers_payload(modifiers: Modifiers) -> JsonValue {
-    json!({
-        "shift": modifiers.shift,
-        "control": modifiers.control,
-        "alt": modifiers.alt,
-        "platform": modifiers.platform,
-    })
+pub fn modifiers_payload(m: Modifiers) -> JsonValue {
+    json!({ "shift": m.shift, "control": m.control, "alt": m.alt, "platform": m.platform })
 }
 
-fn mouse_payload(
-    position: Point<Pixels>,
-    modifiers: Modifiers,
-    clicks: Option<usize>,
-) -> JsonValue {
+fn mouse_payload(pos: Point<Pixels>, modifiers: Modifiers, clicks: Option<usize>) -> JsonValue {
     json!({
-        "x": finite(f32::from(position.x)),
-        "y": finite(f32::from(position.y)),
-        "clickCount": clicks.unwrap_or(0),
-        "modifiers": modifiers_payload(modifiers),
+        "x": finite(f32::from(pos.x)), "y": finite(f32::from(pos.y)),
+        "clickCount": clicks.unwrap_or(0), "modifiers": modifiers_payload(modifiers),
     })
 }
 

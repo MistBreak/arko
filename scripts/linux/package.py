@@ -17,8 +17,10 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'lib'))
 import glibc_baseline
 import linux_formats
+import rebrand_chromium_paks
 import runtime_files
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -249,6 +251,7 @@ def stage_runtime(output, app_lib, root, content_blocker=None, version=None, cli
     runtime = root / 'lib/arko'
     runtime.mkdir(parents=True)
     runtime_files.copy(output, runtime)
+    rebrand_chromium_paks.rebrand_tree(runtime)
     if (runtime / 'chrome_sandbox').is_file():
         (runtime / 'chrome_sandbox').rename(runtime / 'chrome-sandbox')
     (runtime / ENGINE_BROWSER_NAME).rename(runtime / BROWSER_NAME)

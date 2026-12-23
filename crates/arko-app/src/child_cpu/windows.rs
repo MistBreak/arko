@@ -10,7 +10,7 @@ use windows_sys::Win32::System::ProcessStatus::{
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_BASIC_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
 };
 
 use crate::platform::child_counters::{bytes_from_memory_counters, collect_descendants};
@@ -153,6 +153,52 @@ pub fn process_tree_footprint_bytes() -> Option<u64> {
         verified.insert(pid, (Some(process), child_created));
     }
     Some(total)
+}
+
+pub fn terminate_network_service(hint_pid: Option<i32>) -> bool {
+    let Some(target) = hint_pid
+        .and_then(|pid| u32::try_from(pid).ok())
+        .filter(|pid| *pid > 1)
+    else {
+        return false;
+    };
+    let me = std::process::id();
+    let current = unsafe { GetCurrentProcess() };
+    let Some(me_created) = creation_time(current) else {
+        return false;
+    };
+    let Some(edges) = snapshot_edges() else {
+        return false;
+    };
+    let mut verified: HashMap<u32, (Option<OwnedHandle>, u64)> = HashMap::new();
+    verified.insert(me, (None, me_created));
+    for (pid, ppid) in collect_descendants(me, &edges, MAX_DEPTH, MAX_CHILDREN) {
+        let Some(&(_, parent_created)) = verified.get(&ppid) else {
+            continue;
+        };
+        let access = if pid == target {
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE
+        } else {
+            PROCESS_QUERY_LIMITED_INFORMATION
+        };
+        let Some(process) = OwnedHandle::open(unsafe { OpenProcess(access, 0, pid) }) else {
+            continue;
+        };
+        if !verified_identity(process.0, pid, ppid) {
+            continue;
+        }
+        let Some(child_created) = creation_time(process.0) else {
+            continue;
+        };
+        if child_created < parent_created {
+            continue;
+        }
+        if pid == target {
+            return unsafe { TerminateProcess(process.0, 1) != 0 };
+        }
+        verified.insert(pid, (Some(process), child_created));
+    }
+    false
 }
 
 #[cfg(test)]

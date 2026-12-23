@@ -740,3 +740,61 @@ test("ARKOCORE_ENGINE_TABLE serves --engine-commit's key, as the Release workflo
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, new RegExp(`download engine ${key.slice(0, 12)} \\(engine-pinned-port, ArdiaCore-${key.slice(0, 12)}-mac-x64\\.tar\\.xz\\)`));
 });
+
+test("bundling a cloned Chromium Framework rebrands Web Store and locale pak entries without touching the source framework", onMac, (t) => {
+  const work = mkdtempSync(join(tmpdir(), "gpui-rebrand-paks-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const binDir = join(work, "bin");
+  const target = join(work, "target");
+  const debugDir = join(target, "debug");
+  const out = join(work, "out");
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(debugDir, { recursive: true });
+  writeFileSync(join(debugDir, "arko"), "stub-arko");
+  chmodSync(join(debugDir, "arko"), 0o755);
+  makeFakeTools(binDir);
+
+  const fw = join(work, "src/Chromium Framework.framework");
+  const ver = join(fw, "Versions/A");
+  mkdirSync(join(ver, "Resources/zh_CN.lproj"), { recursive: true });
+  writeFileSync(join(ver, "Chromium Framework"), "stub-framework");
+  chmodSync(join(ver, "Chromium Framework"), 0o755);
+  symlinkSync("A", join(fw, "Versions/Current"));
+  symlinkSync("Versions/Current/Chromium Framework", join(fw, "Chromium Framework"));
+  symlinkSync("Versions/Current/Resources", join(fw, "Resources"));
+
+  const seed = spawnSync(
+    "python3",
+    [
+      "-I",
+      "-c",
+      [
+        "import gzip, pathlib, struct, sys",
+        "sys.path.insert(0, 'scripts/lib')",
+        "import test_rebrand_chromium_paks as h",
+        "res = pathlib.Path(sys.argv[1])",
+        "(res / 'resources.pak').write_bytes(h.build_v5_pak([(14291, gzip.compress(h.SAMPLE_WEBSTORE_JS, compresslevel=9, mtime=0))]))",
+        "(res / 'zh_CN.lproj/locale.pak').write_bytes(h.build_v5_pak([(102, 'Ardia'.encode()), (1072, '正在添加到 Ardia…'.encode())]))",
+      ].join("; "),
+      join(ver, "Resources"),
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(seed.status, 0, seed.stderr);
+  const originalWebstorePak = readFileSync(join(ver, "Resources/resources.pak"));
+
+  const result = spawnSync("bash", [bundler, "--framework", fw, "--skip-build", "--out", out], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, CI: "1", CARGO_TARGET_DIR: target, PATH: `${binDir}:${process.env.PATH}` },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readFileSync(join(ver, "Resources/resources.pak")), originalWebstorePak);
+
+  const verify = spawnSync(
+    "python3",
+    ["-I", join(root, "scripts/lib/rebrand_chromium_paks.py"), "--verify", join(out, "Arko.app/Contents/Frameworks/Chromium Framework.framework")],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(verify.status, 0, verify.stderr);
+});

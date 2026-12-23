@@ -448,6 +448,10 @@ impl AppCoordinator {
             self.retry_unmaterialized_tab(&tab, ignore_cache);
             return;
         };
+        if self.note_reload_on_stuck_tab(&tab, engine_tab) {
+            self.reload_accepted(&tab);
+            return;
+        }
         let Some(engine) = self.engine() else {
             log::debug!("{tab} has no page yet to reload");
             return;

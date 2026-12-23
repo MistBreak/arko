@@ -5,6 +5,7 @@ use arko_platform::HostWindowHandle;
 pub use arko_platform::WindowRole;
 use arko_state::WindowId;
 use arko_state::windows::WindowKind;
+use arko_ui::UiHost;
 use arko_ui::host::UtilityWindowKind;
 
 use crate::AppCoordinator;
@@ -44,10 +45,19 @@ impl WindowLayer {
 }
 
 pub fn browser_layer(kind: WindowKind) -> WindowLayer {
-    if kind == WindowKind::LittleArko {
+    let _ = kind;
+    WindowLayer::Normal
+}
+
+pub fn browser_window_layer(
+    kind: WindowKind,
+    child_popup: bool,
+    floating_window_open: bool,
+) -> WindowLayer {
+    if kind == WindowKind::LittleArko && child_popup && floating_window_open {
         WindowLayer::AboveOtherApps
     } else {
-        WindowLayer::Normal
+        browser_layer(kind)
     }
 }
 
@@ -105,12 +115,15 @@ thread_local! {
 }
 
 pub fn mark_browser_window(
+    coordinator: &AppCoordinator,
     handle: gpui::AnyWindowHandle,
     window: &WindowId,
     kind: WindowKind,
     cx: &mut gpui::App,
 ) {
-    let layer = browser_layer(kind);
+    let child_popup = coordinator.opens_as_child_popup(window);
+    let floating_open = child_popup && floating_browser_open(coordinator, cx);
+    let layer = browser_window_layer(kind, child_popup, floating_open);
     let kept = handle
         .update(cx, |_, native_window, _| {
             if let Some(native) = crate::window_frames::utility_native(native_window) {
@@ -244,14 +257,25 @@ mod tests {
     }
 
     #[test]
-    fn little_arko_stays_above_other_apps_and_browser_windows_stay_normal() {
+    fn browser_windows_open_at_normal_level_while_child_popups_join_pinned_little_arko() {
+        for kind in [
+            WindowKind::LittleArko,
+            WindowKind::Main,
+            WindowKind::Incognito,
+        ] {
+            assert_eq!(browser_layer(kind), WindowLayer::Normal);
+            assert_eq!(
+                browser_window_layer(kind, false, false),
+                WindowLayer::Normal
+            );
+            assert_eq!(browser_window_layer(kind, false, true), WindowLayer::Normal);
+            assert_eq!(browser_window_layer(kind, true, false), WindowLayer::Normal);
+        }
         assert_eq!(
-            browser_layer(WindowKind::LittleArko),
+            browser_window_layer(WindowKind::LittleArko, true, true),
             WindowLayer::AboveOtherApps
         );
-        assert_eq!(browser_layer(WindowKind::LittleArko).level(), 3);
-        assert_eq!(browser_layer(WindowKind::Main), WindowLayer::Normal);
-        assert_eq!(browser_layer(WindowKind::Incognito), WindowLayer::Normal);
+        assert_eq!(WindowLayer::AboveOtherApps.level(), 3);
         assert_eq!(WindowLayer::Normal.level(), 0);
     }
 

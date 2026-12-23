@@ -149,6 +149,7 @@ const AUTOMATION: &[(&str, Decision)] = &[
     ("keyboardShortcuts", Decision::Run),
     ("copyDiagnostics", Decision::Run),
     ("copyLastFreeze", Decision::Run),
+    ("resetNetwork", Decision::Run),
     ("toolTour", Decision::NeedsPerson),
     ("videoTour", Decision::Run),
     ("releaseNotes", Decision::Run),
