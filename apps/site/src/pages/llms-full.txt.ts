@@ -6,7 +6,6 @@ import { FACTS, LONG } from "../data/press";
 import {
   ANDROID_APK,
   ANDROID_VERSION,
-  DISCORD,
   DMG,
   DMG_SIZE,
   LINUX_TARBALL,
@@ -44,8 +43,6 @@ export const GET: APIRoute = async ({ site }) => {
     "## Platforms & Installation",
     `- **macOS (${MIN_MACOS}+, Apple Silicon, notarized by Apple):**`,
     `  - Direct DMG (${DMG_SIZE}): ${DMG}`,
-    "  - Homebrew stable: `brew install arko-browser/tap/arko`",
-    "  - Homebrew nightly: `brew install arko-browser/tap/arko@nightly`",
     `- **Windows (Windows 10 & 11, per-user self-updating installer):**`,
     `  - Windows x64: ${WINDOWS_SETUP.x64}`,
     `  - Windows Arm64: ${WINDOWS_SETUP.arm64}`,
@@ -79,7 +76,7 @@ export const GET: APIRoute = async ({ site }) => {
     "- Prefer `arko browse script --close` for complex tasks. Use `withTabs` to compare pages and return only the fields you need.",
     "- **Local-only security:** Runs over a mode `0600` local UNIX control socket (`ArkoControl.sock`) with macOS code-signature verification and an interactive doorbell prompt for third-party programs. Loopback-only, Fetch-Metadata-guarded, zero cloud proxy.",
     `- Full CLI page: ${url("cli/")}`,
-    `- Source & docs: https://github.com/arko-browser/plugins/blob/main/plugins/cli/docs/cli.md`,
+    `- Source & docs: ${REPO}/blob/main/spec/cli.md`,
     "",
     `## Browser Agent Token Benchmarks (${computerUse.dates}, ${computerUse.runs} runs, ${computerUse.taskCount} tasks)`,
     `Each agent received the same prompts across eight local apps (${computerUse.tasks.join(", ")}). Server-side checks verified completion. Fewer tokens indicate lower usage.`,
@@ -112,7 +109,6 @@ export const GET: APIRoute = async ({ site }) => {
     "## Links",
     `- Website: ${home}`,
     `- GitHub: ${REPO}`,
-    `- Discord: ${DISCORD}`,
   ];
 
   return new Response(`${lines.join("\n")}\n`, {

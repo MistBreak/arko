@@ -8,6 +8,7 @@ import Closing from "../components/Closing.astro";
 import Footer from "../components/Footer.astro";
 import { agentBenchSummary } from "../data/benchCompare";
 import { computerUse } from "../data/computerUse";
+import { REPO } from "../data/release";
 import { aboutArkoPage, breadcrumbs, computerUseDatasetJsonLd, faqPageJsonLd, howToJsonLd } from "../data/jsonLd";
 
 const home = homeUrl(Astro.site);
@@ -15,7 +16,7 @@ const url = new URL("cli/", home).href;
 const title = "Arko CLI · Browser automation from your terminal";
 const description =
   "Install the Command Line plugin to control Arko from a terminal, a script, Claude Code or Codex. Review example commands and task benchmarks.";
-const CLI_DOCS = "https://github.com/arko-browser/plugins/blob/main/plugins/cli/docs/cli.md";
+const CLI_DOCS = `${REPO}/blob/main/spec/cli.md`;
 
 const agentSummary = agentBenchSummary()
   .map((a) => `${a.agent}: Arko ${a.arko} vs Aside ${a.aside} and OpenCode Browse ${a.opencode}`)

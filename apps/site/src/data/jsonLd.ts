@@ -1,6 +1,4 @@
-import { DISCORD, DMG, DMG_SIZE, MIN_MACOS, REPO, VERSION } from "./release";
-
-const PLUGINS_REPO = "https://github.com/arko-browser/plugins";
+import { DMG, DMG_SIZE, MIN_MACOS, REPO, VERSION } from "./release";
 
 export const OPERATING_SYSTEMS = [
   `${MIN_MACOS} or later (Apple Silicon)`,
@@ -27,8 +25,8 @@ export const organizationJsonLd = (home: string) => ({
   name: "Arko",
   url: home,
   logo: new URL("apple-touch-icon.png", home).href,
-  founder: { "@type": "Person", name: "Mantra Patel" },
-  sameAs: [REPO, PLUGINS_REPO, DISCORD],
+  founder: { "@type": "Organization", name: "MistBreak", url: "https://github.com/MistBreak" },
+  sameAs: [REPO],
 });
 
 export const softwareAppJsonLd = (home: string, description: string) => ({
@@ -56,7 +54,7 @@ export const softwareAppJsonLd = (home: string, description: string) => ({
   featureList: FEATURE_LIST,
   author: { "@type": "Organization", name: "Arko", url: home },
   publisher: { "@type": "Organization", name: "Arko", url: home },
-  sameAs: [REPO, PLUGINS_REPO, DISCORD],
+  sameAs: [REPO],
 });
 
 export const breadcrumbs = (home: string, ...crumbs: [name: string, url: string][]) => ({

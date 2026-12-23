@@ -18,7 +18,9 @@ interface Build {
 export const builds: Record<DesktopOS, Build[]> = {
   mac: [
     { label: "Silicon", arch: "arm64", href: DMG, version: VERSION, nightly: NIGHTLY },
-    ...(INTEL_DMG && INTEL_VERSION ? [{ label: "Intel", arch: "x86_64", href: INTEL_DMG, version: INTEL_VERSION, nightly: NIGHTLY_INTEL }] : []),
+    ...(INTEL_DMG && INTEL_VERSION
+      ? [{ label: "Intel", arch: "x86_64", href: INTEL_DMG, version: INTEL_VERSION, ...(NIGHTLY_INTEL ? { nightly: NIGHTLY_INTEL } : {}) }]
+      : []),
   ],
   windows: [
     { label: "x64", arch: "x64", href: WINDOWS_SETUP.x64, version: WINDOWS_VERSION },

@@ -4,7 +4,6 @@ import { agentBenchSummary, compareAgainst } from "../data/benchCompare";
 import {
   ANDROID_APK,
   ANDROID_VERSION,
-  DISCORD,
   DMG,
   DMG_SIZE,
   LINUX_TARBALL,
@@ -53,7 +52,6 @@ export const GET: APIRoute = ({ site }) => {
     "",
     "## Platforms & Direct Downloads",
     `- **macOS (${MIN_MACOS}+, Apple Silicon, notarized by Apple):** v${VERSION} (${DMG_SIZE}) — ${DMG}`,
-    "- **Homebrew (macOS):** `brew install arko-browser/tap/arko` (nightly: `brew install arko-browser/tap/arko@nightly`)",
     `- **Windows (10 & 11, x64 & Arm64, self-updating installer):** x64 ${WINDOWS_SETUP.x64} · Arm64 ${WINDOWS_SETUP.arm64}`,
     `- **Linux (x86-64, Wayland & X11):** v${LINUX_VERSION} — ${LINUX_TARBALL}`,
     `- **iPhone & iPad (TestFlight, syncs with desktop, on-device Browse for Me & Talk to Me):** ${TESTFLIGHT}`,
@@ -71,13 +69,10 @@ export const GET: APIRoute = ({ site }) => {
     `- [Live Interactive Demo](${url("try/")}): Click through Arko's real sidebar, split view, command bar and profiles in your browser.`,
     `- [Release Notes](${url("release-notes/")}): Stable releases and nightly changes.`,
     `- [Press Kit & Facts](${url("press/")}): Official descriptions, facts table, logos, colors and 2x screenshots.`,
-    `- [Donate & Sponsors](${url("donate/")}): Support independent open-source development.`,
     "",
     "## Full Reference & Source",
     `- [Full LLM Reference](${url("llms-full.txt")}): Complete single-file specification with full benchmark tables, Arc import mapping, CLI documentation, and FAQ.`,
     `- [Source Code (GitHub, GPL-3.0)](${REPO})`,
-    `- [Official Plugins & CLI Repo](https://github.com/arko-browser/plugins)`,
-    `- [Discord Community](${DISCORD})`,
   ];
 
   return new Response(`${lines.join("\n")}\n`, {

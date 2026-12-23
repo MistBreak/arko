@@ -11,7 +11,6 @@ export const PAGES = {
   arc: "arc/",
   benchmarks: "benchmarks/",
   downloads: "downloads/",
-  donate: "donate/",
   notes: "release-notes/",
   vsDia: "vs/dia/",
   vsHelium: "vs/helium/",

@@ -4,7 +4,7 @@ import { Picture } from "astro:assets";
 import Base from "../layouts/Base.astro";
 import Header from "../components/Header.astro";
 import Footer from "../components/Footer.astro";
-import hills from "../assets/paint/hills.png";
+import arkoMark from "../assets/arko-mark.png";
 ---
 
 <Base title="Not found · Arko" description="There’s no page at this address." noindex>
@@ -19,12 +19,12 @@ import hills from "../assets/paint/hills.png";
       </div>
       <Picture
         class="field"
-        src={hills}
+        src={arkoMark}
         alt=""
         formats={["avif"]}
         fallbackFormat="webp"
-        widths={[420, 640, hills.width]}
-        sizes="(max-width: 800px) 80vw, 520px"
+        widths={[360, 512]}
+        sizes="(max-width: 800px) 72vw, 440px"
         loading="eager"
       />
     </div>

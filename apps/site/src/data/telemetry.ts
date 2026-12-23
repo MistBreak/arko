@@ -17,8 +17,6 @@ export const WEB_LIB = SITE_LIBS[0];
 export const SITE_EVENTS = [
   "download_clicked",
   "github_clicked",
-  "discord_clicked",
-  "donate_clicked",
   "sponsor_clicked",
   "notify_clicked",
   "screenshot_opened",

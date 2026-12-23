@@ -33,7 +33,7 @@ test("Mac visitors without a processor hint can choose either installer before d
   assert.equal(selectedBuild(choice).href, DMG);
   const intel = selectedBuild(desktopSelection("mac", "x86"));
   assert.equal(intel.href, INTEL_DMG ?? options.href);
-  assert.equal(intel.nightly, INTEL_DMG ? NIGHTLY_INTEL : options.href);
+  assert.equal(intel.nightly, INTEL_DMG ? (NIGHTLY_INTEL ?? undefined) : options.href);
   assert.match(readFileSync(new URL("../pages/downloads.astro", import.meta.url), "utf8"), /id="macos"/);
 });
 

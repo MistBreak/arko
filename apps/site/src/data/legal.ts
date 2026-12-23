@@ -1,8 +1,8 @@
 export const LEGAL = {
-  updated: "October 30, 2026",
-  privacyUpdated: "December 13, 2026",
-  operator: "Mantra Patel",
-  contact: "mantrakp@gmail.com",
+  updated: "December 22, 2026",
+  privacyUpdated: "December 22, 2026",
+  operator: "MistBreak",
+  contact: "https://github.com/MistBreak/arko/issues",
   minimumAge: 13,
   liabilityCapUsd: 50,
 } as const;

@@ -11,8 +11,10 @@ import SendToMac from "../../components/SendToMac.astro";
 import NotesBody from "../../components/NotesBody.astro";
 import { NIGHTLY, VERSION } from "../../data/release";
 import { isoDate, releasePath, releases, type Release } from "../../data/releaseNotes";
-import hills from "../../assets/paint/hills.png";
-import sun from "../../assets/paint/sun.png";
+import sailJib from "../../assets/paint/sail-jib.png";
+import sailMain from "../../assets/paint/sail-main.png";
+import waveBack from "../../assets/paint/wave-back.png";
+import waveFront from "../../assets/paint/wave-front.png";
 
 export const getStaticPaths = (async () => {
   const all = await releases(2);
@@ -89,17 +91,56 @@ const jsonLd = [
           <span class="headline-text">{r.headline}</span>
         </h1>
         <div class="mast-art" aria-hidden="true">
-          <Picture class="mast-sun" src={sun} alt="" formats={["avif"]} fallbackFormat="webp" widths={[120, 200]} sizes="100px" loading="eager" />
-          <Picture
-            class="mast-hills"
-            src={hills}
-            alt=""
-            formats={["avif"]}
-            fallbackFormat="webp"
-            widths={[320, 520]}
-            sizes="(max-width: 640px) 46vw, 300px"
-            loading="eager"
-          />
+          <div class="mast-wave-back">
+            <Picture
+              class="mast-layer"
+              src={waveBack}
+              alt=""
+              formats={["avif"]}
+              fallbackFormat="webp"
+              widths={[320, 520]}
+              sizes="(max-width: 640px) 46vw, 300px"
+              loading="eager"
+            />
+          </div>
+          <div class="mast-vessel">
+            <div class="mast-jib">
+              <Picture
+                class="mast-layer"
+                src={sailJib}
+                alt=""
+                formats={["avif"]}
+                fallbackFormat="webp"
+                widths={[320, 520]}
+                sizes="(max-width: 640px) 46vw, 300px"
+                loading="eager"
+              />
+            </div>
+            <div class="mast-main">
+              <Picture
+                class="mast-layer"
+                src={sailMain}
+                alt=""
+                formats={["avif"]}
+                fallbackFormat="webp"
+                widths={[320, 520]}
+                sizes="(max-width: 640px) 46vw, 300px"
+                loading="eager"
+              />
+            </div>
+          </div>
+          <div class="mast-wave-front">
+            <Picture
+              class="mast-layer"
+              src={waveFront}
+              alt=""
+              formats={["avif"]}
+              fallbackFormat="webp"
+              widths={[320, 520]}
+              sizes="(max-width: 640px) 46vw, 300px"
+              loading="eager"
+            />
+          </div>
         </div>
       </div>
       <span class="grass" aria-hidden="true"></span>
@@ -282,22 +323,89 @@ const jsonLd = [
     right: calc(var(--gutter) - 2%);
     top: clamp(-24px, -1vw, 0px);
     width: min(300px, 26vw);
-    aspect-ratio: 822 / 821;
+    aspect-ratio: 822 / 727;
     pointer-events: none;
   }
-  .mast-art :global(.mast-sun) {
+  .mast-wave-back,
+  .mast-vessel,
+  .mast-jib,
+  .mast-main,
+  .mast-wave-front {
     position: absolute;
-    left: 31.87%;
-    top: 0;
-    width: 36.25%;
-    height: auto;
+    inset: 0;
   }
-  .mast-art :global(.mast-hills) {
-    position: absolute;
-    left: 0;
-    bottom: 0;
+  .mast-art :global(.mast-layer) {
+    display: block;
     width: 100%;
     height: auto;
+  }
+  .mast-vessel {
+    transform-origin: 42% 74%;
+  }
+  .mast-jib {
+    transform-origin: 34% 72%;
+  }
+  .mast-main {
+    transform-origin: 40% 72%;
+  }
+  .mast-wave-back {
+    transform-origin: 34% 88%;
+  }
+  .mast-wave-front {
+    transform-origin: 58% 88%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .mast-wave-back {
+      animation: mast-swell-back 7.8s ease-in-out infinite;
+    }
+    .mast-vessel {
+      animation: mast-ride 6.8s ease-in-out infinite;
+    }
+    .mast-jib {
+      animation: mast-billow 5.6s ease-in-out -1.2s infinite;
+    }
+    .mast-main {
+      animation: mast-billow 6.4s ease-in-out infinite;
+    }
+    .mast-wave-front {
+      animation: mast-swell-front 6.4s ease-in-out -2.1s infinite;
+    }
+  }
+  @keyframes mast-swell-back {
+    0%,
+    100% {
+      transform: translate3d(-1%, 0.4%, 0) rotate(-0.4deg);
+    }
+    50% {
+      transform: translate3d(1%, -0.7%, 0) rotate(0.5deg);
+    }
+  }
+  @keyframes mast-ride {
+    0%,
+    100% {
+      transform: translate3d(-0.4%, 0.6%, 0) rotate(-1.1deg);
+    }
+    50% {
+      transform: translate3d(0.6%, -0.9%, 0) rotate(1deg);
+    }
+  }
+  @keyframes mast-billow {
+    0%,
+    100% {
+      transform: scale(1, 1);
+    }
+    50% {
+      transform: scale(1.024, 1.008);
+    }
+  }
+  @keyframes mast-swell-front {
+    0%,
+    100% {
+      transform: translate3d(1.1%, -0.4%, 0) rotate(0.45deg);
+    }
+    50% {
+      transform: translate3d(-1.1%, 0.6%, 0) rotate(-0.4deg);
+    }
   }
   .grass {
     position: absolute;

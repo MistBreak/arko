@@ -21,7 +21,7 @@ const { title, description, jsonLd = [], noindex = false, article } = Astro.prop
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const ogVersion = createHash("sha256").update(readFileSync(`${process.cwd()}/public/og.png`)).digest("hex").slice(0, 10);
 const og = new URL(`${base}/og.png?v=${ogVersion}`, Astro.site);
-const OG_ALT = `Arko. ${TAGLINE} Sunlight over snow-covered peaks.`;
+const OG_ALT = `Arko. ${TAGLINE} Billowing warm sails over layered coastal waves.`;
 ---
 
 <!doctype html>

@@ -3,18 +3,25 @@ import { base } from "../data/site";
 import { Picture, getImage } from "astro:assets";
 import { getEntry } from "astro:content";
 import hills from "../assets/paint/hills.png";
-import sun from "../assets/paint/sun.png";
+import sailJib from "../assets/paint/sail-jib.png";
+import sailMain from "../assets/paint/sail-main.png";
+import waveBack from "../assets/paint/wave-back.png";
+import waveFront from "../assets/paint/wave-front.png";
 import DownloadButton from "./DownloadButton.astro";
 import MacOnlyNote from "./MacOnlyNote.astro";
 import PcNote from "./PcNote.astro";
 import SendToMac from "./SendToMac.astro";
-import { DISCORD, VERSION } from "../data/release";
+import { VERSION } from "../data/release";
 const hillsMask = await getImage({ src: hills, width: 320, format: "webp" });
 const whatsNew = (await getEntry("releaseNotes", VERSION)) ? `${base}/release-notes/${VERSION}/` : `${base}/release-notes/`;
 const formats = import.meta.env.DEV ? [] : ["avif"];
-const brewCommands = [
-  { label: "Homebrew", command: "brew install arko-browser/tap/arko" },
-  { label: "Nightly", command: "brew install arko-browser/tap/arko@nightly" },
+const motes = [
+  { x: "22%", y: "66%", size: "3.5px", hue: "#fcf3df", d: "7.4s", o: "-1.2s" },
+  { x: "74%", y: "58%", size: "4px", hue: "#efc08d", d: "8.6s", o: "-3.8s" },
+  { x: "34%", y: "34%", size: "3px", hue: "#fcf3df", d: "9.2s", o: "-5.1s" },
+  { x: "66%", y: "28%", size: "3.5px", hue: "#9dc2b7", d: "8.1s", o: "-2.4s" },
+  { x: "16%", y: "48%", size: "3px", hue: "#9dc2b7", d: "7.9s", o: "-6.3s" },
+  { x: "82%", y: "72%", size: "3.5px", hue: "#efc08d", d: "6.9s", o: "-0.7s" },
 ] as const;
 ---
 
@@ -25,7 +32,7 @@ const brewCommands = [
       <p class="lede" data-reveal style="--i: 1">
         Free and open source. <span class="not-phone not-pc">Drag Arko into Applications to install it.</span><span class="windows-only"
           >Install it for your Windows account.</span
-        ><span class="linux-only">Unpack the archive and run the install script.</span>
+        ><span class="linux-only">Download and run the Linux build.</span>
       </p>
       <SendToMac location="closing" />
       <div class="cta" data-reveal style="--i: 2">
@@ -35,65 +42,91 @@ const brewCommands = [
         <DownloadButton location="closing" platform="windows-arm64" class="sun-btn" />
         <DownloadButton location="closing" platform="linux" class="sun-btn" />
         <a class="link" href={whatsNew}>What’s new in {VERSION}</a>
-        <a class="link" href={DISCORD} rel="noopener" data-track="discord_clicked" data-track-location="closing">Say hi on Discord</a>
       </div>
       <MacOnlyNote location="closing" />
       <PcNote location="closing" />
-      <div class="brew-box not-phone not-pc" data-reveal style="--i: 3">
-        {
-          brewCommands.map((entry) => (
-            <div class="brew-row">
-              <div class="brew-line">
-                <span class="label brew-kind">{entry.label}</span>
-                <code>{entry.command}</code>
-              </div>
-              <button
-                class="brew-copy"
-                type="button"
-                data-frost="control"
-                data-brew-copy={entry.command}
-                aria-label={`Copy ${entry.label} install command`}
-              >
-                <svg class="icon-copy" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
-                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.4" />
-                  <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" stroke="currentColor" stroke-width="1.4" />
-                </svg>
-                <svg class="icon-check" viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true">
-                  <path d="M3.2 8.4 6.5 11.7 12.8 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-                <span data-brew-copy-label>Copy</span>
-              </button>
+    </div>
+    <div class="closing-stage" data-tilt data-sunset data-sailboat aria-hidden="true">
+      <div class="horizon-layer" data-depth="-10,-7">
+        <div class="horizon-glow"></div>
+      </div>
+      <div class="shimmer-layer" data-depth="6,4">
+        <div class="water-shimmer">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+      </div>
+      <div class="voyage">
+        <div class="wave-back-layer" data-depth="9,5">
+          <div class="wave-back-motion">
+            <Picture
+              class="art-layer wave-back"
+              src={waveBack}
+              alt=""
+              formats={formats}
+              fallbackFormat="webp"
+              widths={[420, 640, waveBack.width]}
+              sizes="(max-width: 900px) 72vw, 600px"
+              loading="lazy"
+              decoding="async"
+            />
+          </div>
+        </div>
+        <div class="vessel">
+          <div class="sail-jib-layer" data-depth="16,10">
+            <div class="sail-jib-motion">
+              <Picture
+                class="art-layer sail-jib"
+                src={sailJib}
+                alt=""
+                formats={formats}
+                fallbackFormat="webp"
+                widths={[420, 640, sailJib.width]}
+                sizes="(max-width: 900px) 72vw, 600px"
+                loading="lazy"
+                decoding="async"
+              />
             </div>
+          </div>
+          <div class="sail-main-layer" data-depth="22,14">
+            <div class="sail-main-motion">
+              <Picture
+                class="art-layer sail-main"
+                src={sailMain}
+                alt=""
+                formats={formats}
+                fallbackFormat="webp"
+                widths={[420, 640, sailMain.width]}
+                sizes="(max-width: 900px) 72vw, 600px"
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
+          </div>
+        </div>
+        <div class="hills-shade" data-depth="28,12" style={`--shade: url("${hillsMask.src}")`}>
+          <div class="wave-front-motion">
+            <Picture
+              class="art-layer hills wave-front"
+              src={waveFront}
+              alt=""
+              formats={formats}
+              fallbackFormat="webp"
+              widths={[420, 640, waveFront.width]}
+              sizes="(max-width: 900px) 72vw, 600px"
+              loading="lazy"
+              decoding="async"
+            />
+          </div>
+        </div>
+      </div>
+      <div class="sea-motes" data-depth="32,16">
+        {
+          motes.map((m) => (
+            <span style={`--x: ${m.x}; --y: ${m.y}; --s: ${m.size}; --c: ${m.hue}; --d: ${m.d}; --o: ${m.o}`} />
           ))
         }
-      </div>
-    </div>
-    <div class="closing-stage" data-tilt data-sunset aria-hidden="true">
-      <div class="sunset" data-depth="14,10">
-        <Picture
-          class="sun"
-          src={sun}
-          alt=""
-          formats={formats}
-          fallbackFormat="webp"
-          widths={[160, 260]}
-          sizes="(max-width: 900px) 20vw, 160px"
-          loading="lazy"
-          decoding="async"
-        />
-      </div>
-      <div class="hills-shade" style={`--shade: url("${hillsMask.src}")`}>
-        <Picture
-          class="hills"
-          src={hills}
-          alt=""
-          formats={formats}
-          fallbackFormat="webp"
-          widths={[420, 640, hills.width]}
-          sizes="(max-width: 900px) 72vw, 600px"
-          loading="lazy"
-          decoding="async"
-        />
       </div>
     </div>
   </div>
@@ -107,7 +140,7 @@ const brewCommands = [
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
     column-gap: var(--gutter);
-    align-items: end;
+    align-items: center;
   }
   .closing-copy {
     grid-column: 1 / span 7;
@@ -142,178 +175,281 @@ const brewCommands = [
     --btn-fg: var(--day-ink);
     --btn-wipe: var(--sun-pale);
   }
-  .brew-box {
-    margin-top: 28px;
-    max-width: 39rem;
-    border-radius: 16px;
-    background: rgb(239 232 220 / 0.06);
-    box-shadow: inset 0 0 0 1.5px rgb(239 232 220 / 0.16);
-    overflow: hidden;
-  }
-  .brew-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 10px 14px;
-    padding: 12px 12px 12px 16px;
-  }
-  .brew-row + .brew-row {
-    border-top: 1px solid var(--night-rule);
-  }
-  .brew-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 3px 12px;
-    min-width: 0;
-  }
-  .brew-kind {
-    color: var(--ink-3);
-    min-width: 74px;
-    flex: none;
-  }
-  .brew-box code {
-    font-family: var(--mono);
-    font-size: clamp(0.76rem, 0.72rem + 0.16vw, 0.84rem);
-    color: var(--ink);
-    overflow-wrap: anywhere;
-    user-select: all;
-  }
-  .brew-copy {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
-    min-height: 34px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: 9px;
-    box-shadow: inset 0 0 0 1px rgb(239 232 220 / 0.22);
-    color: var(--ink);
-    font-family: var(--sans);
-    font-size: 0.8rem;
-    font-weight: 600;
-    cursor: pointer;
-    touch-action: manipulation;
-    transition:
-      box-shadow 120ms var(--ease-out),
-      color 120ms var(--ease-out),
-      background-color 120ms var(--ease-out),
-      transform 120ms var(--ease-out);
-  }
-  .brew-copy:hover,
-  .brew-copy:focus-visible {
-    outline: none;
-    box-shadow:
-      0 0 0 1.5px rgb(251 185 39 / 0.75),
-      0 6px 16px rgb(5 8 18 / 0.26);
-    color: var(--sun);
-  }
-  .brew-copy:active {
-    transform: scale(0.96);
-  }
-  .brew-copy .icon-check {
-    display: none;
-  }
-  .brew-copy[data-copied] {
-    box-shadow:
-      0 0 0 1.5px rgb(251 185 39 / 0.8),
-      0 6px 16px rgb(5 8 18 / 0.26);
-    color: var(--sun);
-  }
-  .brew-copy[data-copied] .icon-copy {
-    display: none;
-  }
-  .brew-copy[data-copied] .icon-check {
-    display: block;
-  }
   .closing-stage {
     grid-column: 8 / -1;
     position: relative;
-    aspect-ratio: 822 / 821;
+    aspect-ratio: 822 / 727;
+    isolation: isolate;
   }
-  .sunset {
+  .horizon-layer,
+  .shimmer-layer,
+  .voyage,
+  .wave-back-layer,
+  .vessel,
+  .sail-jib-layer,
+  .sail-main-layer,
+  .hills-shade,
+  .sea-motes {
     position: absolute;
-    left: 31.87%;
-    top: 0;
-    width: 36.25%;
+    inset: 0;
+    pointer-events: none;
   }
-  .sunset :global(.sun) {
+  .horizon-glow {
+    position: absolute;
+    inset: -14% -16% -6%;
+    border-radius: 50%;
+    background: radial-gradient(
+      ellipse 54% 48% at 48% 54%,
+      rgb(252 243 223 / 0.24) 0%,
+      rgb(239 192 141 / 0.15) 38%,
+      rgb(204 125 92 / 0.07) 66%,
+      transparent 100%
+    );
+    filter: blur(18px);
+    opacity: 0.88;
+  }
+  .water-shimmer {
+    position: absolute;
+    left: 14%;
+    right: 12%;
+    bottom: -4%;
+    height: 18%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-around;
+    filter: blur(6px);
+    opacity: 0.72;
+  }
+  .water-shimmer span {
+    display: block;
+    height: 5px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, transparent, rgb(239 192 141 / 0.28), rgb(252 243 223 / 0.36), rgb(157 194 183 / 0.22), transparent);
+  }
+  .water-shimmer span:nth-child(1) {
+    width: 62%;
+  }
+  .water-shimmer span:nth-child(2) {
+    width: 44%;
+    margin-left: 8%;
+  }
+  .water-shimmer span:nth-child(3) {
+    width: 28%;
+    margin-left: -6%;
+  }
+  .closing-stage :global(.art-layer) {
+    display: block;
     width: 100%;
     height: auto;
-    filter: drop-shadow(0 0 40px rgb(255 160 80 / 0.55));
   }
-  .hills-shade {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
+  .closing-stage :global(.sail-main) {
+    filter: drop-shadow(0 12px 36px rgb(239 192 141 / 0.3));
+  }
+  .closing-stage :global(.sail-jib) {
+    filter: drop-shadow(0 10px 26px rgb(204 125 92 / 0.24));
+  }
+  .closing-stage :global(.wave-back) {
+    filter: brightness(0.96) saturate(0.98) drop-shadow(0 8px 18px rgb(12 20 38 / 0.28));
+  }
+  .closing-stage :global(.wave-front) {
+    position: relative;
+    filter: brightness(0.96) saturate(0.98);
   }
   .hills-shade::before {
     content: "";
     position: absolute;
     inset: 0;
-    background: rgb(10 14 30 / 0.4);
+    background: rgb(8 12 26 / 0.44);
     -webkit-mask: var(--shade) 0 0 / 100% 100% no-repeat;
     mask: var(--shade) 0 0 / 100% 100% no-repeat;
-    filter: blur(15px);
+    filter: blur(16px);
     translate: 0 22px;
   }
-  .hills-shade::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: #141c38;
-    -webkit-mask: var(--shade) 0 0 / 100% 100% no-repeat;
-    mask: var(--shade) 0 0 / 100% 100% no-repeat;
-    opacity: 0;
-    pointer-events: none;
-  }
-  .closing-stage :global(.hills) {
-    position: relative;
-    display: block;
+  .wave-back-motion,
+  .vessel,
+  .sail-jib-motion,
+  .sail-main-motion,
+  .wave-front-motion {
     width: 100%;
-    height: auto;
-    filter: brightness(0.88) saturate(0.88);
+    height: 100%;
+    will-change: transform;
+  }
+  .wave-back-motion {
+    transform-origin: 34% 88%;
+  }
+  .vessel {
+    transform-origin: 42% 74%;
+  }
+  .sail-jib-motion {
+    transform-origin: 34% 72%;
+  }
+  .sail-main-motion {
+    transform-origin: 40% 72%;
+  }
+  .wave-front-motion {
+    transform-origin: 58% 88%;
+  }
+  .sea-motes span {
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    width: var(--s);
+    height: var(--s);
+    border-radius: 50%;
+    background: var(--c);
+    box-shadow: 0 0 10px 2px color-mix(in srgb, var(--c) 55%, transparent);
+    opacity: 0.28;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .horizon-glow {
+      animation: glow-breathe 8.4s ease-in-out infinite;
+      animation-play-state: paused;
+    }
+    .water-shimmer span:nth-child(1) {
+      animation: shimmer-glide 6.8s ease-in-out infinite;
+      animation-play-state: paused;
+    }
+    .water-shimmer span:nth-child(2) {
+      animation: shimmer-glide 7.6s ease-in-out -2.2s infinite;
+      animation-play-state: paused;
+    }
+    .water-shimmer span:nth-child(3) {
+      animation: shimmer-glide 6.2s ease-in-out -4.1s infinite;
+      animation-play-state: paused;
+    }
+    .wave-back-motion {
+      animation: swell-back 7.8s ease-in-out infinite;
+      animation-play-state: paused;
+    }
+    .vessel {
+      animation: vessel-ride 6.8s ease-in-out infinite;
+      animation-play-state: paused;
+    }
+    .sail-jib-motion {
+      animation: billow-jib 5.6s ease-in-out -1.3s infinite;
+      animation-play-state: paused;
+    }
+    .sail-main-motion {
+      animation: billow-main 6.4s ease-in-out infinite;
+      animation-play-state: paused;
+    }
+    .wave-front-motion {
+      animation: swell-front 6.4s ease-in-out -2.1s infinite;
+      animation-play-state: paused;
+    }
+    .sea-motes span {
+      animation: mote-drift var(--d) ease-in-out var(--o) infinite alternate;
+      animation-play-state: paused;
+    }
+    .closing-stage.awake :is(
+      .horizon-glow,
+      .water-shimmer span,
+      .wave-back-motion,
+      .vessel,
+      .sail-jib-motion,
+      .sail-main-motion,
+      .wave-front-motion,
+      .sea-motes span
+    ) {
+      animation-play-state: running;
+    }
   }
   @supports (animation-timeline: view()) {
     @media (prefers-reduced-motion: no-preference) {
-      .sunset {
-        animation: set linear both;
+      .voyage {
+        animation: voyage-enter linear both;
         animation-timeline: view();
-        animation-range: cover 20% cover 85%;
-      }
-      .hills-shade::after {
-        animation: dim linear both;
-        animation-timeline: view();
-        animation-range: cover 20% cover 85%;
+        animation-range: entry 10% cover 48%;
       }
     }
   }
-  @keyframes set {
+  @keyframes voyage-enter {
     from {
-      transform: translateY(-6%);
+      transform: translate3d(-3.5%, 4.5%, 0) rotate(-2deg) scale(0.965);
     }
     to {
-      transform: translateY(150%);
+      transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
     }
   }
-  @keyframes dim {
-    from {
-      opacity: 0;
+  @keyframes glow-breathe {
+    0%,
+    100% {
+      opacity: 0.74;
+      transform: scale(0.97);
     }
-    to {
-      opacity: 0.42;
+    50% {
+      opacity: 1;
+      transform: scale(1.04);
     }
   }
-  @media (max-width: 1120px) {
-    .brew-line {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 4px;
+  @keyframes shimmer-glide {
+    0%,
+    100% {
+      opacity: 0.45;
+      transform: translateX(-6%) scaleX(0.92);
     }
-    .brew-kind {
-      min-width: 0;
+    50% {
+      opacity: 0.95;
+      transform: translateX(6%) scaleX(1.08);
+    }
+  }
+  @keyframes swell-back {
+    0%,
+    100% {
+      transform: translate3d(-1.1%, 0.45%, 0) rotate(-0.45deg);
+    }
+    50% {
+      transform: translate3d(1.1%, -0.75%, 0) rotate(0.55deg);
+    }
+  }
+  @keyframes vessel-ride {
+    0%,
+    100% {
+      transform: translate3d(-0.45%, 0.65%, 0) rotate(-1.25deg);
+    }
+    50% {
+      transform: translate3d(0.65%, -1.05%, 0) rotate(1.1deg);
+    }
+  }
+  @keyframes billow-jib {
+    0%,
+    100% {
+      transform: scale(1, 1) rotate(0deg);
+    }
+    50% {
+      transform: scale(1.026, 1.008) rotate(-0.75deg);
+    }
+  }
+  @keyframes billow-main {
+    0%,
+    100% {
+      transform: scale(1, 1) rotate(0deg);
+    }
+    50% {
+      transform: scale(1.028, 1.01) rotate(0.7deg);
+    }
+  }
+  @keyframes swell-front {
+    0%,
+    100% {
+      transform: translate3d(1.25%, -0.45%, 0) rotate(0.5deg);
+    }
+    50% {
+      transform: translate3d(-1.25%, 0.7%, 0) rotate(-0.45deg);
+    }
+  }
+  @keyframes mote-drift {
+    0% {
+      opacity: 0.12;
+      transform: translate3d(0, 0, 0) scale(0.85);
+    }
+    45% {
+      opacity: 0.72;
+    }
+    100% {
+      opacity: 0.18;
+      transform: translate3d(18px, -28px, 0) scale(1.15);
     }
   }
   @media (max-width: 900px) {
@@ -328,35 +464,15 @@ const brewCommands = [
       margin: 56px 10% 0;
     }
   }
-  @media (max-width: 560px) {
-    .brew-row {
-      padding: 12px 12px 12px 14px;
-      align-items: start;
-    }
-    .brew-copy {
-      min-height: 36px;
-      padding: 0 10px;
-    }
-  }
 </style>
 
 <script>
-  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-brew-copy]")) {
-    const label = button.querySelector<HTMLElement>("[data-brew-copy-label]");
-    let reset: ReturnType<typeof setTimeout> | undefined;
-    button.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(button.dataset.brewCopy ?? "");
-      } catch {
-        return;
-      }
-      if (label) label.textContent = "Copied";
-      button.setAttribute("data-copied", "");
-      clearTimeout(reset);
-      reset = setTimeout(() => {
-        if (label) label.textContent = "Copy";
-        button.removeAttribute("data-copied");
-      }, 1500);
-    });
+  for (const stage of document.querySelectorAll<HTMLElement>("[data-sailboat]")) {
+    new IntersectionObserver(
+      ([entry]) => {
+        if (entry) stage.classList.toggle("awake", entry.isIntersecting);
+      },
+      { rootMargin: "100px 0px" },
+    ).observe(stage);
   }
 </script>

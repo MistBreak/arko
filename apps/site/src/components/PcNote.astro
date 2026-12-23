@@ -1,5 +1,5 @@
 ---
-import { DMG, LINUX_NIGHTLY, LINUX_VERSION, VERSION, WINDOWS_NIGHTLY, WINDOWS_SETUP, WINDOWS_VERSION, type WindowsArch } from "../data/release";
+import { DMG, LINUX_NIGHTLY, LINUX_TARBALL, LINUX_VERSION, VERSION, WINDOWS_NIGHTLY, WINDOWS_SETUP, WINDOWS_VERSION, type WindowsArch } from "../data/release";
 
 interface Props {
   location: "hero" | "closing";
@@ -22,8 +22,8 @@ const windowsLink = (arch: WindowsArch) => ({
     {WINDOWS_NIGHTLY ? "This nightly build" : `Arko ${WINDOWS_VERSION}`} is unsigned. Windows may ask you to confirm with <span class="path">More info › Run anyway</span>.
   </p>
   <p class="linux-only">
-    {LINUX_NIGHTLY ? "Nightly build" : `Arko ${LINUX_VERSION}`} for x86-64, Wayland or X11. Unpack the archive and run{" "}
-    <code>sudo arko/install.sh</code>.
+    {LINUX_NIGHTLY ? "Nightly build" : `Arko ${LINUX_VERSION}`} for x86-64, Wayland or X11.{" "}
+    {LINUX_TARBALL.endsWith(".AppImage") ? "Make the AppImage executable and run it." : <>Unpack the archive and run <code>sudo arko/install.sh</code>.</>}
   </p>
   <p class="how label bits">
     <span>Updates itself</span>

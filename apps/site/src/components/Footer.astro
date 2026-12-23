@@ -1,6 +1,6 @@
 ---
 import { base, HEADLINE, pagePath } from "../data/site";
-import { DISCORD, NIGHTLY, REPO } from "../data/release";
+import { NIGHTLY, REPO } from "../data/release";
 ---
 
 <footer class="foot paint edge edge-b dark" data-paint="midnight" data-shot="footer">
@@ -38,8 +38,6 @@ import { DISCORD, NIGHTLY, REPO } from "../data/release";
           data-track-link="issues"
           data-track-location="footer">Report a bug</a
         >
-        <a class="link" href={DISCORD} rel="noopener" data-track="discord_clicked" data-track-location="footer">Discord</a>
-        <a class="link" href={pagePath("donate")} data-track="donate_clicked" data-track-location="footer">Donate</a>
         <a class="link" href={`${base}/press`} data-track="press_kit_opened" data-track-via="footer">Press kit</a>
         <a class="link" href={pagePath("privacy")}>Privacy</a>
         <a class="link" href={pagePath("terms")}>Terms</a>

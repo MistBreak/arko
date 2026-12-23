@@ -24,7 +24,6 @@ export const GET: APIRoute = async ({ site }) => {
     [PAGES.importFromArc, newest],
     [PAGES.downloads, newest],
     [PAGES.try, newest],
-    [PAGES.donate, newest],
     [PAGES.notes, newestNote],
     ...stable.map((r): [string, string] => [releasePath(r.version), clampDate(isoDate(r.date), cap)!]),
     [PAGES.press, newest],

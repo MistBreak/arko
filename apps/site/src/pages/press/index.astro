@@ -7,7 +7,7 @@ import Header from "../../components/Header.astro";
 import Footer from "../../components/Footer.astro";
 import appIcon from "../../assets/app-icon.png";
 import paintedMark from "../../assets/arko-mark.png";
-import { DISCORD, MIN_MACOS_MAJOR, REPO } from "../../data/release";
+import { MIN_MACOS_MAJOR, REPO } from "../../data/release";
 import { aboutArkoPage, breadcrumbs, organizationJsonLd } from "../../data/jsonLd";
 import {
   COLOURS,
@@ -29,7 +29,7 @@ const home = homeUrl(Astro.site);
 const url = new URL("press/", home).href;
 const title = "Press kit · Arko";
 const description =
-  "Download the Arko press kit with winter icons, logos, product screenshots, colors and descriptions.";
+  "Download the Arko press kit with coastal icons, logos, product screenshots, colors and descriptions.";
 const jsonLd = [
   { ...aboutArkoPage({ home, url, title, description }), "@type": "AboutPage" },
   organizationJsonLd(home),
@@ -49,8 +49,8 @@ const sections = [
   ["rules", "Rules"],
 ];
 const rules = [
-  "Use the logos as they are. Don’t redraw the hills, recolor them, stretch, rotate, outline or add effects.",
-  "Leave at least the width of the sun around the mark.",
+  "Use the logos as they are. Don’t redraw the sails or waves, recolor them, stretch, rotate, outline or add effects.",
+  "Leave generous clear space around the mark — at least a quarter of its height.",
   "Black on light backgrounds, white on dark ones and photos.",
   "Write the name Arko, with a capital A.",
   "Crop the screenshots as you like, but don’t edit what’s inside the window.",
@@ -64,8 +64,7 @@ const rules = [
     <section class="wrap intro">
       <h1 class="poster">Arko <br />press kit</h1>
       <p class="lede">
-        Download the artwork, screenshots and product descriptions below. For interviews or other requests,
-        say hi on <a class="link" href={DISCORD} rel="noopener" data-track="discord_clicked" data-track-location="press">Discord</a> or open an
+        Download the artwork, screenshots and product descriptions below. For interviews or other requests, open an
         issue on <a class="link" href={`${REPO}/issues`} rel="noopener" data-track="github_clicked" data-track-link="issues" data-track-location="press">GitHub</a>.
       </p>
       <div class="intro-cta">
@@ -85,7 +84,7 @@ const rules = [
     <section class="wrap block" id="logo" aria-labelledby="logo-title">
       <header class="block-head">
         <h2 class="poster" id="logo-title">Logo</h2>
-        <p>The winter mark pairs a gold sun with two alpine ridges. Set Arko in your own typeface beside the mark.</p>
+        <p>The coastal mark pairs billowing warm sails with two layered sea waves. Set Arko in your own typeface beside the mark.</p>
       </header>
       <div class="block-body">
         <ul class="logos">

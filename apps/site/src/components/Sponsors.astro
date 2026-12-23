@@ -1,7 +1,6 @@
 ---
 import GreptileMark from "../assets/sponsors/greptile.svg";
 import BlacksmithWordmark from "../assets/sponsors/blacksmith.svg";
-import Donate from "./Donate.astro";
 import { COMPANY_SPONSORS } from "../data/sponsors";
 import { SPONSORS_PATH } from "../data/donors";
 import { base } from "../data/site";
@@ -54,18 +53,7 @@ const Title = page ? "h1" : "h2";
       </header>
 
       <div class="support-grid">
-        <div class="support-donate" data-reveal={page ? undefined : ""} style={page ? undefined : "--i: 1"}>
-          <Donate
-            id="donate"
-            location={page ? "donate_page" : "sponsors"}
-            bare
-            labelledBy={page ? "sponsors-title" : undefined}
-          >
-            <p slot="note">To join the sponsor list, choose a monthly gift and enter a display name at checkout.</p>
-          </Donate>
-        </div>
-
-        <div class="support-roster" data-reveal={page ? undefined : ""} style={page ? undefined : "--i: 2"}>
+        <div class="support-roster" data-reveal={page ? undefined : ""} style={page ? undefined : "--i: 1"}>
           {page && <h2 class="poster roster-heading">Our sponsors</h2>}
           <ul class="companies" role="list">
             {
@@ -172,11 +160,8 @@ const Title = page ? "h1" : "h2";
     margin-top: clamp(40px, 4.5vw, 64px);
     align-items: start;
   }
-  .support-donate {
-    grid-column: 1 / span 6;
-  }
   .support-roster {
-    grid-column: 7 / -1;
+    grid-column: 1 / -1;
   }
   .roster-heading {
     font-size: var(--t-h3);

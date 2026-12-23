@@ -1,8 +1,8 @@
-import { DISCORD, MIN_MACOS, REPO } from "./release";
+import { MIN_MACOS, REPO } from "./release";
 
 export const SITE = "mistbreak.github.io/arko";
 export const FIRST_RELEASE = "September 25, 2026";
-export const MAKER = "Mantra Patel";
+export const MAKER = "MistBreak";
 
 export const SHORT =
   "Arko is a free, open-source Chromium browser that keeps tabs in a collapsible sidebar. It includes uBlock Origin, Split View and end-to-end encrypted sync.";
@@ -25,14 +25,13 @@ export const FACTS: { term: string; value: string; href?: string }[] = [
   { term: "Made by", value: MAKER },
   { term: "Website", value: SITE, href: `https://${SITE}` },
   { term: "Source", value: REPO.replace("https://", ""), href: REPO },
-  { term: "Community", value: "Discord", href: DISCORD },
 ];
 
 export const COLOURS: { name: string; hex: string; use: string }[] = [
-  { name: "Solstice", hex: "#EEC15E", use: "The winter sun." },
-  { name: "Glacier", hex: "#A8C8E2", use: "The snow-covered ridge." },
-  { name: "Spruce", hex: "#163846", use: "The ridge in the foreground." },
-  { name: "Frost", hex: "#F2F6FA", use: "The winter icon plate." },
+  { name: "Parchment", hex: "#FCF3DF", use: "Sunlit topsail highlight." },
+  { name: "Terracotta", hex: "#CC7D5C", use: "Warm wind-filled sail." },
+  { name: "Celadon", hex: "#9DC2B7", use: "Distant coastal swell." },
+  { name: "Prussian Slate", hex: "#355364", use: "Foreground deep-water wave." },
   { name: "Paper", hex: "#F1ECE2", use: "The site’s warm background." },
   { name: "Ink", hex: "#0F1823", use: "Primary ink." },
 ];
@@ -64,8 +63,8 @@ export interface Logo {
 }
 
 export const LOGOS: Logo[] = [
-  { id: "app-icon", title: "App icon", use: "The winter glass tile as it appears in the Dock.", ground: "light", formats: ["svg", "png"] },
-  { id: "mark-painted", title: "Winter mark", use: "The sun and ridges without the app icon background.", ground: "light", formats: ["png"] },
+  { id: "app-icon", title: "App icon", use: "The coastal oil-pastel tile as it appears in the Dock.", ground: "light", formats: ["svg", "png"] },
+  { id: "mark-painted", title: "Coastal mark", use: "The billowing sails and layered waves without the app icon background.", ground: "light", formats: ["png"] },
   { id: "mark-colour", title: "Flat mark", use: "Three flat colors, for small sizes and print.", ground: "light", formats: ["svg", "png"] },
   { id: "mark-black", title: "One color, black", use: "On light backgrounds.", ground: "light", formats: ["svg", "png"] },
   { id: "mark-white", title: "One color, white", use: "On dark backgrounds and photos.", ground: "night", formats: ["svg", "png"] },
