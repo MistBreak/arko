@@ -8,6 +8,7 @@ pub mod grain;
 pub mod icon_theme;
 pub mod json;
 pub mod layout;
+pub mod logo_style;
 pub mod motion;
 pub mod plugin_overlay;
 pub mod plugin_style;

@@ -35,12 +35,72 @@ pub const DEFAULT_ARTWORK: &[u8] = include_bytes!(concat!(
     "/resources/AppIcon.appiconset/icon_128x128_2x.png"
 ));
 
-pub static VARIANTS: [Variant; 14] = [
+pub static VARIANTS: [Variant; 24] = [
     Variant {
         id: "default",
         name: "Default",
         flat: false,
         artwork: None,
+    },
+    Variant {
+        id: "coastal",
+        name: "Coastal",
+        flat: false,
+        artwork: art!("coastal"),
+    },
+    Variant {
+        id: "impasto",
+        name: "Impasto",
+        flat: false,
+        artwork: art!("impasto"),
+    },
+    Variant {
+        id: "sea-glass",
+        name: "Sea Glass",
+        flat: false,
+        artwork: art!("sea-glass"),
+    },
+    Variant {
+        id: "woodblock",
+        name: "Woodblock",
+        flat: false,
+        artwork: art!("woodblock"),
+    },
+    Variant {
+        id: "nordic",
+        name: "Nordic",
+        flat: false,
+        artwork: art!("nordic"),
+    },
+    Variant {
+        id: "azure",
+        name: "Azure",
+        flat: false,
+        artwork: art!("azure"),
+    },
+    Variant {
+        id: "rose-dawn",
+        name: "Rose Dawn",
+        flat: false,
+        artwork: art!("rose-dawn"),
+    },
+    Variant {
+        id: "celadon",
+        name: "Celadon",
+        flat: false,
+        artwork: art!("celadon"),
+    },
+    Variant {
+        id: "pearl",
+        name: "Pearl",
+        flat: false,
+        artwork: art!("pearl"),
+    },
+    Variant {
+        id: "honey",
+        name: "Honey",
+        flat: false,
+        artwork: art!("honey"),
     },
     Variant {
         id: "midnight",

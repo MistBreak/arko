@@ -3,9 +3,11 @@ use crate::profile_theme::ProfileLook;
 
 pub const SQUIRCLE_PATH: &str = "M 395.4 0 L 628.6 0 C 695.1 0 769.5 0 821.3 10.6 C 916.4 28.3 995.7 107.6 1013.4 202.7 C 1024 254.5 1024 328.9 1024 395.4 L 1024 628.6 C 1024 695.1 1024 769.5 1013.4 821.3 C 995.7 916.4 916.4 995.7 821.3 1013.4 C 769.5 1024 695.1 1024 628.6 1024 L 395.4 1024 C 328.9 1024 254.5 1024 202.7 1013.4 C 107.6 995.7 28.3 916.4 10.6 821.3 C 0 769.5 0 695.1 0 628.6 L 0 395.4 C 0 328.9 0 254.5 10.6 202.7 C 28.3 107.6 107.6 28.3 202.7 10.6 C 254.5 0 328.9 0 395.4 0 Z";
 
-pub const BACK_PATH: &str = "M144 708C224 636 392 636 560 692L560 804L192 804C160 804 144 780 144 748Z";
+pub const BACK_PATH: &str =
+    "M144 708C224 636 392 636 560 692L560 804L192 804C160 804 144 780 144 748Z";
 
-pub const FRONT_PATH: &str = "M224 804C400 732 624 628 800 636C856 640 880 676 880 740C880 780 856 804 816 804Z";
+pub const FRONT_PATH: &str =
+    "M224 804C400 732 624 628 800 636C856 640 880 676 880 740C880 780 856 804 816 804Z";
 
 pub const SUN_PATH: &str = "M416 156C640 252 768 436 760 628C632 596 512 596 432 620C448 468 440 300 416 156ZM376 284C264 388 208 516 200 628C264 612 328 604 384 612C368 500 368 388 376 284Z";
 
@@ -665,10 +667,18 @@ mod tests {
                 resvg::tiny_skia::Transform::from_scale(lscale, lscale),
                 &mut lpix.as_mut(),
             );
-            let opaque = lpix.data().chunks_exact(4).filter(|p| p[3] > 200).count();
+            let opaque = lpix
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 200)
+                .count();
             let soft = lpix
                 .data()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|p| (4..120).contains(&p[3]))
                 .count();
             assert!(opaque > 500);

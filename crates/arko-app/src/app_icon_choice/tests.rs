@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn variants_match_the_old_list_and_unknown_ids_fall_back() {
     let ids: Vec<&str> = VARIANTS.iter().map(|variant| variant.id).collect();
-    assert_eq!(ids.len(), 14);
+    assert_eq!(ids.len(), 24);
     assert_eq!(ids[0], "default");
     assert_eq!(VARIANTS.iter().filter(|variant| variant.flat).count(), 7);
     assert!(VARIANTS.iter().skip(1).all(|variant| {

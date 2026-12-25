@@ -83,6 +83,15 @@ pub fn themed_mark_layer(accent: RgbaColor, dark: bool, layer: MarkLayer) -> Arc
     crate::winter_icon::themed_mark_layer_svg(accent, dark, layer.into())
 }
 
+pub fn styled_mark_layer(
+    style_id: Option<&str>,
+    accent: RgbaColor,
+    dark: bool,
+    layer: MarkLayer,
+) -> Arc<Image> {
+    crate::winter_icon::styled_mark_layer_svg(style_id, accent, dark, layer.into())
+}
+
 pub fn mark_color(family: ThemeFamily, incognito: bool) -> ProfileColor {
     match family {
         _ if incognito => ProfileColor::Neutral,
@@ -226,6 +235,7 @@ fn fresh(tab: &Tab) -> bool {
 struct Mark {
     tab: TabId,
     fresh: bool,
+    logo_style: Option<String>,
     accent: RgbaColor,
     dark: bool,
     at: Rect,
@@ -241,6 +251,7 @@ impl RenderOnce for Mark {
         if seconds < INTRO_LENGTH {
             window.request_animation_frame();
         }
+        let logo_style = self.logo_style;
         let accent = self.accent;
         let dark = self.dark;
         div()
@@ -258,11 +269,16 @@ impl RenderOnce for Mark {
                 } else {
                     (0.0, 0.0)
                 };
-                img(themed_mark_layer(accent, dark, layer))
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .size(px(MARK_SIZE))
+                img(styled_mark_layer(
+                    logo_style.as_deref(),
+                    accent,
+                    dark,
+                    layer,
+                ))
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .size(px(MARK_SIZE))
             }))
     }
 }
@@ -343,9 +359,13 @@ fn mark_accent(c: &Chrome) -> RgbaColor {
 }
 
 fn mark(c: &Chrome, tab: &Tab, at: Rect, page: Rect) -> AnyElement {
+    let logo_style = (c.window.kind != WindowKind::Incognito)
+        .then(|| c.host.current_app_icon())
+        .flatten();
     Mark {
         tab: tab.id.clone(),
         fresh: fresh(tab),
+        logo_style,
         accent: mark_accent(c),
         dark: c.look.dark,
         at: Rect::new(at.x - page.x, at.y - page.y, at.w, at.h),
@@ -543,6 +563,29 @@ mod tests {
         let custom_light = themed_mark_layer(RgbaColor::hex(0x4E9F72), false, MarkLayer::Front);
         let custom_dark = themed_mark_layer(RgbaColor::hex(0x4E9F72), true, MarkLayer::Front);
         assert_ne!(custom_light.bytes(), custom_dark.bytes());
+        for spec in &arko_theme::logo_style::CURATED_AND_LIGHT_STYLES {
+            let tile = crate::winter_icon::styled_app_icon_svg(
+                Some(spec.id),
+                RgbaColor::hex(0x4E9F72),
+                false,
+            );
+            let tile_svg = std::str::from_utf8(tile.bytes()).expect("utf8 svg");
+            assert!(
+                crate::winter_icon::rasterize_svg_rgba(tile_svg, 64).is_some(),
+                "{}",
+                spec.id
+            );
+            for layer in MarkLayer::PAINT_ORDER {
+                let image =
+                    styled_mark_layer(Some(spec.id), RgbaColor::hex(0x4E9F72), false, layer);
+                let layer_svg = std::str::from_utf8(image.bytes()).expect("utf8 svg");
+                assert!(
+                    crate::winter_icon::rasterize_svg_rgba(layer_svg, 64).is_some(),
+                    "{} {layer:?}",
+                    spec.id
+                );
+            }
+        }
         assert!(!mark_image().bytes().is_empty());
     }
 

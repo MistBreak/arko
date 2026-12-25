@@ -522,6 +522,7 @@ impl BrowserWindowView {
         let host_link = HostLink::new(
             host.host_signal(),
             HostTopics::EXTENSIONS
+                | HostTopics::APP_ICONS
                 | HostTopics::CAST
                 | HostTopics::PAGE
                 | HostTopics::FILE_ICONS

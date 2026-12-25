@@ -433,8 +433,7 @@ pub(super) fn shortcut_map(view: &SettingsWindowView) -> Rc<arko_state::shortcut
 
 pub fn ctrl_tab_is_custom(view: &SettingsWindowView) -> bool {
     let map = shortcut_map(view);
-    arko_state::ctrl_tab_keys::ctrl_tab_keys(&map)
-        == arko_state::ctrl_tab_keys::CtrlTabKeys::Custom
+    arko_state::ctrl_tab_keys::ctrl_tab_keys(&map) == arko_state::ctrl_tab_keys::CtrlTabKeys::Custom
 }
 
 fn command_variant_title(id: &str) -> String {
@@ -2617,14 +2616,17 @@ pub const APP_ICON_CARD: f32 = 70.0;
 pub const APP_ICON_COLUMN: f32 = 72.0;
 
 fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
+    use arko_theme::logo_style::{LogoGroup, group_of};
+
     let p = view.look.p;
     let current = view.host.current_app_icon();
     let card = |choice: &crate::host::AppIconChoice| {
         let selected = current.as_deref() == Some(choice.id.as_str());
+        let display_name = SharedString::from(crate::i18n::tr(&choice.name).to_owned());
         let label = SharedString::from(if choice.flat {
-            format!("{}, painted", choice.name)
+            format!("{display_name}, {}", crate::i18n::t("painted"))
         } else {
-            choice.name.clone()
+            display_name.to_string()
         });
         let id = choice.id.clone();
         let group_name = SharedString::from(format!("app-icon:{id}"));
@@ -2671,36 +2673,48 @@ fn app_icon_picker(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
                             .text_size(px(crate::primitives::tokens::type_size::small()))
                             .text_color(if selected { p.text } else { p.text_secondary })
                             .truncate()
-                            .child(choice.name.clone()),
+                            .child(display_name),
                     ),
             )
     };
     let choices = view.app_icons();
-    let both = choices.iter().any(|c| c.flat) && choices.iter().any(|c| !c.flat);
+    let sections = [
+        (LogoGroup::Curated, "curated", "Curated"),
+        (LogoGroup::Light, "light", "Light Series"),
+        (LogoGroup::ClassicGlass, "glass", "Liquid Glass"),
+        (LogoGroup::ClassicPainted, "painted", "Painted"),
+    ];
+    let multi_group = sections
+        .iter()
+        .filter(|(group, ..)| choices.iter().any(|c| group_of(&c.id, c.flat) == *group))
+        .count()
+        > 1;
     let grid = div().flex().flex_col().gap(px(space::ML)).children(
-        [
-            (false, "glass", "Liquid Glass"),
-            (true, "painted", "Painted"),
-        ]
-        .into_iter()
-        .filter(|(flat, ..)| choices.iter().any(|c| c.flat == *flat))
-        .map(|(flat, key, title)| {
-            div()
-                .debug_selector(move || format!("app-icon-style:{key}"))
-                .children(both.then(|| {
-                    crate::primitives::controls::section_label(title, &p)
-                        .inset(0.)
-                        .spacing(0., space::S)
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_x(px(space::S))
-                        .gap_y(px(space::ML))
-                        .children(choices.iter().filter(|c| c.flat == flat).map(&card)),
-                )
-        }),
+        sections
+            .into_iter()
+            .filter(|(group, ..)| choices.iter().any(|c| group_of(&c.id, c.flat) == *group))
+            .map(|(group, key, title)| {
+                div()
+                    .debug_selector(move || format!("app-icon-style:{key}"))
+                    .children(multi_group.then(|| {
+                        crate::primitives::controls::section_label(title, &p)
+                            .inset(0.)
+                            .spacing(0., space::S)
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(px(space::S))
+                            .gap_y(px(space::ML))
+                            .children(
+                                choices
+                                    .iter()
+                                    .filter(|c| group_of(&c.id, c.flat) == group)
+                                    .map(&card),
+                            ),
+                    )
+            }),
     );
     let picker = div()
         .flex()

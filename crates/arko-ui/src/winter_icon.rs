@@ -61,11 +61,25 @@ pub fn trim_caches(aggressive: bool) -> usize {
     svg_cache().lock().trim_to(svg_keep)
         + mark_cache().lock().trim_to(mark_keep)
         + png_cache().lock().trim_to(png_keep)
+        + style_svg_cache().lock().trim_to(svg_keep)
+        + style_mark_cache().lock().trim_to(mark_keep)
 }
 
 type SvgCache = Mutex<RingCache<WinterIconThemeKey, Arc<Image>>>;
 type MarkCache = Mutex<RingCache<(WinterIconThemeKey, WinterMarkLayer), Arc<Image>>>;
 type PngCache = Mutex<RingCache<(WinterIconThemeKey, u32), Arc<Vec<u8>>>>;
+type StyleSvgCache = Mutex<RingCache<&'static str, Arc<Image>>>;
+type StyleMarkCache = Mutex<RingCache<(&'static str, WinterMarkLayer), Arc<Image>>>;
+
+fn style_svg_cache() -> &'static StyleSvgCache {
+    static CACHE: OnceLock<StyleSvgCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(RingCache::new(MAX_SVG_CACHE)))
+}
+
+fn style_mark_cache() -> &'static StyleMarkCache {
+    static CACHE: OnceLock<StyleMarkCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(RingCache::new(MAX_MARK_CACHE)))
+}
 
 fn svg_cache() -> &'static SvgCache {
     static CACHE: OnceLock<SvgCache> = OnceLock::new();
@@ -104,6 +118,38 @@ pub fn themed_mark_layer_svg(accent: RgbaColor, dark: bool, layer: WinterMarkLay
     let image = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
     mark_cache().lock().insert(key, Arc::clone(&image));
     image
+}
+
+pub fn styled_app_icon_svg(style_id: Option<&str>, accent: RgbaColor, dark: bool) -> Arc<Image> {
+    if let Some(spec) = style_id.and_then(arko_theme::logo_style::custom_by_id) {
+        if let Some(cached) = style_svg_cache().lock().get(&spec.id) {
+            return cached;
+        }
+        let svg = spec.render_squircle_svg(IN_APP_SVG_SIZE);
+        let image = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
+        style_svg_cache().lock().insert(spec.id, Arc::clone(&image));
+        return image;
+    }
+    themed_app_icon_svg(accent, dark)
+}
+
+pub fn styled_mark_layer_svg(
+    style_id: Option<&str>,
+    accent: RgbaColor,
+    dark: bool,
+    layer: WinterMarkLayer,
+) -> Arc<Image> {
+    if let Some(spec) = style_id.and_then(arko_theme::logo_style::custom_by_id) {
+        let key = (spec.id, layer);
+        if let Some(cached) = style_mark_cache().lock().get(&key) {
+            return cached;
+        }
+        let svg = spec.render_mark_layer_svg(layer);
+        let image = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
+        style_mark_cache().lock().insert(key, Arc::clone(&image));
+        return image;
+    }
+    themed_mark_layer_svg(accent, dark, layer)
 }
 
 pub fn rasterize_svg_rgba(svg: &str, size: u32) -> Option<RgbaImage> {

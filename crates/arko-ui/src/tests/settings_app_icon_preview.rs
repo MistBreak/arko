@@ -91,7 +91,7 @@ fn each_app_icon_style_gets_its_own_labelled_row(cx: &mut TestAppContext) {
     handle
         .update(cx, |view, _, cx| {
             view.refresh_system();
-            view.go_to(Pane::Appearance, cx)
+            view.reveal("appearance.appIcon", cx);
         })
         .expect("settings window");
     cx.run_until_parked();
@@ -148,4 +148,52 @@ fn a_white_icon_under_the_header_keeps_the_dark_title_readable() {
             fraction * titlebar
         );
     }
+}
+
+#[gpui::test]
+fn curated_and_light_logo_rows_render_and_update_the_selected_logo(cx: &mut TestAppContext) {
+    use crate::host::UiHost;
+
+    let (host, handle) = open_settings(cx);
+    let mut choices: Vec<AppIconChoice> = arko_theme::logo_style::CURATED_AND_LIGHT_STYLES
+        .iter()
+        .map(|spec| AppIconChoice {
+            id: spec.id.into(),
+            name: spec.name.into(),
+            flat: false,
+            preview: None,
+        })
+        .collect();
+    choices.extend(both_styles());
+    host.stage(|staged| {
+        staged.app_icons = choices;
+        staged.current_app_icon = Some("default".into());
+    });
+    handle
+        .update(cx, |view, _, cx| {
+            view.refresh_system();
+            view.reveal("appearance.appIcon", cx);
+        })
+        .expect("settings window");
+    cx.run_until_parked();
+    let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let curated = visual
+        .debug_bounds("app-icon-style:curated")
+        .expect("a Curated row");
+    let light = visual
+        .debug_bounds("app-icon-style:light")
+        .expect("a Light Series row");
+    let glass = visual
+        .debug_bounds("app-icon-style:glass")
+        .expect("a Liquid Glass row");
+    assert!(light.top() >= curated.bottom(), "{curated:?} {light:?}");
+    assert!(glass.top() >= light.bottom(), "{light:?} {glass:?}");
+    let azure = visual
+        .debug_bounds("app-icon:azure")
+        .expect("azure logo card");
+    assert!(light.contains(&azure.center()));
+    visual.simulate_click(azure.center(), gpui::Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(host.current_app_icon().as_deref(), Some("azure"));
 }

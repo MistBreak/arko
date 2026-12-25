@@ -33,7 +33,7 @@ use crate::primitives::tokens::space;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 use crate::window::overlay_layers::MODAL_PRIORITY;
-use crate::winter_icon::themed_app_icon_svg;
+use crate::winter_icon::styled_app_icon_svg;
 
 pub const SLOT_PAD: f32 = arko_theme::tokens::space::M;
 pub const CHECK_IN_WIDTH: f32 = 282.0;
@@ -306,9 +306,16 @@ fn check_in(
         start_leaving(&click_ui, leaving, window, cx);
     })
     .child(
-        img(themed_app_icon_svg(layer.accent, layer.dark))
-            .flex_none()
-            .size(px(CHECK_IN_ICON)),
+        img(styled_app_icon_svg(
+            (!layer.incognito)
+                .then(|| layer.host.current_app_icon())
+                .flatten()
+                .as_deref(),
+            layer.accent,
+            layer.dark,
+        ))
+        .flex_none()
+        .size(px(CHECK_IN_ICON)),
     )
     .child(
         div()
@@ -648,7 +655,7 @@ fn postcard_tip_face(p: &Palette) -> gpui::Div {
         .items_center()
 }
 
-fn postage_stamp(accent: RgbaColor) -> AnyElement {
+fn postage_stamp(logo_style: Option<&str>, accent: RgbaColor) -> AnyElement {
     let frame = hsla(postcard::STAMP_FRAME);
     let ring = hsla(postcard::STAMP_RING);
     let label = hsla(postcard::STAMP_LABEL);
@@ -664,7 +671,7 @@ fn postage_stamp(accent: RgbaColor) -> AnyElement {
                 .border_color(frame)
                 .rounded(px(postcard::DETAIL_RADIUS))
                 .bg(hsla(RgbaColor::WHITE))
-                .child(img(themed_app_icon_svg(accent, false)).size(px(54.))),
+                .child(img(styled_app_icon_svg(logo_style, accent, false)).size(px(54.))),
         )
         .child(
             div()
@@ -702,7 +709,10 @@ fn notes_page(
     let page_tilt = POSTCARD_TILT + (PAGE_TILT - POSTCARD_TILT) * t;
     let split = width >= 640.0;
     let paper_ink = hsla(postcard::INK);
-    let stamp = postage_stamp(layer.accent);
+    let stamp_style = (!layer.incognito)
+        .then(|| layer.host.current_app_icon())
+        .flatten();
+    let stamp = postage_stamp(stamp_style.as_deref(), layer.accent);
     let close_button = close.clone();
     let art = div()
         .when(split, |this| this.w(gpui::relative(0.46)).h_full())

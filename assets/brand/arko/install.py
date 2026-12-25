@@ -61,19 +61,20 @@ def paint_layers():
         '<feBlend mode="soft-light" in="sg" in2="rg" result="t1"/>'
         '<feComposite in="t1" in2="rg" operator="in"/>'
         '</filter>'
-        '<linearGradient id="gs" x1="52%" y1="15%" x2="24%" y2="63%"><stop offset="0%" stop-color="#FCF3DF"/><stop offset="38%" stop-color="#EFC08D"/><stop offset="78%" stop-color="#CC7D5C"/><stop offset="100%" stop-color="#8B4842"/></linearGradient>'
-        '<linearGradient id="gb" x1="18%" y1="62%" x2="54%" y2="80%"><stop offset="0%" stop-color="#9DC2B7"/><stop offset="55%" stop-color="#527B80"/><stop offset="100%" stop-color="#283F4B"/></linearGradient>'
-        '<linearGradient id="gf" x1="86%" y1="62%" x2="28%" y2="82%"><stop offset="0%" stop-color="#699396"/><stop offset="48%" stop-color="#355364"/><stop offset="100%" stop-color="#1E2B38"/></linearGradient>'
+        '<linearGradient id="gm" x1="560" y1="156" x2="420" y2="628" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FFF8E8"/><stop offset="38%" stop-color="#F4C68E"/><stop offset="76%" stop-color="#D57D58"/><stop offset="100%" stop-color="#9F4E42"/></linearGradient>'
+        '<linearGradient id="gj" x1="376" y1="284" x2="208" y2="628" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FCEAD2"/><stop offset="42%" stop-color="#E6A876"/><stop offset="80%" stop-color="#B9654B"/><stop offset="100%" stop-color="#863E38"/></linearGradient>'
+        '<linearGradient id="gb" x1="210" y1="646" x2="520" y2="804" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#B0E2D5"/><stop offset="54%" stop-color="#5F9397"/><stop offset="100%" stop-color="#2A4654"/></linearGradient>'
+        '<linearGradient id="gf" x1="820" y1="636" x2="280" y2="804" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#79ACAE"/><stop offset="50%" stop-color="#3B6174"/><stop offset="100%" stop-color="#1B2D3C"/></linearGradient>'
         '</defs>'
     )
     box = (132, 144, 892, 816)
     size = (822, 727)
     paint_dir = ROOT / "apps/site/src/assets/paint"
     layers = {
-        "sun.png": f'<path d="{paths["sun"]}" fill="url(#gs)"/>',
+        "sun.png": f'<path d="{jib_sail}" fill="url(#gj)"/><path d="{main_sail}" fill="url(#gm)"/>',
         "hills.png": f'<path d="{paths["back"]}" fill="url(#gb)"/><path d="{paths["front"]}" fill="url(#gf)"/>',
-        "sail-main.png": f'<path d="{main_sail}" fill="url(#gs)"/>',
-        "sail-jib.png": f'<path d="{jib_sail}" fill="url(#gs)"/>',
+        "sail-main.png": f'<path d="{main_sail}" fill="url(#gm)"/>',
+        "sail-jib.png": f'<path d="{jib_sail}" fill="url(#gj)"/>',
         "wave-back.png": f'<path d="{paths["back"]}" fill="url(#gb)"/>',
         "wave-front.png": f'<path d="{paths["front"]}" fill="url(#gf)"/>',
     }
@@ -88,6 +89,8 @@ def paint_layers():
 
 def og_card():
     paths = _mark_paths()
+    sail_parts = [segment.strip() + "Z" for segment in paths["sun"].split("Z") if segment.strip()]
+    main_sail, jib_sail = sail_parts[0], sail_parts[1]
     font_b64 = base64.b64encode((ROOT / "apps/site/src/assets/fonts/allo-core.woff2").read_bytes()).decode()
     icon_b64 = base64.b64encode((ROOT / "apps/site/src/assets/app-icon.png").read_bytes()).decode()
     og_svg = (
@@ -99,38 +102,48 @@ def og_card():
         '.brand { font-family: "AlloOG", -apple-system, sans-serif; font-weight: 740; font-size: 46px; fill: #121A24; letter-spacing: -1.4px; }'
         '</style>'
         '<linearGradient id="sky" x1="0%" y1="0%" x2="100%" y2="100%">'
-        '<stop offset="0%" stop-color="#F4EFE6"/>'
-        '<stop offset="52%" stop-color="#EFE2CE"/>'
-        '<stop offset="100%" stop-color="#DEC0A1"/>'
+        '<stop offset="0%" stop-color="#F6F0E6"/>'
+        '<stop offset="54%" stop-color="#EFE0CA"/>'
+        '<stop offset="100%" stop-color="#DFBE9B"/>'
         '</linearGradient>'
-        '<radialGradient id="glow" cx="76%" cy="56%" r="44%">'
-        '<stop offset="0%" stop-color="#FFF6E3" stop-opacity="0.92"/>'
-        '<stop offset="45%" stop-color="#F2C894" stop-opacity="0.48"/>'
-        '<stop offset="100%" stop-color="#DEC0A1" stop-opacity="0"/>'
+        '<radialGradient id="glow" cx="75%" cy="54%" r="44%">'
+        '<stop offset="0%" stop-color="#FFF8E6" stop-opacity="0.94"/>'
+        '<stop offset="46%" stop-color="#F4C78F" stop-opacity="0.48"/>'
+        '<stop offset="100%" stop-color="#DFBE9B" stop-opacity="0"/>'
         '</radialGradient>'
         '<linearGradient id="sea-far" x1="0%" y1="0%" x2="100%" y2="100%">'
-        '<stop offset="0%" stop-color="#B9D3CA" stop-opacity="0.55"/>'
-        '<stop offset="100%" stop-color="#6E9497" stop-opacity="0.65"/>'
+        '<stop offset="0%" stop-color="#BBE0D6" stop-opacity="0.52"/>'
+        '<stop offset="100%" stop-color="#699498" stop-opacity="0.62"/>'
         '</linearGradient>'
         '<linearGradient id="sea-mid" x1="100%" y1="0%" x2="0%" y2="100%">'
-        '<stop offset="0%" stop-color="#7EA6A5" stop-opacity="0.72"/>'
-        '<stop offset="100%" stop-color="#355364" stop-opacity="0.82"/>'
+        '<stop offset="0%" stop-color="#7BA7A7" stop-opacity="0.82"/>'
+        '<stop offset="100%" stop-color="#355668" stop-opacity="0.90"/>'
         '</linearGradient>'
-        '<linearGradient id="gs" x1="52%" y1="15%" x2="24%" y2="63%">'
-        '<stop offset="0%" stop-color="#FCF3DF"/>'
-        '<stop offset="38%" stop-color="#EFC08D"/>'
-        '<stop offset="78%" stop-color="#CC7D5C"/>'
-        '<stop offset="100%" stop-color="#8B4842"/>'
+        '<linearGradient id="sea-near" x1="0%" y1="0%" x2="100%" y2="100%">'
+        '<stop offset="0%" stop-color="#436A7B" stop-opacity="0.88"/>'
+        '<stop offset="100%" stop-color="#1E3140" stop-opacity="0.94"/>'
         '</linearGradient>'
-        '<linearGradient id="gb" x1="18%" y1="62%" x2="54%" y2="80%">'
-        '<stop offset="0%" stop-color="#9DC2B7"/>'
-        '<stop offset="55%" stop-color="#527B80"/>'
-        '<stop offset="100%" stop-color="#283F4B"/>'
+        '<linearGradient id="gm" x1="560" y1="156" x2="420" y2="628" gradientUnits="userSpaceOnUse">'
+        '<stop offset="0%" stop-color="#FFF8E8"/>'
+        '<stop offset="38%" stop-color="#F4C68E"/>'
+        '<stop offset="76%" stop-color="#D57D58"/>'
+        '<stop offset="100%" stop-color="#9F4E42"/>'
         '</linearGradient>'
-        '<linearGradient id="gf" x1="86%" y1="62%" x2="28%" y2="82%">'
-        '<stop offset="0%" stop-color="#699396"/>'
-        '<stop offset="48%" stop-color="#355364"/>'
-        '<stop offset="100%" stop-color="#1E2B38"/>'
+        '<linearGradient id="gj" x1="376" y1="284" x2="208" y2="628" gradientUnits="userSpaceOnUse">'
+        '<stop offset="0%" stop-color="#FCEAD2"/>'
+        '<stop offset="42%" stop-color="#E6A876"/>'
+        '<stop offset="80%" stop-color="#B9654B"/>'
+        '<stop offset="100%" stop-color="#863E38"/>'
+        '</linearGradient>'
+        '<linearGradient id="gb" x1="210" y1="646" x2="520" y2="804" gradientUnits="userSpaceOnUse">'
+        '<stop offset="0%" stop-color="#B0E2D5"/>'
+        '<stop offset="54%" stop-color="#5F9397"/>'
+        '<stop offset="100%" stop-color="#2A4654"/>'
+        '</linearGradient>'
+        '<linearGradient id="gf" x1="820" y1="636" x2="280" y2="804" gradientUnits="userSpaceOnUse">'
+        '<stop offset="0%" stop-color="#79ACAE"/>'
+        '<stop offset="50%" stop-color="#3B6174"/>'
+        '<stop offset="100%" stop-color="#1B2D3C"/>'
         '</linearGradient>'
         '<filter id="pastel" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">'
         '<feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="2" seed="14" result="en"/>'
@@ -153,13 +166,19 @@ def og_card():
         '<g filter="url(#canvas)">'
         '<rect width="1200" height="630" fill="url(#sky)"/>'
         '<rect width="1200" height="630" fill="url(#glow)"/>'
-        '<path d="M-40 510 C240 472 470 538 720 498 C920 466 1080 484 1240 512 L1240 660 L-40 660 Z" fill="url(#sea-far)" filter="url(#pastel)"/>'
-        '<path d="M-40 558 C260 592 540 524 830 546 C1000 560 1115 542 1240 530 L1240 660 L-40 660 Z" fill="url(#sea-mid)" filter="url(#pastel)"/>'
+        '<path d="M-40 488 C220 458 470 512 730 476 C930 448 1085 468 1240 494 L1240 660 L-40 660 Z" fill="url(#sea-far)" filter="url(#pastel)"/>'
         '</g>'
-        '<g transform="translate(598 34) scale(0.56)" filter="url(#pastel)">'
-        f'<path d="{paths["sun"]}" fill="url(#gs)"/>'
+        '<g transform="translate(592 78) scale(0.56)" filter="url(#pastel)">'
+        f'<path d="{jib_sail}" fill="url(#gj)"/>'
+        f'<path d="{main_sail}" fill="url(#gm)"/>'
         f'<path d="{paths["back"]}" fill="url(#gb)"/>'
         f'<path d="{paths["front"]}" fill="url(#gf)"/>'
+        '</g>'
+        '<g filter="url(#canvas)">'
+        '<path d="M-40 518 C260 546 540 492 820 502 C980 508 1110 498 1240 492 L1240 660 L-40 660 Z" fill="url(#sea-mid)" filter="url(#pastel)"/>'
+        '<ellipse cx="884" cy="548" rx="190" ry="13" fill="#F6CA92" fill-opacity="0.28" filter="url(#pastel)"/>'
+        '<ellipse cx="876" cy="572" rx="138" ry="7" fill="#FFF8E6" fill-opacity="0.24" filter="url(#pastel)"/>'
+        '<path d="M-40 568 C300 540 630 588 940 558 C1080 544 1170 554 1240 564 L1240 660 L-40 660 Z" fill="url(#sea-near)" filter="url(#pastel)"/>'
         '</g>'
         '<text x="76" y="218" class="headline">Room to</text>'
         '<text x="76" y="330" class="headline">browse.</text>'

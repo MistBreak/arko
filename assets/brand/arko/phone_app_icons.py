@@ -440,12 +440,235 @@ def report(name):
     print(f"{name:14s} maximum channel RMS {max(ImageStat.Stat(diff).rms):.2f} / 255")
 
 
+CURATED_STYLES = {
+    "coastal": {
+        "plate": ("231F26", "18161C", "101015"),
+        "glow": ("F5B37E", 0.30, "50%", "70%"),
+        "main": ("FFF8E8", "F4C68E", "D57D58", "9F4E42"),
+        "jib": ("FCEAD2", "E6A876", "B9654B", "863E38"),
+        "back": ("B0E2D5", "5F9397", "2A4654"),
+        "front": ("79ACAE", "3B6174", "1B2D3C"),
+        "stroke": None,
+        "rim": ("FFFFFF", 0.24),
+        "outer": 0.0,
+        "shadow": 0.26,
+        "grain": 0.0,
+    },
+    "impasto": {
+        "plate": ("2E2020", "1F1618", "140E11"),
+        "glow": ("FFBE73", 0.38, "52%", "64%"),
+        "main": ("FFF9E6", "F8BE74", "D96843", "96392F"),
+        "jib": ("FDE6C4", "EA9B5C", "BC5238", "7D2D29"),
+        "back": ("A8D5C5", "548384", "26404A"),
+        "front": ("6FA09E", "335867", "192935"),
+        "stroke": None,
+        "rim": ("FFEBD0", 0.25),
+        "outer": 0.0,
+        "shadow": 0.28,
+        "grain": 0.26,
+    },
+    "sea-glass": {
+        "plate": ("182638", "0F1926", "091019"),
+        "glow": ("7CC8FF", 0.32, "50%", "66%"),
+        "main": ("FFFFFF", "FFE3C2", "E59A73", "A95D4D"),
+        "jib": ("F7EFE6", "E5BE9E", "B67662", "7E4944"),
+        "back": ("C8F2EE", "6AB0BE", "2B5B73"),
+        "front": ("8CD0E3", "3A7999", "183B56"),
+        "stroke": ("FFFFFF", 4.0, 0.48),
+        "rim": ("FFFFFF", 0.44),
+        "outer": 0.0,
+        "shadow": 0.26,
+        "grain": 0.0,
+    },
+    "woodblock": {
+        "plate": ("F3EAD8", "E8DAC2", "DBC7A8"),
+        "glow": ("F59D62", 0.28, "54%", "62%"),
+        "main": ("FFFDF7", "F3B382", "D95F3E", "A63826"),
+        "jib": ("FBEAD7", "E28B5B", "B8432B", "88291D"),
+        "back": ("8FB6BE", "497587", "234457"),
+        "front": ("548094", "234B63", "12293A"),
+        "stroke": ("2A211B", 3.5, 0.22),
+        "rim": ("785634", 0.24),
+        "outer": 0.12,
+        "shadow": 0.18,
+        "grain": 0.18,
+    },
+    "nordic": {
+        "plate": ("F2F6F8", "E1EBF0", "CDDCE4"),
+        "glow": ("FFE6C2", 0.46, "50%", "60%"),
+        "main": ("FFFFFF", "F8E3C8", "DF9F74", "B56F52"),
+        "jib": ("FBF5EE", "E8C6A5", "C28362", "945946"),
+        "back": ("B5D8D6", "74A4AA", "446D78"),
+        "front": ("82B0BA", "467285", "274557"),
+        "stroke": ("FFFFFF", 3.0, 0.50),
+        "rim": ("FFFFFF", 0.75),
+        "outer": 0.10,
+        "shadow": 0.16,
+        "grain": 0.0,
+    },
+    "azure": {
+        "plate": ("A7D7F5", "DCF0FA", "F7F0E2"),
+        "glow": ("FFFDF5", 0.78, "52%", "64%"),
+        "main": ("FFFFFF", "FFE3B3", "E9965C", "B65B39"),
+        "jib": ("FFF8EC", "F1C08A", "C8754B", "93462F"),
+        "back": ("7CE3DC", "2E9BAB", "165A70"),
+        "front": ("3CA3C7", "1A5F8C", "0E3659"),
+        "stroke": ("FFFFFF", 3.5, 0.65),
+        "rim": ("FFFFFF", 0.85),
+        "outer": 0.14,
+        "shadow": 0.16,
+        "grain": 0.0,
+    },
+    "rose-dawn": {
+        "plate": ("EEC5C0", "FBE8E0", "ECD0C2"),
+        "glow": ("FFFDF6", 0.75, "50%", "62%"),
+        "main": ("FFFFFF", "FFCEA3", "E07454", "A63F37"),
+        "jib": ("FFF3E6", "EFA37A", "C05744", "8A312E"),
+        "back": ("8AD0C7", "458890", "214A58"),
+        "front": ("5A9BA7", "295A72", "153244"),
+        "stroke": ("FFFFFF", 3.5, 0.55),
+        "rim": ("FFFFFF", 0.82),
+        "outer": 0.14,
+        "shadow": 0.16,
+        "grain": 0.0,
+    },
+    "celadon": {
+        "plate": ("B8DDD2", "E4F3EE", "CCE3DB"),
+        "glow": ("FFFCF2", 0.74, "50%", "62%"),
+        "main": ("FFFDF8", "F9C28B", "DA704C", "9D3E2E"),
+        "jib": ("FDF1E1", "E79C68", "B9553A", "802F25"),
+        "back": ("75C1B0", "367C74", "194645"),
+        "front": ("498E8D", "20545D", "102F39"),
+        "stroke": ("FFFFFF", 3.5, 0.55),
+        "rim": ("FFFFFF", 0.82),
+        "outer": 0.14,
+        "shadow": 0.16,
+        "grain": 0.0,
+    },
+    "pearl": {
+        "plate": ("F8FAFD", "EDF2F8", "DAE3F0"),
+        "glow": ("FFFFFF", 0.90, "48%", "40%"),
+        "main": ("94D0FF", "3E87E8", "1D56B8", "13377F"),
+        "jib": ("B4E0FF", "5A9CF2", "2A66C4", "19428E"),
+        "back": ("8AD7DC", "3F8EA3", "1D5068"),
+        "front": ("4D9DC2", "205A83", "0F314E"),
+        "stroke": ("FFFFFF", 3.5, 0.50),
+        "rim": ("FFFFFF", 0.94),
+        "outer": 0.14,
+        "shadow": 0.15,
+        "grain": 0.0,
+    },
+    "honey": {
+        "plate": ("EED7B9", "FFF8EC", "EAD1B0"),
+        "glow": ("FFFFFF", 0.80, "50%", "58%"),
+        "main": ("FFE2B0", "F69756", "CF5036", "8F2C24"),
+        "jib": ("FCD097", "E27945", "B23D2B", "78211C"),
+        "back": ("80C6BD", "3D8184", "1D4953"),
+        "front": ("50909D", "26566A", "143141"),
+        "stroke": ("FFFFFF", 3.5, 0.50),
+        "rim": ("FFFFFF", 0.84),
+        "outer": 0.15,
+        "shadow": 0.16,
+        "grain": 0.0,
+    },
+}
+
+SQUIRCLE = "M 395.4 0 L 628.6 0 C 695.1 0 769.5 0 821.3 10.6 C 916.4 28.3 995.7 107.6 1013.4 202.7 C 1024 254.5 1024 328.9 1024 395.4 L 1024 628.6 C 1024 695.1 1024 769.5 1013.4 821.3 C 995.7 916.4 916.4 995.7 821.3 1013.4 C 769.5 1024 695.1 1024 628.6 1024 L 395.4 1024 C 328.9 1024 254.5 1024 202.7 1013.4 C 107.6 995.7 28.3 916.4 10.6 821.3 C 0 769.5 0 695.1 0 628.6 L 0 395.4 C 0 328.9 0 254.5 10.6 202.7 C 28.3 107.6 107.6 28.3 202.7 10.6 C 254.5 0 328.9 0 395.4 0 Z"
+
+
+def write_curated_mac_icons():
+    paths = _mark_paths()
+    sail_parts = [segment.strip() + "Z" for segment in paths["sun"].split("Z") if segment.strip()]
+    main_sail, jib_sail = sail_parts[0], sail_parts[1]
+    mask_svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024"><path d="{SQUIRCLE}" fill="#FFFFFF"/></svg>\n'
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as handle:
+        mask_png = Path(handle.name)
+    try:
+        render_svg_to_png(mask_svg, mask_png, 1024)
+        mac_mask = Image.open(mask_png).convert("RGBA").getchannel("A")
+    finally:
+        mask_png.unlink(missing_ok=True)
+
+    for name, spec in CURATED_STYLES.items():
+        p0, p1, p2 = spec["plate"]
+        gc, gop, gcx, gcy = spec["glow"]
+        m0, m1, m2, m3 = spec["main"]
+        j0, j1, j2, j3 = spec["jib"]
+        b0, b1, b2 = spec["back"]
+        f0, f1, f2 = spec["front"]
+        rc, rop = spec["rim"]
+        stroke = ""
+        if spec["stroke"] is not None:
+            sc, sw, sop = spec["stroke"]
+            stroke = f' stroke="#{sc}" stroke-width="{sw}" stroke-opacity="{sop}"'
+        grain_def = ""
+        grain_open = "<g>"
+        if spec["grain"] > 0:
+            grain_def = (
+                '<filter id="gr" x="-4%" y="-4%" width="108%" height="108%" color-interpolation-filters="sRGB">'
+                '<feTurbulence type="fractalNoise" baseFrequency="0.78" numOctaves="3" seed="17" result="n"/>'
+                '<feColorMatrix type="saturate" values="0" in="n" result="m"/>'
+                f'<feComponentTransfer in="m" result="g"><feFuncR type="linear" slope="0.55" intercept="0.22"/><feFuncG type="linear" slope="0.53" intercept="0.22"/><feFuncB type="linear" slope="0.50" intercept="0.22"/><feFuncA type="linear" slope="{spec["grain"]}" intercept="0"/></feComponentTransfer>'
+                '<feBlend mode="soft-light" in="g" in2="SourceGraphic" result="b"/>'
+                '<feComposite in="b" in2="SourceAlpha" operator="in"/>'
+                '</filter>'
+            )
+            grain_open = '<g filter="url(#gr)">'
+        outer = ""
+        if spec["outer"] > 0:
+            outer = f'<path d="{SQUIRCLE}" stroke="#0F172A" stroke-opacity="{spec["outer"]}" stroke-width="4" fill="none"/>'
+        tile_svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" fill="none">'
+            '<defs>'
+            f'<linearGradient id="gp" x1="512" y1="0" x2="512" y2="1024" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#{p0}"/><stop offset="56%" stop-color="#{p1}"/><stop offset="100%" stop-color="#{p2}"/></linearGradient>'
+            f'<radialGradient id="gg" cx="{gcx}" cy="{gcy}" r="58%"><stop offset="0%" stop-color="#{gc}" stop-opacity="{gop}"/><stop offset="100%" stop-color="#{p1}" stop-opacity="0"/></radialGradient>'
+            f'<linearGradient id="gm" x1="560" y1="156" x2="420" y2="628" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#{m0}"/><stop offset="38%" stop-color="#{m1}"/><stop offset="76%" stop-color="#{m2}"/><stop offset="100%" stop-color="#{m3}"/></linearGradient>'
+            f'<linearGradient id="gj" x1="376" y1="284" x2="208" y2="628" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#{j0}"/><stop offset="42%" stop-color="#{j1}"/><stop offset="80%" stop-color="#{j2}"/><stop offset="100%" stop-color="#{j3}"/></linearGradient>'
+            f'<linearGradient id="gb" x1="210" y1="646" x2="520" y2="804" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#{b0}"/><stop offset="54%" stop-color="#{b1}"/><stop offset="100%" stop-color="#{b2}"/></linearGradient>'
+            f'<linearGradient id="gf" x1="820" y1="636" x2="280" y2="804" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#{f0}"/><stop offset="50%" stop-color="#{f1}"/><stop offset="100%" stop-color="#{f2}"/></linearGradient>'
+            f'<filter id="sh" x="-14%" y="-14%" width="128%" height="132%"><feDropShadow dx="0" dy="11" stdDeviation="13" flood-color="#0B1522" flood-opacity="{spec["shadow"]}"/></filter>'
+            f'{grain_def}</defs>'
+            '<rect width="1024" height="1024" fill="url(#gp)"/>'
+            '<rect width="1024" height="1024" fill="url(#gg)"/>'
+            f'<g filter="url(#sh)">{grain_open}'
+            f'<path d="{jib_sail}" fill="url(#gj)"{stroke}/>'
+            f'<path d="{main_sail}" fill="url(#gm)"{stroke}/>'
+            f'<path d="{paths["back"]}" fill="url(#gb)"/>'
+            f'<path d="{paths["front"]}" fill="url(#gf)"/>'
+            f'</g></g><path d="{SQUIRCLE}" stroke="#{rc}" stroke-opacity="{rop}" stroke-width="12" fill="none"/>{outer}</svg>\n'
+        )
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as handle:
+            tmp_png = Path(handle.name)
+        try:
+            render_svg_to_png(tile_svg, tmp_png, 1024)
+            mac_tile = Image.open(tmp_png).convert("RGBA")
+        finally:
+            tmp_png.unlink(missing_ok=True)
+        mac_tile.putalpha(mac_mask)
+        canvas = Image.new("RGBA", (512, 512))
+        face = mac_tile.resize((412, 412), LZ)
+        shadow = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+        sh_alpha = face.getchannel("A").point(lambda a: int(a * 0.28))
+        sh_layer = Image.new("RGBA", (412, 412), (0, 0, 0, 255))
+        sh_layer.putalpha(sh_alpha)
+        shadow.paste(sh_layer, (50, 53))
+        shadow = shadow.filter(ImageFilter.GaussianBlur(7))
+        canvas.alpha_composite(shadow)
+        canvas.alpha_composite(face, (50, 50))
+        canvas.save(MAC / f"app-icons/{name}.png")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--report", action="store_true")
+    parser.add_argument("--curated-only", action="store_true")
     args = parser.parse_args()
+    if args.curated_only:
+        write_curated_mac_icons()
+        raise SystemExit(0)
     if not args.report:
         sync_icon_composer_png_layers()
+        write_curated_mac_icons()
     for name, palette in PALETTES.items():
         if not args.report:
             write_choice(name, palette)
