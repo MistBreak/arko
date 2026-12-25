@@ -481,8 +481,7 @@ pub fn login_path() -> Option<String> {
     LOGIN
         .get_or_init(|| {
             let current = std::env::var("PATH").unwrap_or_default();
-            if cfg!(test) || std::env::var_os("ARKO_BACKGROUND").is_some_and(|value| value == "1")
-            {
+            if cfg!(test) || std::env::var_os("ARKO_BACKGROUND").is_some_and(|value| value == "1") {
                 return Some(current);
             }
             let fallback = fallback_bins(crate::plugins::folders::home_dir().as_deref());

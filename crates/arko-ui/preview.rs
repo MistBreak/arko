@@ -241,7 +241,9 @@ fn open(preview: Preview, cx: &mut gpui::App) -> Result<()> {
             }
             .url(),
         ),
-        Preview::Find | Preview::Report | Preview::ReportSheet => Some("https://mistbreak.github.io/arko/".into()),
+        Preview::Find | Preview::Report | Preview::ReportSheet => {
+            Some("https://mistbreak.github.io/arko/".into())
+        }
         Preview::Bookmarks => Some(
             arko_ui::InternalPage::Bookmarks {
                 query: String::new(),
@@ -343,7 +345,10 @@ fn open(preview: Preview, cx: &mut gpui::App) -> Result<()> {
                     "https://developer.apple.com/design/resources/",
                 ),
                 ("Figma Community", "https://www.figma.com/community"),
-                ("Arko release notes", "https://mistbreak.github.io/arko/releases"),
+                (
+                    "Arko release notes",
+                    "https://mistbreak.github.io/arko/releases",
+                ),
                 ("Rust documentation", "https://doc.rust-lang.org/"),
             ] {
                 host.dispatch(arko_state::Action::RecordVisit {

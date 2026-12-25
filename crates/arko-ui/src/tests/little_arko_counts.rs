@@ -366,8 +366,7 @@ fn little_arko_keeps_the_copy_toast_visible_with_replace_at_minimum_size(cx: &mu
         "{hint:?} vs {toast:?}"
     );
     assert!(
-        hint.top()
-            >= copy.bottom() + crate::scale::px(arko_theme::tokens::toast_layout::STACK_GAP),
+        hint.top() >= copy.bottom() + crate::scale::px(arko_theme::tokens::toast_layout::STACK_GAP),
         "Missing gap between notices: {layout}"
     );
     assert!(

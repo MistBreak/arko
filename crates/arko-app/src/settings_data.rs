@@ -138,11 +138,7 @@ impl AppCoordinator {
     pub(crate) fn arko_offers_password_saving(&self, tab: &arko_state::TabId) -> bool {
         let state = self.store().snapshot();
         state.tab(tab.as_str()).is_some_and(|listed| {
-            arko_ui::settings::extras::arko_offers_password_saving(
-                self,
-                &state,
-                &listed.profile_id,
-            )
+            arko_ui::settings::extras::arko_offers_password_saving(self, &state, &listed.profile_id)
         })
     }
 
@@ -176,9 +172,7 @@ impl AppCoordinator {
             arko_ui::ProfileFlagKind::AddressesAutofilled => {
                 arko_engine::ProfileFlag::AddressesAutofilled
             }
-            arko_ui::ProfileFlagKind::CardsAutofilled => {
-                arko_engine::ProfileFlag::CardsAutofilled
-            }
+            arko_ui::ProfileFlagKind::CardsAutofilled => arko_engine::ProfileFlag::CardsAutofilled,
             arko_ui::ProfileFlagKind::PreloadPages => arko_engine::ProfileFlag::PreloadPages,
         };
         let preload = flag == arko_engine::ProfileFlag::PreloadPages;

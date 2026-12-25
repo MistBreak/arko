@@ -213,8 +213,7 @@ pub fn deliver_startup_counts(data_dir: &Path) {
         return;
     }
     arko_telemetry::counts::register_source(move |consent| {
-        let sharing =
-            consent.filter(|consent| arko_telemetry::consent::still_valid(Some(consent)));
+        let sharing = consent.filter(|consent| arko_telemetry::consent::still_valid(Some(consent)));
         take_pending(&pending, sharing.map(|consent| consent.epoch()))
     });
 }

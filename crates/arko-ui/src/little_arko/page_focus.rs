@@ -110,9 +110,7 @@ impl LittleArkoWindowView {
                     Some(page) => {
                         host.focus_page(page);
                     }
-                    None => {
-                        arko_telemetry::counts::count("page_focus_requests_dropped_for_chrome")
-                    }
+                    None => arko_telemetry::counts::count("page_focus_requests_dropped_for_chrome"),
                 }
             });
             window.refresh();

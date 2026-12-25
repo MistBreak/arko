@@ -886,9 +886,7 @@ fn show_hover_card(browser: &Browser, cx: &mut TestAppContext) {
     visual
         .executor()
         .advance_clock(std::time::Duration::from_millis(
-            arko_theme::motion::HOVER_CARD_DELAY_MS
-                + arko_theme::motion::HOVER_CARD_FADE_MS
-                + 100,
+            arko_theme::motion::HOVER_CARD_DELAY_MS + arko_theme::motion::HOVER_CARD_FADE_MS + 100,
         ));
     visual.run_until_parked();
 }

@@ -58,9 +58,9 @@ impl Carried {
     }
 
     pub(crate) fn start_utility(self, name: &str, job: impl FnOnce() + Send + 'static) {
-        let _ = std::thread::Builder::new().name(name.into()).spawn(
-            arko_platform::scheduling::background(move || self.run(job)),
-        );
+        let _ = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(arko_platform::scheduling::background(move || self.run(job)));
     }
 
     fn enter(&self) -> Entered {

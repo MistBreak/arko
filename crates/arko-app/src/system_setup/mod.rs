@@ -195,10 +195,7 @@ mod tests {
     fn linux_and_windows_name_the_arko_their_installers_register() {
         assert_eq!(desktop_id(None), "arko.desktop");
         assert_eq!(desktop_id(Some("")), "arko.desktop");
-        assert_eq!(
-            desktop_id(Some("dev.arko.Arko")),
-            "dev.arko.Arko.desktop"
-        );
+        assert_eq!(desktop_id(Some("dev.arko.Arko")), "dev.arko.Arko.desktop");
         assert_eq!(desktop_id(Some("a b;rm")), "arko.desktop");
         assert_eq!(desktop_id(Some("../x")), "arko.desktop");
         assert!(says_yes(b"yes\n"));
@@ -239,11 +236,7 @@ mod tests {
         let firefox = || Some(b"firefox.desktop\n".to_vec());
         let never = |_: &str| -> Option<Vec<u8>> { panic!("the router was asked") };
         assert!(links_open_in("arko.desktop", &[arko(), arko()], never));
-        assert!(!links_open_in(
-            "arko.desktop",
-            &[arko(), firefox()],
-            never
-        ));
+        assert!(!links_open_in("arko.desktop", &[arko(), firefox()], never));
         assert!(!links_open_in("arko.desktop", &[None, arko()], never));
         assert!(!links_open_in(
             "dev.arko.Arko.desktop",

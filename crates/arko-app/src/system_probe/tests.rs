@@ -261,10 +261,7 @@ fn linux_autostart_round_trips_atomically_and_honors_hidden_and_disable() {
 
     std::fs::write(
         &entry_path,
-        text.replace(
-            &expected_exec,
-            "Exec=/tmp/.mount_stale/usr/lib/arko/arko\n",
-        ),
+        text.replace(&expected_exec, "Exec=/tmp/.mount_stale/usr/lib/arko/arko\n"),
     )
     .expect("write stale exec");
     assert_eq!(

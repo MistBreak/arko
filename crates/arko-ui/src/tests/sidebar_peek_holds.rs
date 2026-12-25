@@ -516,9 +516,7 @@ fn split_slots_as_the_floating_sidebar_covers_a_pane(
     for (tab, view) in [(&first, 0x4200_0400usize), (&second, 0x4200_0500usize)] {
         browser.host.set_native_views(
             tab.clone(),
-            Some(arko_engine::NativeViewHandle(
-                view as *mut std::ffi::c_void,
-            )),
+            Some(arko_engine::NativeViewHandle(view as *mut std::ffi::c_void)),
             None,
         );
     }

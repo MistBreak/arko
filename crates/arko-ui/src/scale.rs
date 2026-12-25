@@ -35,12 +35,11 @@ pub fn sync(state: &BrowserState, cx: &mut App) -> bool {
         state.settings.tab_corner_radius,
         state.settings.minimalism_mode,
     );
-    let metered = arko_theme::layout::sidebar::set_row_metrics(
-        arko_theme::layout::sidebar::RowMetrics::of(
+    let metered =
+        arko_theme::layout::sidebar::set_row_metrics(arko_theme::layout::sidebar::RowMetrics::of(
             state.settings.minimalism_mode,
             state.settings.sidebar_text_size,
-        ),
-    );
+        ));
     crate::primitives::haptics::set_reorder_haptics(state.settings.tab_reorder_haptics);
     let buttoned = crate::window::client_frame::sync_style(state.settings.window_buttons, cx);
     let arranged = crate::window::caption_buttons::set_desktop_layout(cx.button_layout());

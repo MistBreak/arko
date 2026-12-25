@@ -612,9 +612,18 @@ mod tests {
     #[test]
     fn only_a_single_web_link_with_the_setting_on_opens_in_little_arko() {
         let one = |url: &str| vec![url.to_owned()];
-        assert!(opens_in_little_arko(true, &one("https://mistbreak.github.io/arko")));
-        assert!(opens_in_little_arko(true, &one("HTTP://mistbreak.github.io/arko")));
-        assert!(!opens_in_little_arko(false, &one("https://mistbreak.github.io/arko")));
+        assert!(opens_in_little_arko(
+            true,
+            &one("https://mistbreak.github.io/arko")
+        ));
+        assert!(opens_in_little_arko(
+            true,
+            &one("HTTP://mistbreak.github.io/arko")
+        ));
+        assert!(!opens_in_little_arko(
+            false,
+            &one("https://mistbreak.github.io/arko")
+        ));
         assert!(!opens_in_little_arko(true, &one("mailto:a@b.c")));
         assert!(!opens_in_little_arko(true, &one("file:///tmp/a.html")));
         assert!(!opens_in_little_arko(true, &one("arko")));

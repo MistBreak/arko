@@ -1275,8 +1275,7 @@ fn an_enabled_sync_keeps_its_deleted_legacy_icloud_folder_so_settings_can_recrea
         );
     }
     let windows_saved = "C:\\Users\\me\\Library\\Mobile Documents\\com~apple~CloudDocs\\Arko Sync";
-    let windows_asked =
-        "c:\\users\\me\\Library\\Mobile Documents\\com~apple~CloudDocs/Arko Sync\\";
+    let windows_asked = "c:\\users\\me\\Library\\Mobile Documents\\com~apple~CloudDocs/Arko Sync\\";
     assert_eq!(
         super::answer_folder_path(
             Platform::Windows,

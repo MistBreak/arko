@@ -247,14 +247,11 @@ impl FolderWatcher {
         });
         let weak = Arc::downgrade(&shared);
         let guard_alive = Arc::clone(&alive);
-        let started = crate::counted::thread_under(
-            "arko-folder-watch",
-            crate::counted::token(),
-            move || {
+        let started =
+            crate::counted::thread_under("arko-folder-watch", crate::counted::token(), move || {
                 let _alive = DeliveryAlive(guard_alive);
                 deliver_each(on_change, weak, receiver);
-            },
-        );
+            });
         if let Err(problem) = &started {
             alive.store(false, std::sync::atomic::Ordering::Release);
             log::warn!("[watch] folder changes can't be delivered: {problem}");

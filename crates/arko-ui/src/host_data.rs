@@ -1189,10 +1189,7 @@ mod tests {
         let windows = crate::platform_copy::Platform::Windows;
         let home = Some("C:\\Users\\me");
         for (path, label) in [
-            (
-                "C:\\Users\\me\\OneDrive\\Arko Sync",
-                "OneDrive › Arko Sync",
-            ),
+            ("C:\\Users\\me\\OneDrive\\Arko Sync", "OneDrive › Arko Sync"),
             (
                 "C:\\Users\\me\\OneDrive - Contoso\\Arko Sync",
                 "OneDrive - Contoso › Arko Sync",

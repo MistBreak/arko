@@ -35,10 +35,7 @@ pub fn awaits_first_document(info: &TabInfo) -> bool {
     info.loading && info.committed_initial && !info.initial_document_accessed
 }
 
-fn shows_its_page(
-    engine: &dyn arko_engine::BrowserEngine,
-    tab: arko_engine::EngineTabId,
-) -> bool {
+fn shows_its_page(engine: &dyn arko_engine::BrowserEngine, tab: arko_engine::EngineTabId) -> bool {
     engine
         .tab_info(tab)
         .is_ok_and(|info| !info.closed && !info.discarded && !awaits_first_document(&info))

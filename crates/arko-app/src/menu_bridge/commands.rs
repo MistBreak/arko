@@ -43,9 +43,7 @@ impl AppCoordinator {
             return self.choose_setting(key, arg);
         }
         match arko_ui::window::command_home::home(parsed) {
-            arko_ui::window::command_home::CommandHome::Window => {
-                self.for_ui(window, command, arg)
-            }
+            arko_ui::window::command_home::CommandHome::Window => self.for_ui(window, command, arg),
             _ => Err(format!("{command} has no handler here")),
         }
     }

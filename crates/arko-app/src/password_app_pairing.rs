@@ -681,10 +681,8 @@ mod tests {
 
     #[cfg(unix)]
     fn run_allow_script_with(dir: &Path, tools_first: Option<&Path>) -> bool {
-        let script = arko_ui::settings::extras::linux_allow_script(
-            dir.to_str().expect("utf-8 path"),
-            false,
-        );
+        let script =
+            arko_ui::settings::extras::linux_allow_script(dir.to_str().expect("utf-8 path"), false);
         let mut command = std::process::Command::new("sh");
         if let Some(tools) = tools_first {
             let path = std::env::var("PATH").unwrap_or_default();

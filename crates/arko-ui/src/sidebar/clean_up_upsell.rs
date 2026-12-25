@@ -51,10 +51,7 @@ pub fn cleaned_message(count: usize) -> String {
     }
 }
 
-pub fn clean_up_messages(
-    window: &arko_state::WindowId,
-    tabs: Vec<arko_state::TabId>,
-) -> Vec<Msg> {
+pub fn clean_up_messages(window: &arko_state::WindowId, tabs: Vec<arko_state::TabId>) -> Vec<Msg> {
     if tabs.is_empty() {
         return Vec::new();
     }

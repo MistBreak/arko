@@ -1750,9 +1750,7 @@ mod tests {
     #[test]
     fn dark_tinted_glass_tiles_never_draw_an_opaque_white_border() {
         let green = arko_theme::Theme::preset(
-            arko_theme::profile_theme::ThemeFamily::Preset(
-                arko_theme::tokens::ProfileColor::Green,
-            ),
+            arko_theme::profile_theme::ThemeFamily::Preset(arko_theme::tokens::ProfileColor::Green),
             true,
         );
         let template = IconTheme::Template {

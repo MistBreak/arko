@@ -5,9 +5,7 @@ use std::time::Instant;
 
 use arko_shell::canvas_input::{canvas_listeners, canvas_pointer};
 pub use arko_shell::scroll_view::ScrollViewWidget;
-use arko_shell::{
-    CompiledStyle, NativeWidget, NativeWidgetRegistry, WidgetContext, WidgetEmitter,
-};
+use arko_shell::{CompiledStyle, NativeWidget, NativeWidgetRegistry, WidgetContext, WidgetEmitter};
 use arko_state::docks::DockEdge;
 use gpui::{
     AnyElement, App, Bounds, Entity, FontWeight, Hsla, MouseButton, PathBuilder, Pixels, Point,

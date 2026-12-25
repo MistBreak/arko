@@ -1610,11 +1610,7 @@ impl CommandPanel {
             return None;
         }
         wait.submit.settled();
-        arko_telemetry::counts::add_for(
-            wait.consent.as_ref(),
-            "omnibox_provider_enter_answers",
-            1,
-        );
+        arko_telemetry::counts::add_for(wait.consent.as_ref(), "omnibox_provider_enter_answers", 1);
         let engine = state.default_search_engine();
         Some(self.choose(Some(0), wait.disposition, &engine, cx))
     }
@@ -2090,8 +2086,7 @@ mod tests {
         let set = |s: &mut BrowserState, value: serde_json::Value| {
             s.apply(
                 arko_state::actions::Action::UpdateSettings {
-                    patch: arko_state::settings::SettingsPatch::new()
-                        .set("commandBarStart", value),
+                    patch: arko_state::settings::SettingsPatch::new().set("commandBarStart", value),
                     from_sync: false,
                 },
                 99_000,

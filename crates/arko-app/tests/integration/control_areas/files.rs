@@ -414,10 +414,7 @@ fn files_arm_upload_refuses_bad_paths_and_tabs_before_copying_anything() {
             "files.armUpload",
             json!({ "tab": "nope", "paths": ["/tmp/x"] })
         ),
-        err(
-            "no_window",
-            "There's no tab nope the arko command can use."
-        )
+        err("no_window", "There's no tab nope the arko command can use.")
     );
     assert_eq!(
         rig.error(

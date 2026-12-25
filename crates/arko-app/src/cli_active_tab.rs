@@ -286,20 +286,21 @@ mod tests {
         let app = world.app.clone();
         let first = world.hidden[0].clone();
         let second = world.hidden[1].clone();
-        let _subscription = world.app.store().subscribe(
-            arko_state::Interest::Topics(Topics::ALL),
-            move |update| {
-                if shown_tab(&update.state).as_ref() == Some(&first) {
-                    let _unshared = arko_telemetry::counts::counting_nothing();
-                    app.dispatch_quietly(Action::ActivateTab {
-                        tab: second.clone(),
-                    });
-                    app.windows_waiting_to_show
-                        .store(true, std::sync::atomic::Ordering::Release);
-                    app.pump();
-                }
-            },
-        );
+        let _subscription =
+            world
+                .app
+                .store()
+                .subscribe(arko_state::Interest::Topics(Topics::ALL), move |update| {
+                    if shown_tab(&update.state).as_ref() == Some(&first) {
+                        let _unshared = arko_telemetry::counts::counting_nothing();
+                        app.dispatch_quietly(Action::ActivateTab {
+                            tab: second.clone(),
+                        });
+                        app.windows_waiting_to_show
+                            .store(true, std::sync::atomic::Ordering::Release);
+                        app.pump();
+                    }
+                });
         world.app.dispatch_quietly(Action::ActivateTab {
             tab: world.hidden[0].clone(),
         });

@@ -383,9 +383,8 @@ mod macos {
     fn displaced_class() -> &'static AnyClass {
         static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
         CLASS.get_or_init(|| {
-            let mut builder =
-                ClassBuilder::new(c"ArkoHostedTestDisplacedWindow", class!(NSWindow))
-                    .expect("a fresh window class");
+            let mut builder = ClassBuilder::new(c"ArkoHostedTestDisplacedWindow", class!(NSWindow))
+                .expect("a fresh window class");
             unsafe {
                 builder.add_method(
                     sel!(sendEvent:),

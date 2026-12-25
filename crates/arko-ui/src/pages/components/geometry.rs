@@ -152,7 +152,11 @@ impl Gallery {
                     field_box(p)
                         .when(invalid, |b| b.border_color(ink))
                         .when(focus, |b| b.child(focus_ring(ink, radius::field(), false)))
-                        .child(if invalid { "example" } else { "mistbreak.github.io/arko" }),
+                        .child(if invalid {
+                            "example"
+                        } else {
+                            "mistbreak.github.io/arko"
+                        }),
                 )
         }));
         let strokes = [

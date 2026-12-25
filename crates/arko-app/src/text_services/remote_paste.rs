@@ -135,7 +135,10 @@ mod tests {
         assert_eq!(read_revision(&name.to_string(), requested), None);
         release(remote);
 
-        let url_only = board_with(&[("public.url", "https://mistbreak.github.io/arko/"), (REMOTE_CLIPBOARD, "")]);
+        let url_only = board_with(&[
+            ("public.url", "https://mistbreak.github.io/arko/"),
+            (REMOTE_CLIPBOARD, ""),
+        ]);
         let reading = read_later(url_only).expect("a remote URL reads later");
         assert_eq!(
             futures::executor::block_on(reading).as_deref(),

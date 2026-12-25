@@ -283,11 +283,7 @@ mod tests {
         let tab = TabId::new("tab");
 
         for (keys, setting, key) in [
-            (
-                VK_SHIFT,
-                arko_state::settings::PeekModifier::Shift,
-                "shift",
-            ),
+            (VK_SHIFT, arko_state::settings::PeekModifier::Shift, "shift"),
             (VK_MENU, arko_state::settings::PeekModifier::Alt, "alt"),
         ] {
             let mut state = state();

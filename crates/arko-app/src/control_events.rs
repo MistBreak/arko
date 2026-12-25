@@ -1196,10 +1196,7 @@ fn download_row(d: &arko_state::downloads::Download, change: &str) -> Value {
     })
 }
 
-fn same_download(
-    a: &arko_state::downloads::Download,
-    b: &arko_state::downloads::Download,
-) -> bool {
+fn same_download(a: &arko_state::downloads::Download, b: &arko_state::downloads::Download) -> bool {
     a.state == b.state
         && a.paused == b.paused
         && a.dangerous.unwrap_or(false) == b.dangerous.unwrap_or(false)

@@ -386,10 +386,7 @@ fn the_download_folder_holds_exactly_what_the_helper_installs() {
             "Arko-0.2.50-linux-arm64.deb",
         )
     } else {
-        (
-            "Arko-0.2.50-linux-update.txt",
-            "Arko-0.2.50-linux-x64.deb",
-        )
+        ("Arko-0.2.50-linux-update.txt", "Arko-0.2.50-linux-x64.deb")
     };
     assert_eq!(
         names,

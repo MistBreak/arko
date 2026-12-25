@@ -210,10 +210,7 @@ mod tests {
         let row = updates_row(None, &build(false, false, false));
         assert_eq!(row["started"], false);
         assert_eq!(row["startsOnLaunch"], false);
-        assert_eq!(
-            row["buildNotSetUp"],
-            arko_ui::settings::updates::NOT_SET_UP
-        );
+        assert_eq!(row["buildNotSetUp"], arko_ui::settings::updates::NOT_SET_UP);
         let set_up = updates_row(None, &build(true, true, false));
         assert_eq!(set_up["buildNotSetUp"], Value::Null);
     }

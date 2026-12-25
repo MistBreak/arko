@@ -41,7 +41,7 @@ impl AppCoordinator {
                 ) =>
             {
                 act(arko_ui::content::split_view::maxed_out_toast(
-                    &need_window()?,
+                    &need_window()?
                 ))
             }
             cmd @ (Command::OpenSplitPane | Command::OpenSplitPaneBelow) => {

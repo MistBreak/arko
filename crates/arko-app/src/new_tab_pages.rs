@@ -522,8 +522,7 @@ impl AppCoordinator {
                 entries.len() == 2
                     && crate::tab_offers::is_chromium_new_tab_page(&entries[0].url)
                     && entries[1].current
-                    && (!blank_without_counter
-                        || entries[1].url == arko_state::tabs::BLANK_ADDRESS)
+                    && (!blank_without_counter || entries[1].url == arko_state::tabs::BLANK_ADDRESS)
             });
         if matched {
             self.bridge.lock().set_home_over_new_tab(tab, None);

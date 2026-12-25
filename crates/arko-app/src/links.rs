@@ -1677,9 +1677,9 @@ mod tests {
                         arko_ui::settings::SettingsDestination::from_section("passwords", None)
                     ),
                     ShellEffect::open_settings(None),
-                    ShellEffect::open_settings(Some(
-                        arko_ui::settings::SettingsDestination::pane(Pane::Appearance)
-                    )),
+                    ShellEffect::open_settings(Some(arko_ui::settings::SettingsDestination::pane(
+                        Pane::Appearance
+                    ))),
                     ShellEffect::open_settings(
                         arko_ui::settings::SettingsDestination::from_section("webEngine", None)
                     ),
@@ -1780,9 +1780,9 @@ mod tests {
             assert_eq!(
                 opened,
                 [
-                    ShellEffect::open_settings(Some(
-                        arko_ui::settings::SettingsDestination::pane(Pane::Advanced)
-                    )),
+                    ShellEffect::open_settings(Some(arko_ui::settings::SettingsDestination::pane(
+                        Pane::Advanced
+                    ))),
                     ShellEffect::open_settings(
                         arko_ui::settings::SettingsDestination::from_section(
                             "passwords",
@@ -1868,19 +1868,17 @@ mod tests {
             let _scope = crate::control_scope::ControlScope::isolated();
             let app = app(tabs_in_main_windows());
             app.dispatch_action(Action::SetAirTraffic {
-                config: arko_state::air_traffic::AirTrafficConfig::from_value(
-                    &serde_json::json!({
-                        "version": 2,
-                        "rules": [{
-                            "id": "r1",
-                            "enabled": true,
-                            "from": null,
-                            "when": {"kind": "site", "host": "rule.test"},
-                            "open": "window",
-                            "profileId": null
-                        }]
-                    }),
-                ),
+                config: arko_state::air_traffic::AirTrafficConfig::from_value(&serde_json::json!({
+                    "version": 2,
+                    "rules": [{
+                        "id": "r1",
+                        "enabled": true,
+                        "from": null,
+                        "when": {"kind": "site", "host": "rule.test"},
+                        "open": "window",
+                        "profileId": null
+                    }]
+                })),
             })
             .unwrap();
             let private = app

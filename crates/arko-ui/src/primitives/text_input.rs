@@ -4862,7 +4862,10 @@ mod tests {
         let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Option<String>>::new()));
 
         for (engine, expected) in [
-            (Some("https://mistbreak.github.io/arko/"), Some("https://mistbreak.github.io/arko/")),
+            (
+                Some("https://mistbreak.github.io/arko/"),
+                Some("https://mistbreak.github.io/arko/"),
+            ),
             (Some(""), None),
             (None, Some("from gpui")),
         ] {
@@ -5109,7 +5112,10 @@ mod tests {
             .send(Some("https://mistbreak.github.io/arko/".to_owned()))
             .ok();
         cx.run_until_parked();
-        assert_eq!(*submitted.borrow(), vec!["https://mistbreak.github.io/arko/".to_owned()]);
+        assert_eq!(
+            *submitted.borrow(),
+            vec!["https://mistbreak.github.io/arko/".to_owned()]
+        );
 
         input.update_in(cx, |i, window, cx| i.paste(&Paste, window, cx));
         input.update_in(cx, |i, window, cx| i.submit(&Submit, window, cx));

@@ -344,11 +344,7 @@ fn close_in(
     let warning = crate::close_warnings::may_warn(&action)
         .then(|| {
             state
-                .reduce(
-                    action.clone(),
-                    arko_state::store::now_ms(),
-                    c.store().ids(),
-                )
+                .reduce(action.clone(), arko_state::store::now_ms(), c.store().ids())
                 .ok()
                 .and_then(|(next, _)| crate::close_warnings::warning_for(&state, &next, &action))
         })

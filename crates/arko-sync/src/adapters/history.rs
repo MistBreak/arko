@@ -220,8 +220,7 @@ impl Adapter for HistoryAdapter {
         let Some(history) = state.history_of(&self.profile).cloned() else {
             return false;
         };
-        let Some(plan) = plan_apply(&history, visible, changed, arko_state::store::now_ms())
-        else {
+        let Some(plan) = plan_apply(&history, visible, changed, arko_state::store::now_ms()) else {
             return false;
         };
         if plan.updates.is_empty() {

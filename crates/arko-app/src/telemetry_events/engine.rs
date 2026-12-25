@@ -94,11 +94,7 @@ impl AppCoordinator {
                 };
                 if let Some(fcp) = crate::launch_journey::fcp_of(&message.json) {
                     crate::launch_journey::note_fcp(id.as_str(), fcp);
-                    arko_telemetry::journeys::mark(
-                        id.as_str(),
-                        arko_telemetry::journeys::FCP,
-                        fcp,
-                    );
+                    arko_telemetry::journeys::mark(id.as_str(), arko_telemetry::journeys::FCP, fcp);
                 }
                 if let Some(shown) = crate::launch_journey::shown_of(&message.json) {
                     arko_telemetry::journeys::mark(

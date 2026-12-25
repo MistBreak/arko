@@ -403,8 +403,7 @@ fn a_folder_taller_than_the_window_unfolds_at_the_old_apps_pace(cx: &mut TestApp
     });
     let travel_now = |t: f32| {
         crate::sidebar::group_list::motion::FOLD_CURVE.ease(
-            (t / arko_theme::motion::duration::ms(crate::sidebar::group_list::motion::FOLD))
-                as f64,
+            (t / arko_theme::motion::duration::ms(crate::sidebar::group_list::motion::FOLD)) as f64,
         ) as f32
     };
     let film = nested_film(cx, "big unfold", world, Folds::Outer, false);

@@ -316,9 +316,8 @@ fn a_test_instance_runs_commands_with_its_own_home() {
     );
     assert_eq!(get("ARKO_CLI_HOME").as_deref(), Some("/scratch/cli"));
     assert!(
-        env.iter().all(|(k, _)| !k.starts_with("ARKO_")
-            || k == "ARKO_DATA_DIR"
-            || k == "ARKO_CLI_HOME")
+        env.iter()
+            .all(|(k, _)| !k.starts_with("ARKO_") || k == "ARKO_DATA_DIR" || k == "ARKO_CLI_HOME")
     );
 }
 

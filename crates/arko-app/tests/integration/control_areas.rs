@@ -219,10 +219,7 @@ fn splits_answer_like_the_old_socket() {
     );
     assert_eq!(
         rig.error("splits.create", json!({ "tabs": [a.as_str(), "nope"] })),
-        err(
-            "no_window",
-            "There's no tab nope the arko command can use."
-        )
+        err("no_window", "There's no tab nope the arko command can use.")
     );
     let made = rig.result(
         "splits.create",

@@ -65,12 +65,10 @@ fn send(coordinator: &Weak<AppCoordinator>, access: DesktopAccess) -> bool {
     let Some(coordinator) = coordinator.upgrade() else {
         return false;
     };
-    coordinator.effect(ShellEffect::DisplayOptions(
-        arko_ui::look::DisplayOptions {
-            increase_contrast: access.increase_contrast,
-            ..crate::platform::system_contrast::display_options()
-        },
-    ));
+    coordinator.effect(ShellEffect::DisplayOptions(arko_ui::look::DisplayOptions {
+        increase_contrast: access.increase_contrast,
+        ..crate::platform::system_contrast::display_options()
+    }));
     coordinator.effect(ShellEffect::SystemReduceMotion(access.reduce_motion));
     true
 }

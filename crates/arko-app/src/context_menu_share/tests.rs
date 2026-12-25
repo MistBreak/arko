@@ -81,10 +81,7 @@ fn each_kind_of_page_share_becomes_one_item() {
         ),
         None
     );
-    assert_eq!(
-        plan(&json!({ "kind": "page" }), "arko://history", ""),
-        None
-    );
+    assert_eq!(plan(&json!({ "kind": "page" }), "arko://history", ""), None);
     let staged = stage(&[1, 2, 3]);
     assert_eq!(
         plan(

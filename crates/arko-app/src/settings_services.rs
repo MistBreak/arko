@@ -1306,10 +1306,8 @@ mod tests {
 
     #[test]
     fn site_replies_lose_their_settings_envelope() {
-        let site = SettingsQuery::Site(
-            arko_state::ProfileId::from("p"),
-            "https://a.example".into(),
-        );
+        let site =
+            SettingsQuery::Site(arko_state::ProfileId::from("p"), "https://a.example".into());
         let wrapped = serde_json::json!({ "settings": { "location": { "value": "ask", "isDefault": true } } });
         assert_eq!(
             super::shaped_reply(&site, wrapped),

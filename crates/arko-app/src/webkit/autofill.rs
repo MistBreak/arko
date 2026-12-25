@@ -283,9 +283,9 @@ impl AppCoordinator {
             let state = self.store().snapshot();
             if let Some(listed) = state.tab(tab.as_str()) {
                 let destination = match target.kind {
-                    Kind::Address => arko_ui::settings::SettingsDestination::addresses(
-                        listed.profile_id.clone(),
-                    ),
+                    Kind::Address => {
+                        arko_ui::settings::SettingsDestination::addresses(listed.profile_id.clone())
+                    }
                     Kind::Card => {
                         arko_ui::settings::SettingsDestination::cards(listed.profile_id.clone())
                     }

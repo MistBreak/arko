@@ -32,10 +32,7 @@ fn a_launch_from_the_browsers_own_install_folder_is_its_own_code_across_an_updat
         ("/usr/lib/arko/chrome", "/usr/lib/arko/arko"),
         ("/usr/lib/arko/arko (deleted)", "/usr/lib/arko/arko"),
         ("/opt/arko/lib/arko/arko", "/opt/arko/lib/arko/chrome"),
-        (
-            "/home/a/build/arko_app-1f2e",
-            "/home/a/build/arko_app-1f2e",
-        ),
+        ("/home/a/build/arko_app-1f2e", "/home/a/build/arko_app-1f2e"),
     ];
     for (own, peer) in ours {
         assert!(launched_from_own_install(own, peer), "{own} {peer}");
@@ -51,10 +48,7 @@ fn a_launch_from_the_browsers_own_install_folder_is_its_own_code_across_an_updat
         ("/usr/lib/arko/arko", "/usr/lib/arko/sub/arko"),
         ("/usr/lib/arko/arko", "arko"),
         ("arko (deleted)", "arko"),
-        (
-            "/home/a/build/arko_app-1f2e",
-            "/home/a/build/arko_app-9c8d",
-        ),
+        ("/home/a/build/arko_app-1f2e", "/home/a/build/arko_app-9c8d"),
     ];
     for (own, peer) in strangers {
         assert!(!launched_from_own_install(own, peer), "{own} {peer}");

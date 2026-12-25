@@ -625,9 +625,7 @@ pub fn reopen_after_refused_install(
     {
         Ok(()) => {
             arko_telemetry::counts::count("windows_update_refused_reopens");
-            log::info!(
-                "[updater] Arko reopens once it has quit, since the installer didn't start"
-            );
+            log::info!("[updater] Arko reopens once it has quit, since the installer didn't start");
         }
         Err(problem) => {
             arko_telemetry::counts::count("windows_update_refused_reopen_failures");

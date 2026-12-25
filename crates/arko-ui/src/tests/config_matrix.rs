@@ -2168,8 +2168,7 @@ fn seeded_browser(cx: &mut Cx, dir: &Path) -> Browser {
         .first()
         .cloned()
         .expect("seed has a window");
-    let store =
-        arko_state::BrowserStore::in_memory(state, arko_state::IdGen::with_launch("mock"));
+    let store = arko_state::BrowserStore::in_memory(state, arko_state::IdGen::with_launch("mock"));
     let host = crate::mock::MockUiHost::new(std::sync::Arc::new(store));
     host.set_menu_pick(Some(None));
     cx.update(crate::bind_global_keybindings);

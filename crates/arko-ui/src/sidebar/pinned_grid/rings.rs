@@ -52,9 +52,7 @@ pub(super) fn folder_drop_ring(c: &Chrome, head: &TabId, shown: f32) -> AnyEleme
         .top(px(-FOLDER_RING_OUTSET))
         .right(px(-FOLDER_RING_OUTSET))
         .bottom(px(-FOLDER_RING_OUTSET))
-        .rounded(px(
-            arko_theme::tokens::radius::pinned() + FOLDER_RING_OUTSET
-        ))
+        .rounded(px(arko_theme::tokens::radius::pinned() + FOLDER_RING_OUTSET))
         .continuous_corners()
         .border(px(FOLDER_RING_WIDTH))
         .border_color(tokens.drop_mark)

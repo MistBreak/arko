@@ -103,22 +103,21 @@ impl PanelText {
         let group = roles.group_fill.over(roles.panel);
         let tinted_panel = theme_color(tinted_panel).opaque();
         let card = theme_color(card);
-        let foreground =
-            |ink: arko_theme::RgbaColor, base, surfaces: &[arko_theme::RgbaColor]| {
-                if ink != base && !high_contrast {
-                    return hsla(ink);
-                }
-                let floor = if high_contrast { 7. } else { 4.6 };
-                let candidate = (0..=16)
-                    .map(|step| ink.mix(roles.text_primary, step as f32 / 16.))
-                    .find(|color| {
-                        surfaces
-                            .iter()
-                            .all(|surface| color.over(*surface).contrast_ratio(*surface) >= floor)
-                    })
-                    .unwrap_or(roles.text_primary);
-                hsla(candidate)
-            };
+        let foreground = |ink: arko_theme::RgbaColor, base, surfaces: &[arko_theme::RgbaColor]| {
+            if ink != base && !high_contrast {
+                return hsla(ink);
+            }
+            let floor = if high_contrast { 7. } else { 4.6 };
+            let candidate = (0..=16)
+                .map(|step| ink.mix(roles.text_primary, step as f32 / 16.))
+                .find(|color| {
+                    surfaces
+                        .iter()
+                        .all(|surface| color.over(*surface).contrast_ratio(*surface) >= floor)
+                })
+                .unwrap_or(roles.text_primary);
+            hsla(candidate)
+        };
         let label = roles.text_primary.with_alpha(roles.text_primary.a * 0.85);
         Self {
             label: if high_contrast {

@@ -602,8 +602,7 @@ fn downloads_at_the_window_corner_keep_their_rounded_edge(cx: &mut TestAppContex
         assert!(arrow_triangle(&browser, cx).is_none());
         assert!(panel.left() <= button.center().x && panel.right() >= button.center().x);
         assert!(
-            (f32::from(button.top() - panel.bottom()) - arko_theme::layout::panel::ROW_INSET)
-                .abs()
+            (f32::from(button.top() - panel.bottom()) - arko_theme::layout::panel::ROW_INSET).abs()
                 <= 0.5
         );
         assert!(

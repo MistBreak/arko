@@ -378,11 +378,7 @@ impl GithubAuth {
             ));
         }
         self.pending_save = None;
-        arko_telemetry::counts::add_for(
-            pending.consent.as_ref(),
-            "live_github_token_refreshes",
-            1,
-        );
+        arko_telemetry::counts::add_for(pending.consent.as_ref(), "live_github_token_refreshes", 1);
         Ok(Some(pending.tokens))
     }
 }

@@ -10,8 +10,7 @@ use crate::mock::HostCall;
 use crate::msg::Msg;
 
 fn scratch_dir(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("arko-ui-file-drop-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("arko-ui-file-drop-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::canonicalize(dir).unwrap()

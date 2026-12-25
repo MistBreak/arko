@@ -37,7 +37,11 @@ mod tests {
 
     #[test]
     fn hands_off_the_normalized_link_so_spaces_never_reach_the_opener() {
-        let parsed = super::external_link("  https://mistbreak.github.io/arko/a b ").map(|u| u.to_string());
-        assert_eq!(parsed.as_deref(), Some("https://mistbreak.github.io/arko/a%20b"));
+        let parsed =
+            super::external_link("  https://mistbreak.github.io/arko/a b ").map(|u| u.to_string());
+        assert_eq!(
+            parsed.as_deref(),
+            Some("https://mistbreak.github.io/arko/a%20b")
+        );
     }
 }

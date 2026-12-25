@@ -754,10 +754,7 @@ mod tests {
         };
 
         let hangs_up = serve(false);
-        assert_eq!(
-            leave_for_later(&config, Some(&queue), "Another Arko"),
-            None
-        );
+        assert_eq!(leave_for_later(&config, Some(&queue), "Another Arko"), None);
         finish(hangs_up);
         assert_eq!(
             take_queued(&queue),

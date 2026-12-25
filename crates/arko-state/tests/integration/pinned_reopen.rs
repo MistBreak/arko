@@ -466,10 +466,7 @@ fn popping_out_a_shared_top_app_keeps_the_tile_and_page_independent() {
     assert_eq!(w.state.tabs[&home].page.navigation(), Some(HOME));
     assert_eq!(copy_in(&w, &first, HOME), Some(mirror.clone()));
     assert_eq!(w.state.tabs[&mirror].url, HOME);
-    assert_eq!(
-        arko_state::pin_share::live_page_of(&w.state, &mirror),
-        home
-    );
+    assert_eq!(arko_state::pin_share::live_page_of(&w.state, &mirror), home);
     close(&mut w, &live);
     assert_eq!(copy_in(&w, &win, HOME), Some(home));
     assert!(!w.state.tabs.values().any(|t| t.url == current));

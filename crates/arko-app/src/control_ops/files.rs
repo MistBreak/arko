@@ -216,15 +216,21 @@ fn arm(
                 let live = now(c);
                 let Some(live_tab) = live.tab(tab) else {
                     record(arms.drop_new(&id, now_seconds()).finish().1);
-                    return done(Err(no_window("The tab closed while Arko armed it, so nothing is armed.")));
+                    return done(Err(no_window(
+                        "The tab closed while Arko armed it, so nothing is armed.",
+                    )));
                 };
                 if expected_window.as_deref() != Some(live_tab.window_id.as_str()) {
                     record(arms.drop_new(&id, now_seconds()).finish().1);
-                    return done(Err(refused("The tab moved to another window while Arko armed it, so nothing is armed.")));
+                    return done(Err(refused(
+                        "The tab moved to another window while Arko armed it, so nothing is armed.",
+                    )));
                 }
                 if kind == Kind::Upload && c.tab_document(&TabId::new(tab)) != expected_document {
                     record(arms.drop_new(&id, now_seconds()).finish().1);
-                    return done(Err(refused("The tab navigated while Arko armed it, so nothing is armed.")));
+                    return done(Err(refused(
+                        "The tab navigated while Arko armed it, so nothing is armed.",
+                    )));
                 }
             }
             let field = match kind {

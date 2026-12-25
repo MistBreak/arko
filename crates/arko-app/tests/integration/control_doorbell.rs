@@ -152,8 +152,7 @@ struct Client {
 
 impl Client {
     fn open(rig: &Rig) -> Self {
-        let stream =
-            UnixStream::connect(rig.dir.path().join("ArkoControl.sock")).expect("connect");
+        let stream = UnixStream::connect(rig.dir.path().join("ArkoControl.sock")).expect("connect");
         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
         let writer = stream.try_clone().expect("clone");
         let (send, lines) = std::sync::mpsc::channel();

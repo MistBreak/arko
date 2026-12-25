@@ -128,7 +128,11 @@ fn write_choice(root: &Path, color: ProfileColor, dark: bool) {
     }
     let legacy_phone_icons = root.join("apps/phone/assets/appIcons");
     if legacy_phone_icons.exists() {
-        write_png(&legacy_phone_icons.join(format!("{id}.png")), &picture, true);
+        write_png(
+            &legacy_phone_icons.join(format!("{id}.png")),
+            &picture,
+            true,
+        );
     }
 
     let launcher = root.join("packages/phone/android/res-launcher");

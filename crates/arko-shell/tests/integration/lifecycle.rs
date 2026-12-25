@@ -665,14 +665,16 @@ fn hostile_thrown_object_in_subscriber_still_delivers_to_later_views_in_order(
 ) {
     let order: Arc<Mutex<Vec<String>>> = Arc::default();
     let seen = order.clone();
-    let module = HostModule::new("arko/bus")
-        .event("ping", "number")
-        .sync_fn("record", Signature::new(), move |args| {
+    let module = HostModule::new("arko/bus").event("ping", "number").sync_fn(
+        "record",
+        Signature::new(),
+        move |args| {
             if let Some(tag) = args.first().and_then(|v| v.as_str()) {
                 seen.lock().push(tag.to_owned());
             }
             Ok(json!(null))
-        });
+        },
+    );
     let runtime = spawn(
         config(&[
             (

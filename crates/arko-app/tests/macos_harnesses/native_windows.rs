@@ -397,9 +397,7 @@ mod macos {
     }
 
     fn window_switcher_titles(run: &mut Run) {
-        use arko_app::window_roles::{
-            accessibility_title_of, describe_browser_window, subrole_of,
-        };
+        use arko_app::window_roles::{accessibility_title_of, describe_browser_window, subrole_of};
         let name = |window: *mut AnyObject, title: &str| unsafe {
             let _: () = msg_send![window, setTitle: &*NSString::from_str(title)];
         };

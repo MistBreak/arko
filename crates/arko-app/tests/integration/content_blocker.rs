@@ -856,10 +856,7 @@ impl RestoredLaunch {
             .any(|call| matches!(call, MockCall::Evaluate(_, code) if code.contains(marker)))
     }
 
-    fn releases(
-        &self,
-        profile: arko_engine::EngineProfileId,
-    ) -> Vec<arko_engine::ProfileCommand> {
+    fn releases(&self, profile: arko_engine::EngineProfileId) -> Vec<arko_engine::ProfileCommand> {
         self.engine
             .calls()
             .into_iter()

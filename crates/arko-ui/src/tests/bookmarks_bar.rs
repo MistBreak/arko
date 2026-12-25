@@ -730,11 +730,8 @@ fn bookmark_all_tabs_stays_at_the_window_corner_from_a_lower_split_pane(cx: &mut
     use crate::bookmarks_bar::dialog::RIGHT_INSET;
     let case = "Bookmark All Tabs from the lower pane";
     let _clock = SteppedClock::start();
-    let (browser, [_, lower]) = split_two(
-        cx,
-        arko_state::model::Orientation::Vertical,
-        toolbar_star(),
-    );
+    let (browser, [_, lower]) =
+        split_two(cx, arko_state::model::Orientation::Vertical, toolbar_star());
     seed(&browser);
     let split = browser.drawn(cx, "split-view");
     browser.activate_tab(cx, &lower);

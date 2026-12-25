@@ -476,11 +476,10 @@ impl UserScripts {
             coordinator: Arc::downgrade(coordinator),
         });
         let weak = Arc::downgrade(coordinator);
-        let started = crate::counted::thread_under(
-            "arko-user-scripts",
-            crate::counted::token(),
-            move || worker(shared, watcher, weak),
-        );
+        let started =
+            crate::counted::thread_under("arko-user-scripts", crate::counted::token(), move || {
+                worker(shared, watcher, weak)
+            });
         if let Err(problem) = started {
             log::warn!("[scripts] the Scripts watcher couldn't start: {problem}");
         }

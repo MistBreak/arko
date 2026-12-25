@@ -132,8 +132,7 @@ pub fn clean_id(raw: &str) -> Option<String> {
 }
 
 pub fn runs_script(state: &BrowserState, url: &str) -> bool {
-    let resolved =
-        arko_state::omnibox::url::resolve_input(url, &state.default_search_engine().url);
+    let resolved = arko_state::omnibox::url::resolve_input(url, &state.default_search_engine().url);
     crate::links::runs_javascript(url) || crate::links::runs_javascript(&resolved)
 }
 

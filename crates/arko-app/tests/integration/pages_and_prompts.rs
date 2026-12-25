@@ -496,8 +496,7 @@ fn a_window_with_tabs_stays_open_while_its_warning_is_unanswered() {
     );
     h.app
         .dispatch_action(Action::UpdateSettings {
-            patch: arko_state::settings::SettingsPatch::new()
-                .set("warnBeforeClosingWindow", false),
+            patch: arko_state::settings::SettingsPatch::new().set("warnBeforeClosingWindow", false),
             from_sync: false,
         })
         .unwrap();
@@ -532,8 +531,7 @@ fn a_window_whose_page_asks_before_closing_stays_or_goes_on_the_answer() {
     h.engine.set_asks_before_leaving(live, true).unwrap();
     h.app
         .dispatch_action(Action::UpdateSettings {
-            patch: arko_state::settings::SettingsPatch::new()
-                .set("warnBeforeClosingWindow", false),
+            patch: arko_state::settings::SettingsPatch::new().set("warnBeforeClosingWindow", false),
             from_sync: false,
         })
         .unwrap();

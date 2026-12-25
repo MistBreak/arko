@@ -278,8 +278,7 @@ impl AppCoordinator {
         let now = self.clock_now();
         let shown = self.bridge.lock().file_icons.drawn(key, request, icon, now);
         if shown {
-            self.signal
-                .emit(arko_ui::host_data::HostTopics::FILE_ICONS);
+            self.signal.emit(arko_ui::host_data::HostTopics::FILE_ICONS);
         }
     }
 

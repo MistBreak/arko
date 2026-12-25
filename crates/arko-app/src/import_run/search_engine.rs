@@ -47,11 +47,7 @@ impl AppCoordinator {
         &self,
         engine: Option<ImportedSearchEngine>,
         first_setup: bool,
-    ) -> (
-        &'static str,
-        Option<arko_ui::host_data::EngineNotice>,
-        bool,
-    ) {
+    ) -> (&'static str, Option<arko_ui::host_data::EngineNotice>, bool) {
         use arko_state::omnibox::engines::{all_engines, built_in_engines, engine_by_id};
         use arko_ui::host_data::{EngineChoice, EngineNotice};
         let Some(engine) = engine else {

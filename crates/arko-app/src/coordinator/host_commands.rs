@@ -463,9 +463,7 @@ impl AppCoordinator {
         };
         match result {
             Ok(()) => self.reload_accepted(&tab),
-            Err(arko_engine::EngineError::Failed(message))
-                if message.contains("still opening") =>
-            {
+            Err(arko_engine::EngineError::Failed(message)) if message.contains("still opening") => {
                 self.bridge.lock().defer_reload(&tab, ignore_cache);
             }
             Err(problem) if problem.is_gone() => {

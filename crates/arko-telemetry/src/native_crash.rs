@@ -1290,8 +1290,7 @@ mod tests {
 
     #[test]
     fn a_browser_crash_sends_the_fatal_places_and_the_posted_task_after_the_crash() {
-        let header =
-            json!({"app_version": "0.3.0", "build_version": "42", "bundleID": "dev.arko"});
+        let header = json!({"app_version": "0.3.0", "build_version": "42", "bundleID": "dev.arko"});
         let body = json!({
             "procPath": "/Applications/Arko.app/Contents/MacOS/Arko",
             "exception": {"type": "EXC_BREAKPOINT", "signal": "SIGTRAP"},
@@ -1367,8 +1366,7 @@ mod tests {
     }
 
     fn browser_crash_with_note(note: &str) -> Report {
-        let header =
-            json!({"app_version": "0.3.0", "build_version": "42", "bundleID": "dev.arko"});
+        let header = json!({"app_version": "0.3.0", "build_version": "42", "bundleID": "dev.arko"});
         let body = json!({
             "procPath": "/Applications/Arko.app/Contents/MacOS/Arko",
             "exception": {"type": "EXC_CRASH", "signal": "SIGABRT"},
@@ -1416,8 +1414,7 @@ mod tests {
 
     #[test]
     fn appkit_layout_loop_exception_in_asi_is_classified_even_without_a_layout_note() {
-        let header =
-            json!({"app_version": "0.3.0", "build_version": "42", "bundleID": "dev.arko"});
+        let header = json!({"app_version": "0.3.0", "build_version": "42", "bundleID": "dev.arko"});
         let body = json!({
             "procPath": "/Applications/Arko.app/Contents/MacOS/Arko",
             "exception": {"type": "EXC_BREAKPOINT", "signal": "SIGTRAP"},

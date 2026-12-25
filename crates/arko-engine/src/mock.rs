@@ -2867,7 +2867,10 @@ mod tests {
         );
         let info = engine.tab_info(tab).unwrap();
         assert_eq!(info.url, "https://mistbreak.github.io/arko/start");
-        assert_eq!(info.committed_origin.as_deref(), Some("https://mistbreak.github.io/arko"));
+        assert_eq!(
+            info.committed_origin.as_deref(),
+            Some("https://mistbreak.github.io/arko")
+        );
         assert!(!info.loading);
         assert_eq!(
             engine.security_info(tab).unwrap().level,

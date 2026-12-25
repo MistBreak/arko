@@ -29,13 +29,8 @@ impl ShellBackend for Shell {
         window: &mut Window,
         cx: &mut App,
     ) -> futures::channel::oneshot::Receiver<usize> {
-        arko_ui::host::confirmation_prompt(
-            false,
-            &question.detail,
-            &question.leave,
-            &question.keep,
-        )
-        .show(window, cx, &question.title)
+        arko_ui::host::confirmation_prompt(false, &question.detail, &question.leave, &question.keep)
+            .show(window, cx, &question.title)
     }
 }
 

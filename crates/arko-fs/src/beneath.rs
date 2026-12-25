@@ -91,10 +91,7 @@ impl Folder {
         let info = kind_of(&fd)?;
         if info.st_mode & libc::S_IFMT != libc::S_IFDIR || info.st_uid != unsafe { libc::geteuid() }
         {
-            return Err(Error::new(
-                ErrorKind::InvalidData,
-                "not a folder Arko owns",
-            ));
+            return Err(Error::new(ErrorKind::InvalidData, "not a folder Arko owns"));
         }
         Ok(Folder { fd })
     }

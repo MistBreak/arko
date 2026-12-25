@@ -598,9 +598,6 @@ mod tests {
             json!({"version": 9, "settings": {"littleArkoOpensNewTabLinks": false}, "settingsMeta": {"chosen": ["littleArkoOpensNewTabLinks"], "inferred": []}}),
             9,
         );
-        assert_eq!(
-            kept["settings"]["littleArkoOpensNewTabLinks"],
-            json!(false)
-        );
+        assert_eq!(kept["settings"]["littleArkoOpensNewTabLinks"], json!(false));
     }
 }

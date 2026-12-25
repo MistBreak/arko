@@ -1937,7 +1937,11 @@ mod tests {
         assert_eq!(v2.engine.unsupported_ops(), 2);
         assert!(matches!(
             v2.engine
-                .fetch_icon(v2.profile, "https://mistbreak.github.io/arko/icon.png", 1024)
+                .fetch_icon(
+                    v2.profile,
+                    "https://mistbreak.github.io/arko/icon.png",
+                    1024
+                )
                 .block(),
             Err(EngineError::Unsupported(_))
         ));

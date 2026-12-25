@@ -24,22 +24,10 @@ pub fn home(command: Command) -> CommandHome {
 pub fn home_on(platform: arko_state::platform::Platform, command: Command) -> CommandHome {
     use Command::*;
     match command {
-        Quit
-        | ReopenClosedWindow
-        | RestoreClosed
-        | CopyDiagnostics
-        | CopyLastFreeze
-        | ResetNetwork
-        | VideoTour
-        | ReleaseNotes
-        | TaskManager
-        | CaretBrowsing
-        | EmailPageLocation
-        | MinimizeAll
-        | ArrangeInFront
-        | CaptureVisiblePage
-        | CaptureFullPage
-        | SearchWithLittleArko => CommandHome::App,
+        Quit | ReopenClosedWindow | RestoreClosed | CopyDiagnostics | CopyLastFreeze
+        | ResetNetwork | VideoTour | ReleaseNotes | TaskManager | CaretBrowsing
+        | EmailPageLocation | MinimizeAll | ArrangeInFront | CaptureVisiblePage
+        | CaptureFullPage | SearchWithLittleArko => CommandHome::App,
         Undo | Redo
             if arko_state::platform::PlatformProfile::for_os(platform)
                 .capabilities

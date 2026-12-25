@@ -2299,9 +2299,7 @@ impl SettingsWindowView {
                                 PANE_SYMBOL,
                                 PANE_TILE,
                                 crate::icon_picker::symbols::SymbolWeight::Semibold,
-                                crate::primitives::theme_bridge::hsla(
-                                    arko_theme::RgbaColor::WHITE,
-                                ),
+                                crate::primitives::theme_bridge::hsla(arko_theme::RgbaColor::WHITE),
                             )),
                     )
                     .child(pane.label());

@@ -870,8 +870,7 @@ fn tear_down(bus: &EventBus, requests: &PendingRequests, services: &PendingReque
         bus.close();
     });
     let mut released = 0;
-    if unsafe { ffi::arko_bridge_release_confirms(false, &mut released) } == ffi::OK
-        && released > 0
+    if unsafe { ffi::arko_bridge_release_confirms(false, &mut released) } == ffi::OK && released > 0
     {
         log::info!("kept {released} windows open that were waiting on a download answer");
     }
@@ -1236,13 +1235,7 @@ impl BrowserEngine for MacEngine {
         }
         let mut window = 0;
         let status = unsafe {
-            ffi::arko_bridge_window_create(
-                frame.x,
-                frame.y,
-                frame.width,
-                frame.height,
-                &mut window,
-            )
+            ffi::arko_bridge_window_create(frame.x, frame.y, frame.width, frame.height, &mut window)
         };
         if status != ffi::OK {
             return Err(status_error(status, || EngineError::NotStarted));
@@ -1592,9 +1585,8 @@ impl BrowserEngine for MacEngine {
             .live_object()
             .ok_or_else(|| EngineError::bad_argument("page views must come from the engine"))?;
         let mut frame = PageFrame::default();
-        let status = unsafe {
-            ffi::arko_bridge_page_frame(view, &mut frame.mark, &mut frame.widget_hidden)
-        };
+        let status =
+            unsafe { ffi::arko_bridge_page_frame(view, &mut frame.mark, &mut frame.widget_hidden) };
         if status != ffi::OK {
             return Err(status_error(status, || {
                 EngineError::bad_argument("that isn't a view")
@@ -1897,8 +1889,7 @@ mod hosted {
         }
 
         pub fn attached_count(&self) -> usize {
-            usize::try_from(unsafe { ffi::arko_bridge_hosted_window_count() })
-                .unwrap_or(usize::MAX)
+            usize::try_from(unsafe { ffi::arko_bridge_hosted_window_count() }).unwrap_or(usize::MAX)
         }
 
         pub fn uninstall(self) -> EngineResult<u64> {

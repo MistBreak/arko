@@ -139,8 +139,7 @@ pub fn page(rows: Vec<Value>, params: &Value) -> Value {
     })
 }
 
-pub const STOPPED: &str =
-    "Control was turned off before Arko made the change, so nothing changed.";
+pub const STOPPED: &str = "Control was turned off before Arko made the change, so nothing changed.";
 
 pub struct EngineTarget {
     pub engine: Arc<dyn arko_engine::BrowserEngine>,

@@ -706,7 +706,8 @@ pub fn rule_sheet(
 
 pub const PASSKEYS_NOT_CONFIGURED: &str = "Passkeys aren't set up on this Mac. Set up iCloud Keychain or another passkey app in System Settings, then reopen Arko.";
 pub const PASSKEYS_NOT_DETERMINED: &str = "Allow Arko to use the passkeys saved on this Mac, from the Passwords app and other passkey apps, in WebKit and Chromium pages.";
-pub const PASSKEYS_DENIED: &str = "Off. Turn Arko on in System Settings › Privacy & Security › Passkeys Access for Web Browsers.";
+pub const PASSKEYS_DENIED: &str =
+    "Off. Turn Arko on in System Settings › Privacy & Security › Passkeys Access for Web Browsers.";
 pub const PASSKEYS_ALLOW: &str = "Allow Passkeys…";
 pub const PASSKEYS_OPEN_SETTINGS: &str = "Open System Settings";
 pub const PASSKEYS_SETTINGS_URL: &str = "x-apple.systempreferences:com.apple.preference.security";

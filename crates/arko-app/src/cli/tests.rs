@@ -244,7 +244,10 @@ fn urls_switches_and_launch_services_noise_are_sorted() {
         ],
         &[("HOME", "/Users/x")],
     );
-    assert_eq!(config.open_urls, ["https://mistbreak.github.io/arko", "arko://settings"]);
+    assert_eq!(
+        config.open_urls,
+        ["https://mistbreak.github.io/arko", "arko://settings"]
+    );
     assert_eq!(
         config.switches,
         ["--enable-logging=stderr", "--v=1", "plain"]
@@ -750,10 +753,7 @@ fn an_installed_linux_launch_keeps_the_earlier_linux_apps_chromium_profile_in_pl
         assert_eq!(installed.kept_engine_dir, Some(earlier.clone()));
         assert_eq!(installed.chromium_data_dir(), earlier);
         assert_eq!(installed.launch_options().user_data_dir, earlier);
-        assert_eq!(
-            installed.data_dir,
-            home_path.join(".local/share/arko-gpui")
-        );
+        assert_eq!(installed.data_dir, home_path.join(".local/share/arko-gpui"));
     } else {
         assert_eq!(installed.kept_engine_dir, None);
     }
@@ -900,7 +900,10 @@ fn single_argument_and_local_paths_become_file_urls() {
         &["--single-argument=https://mistbreak.github.io/arko/inline"],
         &[("HOME", "/Users/x")],
     );
-    assert_eq!(inline_url.open_urls, ["https://mistbreak.github.io/arko/inline"]);
+    assert_eq!(
+        inline_url.open_urls,
+        ["https://mistbreak.github.io/arko/inline"]
+    );
 
     let empty = config(&["--single-argument"], &[("HOME", "/Users/x")]);
     assert!(empty.open_urls.is_empty());

@@ -114,9 +114,7 @@ pub fn chosen_chrome_radius(tab_corners: Option<f64>, minimalism: bool) -> Optio
         .filter(|v| v.is_finite())
         .map(|v| v.clamp(0.0, arko_state::settings::TAB_CORNERS_MAX) as f32);
     chosen
-        .or_else(|| {
-            arko_theme::dev_tokens::value(arko_theme::dev_tokens::TokenSlot::RadiusChrome)
-        })
+        .or_else(|| arko_theme::dev_tokens::value(arko_theme::dev_tokens::TokenSlot::RadiusChrome))
         .or_else(|| arko_theme::theme_look::themed_radius("row"))
         .or(minimalism.then_some(MINIMALISM_CHROME_RADIUS))
 }
@@ -774,9 +772,8 @@ mod tests {
     #[test]
     fn each_glow_setting_lights_the_selected_row_like_the_old_surface_shadow() {
         use arko_theme::SelectedTabGlow;
-        let plum = arko_theme::profile_theme::ThemeFamily::Preset(
-            arko_theme::tokens::ProfileColor::Plum,
-        );
+        let plum =
+            arko_theme::profile_theme::ThemeFamily::Preset(arko_theme::tokens::ProfileColor::Plum);
         let dark = arko_theme::Theme::preset(plum, true);
         let light = arko_theme::Theme::preset(plum, false);
         let full = glow_shadows(dark.selected_tab_glow(SelectedTabGlow::Full));

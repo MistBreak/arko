@@ -1871,10 +1871,7 @@ fn arko_engine_urls_translate_to_chrome_scheme_for_chromium() {
             "view-source:chrome://version",
             "view-source:chrome://version",
         ),
-        (
-            "view-source:arko://version",
-            "view-source:chrome://version",
-        ),
+        ("view-source:arko://version", "view-source:chrome://version"),
         ("about:flags", "chrome://flags"),
         ("about:version", "chrome://version"),
         ("about:settings", "chrome://settings"),

@@ -1336,10 +1336,7 @@ fn negative_sanity_catches_missing_utility_promotion_demotion_and_intro_reuse() 
     let err = model
         .check_invariants()
         .expect_err("must reject Settings sitting below floating Little Arko");
-    assert!(
-        err.contains("strictly above floating Little Arko"),
-        "{err}"
-    );
+    assert!(err.contains("strictly above floating Little Arko"), "{err}");
 
     let mut demotion_model = WindowStackModel::new();
     demotion_model.step(Op::OpenLittleArko);

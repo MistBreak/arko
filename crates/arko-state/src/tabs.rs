@@ -572,10 +572,7 @@ mod tests {
             "https://a.example/x/?q=1",
             "https://a.example/x?q=1"
         ));
-        assert!(same_page_key(
-            "chrome://flags/#experiments",
-            "arko://flags"
-        ));
+        assert!(same_page_key("chrome://flags/#experiments", "arko://flags"));
         assert!(same_page_key(
             "https://a.example/x#one",
             "https://a.example/x#two"

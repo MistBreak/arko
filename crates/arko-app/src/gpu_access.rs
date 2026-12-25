@@ -431,9 +431,7 @@ fn watch_later(me: Weak<AppCoordinator>, generation: u64, delay: Duration) {
         let result = if app.is_shutting_down() {
             Check::Stop
         } else {
-            arko_telemetry::counts::counting_under(crate::counted::current_period(), || {
-                check(&app)
-            })
+            arko_telemetry::counts::counting_under(crate::counted::current_period(), || check(&app))
         };
         let mut bridge = app.bridge.lock();
         let gpu = &mut bridge.gpu_access;

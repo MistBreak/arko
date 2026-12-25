@@ -152,10 +152,8 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let paste = paste_extension_key_on(
-            arko_state::shortcuts::Platform::current(),
-            &event.keystroke,
-        );
+        let paste =
+            paste_extension_key_on(arko_state::shortcuts::Platform::current(), &event.keystroke);
         let typed = typeable_extension_key(&event.keystroke);
         if plain_enter(&event.keystroke) && self.extension_paste.holds_pending() {
             if let Some(tab) = self.extension_new_tab_taking_keys(window)

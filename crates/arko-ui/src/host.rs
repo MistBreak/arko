@@ -1454,8 +1454,7 @@ pub trait UiHost: Send + Sync + 'static {
         &self,
         id: &str,
         text: &str,
-    ) -> futures::channel::oneshot::Receiver<Vec<arko_state::omnibox::providers::ProviderRow>>
-    {
+    ) -> futures::channel::oneshot::Receiver<Vec<arko_state::omnibox::providers::ProviderRow>> {
         let _ = (id, text);
         let (answer, reply) = futures::channel::oneshot::channel();
         let _ = answer.send(Vec::new());
@@ -1777,10 +1776,7 @@ pub enum UtilityWindowKind {
 
 impl UtilityWindowKind {
     pub fn from_app_url(url: &str) -> Option<Self> {
-        let page = url
-            .strip_prefix("arko://")?
-            .split(['/', '?', '#'])
-            .next()?;
+        let page = url.strip_prefix("arko://")?.split(['/', '?', '#']).next()?;
         match page {
             "import" => Some(Self::Import),
             "onboarding" | "welcome" => Some(Self::Onboarding),

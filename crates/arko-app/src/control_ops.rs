@@ -709,10 +709,7 @@ pub(crate) mod tests {
         assert_eq!(openable_url(" "), Err("An empty URL.".into()));
         assert_eq!(openable_url("about:blank"), Ok("about:blank".into()));
         assert_eq!(openable_url("arko://newtab"), Ok(String::new()));
-        assert_eq!(
-            openable_url("arko://history"),
-            Ok("arko://history".into())
-        );
+        assert_eq!(openable_url("arko://history"), Ok("arko://history".into()));
         assert_eq!(
             openable_url("file:///tmp/a.html"),
             Ok("file:///tmp/a.html".into())

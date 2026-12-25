@@ -414,10 +414,7 @@ impl NativeViews {
             .filter(|pointer| release(**pointer, owner, cx))
             .count();
         if released > 0 {
-            arko_telemetry::counts::add(
-                "native_views_released_after_page_closed",
-                released as u64,
-            );
+            arko_telemetry::counts::add("native_views_released_after_page_closed", released as u64);
         }
     }
 

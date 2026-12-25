@@ -116,11 +116,7 @@ impl HostPolicy for AppPolicy {
         if is_unmodified_escape(coordinator.backend(), event) {
             return coordinator.handle_unclaimed_escape(window);
         }
-        coordinator.run_page_key(
-            window,
-            event,
-            arko_ui::keybindings::PageKeyReach::Unhandled,
-        )
+        coordinator.run_page_key(window, event, arko_ui::keybindings::PageKeyReach::Unhandled)
     }
 
     fn window_should_close(&self, window: EngineWindowId) -> bool {
@@ -733,8 +729,9 @@ impl AppCoordinator {
             "switchProfile" => arg.is_some_and(|profile| state.profile(profile).is_some()),
             "nextProfile" | "previousProfile" => state.profile_order.len() > 1,
             "findNext" | "findPrevious" => tab.is_some_and(|t| !t.live.find.query.is_empty()),
-            "togglePageEngine" => tab
-                .is_some_and(|t| arko_state::engines::switchable_engine(&state.settings, &t.url)),
+            "togglePageEngine" => {
+                tab.is_some_and(|t| arko_state::engines::switchable_engine(&state.settings, &t.url))
+            }
             "toggleAdaptiveDarkModeForSite" => tab.is_some_and(|t| {
                 arko_ui::site::model::adaptive_dark_offered(
                     state,

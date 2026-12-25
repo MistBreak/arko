@@ -528,7 +528,14 @@ fn save_bookmarks_streams_byte_for_byte_identical_json() {
     let bar = t1.bar();
     let folder = t1.add_folder(&ids, &bar, None, "Work", T0 + 1).unwrap();
     let b1 = t1
-        .add_url(&ids, &folder, None, "Arko", "https://mistbreak.github.io/arko/", T0 + 2)
+        .add_url(
+            &ids,
+            &folder,
+            None,
+            "Arko",
+            "https://mistbreak.github.io/arko/",
+            T0 + 2,
+        )
         .unwrap();
     let b2 = t1
         .add_url(&ids, &bar, None, "Rust", "https://rust-lang.org/", T0 + 3)

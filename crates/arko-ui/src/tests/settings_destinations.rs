@@ -781,10 +781,7 @@ fn submitting_settings_urls_from_the_command_bar_keeps_the_typed_destination(
     let handle = browser.handle.into();
     for (input, expected) in [
         ("chrome://settings", "arko://settings"),
-        (
-            "chrome://settings/appearance",
-            "arko://settings/appearance",
-        ),
+        ("chrome://settings/appearance", "arko://settings/appearance"),
         ("about:settings", "arko://settings"),
         ("about:settings/appearance", "arko://settings/appearance"),
         ("chrome://settings/cookies", "arko://settings/cookies"),

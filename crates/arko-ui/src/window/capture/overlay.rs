@@ -119,10 +119,10 @@ impl BrowserWindowView {
                 div()
                     .absolute()
                     .inset_0()
-                    .bg(crate::primitives::theme_bridge::hsla(
-                        arko_theme::tokens::media::BACKDROP,
-                    )
-                    .opacity(crate::primitives::tokens::opacity::MARKER)),
+                    .bg(
+                        crate::primitives::theme_bridge::hsla(arko_theme::tokens::media::BACKDROP)
+                            .opacity(crate::primitives::tokens::opacity::MARKER),
+                    ),
                 c,
             ))
             .children(scene.lens.map(|shown| lens(c, &scene.picture, shown, size)))

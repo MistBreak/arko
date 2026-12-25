@@ -101,13 +101,12 @@ pub(crate) fn existing_tab(
                     .is_none_or(|id| state.group_of(tab.id.as_str()).is_some_and(|g| &g.id == id))
         })
         .filter_map(|tab| {
-            let page = if tab.page.has_page()
-                || arko_state::pin_share::is_page_unloaded(state, &tab.id)
-            {
-                tab
-            } else {
-                arko_state::pin_share::holder_of(state, &tab.id).unwrap_or(tab)
-            };
+            let page =
+                if tab.page.has_page() || arko_state::pin_share::is_page_unloaded(state, &tab.id) {
+                    tab
+                } else {
+                    arko_state::pin_share::holder_of(state, &tab.id).unwrap_or(tab)
+                };
             (Some(&page.id) != opener && page.matches_link_target(url.as_str(), options.rewritten))
                 .then_some((tab, page))
         })

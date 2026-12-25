@@ -352,8 +352,7 @@ pub fn parse(
     );
     let instance = env(arko_engine::launch::INSTANCE_ENV);
     let allow_audio = arko_engine::launch::instance_flag(instance.as_deref(), "allowAudio");
-    let allow_occlusion =
-        arko_engine::launch::instance_flag(instance.as_deref(), "allowOcclusion");
+    let allow_occlusion = arko_engine::launch::instance_flag(instance.as_deref(), "allowOcclusion");
     let force_release_notes = flag_on(env(FORCE_RELEASE_NOTES_ENV))
         || arko_engine::launch::instance_flag(instance.as_deref(), "releaseNotes");
     let tab_freezing = arko_engine::launch::tab_freezing_from(

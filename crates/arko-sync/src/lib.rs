@@ -1289,11 +1289,7 @@ impl SyncEngine {
             self.reload_from_head();
         }
         if !self.setting_edits_saved() {
-            arko_telemetry::counts::add_for(
-                consent.as_ref(),
-                "sync_cycles_waiting_on_settings",
-                1,
-            );
+            arko_telemetry::counts::add_for(consent.as_ref(), "sync_cycles_waiting_on_settings", 1);
             self.schedule(Duration::from_millis(AFTER_EDIT_MS));
             return;
         }

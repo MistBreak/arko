@@ -2,9 +2,7 @@ use super::small_chrome::{
     SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT, bar_trailing,
     buttons_width,
 };
-use super::{
-    BAR_BUTTONS, KeepOnTopButton, LittleArkoWindowView, field_left, profile_button_shown,
-};
+use super::{BAR_BUTTONS, KeepOnTopButton, LittleArkoWindowView, field_left, profile_button_shown};
 use crate::content::toolbar::{FIELD_MIN_WIDTH, LittleExtensions};
 use crate::window::chrome::Chrome;
 use arko_theme::layout::LITTLE_ARKO_BAR_HEIGHT;

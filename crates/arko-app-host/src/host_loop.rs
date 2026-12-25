@@ -11,9 +11,9 @@ use std::thread::ThreadId;
 use std::time::Duration;
 
 use arko_engine::engine_api::{
-    ARKO_ENGINE_FD_READABLE, ARKO_ENGINE_FD_WRITABLE, ARKO_ENGINE_OK,
-    ARKO_ENGINE_SURFACE_WAYLAND, ARKO_ENGINE_SURFACE_X11, ArkoEngineApi, ArkoEngineDisplay,
-    DetachWindowFn, HostCallFn, PostTaskFn, SetDisplayDispatchFn, UnwatchFdFn, WatchFdFn,
+    ARKO_ENGINE_FD_READABLE, ARKO_ENGINE_FD_WRITABLE, ARKO_ENGINE_OK, ARKO_ENGINE_SURFACE_WAYLAND,
+    ARKO_ENGINE_SURFACE_X11, ArkoEngineApi, ArkoEngineDisplay, DetachWindowFn, HostCallFn,
+    PostTaskFn, SetDisplayDispatchFn, UnwatchFdFn, WatchFdFn,
 };
 use gpui_platform::{
     ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch, HostWaylandDisplay, NativeViewFrame,

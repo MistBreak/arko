@@ -2,9 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
 use crate::busy_tabs::CpuReading;
-use crate::child_cpu::{
-    argv_of, is_gpu_command, is_network_service_command, is_renderer_command,
-};
+use crate::child_cpu::{argv_of, is_gpu_command, is_network_service_command, is_renderer_command};
 
 #[derive(Clone, Copy)]
 struct Branch {

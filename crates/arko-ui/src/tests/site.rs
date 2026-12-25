@@ -1190,8 +1190,7 @@ fn the_adaptive_dark_site_limit_is_reported_without_changing_settings(cx: &mut T
     let browser = Browser::open(cx);
     browser.new_tab(cx, "https://new.example/");
     set_appearance(&browser, cx, "dark");
-    let sites: arko_state::sync_engine::IndexMap<_, _> = (0
-        ..arko_state::adaptive_dark::MAX_SITES)
+    let sites: arko_state::sync_engine::IndexMap<_, _> = (0..arko_state::adaptive_dark::MAX_SITES)
         .map(|i| (format!("s{i}.example"), true))
         .collect();
     browser.patch(

@@ -270,11 +270,7 @@ fn grouped_split_controls_keep_the_speaker_in_place_and_close_inside(cx: &mut Te
     let playing = browser.active();
     let shown = browser.new_tab(cx, "https://example.net/");
     let tabs = vec![playing.clone(), shown.clone()];
-    browser.split_tabs(
-        cx,
-        tabs.clone(),
-        arko_state::model::Orientation::Horizontal,
-    );
+    browser.split_tabs(cx, tabs.clone(), arko_state::model::Orientation::Horizontal);
     browser.activate_tab(cx, &shown);
     browser.act(
         cx,

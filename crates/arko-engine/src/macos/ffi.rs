@@ -189,11 +189,8 @@ unsafe extern "C" {
     pub fn arko_bridge_alert_take_away(request: u64) -> Status;
     pub fn arko_bridge_alert_describe(json: *const c_char, out_json: *mut *mut c_char) -> Status;
     pub fn arko_bridge_alert_dismiss(tag: *const c_char) -> Status;
-    pub fn arko_bridge_file_panel(
-        json: *const c_char,
-        window: *mut c_void,
-        request: u64,
-    ) -> Status;
+    pub fn arko_bridge_file_panel(json: *const c_char, window: *mut c_void, request: u64)
+    -> Status;
     pub fn arko_bridge_share(
         json: *const c_char,
         view: *mut c_void,

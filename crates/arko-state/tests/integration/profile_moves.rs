@@ -433,12 +433,8 @@ fn an_end_drop_into_another_profiles_pinned_rows_lands_after_its_rows() {
 fn sharing_spaces() -> (World, arko_state::WindowId, arko_state::ProfileId) {
     let mut s = World::new().state;
     let work = arko_state::ProfileId::new("work");
-    let mut p = arko_state::profiles::Profile::new(
-        work.clone(),
-        "Work",
-        arko_theme::ProfileColor::Plum,
-        0,
-    );
+    let mut p =
+        arko_state::profiles::Profile::new(work.clone(), "Work", arko_theme::ProfileColor::Plum, 0);
     p.share_top_apps = true;
     p.data_id = Some(arko_state::ProfileId::default_profile().to_string());
     std::sync::Arc::make_mut(&mut s.profiles).insert(work.clone(), std::sync::Arc::new(p));

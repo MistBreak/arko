@@ -303,9 +303,7 @@ fn chromium_styles_follow_frames_and_leave_with_the_extension() {
     assert_eq!(entries[1]["all_frames"], true);
     assert!(entries.iter().all(|entry| entry.get("css").is_none()));
     let core = &files[style_shim::STYLE_FILE];
-    assert!(
-        core.contains("data-arko-plugin-style") && core.contains("data-arko-plugin-style-id")
-    );
+    assert!(core.contains("data-arko-plugin-style") && core.contains("data-arko-plugin-style-id"));
     assert!(core.contains("\"plugin:p\""));
     assert!(core.contains("port.onDisconnect.addListener"));
     assert!(core.contains("else removeAll();"));

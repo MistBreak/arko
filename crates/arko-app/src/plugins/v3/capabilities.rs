@@ -315,9 +315,7 @@ pub(super) fn read_capabilities(value: Option<&Value>, problems: &mut Vec<String
     ];
     for key in caps.keys() {
         if !EXTRA_KNOWN.contains(&key.as_str()) && Capability::from_key(key).is_none() {
-            problems.push(format!(
-                "capabilities.{key} is not a capability Arko knows"
-            ));
+            problems.push(format!("capabilities.{key} is not a capability Arko knows"));
         }
     }
     let webview = match caps.get("webview") {

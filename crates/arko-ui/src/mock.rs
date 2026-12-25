@@ -311,8 +311,7 @@ type SidePanelRecord = (String, String, Option<Arc<Image>>, usize);
 pub struct HookAsk {
     pub id: String,
     pub text: String,
-    pub answer:
-        futures::channel::oneshot::Sender<Vec<arko_state::omnibox::providers::ProviderRow>>,
+    pub answer: futures::channel::oneshot::Sender<Vec<arko_state::omnibox::providers::ProviderRow>>,
 }
 
 pub struct SuggestionAsk {
@@ -330,6 +329,7 @@ pub struct Staged {
     pub official_installing: Vec<String>,
     pub open_at_login: Option<crate::host::LoginItemState>,
     pub app_icons: Vec<crate::host::AppIconChoice>,
+    pub current_app_icon: Option<String>,
     pub app_icon_note: Option<&'static str>,
     pub file_icons: HashMap<String, Arc<gpui::Image>>,
     pub calendar: Option<Arc<crate::live::CalendarView>>,
@@ -1385,6 +1385,15 @@ impl UiHost for MockUiHost {
 
     fn app_icons(&self) -> Vec<crate::host::AppIconChoice> {
         self.staged().app_icons
+    }
+
+    fn current_app_icon(&self) -> Option<String> {
+        self.staged().current_app_icon
+    }
+
+    fn set_app_icon(&self, id: String) {
+        self.recorded.lock().staged.current_app_icon = Some(id);
+        self.signal.emit(HostTopics::SYNC | HostTopics::APP_ICONS);
     }
 
     fn app_icon_note(&self) -> Option<&'static str> {
@@ -2854,8 +2863,7 @@ impl UiHost for MockUiHost {
         &self,
         id: &str,
         text: &str,
-    ) -> futures::channel::oneshot::Receiver<Vec<arko_state::omnibox::providers::ProviderRow>>
-    {
+    ) -> futures::channel::oneshot::Receiver<Vec<arko_state::omnibox::providers::ProviderRow>> {
         let (answer, reply) = futures::channel::oneshot::channel();
         self.recorded.lock().hook_asks.push(HookAsk {
             id: id.to_owned(),

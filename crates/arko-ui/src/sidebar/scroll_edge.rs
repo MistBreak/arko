@@ -71,13 +71,7 @@ impl EdgeFade {
         let to = if shown { 1.0 } else { 0.0 };
         Self {
             shown,
-            fade: Fade::over(
-                0.0,
-                to,
-                now,
-                still,
-                arko_theme::motion::SCROLL_EDGE_FADE_MS,
-            ),
+            fade: Fade::over(0.0, to, now, still, arko_theme::motion::SCROLL_EDGE_FADE_MS),
         }
     }
 

@@ -687,13 +687,10 @@ mod imp {
             let folder = Folder::open(&root).unwrap();
             let entry = root.join("arko.cmd");
             std::fs::write(&entry, b"original").unwrap();
-            let result = replace_checked(
-                &folder,
-                "arko.cmd",
-                b"original",
-                b"longer launcher",
-                || Err(io::ErrorKind::Interrupted.into()),
-            );
+            let result =
+                replace_checked(&folder, "arko.cmd", b"original", b"longer launcher", || {
+                    Err(io::ErrorKind::Interrupted.into())
+                });
             assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
             assert_eq!(std::fs::read(entry).unwrap(), b"original");
         }

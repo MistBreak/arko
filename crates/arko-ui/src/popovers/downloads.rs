@@ -836,8 +836,7 @@ pub fn flight(c: &Chrome, motion: &Motion, now: Instant) -> Option<AnyElement> {
     let t = motion.flight_progress(now)?;
     let flight = motion.flight.as_ref()?;
     let (w, h) = (c.layout.width, c.layout.height);
-    let right =
-        c.state.sidebar_side(c.window.id.as_str()) == arko_state::model::SidebarSide::Right;
+    let right = c.state.sidebar_side(c.window.id.as_str()) == arko_state::model::SidebarSide::Right;
     let sidebar = if c.layout.strip.is_none() {
         c.layout.sidebar.map_or(0.0, |s| s.w)
     } else {
@@ -1394,9 +1393,7 @@ mod tests {
         }
     }
 
-    fn floating(
-        layout: arko_state::model::EffectiveLayout,
-    ) -> crate::window::layout::ChromeLayout {
+    fn floating(layout: arko_state::model::EffectiveLayout) -> crate::window::layout::ChromeLayout {
         crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
             width: 1360.0,
             height: 860.0,

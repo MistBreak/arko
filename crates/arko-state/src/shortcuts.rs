@@ -1213,11 +1213,7 @@ mod tests {
             "command option n",
             "⌥⌘N",
         ] {
-            assert_eq!(
-                bound_to(query, Platform::Mac),
-                ["newLittleArko"],
-                "{query}"
-            );
+            assert_eq!(bound_to(query, Platform::Mac), ["newLittleArko"], "{query}");
         }
         for query in ["ctrl+tab", "ctrl tab", "control tab", "⌃⇥"] {
             assert_eq!(

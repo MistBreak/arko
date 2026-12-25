@@ -1155,10 +1155,7 @@ mod tests {
         );
         assert!(same_page("chrome://flags/#experiments", "arko://flags"));
         assert!(!same_page("chrome://settings/cookies", "arko://settings"));
-        assert!(!same_page(
-            "chrome://version",
-            "view-source:arko://version"
-        ));
+        assert!(!same_page("chrome://version", "view-source:arko://version"));
         assert!(!same_page("https://version/", "http://version/"));
         for input in [
             "about:blank",

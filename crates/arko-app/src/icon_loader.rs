@@ -290,9 +290,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn refresh_favicon_windows(&self) {
-        self.touch(arko_state::WindowId::new(
-            arko_ui::little_search::WINDOW_ID,
-        ));
+        self.touch(arko_state::WindowId::new(arko_ui::little_search::WINDOW_ID));
         for window in self.store.snapshot().window_order.iter() {
             self.touch(window.clone());
         }

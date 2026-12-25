@@ -257,11 +257,7 @@ mod tests {
             [900.0, 600.0]
         );
         assert_eq!(
-            interface_size(
-                arko_ui::settings::SETTINGS_SIZE,
-                1.5,
-                Some([1200.0, 900.0])
-            ),
+            interface_size(arko_ui::settings::SETTINGS_SIZE, 1.5, Some([1200.0, 900.0])),
             [1200.0, 900.0]
         );
         assert_eq!(

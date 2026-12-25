@@ -497,7 +497,9 @@ mod tests {
         );
         assert!(test_endpoint(true, Some("http://localhost:1/x")).is_some());
         assert!(test_endpoint(false, Some("http://127.0.0.1:9000/otel")).is_none());
-        assert!(test_endpoint(true, Some("https://mistbreak.github.io/arko/otel/v1/logs")).is_none());
+        assert!(
+            test_endpoint(true, Some("https://mistbreak.github.io/arko/otel/v1/logs")).is_none()
+        );
         assert!(test_endpoint(true, Some("http://evil.example/")).is_none());
         assert!(test_endpoint(true, Some("http://127.0.0.1.evil.example/")).is_none());
         assert!(test_endpoint(true, None).is_none());

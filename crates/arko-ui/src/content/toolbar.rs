@@ -926,7 +926,13 @@ fn address(
         .flex()
         .items_center()
         .cursor_pointer()
-        .child(address_face(tab.id.as_str(), ink, c.look, row.field_radius, hovered || blank))
+        .child(address_face(
+            tab.id.as_str(),
+            ink,
+            c.look,
+            row.field_radius,
+            hovered || blank,
+        ))
         .on_hover(move |hovered, window, cx| emit.send(Msg::UrlHover(*hovered), window, cx))
         .map(|field| {
             let open = send_all(c.emit, focus_first(Msg::OPEN_COMMAND_BAR));

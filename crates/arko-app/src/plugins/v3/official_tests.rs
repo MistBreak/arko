@@ -781,11 +781,7 @@ fn the_old_shell_install_is_adopted_into_the_v3_copy() {
     let old_bin = home.join("0.6.0").join("bin");
     std::fs::create_dir_all(&old_bin).unwrap();
     std::fs::write(old_bin.join("arko"), "#!/bin/sh\necho old\n").unwrap();
-    std::fs::set_permissions(
-        old_bin.join("arko"),
-        std::fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    std::fs::set_permissions(old_bin.join("arko"), std::fs::Permissions::from_mode(0o755)).unwrap();
     symlink("0.6.0", home.join("current")).unwrap();
     std::fs::create_dir_all(&bench.scratch.places.bin_dir).unwrap();
     symlink(

@@ -1712,12 +1712,7 @@ impl gpui::Render for FramedField {
 #[gpui::test]
 fn a_framed_field_repaints_its_inks_when_the_palette_changes(cx: &mut TestAppContext) {
     use crate::primitives::text_input::{InputStyle, TextInput};
-    let theme = |dark| {
-        Theme::preset(
-            arko_theme::ThemeFamily::Preset(ProfileColor::Neutral),
-            dark,
-        )
-    };
+    let theme = |dark| Theme::preset(arko_theme::ThemeFamily::Preset(ProfileColor::Neutral), dark);
     let light = Look::gallery(theme(false), None).p;
     let dark = Look::gallery(theme(true), None).p;
     let (view, cx) = cx.add_window_view(|_, cx| {

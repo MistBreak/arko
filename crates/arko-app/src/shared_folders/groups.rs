@@ -17,8 +17,7 @@ pub fn folder_place(s: &BrowserState, profile: &ProfileId, key: &str) -> Place {
             order.push(w);
         }
     }
-    let rank =
-        |w: &arko_state::WindowId| order.iter().position(|x| *x == w).unwrap_or(order.len());
+    let rank = |w: &arko_state::WindowId| order.iter().position(|x| *x == w).unwrap_or(order.len());
     let regular =
         |w: &arko_state::WindowId| s.windows.get(w).is_some_and(|w| w.kind == WindowKind::Main);
     let mut copies: Vec<_> = s

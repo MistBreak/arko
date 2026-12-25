@@ -110,11 +110,7 @@ impl crate::coordinator::AppCoordinator {
         self.mark_dirty();
     }
 
-    fn run_webkit_menu_page_command(
-        &self,
-        tab: &arko_state::TabId,
-        command: arko_ui::PageCommand,
-    ) {
+    fn run_webkit_menu_page_command(&self, tab: &arko_state::TabId, command: arko_ui::PageCommand) {
         if let Err(problem) = self.run_page_command(tab, command) {
             log::debug!("a WebKit menu page command didn't run: {problem}");
         }

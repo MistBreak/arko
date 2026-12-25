@@ -5146,7 +5146,11 @@ mod tests {
             "relaunch",
             json!({ "urls": ["https://mistbreak.github.io/arko/", "file:///C:/Users/a/page.html"] }),
         );
-        send(&host, "relaunch", json!({ "urls": "https://mistbreak.github.io/arko/" }));
+        send(
+            &host,
+            "relaunch",
+            json!({ "urls": "https://mistbreak.github.io/arko/" }),
+        );
         send(&host, "relaunch", json!({}));
         assert_eq!(
             events.drain(),
@@ -5166,7 +5170,11 @@ mod tests {
         let (engine, host, _window, _profile) = desktop();
         let events = engine.subscribe();
         send(&host, "relaunch", json!({ "urls": [] }));
-        send(&host, "relaunch", json!({ "urls": ["https://mistbreak.github.io/arko/"] }));
+        send(
+            &host,
+            "relaunch",
+            json!({ "urls": ["https://mistbreak.github.io/arko/"] }),
+        );
         assert_eq!(
             events.drain(),
             [

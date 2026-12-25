@@ -2331,10 +2331,7 @@ mod tests {
         engine.calls().into_iter().any(|call| {
             matches!(
                 call,
-                arko_engine::mock::MockCall::TabAction(
-                    _,
-                    TabAction::ShareThisTabInsteadFor { .. }
-                )
+                arko_engine::mock::MockCall::TabAction(_, TabAction::ShareThisTabInsteadFor { .. })
             )
         })
     }

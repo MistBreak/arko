@@ -492,10 +492,7 @@ impl AppCoordinator {
             if runtime.reload_on_bind.is_some() {
                 if state.tab(tab.as_str()).is_some_and(|listed| {
                     !listed.page.is_asleep()
-                        && !matches!(
-                            listed.page.kind,
-                            arko_state::model::PageKind::Frozen { .. }
-                        )
+                        && !matches!(listed.page.kind, arko_state::model::PageKind::Frozen { .. })
                 }) {
                     pending = true;
                 } else {

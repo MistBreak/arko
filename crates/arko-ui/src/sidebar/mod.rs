@@ -1121,9 +1121,8 @@ pub fn new_tab_shown() -> bool {
 }
 
 pub fn new_tab_at_top(c: &Chrome) -> bool {
-    arko_theme::theme_look::new_tab_at_top().unwrap_or(
-        c.state.settings.new_tab_button_position == arko_state::settings::Placement::Top,
-    )
+    arko_theme::theme_look::new_tab_at_top()
+        .unwrap_or(c.state.settings.new_tab_button_position == arko_state::settings::Placement::Top)
 }
 
 pub const GLOW_ROOM: f32 = 24.0;

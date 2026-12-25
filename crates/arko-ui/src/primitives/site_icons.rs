@@ -136,10 +136,7 @@ mod tests {
 
     #[test]
     fn hosts_and_first_path_segments_pick_the_bundled_icon() {
-        assert_eq!(
-            site_icon("https://github.com/arko"),
-            Some(SiteIcon::Github)
-        );
+        assert_eq!(site_icon("https://github.com/arko"), Some(SiteIcon::Github));
         assert_eq!(site_icon("https://WWW.GitHub.com"), Some(SiteIcon::Github));
         assert_eq!(
             site_icon("http://youtube.com:8080/watch?v=1"),

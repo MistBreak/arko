@@ -12,8 +12,7 @@ pub(crate) fn old_home(root: &Path, versions: &[&str], current: Option<&str>) ->
         let bin = home.join(version).join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("arko"), "#!/bin/sh\necho old\n").unwrap();
-        std::fs::set_permissions(bin.join("arko"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
+        std::fs::set_permissions(bin.join("arko"), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     std::fs::create_dir_all(&home).unwrap();
     if let Some(current) = current {
@@ -82,8 +81,7 @@ fn only_the_old_installers_version_names_count() {
         assert!(!is_legacy_version(bad), "{bad}");
     }
     let reserved = vec!["arko".to_owned()];
-    let spec =
-        serde_json::json!({"program": "arko", "root": KNOWN_ROOTS[0], "current": "current"});
+    let spec = serde_json::json!({"program": "arko", "root": KNOWN_ROOTS[0], "current": "current"});
     assert!(parse_spec(&spec, &reserved).is_some());
     let elsewhere =
         serde_json::json!({"program": "arko", "root": "Library/Other", "current": "current"});

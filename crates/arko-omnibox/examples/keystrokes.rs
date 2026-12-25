@@ -1,7 +1,5 @@
 use arko_omnibox::suggest::SuggestionSession;
-use arko_omnibox::{
-    OpenTabRow, PageRow, SuggestOptions, SuggestionIndex, TabId, built_in_engines,
-};
+use arko_omnibox::{OpenTabRow, PageRow, SuggestOptions, SuggestionIndex, TabId, built_in_engines};
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::Instant;

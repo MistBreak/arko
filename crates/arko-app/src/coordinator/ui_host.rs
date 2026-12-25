@@ -682,7 +682,8 @@ impl UiHost for AppCoordinator {
     fn set_app_icon(&self, id: String) {
         crate::app_icon_choice::set(&id, true);
         self.apply_app_icon();
-        self.signal.emit(arko_ui::host_data::HostTopics::SYNC);
+        self.signal
+            .emit(arko_ui::host_data::HostTopics::SYNC | arko_ui::host_data::HostTopics::APP_ICONS);
     }
 
     fn app_icon_note(&self) -> Option<&'static str> {
@@ -839,8 +840,7 @@ impl UiHost for AppCoordinator {
         &self,
         id: &str,
         text: &str,
-    ) -> futures::channel::oneshot::Receiver<Vec<arko_state::omnibox::providers::ProviderRow>>
-    {
+    ) -> futures::channel::oneshot::Receiver<Vec<arko_state::omnibox::providers::ProviderRow>> {
         self.query_hook_provider(id, text)
     }
 

@@ -1078,10 +1078,7 @@ fn allowing_subdomains_after_a_focus_change_grants_only_the_opening_profile(
     assert_eq!(shown_profile(cx, handle), Some(opener.clone()));
     click(cx, handle.into(), "settings-pane:Profiles");
     send(cx, handle, "settings:sub:open:extension:abc");
-    host.refuse_settings(
-        "ConfigureExtension",
-        arko_state::extension_rules::NOT_ASKED,
-    );
+    host.refuse_settings("ConfigureExtension", arko_state::extension_rules::NOT_ASKED);
     send(cx, handle, "settings:sub:ext:addSite");
     click(cx, handle.into(), "add-site-field");
     cx.simulate_input(handle.into(), "facebook.com");

@@ -368,8 +368,7 @@ mod tests {
 
     #[test]
     fn two_saves_with_one_name_both_get_a_file() {
-        let folder =
-            std::env::temp_dir().join(format!("arko-capture-save-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("arko-capture-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let first = write_unique(&folder, "Capture a/b at 1:2", &[1]).unwrap();
         let second = write_unique(&folder, "Capture a/b at 1:2", &[2]).unwrap();

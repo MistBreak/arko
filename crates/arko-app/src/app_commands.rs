@@ -492,7 +492,11 @@ mod tests {
             Some("https://mistbreak.github.io/arko/release-notes#0.9.1")
         );
         assert_eq!(
-            release_notes_url("https://mistbreak.github.io/arko/release-notes#old", "0.9.1").as_deref(),
+            release_notes_url(
+                "https://mistbreak.github.io/arko/release-notes#old",
+                "0.9.1"
+            )
+            .as_deref(),
             Some("https://mistbreak.github.io/arko/release-notes#0.9.1")
         );
         assert_eq!(
@@ -503,7 +507,10 @@ mod tests {
         assert_eq!(release_notes_url("https://", "0.9.1"), None);
         assert_eq!(release_notes_url("https://?x", "0.9.1"), None);
         assert_eq!(
-            release_notes_url("https://mistbreak.github.io/arko/release-notes", "0.9.1\nbad"),
+            release_notes_url(
+                "https://mistbreak.github.io/arko/release-notes",
+                "0.9.1\nbad"
+            ),
             None
         );
         assert_eq!(
@@ -740,7 +747,9 @@ mod tests {
             "https://restored.example/",
             crate::CoordinatorConfig {
                 dev_build: false,
-                release_notes_page: Some("https://nightly.mistbreak.github.io/arko/release-notes#old".into()),
+                release_notes_page: Some(
+                    "https://nightly.mistbreak.github.io/arko/release-notes#old".into(),
+                ),
                 ..crate::CoordinatorConfig::default()
             },
         );
@@ -765,8 +774,10 @@ mod tests {
             urls,
             vec![
                 "https://restored.example/".to_owned(),
-                "https://nightly.mistbreak.github.io/arko/release-notes#0.2.50-nightly.3".to_owned(),
-                "https://nightly.mistbreak.github.io/arko/release-notes#0.2.50-nightly.3".to_owned(),
+                "https://nightly.mistbreak.github.io/arko/release-notes#0.2.50-nightly.3"
+                    .to_owned(),
+                "https://nightly.mistbreak.github.io/arko/release-notes#0.2.50-nightly.3"
+                    .to_owned(),
             ]
         );
 
@@ -825,7 +836,9 @@ mod tests {
                     .snapshot()
                     .active_tab(window.as_str())
                     .map(|t| t.url.clone()),
-                Some(format!("https://mistbreak.github.io/arko/release-notes#{next_version}"))
+                Some(format!(
+                    "https://mistbreak.github.io/arko/release-notes#{next_version}"
+                ))
             );
             wait_for_marker(&data, next_version);
             assert_eq!(
@@ -1242,8 +1255,7 @@ mod tests {
             arko_state::ntp_extras::load_release_notes(&data).map(|doc| doc.last_version),
             Some("0.2.50-nightly.2".into())
         );
-        let cancelled_counts =
-            arko_telemetry::counts::take(arko_telemetry::consent_now().as_ref());
+        let cancelled_counts = arko_telemetry::counts::take(arko_telemetry::consent_now().as_ref());
         assert_eq!(
             cancelled_counts
                 .get("release_notes_opens_after_update")
@@ -1295,8 +1307,7 @@ mod tests {
             Some("https://mirror.mistbreak.github.io/arko/notes")
         );
         wait_for_marker(&data, "0.2.50-nightly.3");
-        let rewritten_counts =
-            arko_telemetry::counts::take(arko_telemetry::consent_now().as_ref());
+        let rewritten_counts = arko_telemetry::counts::take(arko_telemetry::consent_now().as_ref());
         assert_eq!(
             rewritten_counts
                 .get("release_notes_opens_after_update")

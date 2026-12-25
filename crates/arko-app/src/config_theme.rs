@@ -363,11 +363,7 @@ impl ConfigTheme {
         if changed {
             log::info!(
                 "[config] theme {} applied",
-                if key.is_empty() {
-                    "(Arko's own)"
-                } else {
-                    &key
-                }
+                if key.is_empty() { "(Arko's own)" } else { &key }
             );
             arko_telemetry::counts::count("config_theme_applies");
             (self.on_change)();

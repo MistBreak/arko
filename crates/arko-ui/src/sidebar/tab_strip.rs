@@ -1951,8 +1951,7 @@ fn member(c: &Chrome, m: &Member, ctx: &StripCtx) -> Option<AnyElement> {
 }
 
 fn group_close(c: &Chrome, id: &GroupId) -> Option<(Icon, &'static str, Msg)> {
-    let root =
-        arko_state::groups::root(&c.state.groups, id.as_str()).unwrap_or_else(|| id.clone());
+    let root = arko_state::groups::root(&c.state.groups, id.as_str()).unwrap_or_else(|| id.clone());
     let pinned = c.state.group(root.as_str()).is_some_and(|g| g.pinned);
     if !pinned {
         return Some((
@@ -4559,12 +4558,8 @@ mod tests {
                 &selected_fills(&look.p, Some(band), container, false),
             );
             let lifted = selected_chip_lift(&look, &favicon, Some(band), container, false);
-            let contrast = arko_theme::favicon_lift::shown_favicon_contrast(
-                tone,
-                &surfaces,
-                lifted.chip,
-                1.0,
-            );
+            let contrast =
+                arko_theme::favicon_lift::shown_favicon_contrast(tone, &surfaces, lifted.chip, 1.0);
             assert!(
                 lifted.chip.is_some(),
                 "the active tab lifts against its band"

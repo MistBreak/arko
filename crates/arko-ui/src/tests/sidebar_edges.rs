@@ -638,9 +638,7 @@ fn a_cancelled_drag_over_the_bookmarks_bar_leaves_no_spot_for_the_next_page_drop
             tree.children(tree.bar().as_str())
                 .iter()
                 .filter_map(|id| match tree.get(id.as_str()) {
-                    Some(arko_state::bookmarks::BookmarkNode::Url { url, .. }) => {
-                        Some(url.clone())
-                    }
+                    Some(arko_state::bookmarks::BookmarkNode::Url { url, .. }) => Some(url.clone()),
                     _ => None,
                 })
                 .collect()

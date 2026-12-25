@@ -3,11 +3,11 @@ mod js_flags;
 
 use std::path::PathBuf;
 
+use features::chromium_whitespace;
 pub use features::{
     as_chromium_reads, drop_malformed_enables, keep_feature_enabled, merge_feature_lists,
     well_formed_enable_entry,
 };
-use features::chromium_whitespace;
 #[cfg(test)]
 use features::{enable_list, feature_name};
 

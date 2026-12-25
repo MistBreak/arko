@@ -51,15 +51,12 @@ fn refresh() {
         }
         cache.generation
     };
-    let started = crate::counted::thread_under(
-        "arko-default-browser",
-        crate::counted::token(),
-        move || {
+    let started =
+        crate::counted::thread_under("arko-default-browser", crate::counted::token(), move || {
             let answer = crate::system_setup::probe(&PlatformSystem);
             PROBED.lock().refreshed(generation, answer);
             ANSWER.notify_all();
-        },
-    );
+        });
     if started.is_err() {
         PROBED.lock().probing = false;
         ANSWER.notify_all();
@@ -81,10 +78,8 @@ pub fn probed() -> OnboardingSystem {
 
 pub fn apply(choice: OnboardingSystemChoice, allowed: bool, data_dir: Option<std::path::PathBuf>) {
     let sequence = PROBED.lock().queue_apply();
-    let started = crate::counted::thread_under(
-        "arko-default-browser",
-        crate::counted::token(),
-        move || {
+    let started =
+        crate::counted::thread_under("arko-default-browser", crate::counted::token(), move || {
             let calls = PlatformSystem;
             let before = crate::system_setup::probe(&calls);
             let applied = crate::system_setup::apply(&calls, choice, before, allowed);
@@ -101,8 +96,7 @@ pub fn apply(choice: OnboardingSystemChoice, allowed: bool, data_dir: Option<std
             let answer = crate::system_setup::probe(&calls);
             PROBED.lock().applied(sequence, answer);
             ANSWER.notify_all();
-        },
-    );
+        });
     if let Err(problem) = started {
         log::warn!("[system] the default-browser choice wasn't applied: {problem}");
     }

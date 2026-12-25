@@ -727,9 +727,9 @@ fn incognito_cue_renders_once_across_all_layouts_and_modes(cx: &mut TestAppConte
             &mut problems,
         );
         assert!(problems.is_empty(), "{problems:?}");
-        arko_theme::theme_look::set_thread_look(
-            arko_theme::theme_look::ThreadLook::from_override(look),
-        );
+        arko_theme::theme_look::set_thread_look(arko_theme::theme_look::ThreadLook::from_override(
+            look,
+        ));
         LookGuard
     };
 

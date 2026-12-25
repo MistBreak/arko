@@ -183,10 +183,7 @@ mod tests {
             Some("ui/b.ts")
         );
         assert_eq!(normalize("a.tsx", "./b").as_deref(), Some("b"));
-        assert_eq!(
-            normalize("<arko>", "main.tsx").as_deref(),
-            Some("main.tsx")
-        );
+        assert_eq!(normalize("<arko>", "main.tsx").as_deref(), Some("main.tsx"));
         assert_eq!(normalize("a.tsx", "../escape"), None);
         assert_eq!(normalize("a.tsx", "c:/windows"), None);
         assert_eq!(normalize("a.tsx", "a\\b"), None);

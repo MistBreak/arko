@@ -535,14 +535,16 @@ mod tests {
         assert_eq!(web_navigation_url("arko://newtab"), None);
     }
 
-    fn setup_world() -> (
+    type TestWorld = (
         Arc<AppCoordinator>,
         Arc<MockBrowserEngine>,
         Arc<AtomicUsize>,
         Arc<AtomicUsize>,
         Arc<AtomicI32>,
         WindowId,
-    ) {
+    );
+
+    fn setup_world() -> TestWorld {
         let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
             "network-recovery",
         )));

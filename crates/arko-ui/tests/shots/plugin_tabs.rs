@@ -161,8 +161,7 @@ pub(super) fn shoot_plugin_tab_faces() {
         let source = MemorySource::new();
         source.insert("faces.tsx", TAB_FACES_SHELL);
         let runtime = ShellRuntime::spawn(
-            RuntimeConfig::memory(source)
-                .widgets(Arc::new(arko_ui::shell_widgets::arko_widgets())),
+            RuntimeConfig::memory(source).widgets(Arc::new(arko_ui::shell_widgets::arko_widgets())),
         )
         .expect("the shell runtime starts");
         let shell = shot.cx.update(|cx| {

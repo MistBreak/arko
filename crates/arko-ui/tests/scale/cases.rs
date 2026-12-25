@@ -454,8 +454,7 @@ mod mac {
             }
             self.scroll(gpui::ScrollPhase::Ended, 0.0, SWIPE_STEPS + 1);
             frames.absorb(self.frames(SWIPE_FRAMES, true));
-            frames.group_index_builds =
-                arko_state::groups::innermost_index_builds() - group_builds;
+            frames.group_index_builds = arko_state::groups::innermost_index_builds() - group_builds;
             frames.drop_table_builds = arko_ui::sidebar::drag::drop_table_builds() - table_builds;
             frames
         }
@@ -541,8 +540,7 @@ mod mac {
                 lingered += FRAME;
             }
             frames.absorb(self.frames(SWIPE_FRAMES, true));
-            frames.group_index_builds =
-                arko_state::groups::innermost_index_builds() - group_builds;
+            frames.group_index_builds = arko_state::groups::innermost_index_builds() - group_builds;
             frames.drop_table_builds = arko_ui::sidebar::drag::drop_table_builds() - table_builds;
             frames
         }
@@ -575,8 +573,7 @@ mod mac {
             let y_fraction = self
                 .cx
                 .update_window(self.handle, |_, window, _| {
-                    f32::from(arko_ui::scale::px(points))
-                        / f32::from(window.viewport_size().height)
+                    f32::from(arko_ui::scale::px(points)) / f32::from(window.viewport_size().height)
                 })
                 .expect("the window is open");
             self.point_at(STRIP_PEEK_AT_X, y_fraction, linger)

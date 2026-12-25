@@ -1049,7 +1049,8 @@ fn choose_body(view: &ImportWindowView) -> gpui::AnyElement {
 
 const DIA_NOT_SHARED: &str =
     "Custom tab names, colors, spaces and folders stay in Dia: its AppleScript doesn't share them.";
-const DIA_ASKED: &str = "Arko asks Dia for its open and pinned tabs, opening it in the background if it isn't running.";
+const DIA_ASKED: &str =
+    "Arko asks Dia for its open and pinned tabs, opening it in the background if it isn't running.";
 const DIA_READ: &str = "Arko reads Dia's sidebar from its own files, without opening Dia: spaces, folders, groups, split views and renamed tabs come over as they are.";
 
 pub fn dia_tabs_note(browser: &ImportBrowser) -> Option<String> {

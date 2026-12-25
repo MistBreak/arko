@@ -442,7 +442,10 @@ fn command_t_opens_a_new_tab_and_the_command_panel(cx: &mut TestAppContext) {
     let nav = calls.iter().any(|c| {
         matches!(c, HostCall::Navigate { tab: t, input, .. } if *t == tab && input.contains("mistbreak.github.io/arko"))
     });
-    assert!(nav && b.tab(&tab).url.contains("mistbreak.github.io/arko"), "{calls:?}");
+    assert!(
+        nav && b.tab(&tab).url.contains("mistbreak.github.io/arko"),
+        "{calls:?}"
+    );
 }
 
 #[gpui::test]

@@ -119,8 +119,7 @@ impl SharedFolders {
     pub fn remove_then_detach(
         &self,
         group: &GroupId,
-        remove: impl FnOnce()
-            -> Result<arko_state::actions::Outcome, arko_state::actions::ActionError>,
+        remove: impl FnOnce() -> Result<arko_state::actions::Outcome, arko_state::actions::ActionError>,
     ) -> Removal {
         let binding = shared_group_of(&self.store.snapshot(), self, group);
         if let Err(problem) = remove() {

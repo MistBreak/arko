@@ -1300,8 +1300,7 @@ impl AppCoordinator {
                     bridge
                         .window_profiles
                         .insert(window.id.clone(), window.profile_id.clone());
-                    let switched =
-                        shown_profile.is_some() && window.kind != WindowKind::LittleArko;
+                    let switched = shown_profile.is_some() && window.kind != WindowKind::LittleArko;
                     match window.active_tab().filter(|_| switched) {
                         Some(tab) => {
                             bridge.profile_switch_refocus.insert(
@@ -3046,10 +3045,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn forget_closed_window(&self, window: &WindowId) {
-        self.note_swipe_list_of(
-            window,
-            arko_ui::window::swipe_overlay::SwipeList::Abandoned,
-        );
+        self.note_swipe_list_of(window, arko_ui::window::swipe_overlay::SwipeList::Abandoned);
         crate::popup_host::forget_window(self, window);
         self.end_capture_in(window);
         crate::little_handoff::closed(window);
@@ -3110,11 +3106,7 @@ impl crate::coordinator::Bridge {
         self.tab_icons.get(tab).and_then(|icon| icon.theme)
     }
 
-    pub(crate) fn set_tab_icon_theme(
-        &mut self,
-        tab: &TabId,
-        theme: Option<arko_theme::IconTheme>,
-    ) {
+    pub(crate) fn set_tab_icon_theme(&mut self, tab: &TabId, theme: Option<arko_theme::IconTheme>) {
         match theme {
             Some(theme) => {
                 self.tab_icons.entry(tab.clone()).or_default().theme = Some(theme);
@@ -3800,13 +3792,9 @@ mod little_frame_tests {
     #[test]
     fn auto_pip_refocuses_only_the_selected_page_once_when_the_player_opens() {
         let _scope = ControlScope::isolated();
-        for kind in [
-            arko_engine::PipKind::Video,
-            arko_engine::PipKind::Document,
-        ] {
+        for kind in [arko_engine::PipKind::Video, arko_engine::PipKind::Document] {
             let world = SwitchWorld::new();
-            let take =
-                || arko_ui::UiHost::take_pages_to_refocus(world.app.as_ref(), &world.window);
+            let take = || arko_ui::UiHost::take_pages_to_refocus(world.app.as_ref(), &world.window);
             let pip = |source: usize, active| {
                 world.engine.emit(EngineEvent::PipChanged {
                     tab: world.tabs[source].1,
@@ -5891,8 +5879,7 @@ mod tests {
             modifiers: Modifiers::COMMAND,
             ..KeyEvent::default()
         };
-        let pre_handle =
-            || arko_engine::HostPolicy::pre_handle_key(&policy, engine_window, &event);
+        let pre_handle = || arko_engine::HostPolicy::pre_handle_key(&policy, engine_window, &event);
         let focus_link = |tab: &TabId, frame: &str, focused: bool| {
             h.app
                 .apply_counted_events(vec![crate::counted::Counted::new(
