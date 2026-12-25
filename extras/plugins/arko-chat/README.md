@@ -1,35 +1,33 @@
 # Arko Chat
 
-macOS 版 Arko 随应用内置 Chat，顶部地址栏右侧常驻「Chat」胶囊入口。与 Dia 一致，启动浏览器时默认不展开面板；点击顶部地址栏右侧的「Chat」胶囊按钮即可从右侧滑出或收起面板。可在「设置 → 插件」关闭或重新启用 Arko Chat。顶部工具胶囊旁常驻模型选择器，可在对话过程中随时切换具体模型或输入自定义模型 ID；切换工具、关闭面板或新建对话会清空当前会话。打开面板只会无进程检测本机工具与本地服务状态，只有发送消息或手动点击「刷新列表」时才会发起请求。
+Arko 默认内置并启用 Arko Chat，顶部地址栏右侧常驻「Chat」胶囊按钮，也可使用快捷键 `⇧⌘E`（或命令栏「打开或收起 Arko Chat」）随时展开或收起右侧 AI 面板。可在「设置 → 插件」中关闭或重新启用。
 
-## 使用本机工具与本地服务
+## 双通道接入：录入 API Key 即开即用 + 本机工具自动识别
 
-| 菜单 | 运行方式与模型选择 |
-| --- | --- |
-| Antigravity | `agy --print`（自动查找 `~/.local/bin` 与 `Antigravity.app`，支持切换 `--model` 与通过 `agy models` 刷新模型列表） |
-| Codex | `codex exec`（支持切换 `--model`，自动识别 `~/.codex/config.toml` 默认模型） |
-| Claude | `claude -p`（支持切换 `--model`，自动识别 `~/.claude/settings.json` 模型配置） |
-| Gemini | `gemini -p`（支持切换 `--model`，自动识别 `~/.gemini/settings.json` 默认模型） |
-| DeepSeek | `dsh headless`（支持 `DeepSeek Harness.app` 内置 CLI 与本机 `dsh`，可通过 `--patch` 切换 V3 / R1 / Flash 模型） |
-| Kimi、智谱 GLM、千问 | `opencode run --model`（内置常用预设，支持自动读取 OpenCode 配置或调用 `opencode models` 刷新列表） |
-| Ollama | 本机 `http://127.0.0.1:11434`（自动列出已拉取模型，免命令行登录） |
-| LM Studio | 本机 `http://127.0.0.1:1234`（自动读取已加载模型，免命令行登录） |
-| 自定义 API | OpenAI `/v1/chat/completions` 或 Anthropic `/v1/messages` 兼容接口，支持一键导入 `~/.claude/settings.json`（如 CC Switch）或 `~/.gemini/.env` 配置，并可从 `/v1/models` 刷新模型列表 |
+按使用热度与模型能力排序，无需安装本地命令行环境即可直接粘贴 API Key（加密保存在系统钥匙串 `arko/secrets`）使用；若本机已安装对应 CLI 或本地模型服务，也会自动识别就绪状态：
 
-独立网页封装桌面端（如 `ChatGPT.app`、`Claude.app`、`Gemini.app`、`Kimi.app`、`Qianwen.app`）的沙盒登录态不会自动同步给对应 CLI。面板会自动检测并优先选中本机已就绪的本地服务或 CLI；若某个 CLI 登录过期，会提示对应的终端登录命令并提供一键切换到已就绪工具重试。
+| 服务商 | API Key 直连 | 本机环境支持 |
+| --- | --- | --- |
+| Claude | Anthropic `/v1/messages`（支持自定义中转地址） | `claude -p`（自动读取 `~/.claude/settings.json`） |
+| OpenAI | OpenAI `/v1/chat/completions`（GPT-5.4 / GPT-4.1 / o3） | `codex exec`（自动读取 `~/.codex/config.toml`） |
+| DeepSeek | DeepSeek 官方接口（V3 与 R1 深度思考流式输出） | `dsh headless`（支持 `--patch` 切换模型） |
+| 千问 | 阿里云百炼 DashScope 兼容接口（Qwen3 Max / QwQ） | `opencode run --model` |
+| Kimi | Moonshot Kimi 官方接口（Kimi K2.5 / 128K 长文本） | `opencode run --model` |
+| 智谱 GLM | 智谱 BigModel `/api/paas/v4`（GLM-5 / GLM-Z1） | `opencode run --model` |
+| OpenRouter | 单个 API Key 聚合全球主流大模型 | — |
+| SiliconFlow | 硅基流动高速开源大模型聚合 | — |
+| Antigravity | — | `agy --print`（支持 `agy models` 刷新列表） |
+| Ollama | 本机 `http://127.0.0.1:11434` 免密直连 | 自动探测已拉取模型 |
+| LM Studio | 本机 `http://127.0.0.1:1234` 免密直连 | 自动探测已加载模型 |
+| 自定义 API | 任意 OpenAI `/v1/chat/completions` 或 Anthropic `/v1/messages` 接口 | 支持一键导入本机配置 |
 
-## 页面和操作
+## 核心体验特性
 
-普通对话会把最近的对话内容发送给所选工具或接口。点击「＋ 当前页」只授权下一次请求附带站点、标题和最多 100 个可见元素的名称与角色。插件排除标记为敏感的元素和常见输入框，页面文字仍可能包含个人信息。隐私窗口不支持发送请求。
+- **SSE 实时流式输出与深度思考折叠**：API 直连与 CLI 输出均实时流式渲染，自动识别 DeepSeek R1、Claude Thinking、QwQ 等模型的推理过程并支持一键折叠/展开。
+- **网页正文精读、划词识别与多标签页对比**：默认持续跟随当前网页上下文（连续追问不掉线），自动提取网页正文摘要与鼠标选中的文字段落，并可通过输入栏「标签页」按钮同时附加最多 5 个已打开标签页进行跨页对比汇总。
+- **安全确认式浏览器协同操作**：支持在回复末尾建议打开 HTTPS 网页、网页搜索、点击当前页链接/按钮，或按主题一键将当前窗口散乱标签页智能归类分组（均需用户在卡片中点击「确认执行」后生效）。
+- **无损切换模型与会话历史**：切换模型或服务商不会清空当前对话，支持一键复制、重新生成及最近 20 条会话持久化记录。
 
-试试输入“打开 https://example.org/”，或附加当前页后输入“点击下一页”。每次回复最多建议一项操作，可打开 HTTPS 网页、用 Google 搜索，或点击本页的按钮和链接。先核对目标再确认。切换标签页、导航、目标消失或发生变化时，请重新提问。长页面只分享部分内容。
+## 检查与打包
 
-插件可调用本机命令行进程或配置好的 HTTP(S) 模型接口。外部工具可能使用云端模型、独立权限、日志和会话存储。Antigravity、DeepSeek 和 OpenCode 通过进程参数接收提示词，可能被本机其他程序看到。操作确认只约束插件调用的浏览器接口，无法限制外部工具自己拥有的权限。请使用可信的工具和受限配置，避免分享敏感信息。
-
-## 检查
-
-在本目录运行 `bun test`。测试使用模拟进程与网络事件，无需登录或调用模型。
-
-## macOS 打包
-
-打包脚本将清单和三个源码模块放在 `Contents/Resources/Plugins/arko-chat`。插件管理器只对内容校验通过的内置副本提供默认开启状态。旧版同名插件继续保留在原目录。修改清单或运行时代码后，请按 `plugins/official/tree.rs` 的目录摘要格式更新 `crates/arko-app/src/plugins/v3/bundled.rs` 中的 `PAYLOAD`，并运行 `packaged_chat_supersedes_old_copies_and_respects_disable`。
+在本目录运行 `bun test`。修改清单或 `src/` 代码后，同步更新 `crates/arko-app/src/plugins/v3/bundled.rs` 中的 `PAYLOAD` 目录摘要并运行 `cargo test -p arko-app packaged_chat_supersedes_old_copies_and_respects_disable`。

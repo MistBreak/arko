@@ -162,6 +162,7 @@ bundle_current() {
   local input
   for input in "$resources/Info.plist" "$entitlements_file" "$repo/scripts/build-gpui-macos.sh" \
     "$repo/scripts/lib/rebrand_chromium_paks.py" \
+    "$repo/extras/plugins/arko-chat/plugin.json" "$repo/extras/plugins/arko-chat/src/"* \
     "$repo/packages/arkocore/prebuilt-engines.tsv" "$repo/engine/patches/series"; do
     [[ ! "$input" -nt "$stamp" ]] || return 1
   done

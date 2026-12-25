@@ -1,63 +1,98 @@
 import type { ViewContext } from "arko/ui";
-import { registerDock, unregister, notify } from "arko/chrome";
+import { command as chromeCommand, notify, registerDock, unregister } from "arko/chrome";
+import { fired as shortcutFired } from "arko/shortcuts";
+import { writeText as writeClipboard } from "arko/clipboard";
 import { Favicon, Icon, LiquidGlass, Markdown, TextInput, ToolbarPill } from "arko/widgets";
-import { active, activeChanged, open, updated } from "arko/tabs";
+import {
+  active,
+  activeChanged,
+  layout as readTabLayout,
+  list as listTabs,
+  open,
+  restoreLayout,
+  updated,
+} from "arko/tabs";
 import { call } from "arko/browser";
 import {
+  PROVIDER_META,
   allowsDefaultModel,
   canRefreshModels,
   checkTarget,
-  cliProviders,
   command,
   displayModelLabel,
+  effectiveEndpoint,
   explainFailure,
-  httpProviders,
-  isHttpProvider,
+  isLocalServer,
   isOpenCodeProvider,
   modelOptionsFor,
   pageOf,
   pickDefaultProvider,
   proposal,
+  providerNeedsSetup,
   providers,
+  quickKeyProviders,
   request,
   resolveModel,
+  resolveTransport,
   sameTab,
+  stripActionBlock,
+  supportsApiKey,
+  supportsCli,
 } from "./chat";
 import type {
+  ActionProposal,
+  ApiKeyMap,
   EndpointConfig,
   Message,
   ModelOption,
+  Page,
   Provider,
+  ProviderEndpointMap,
+  ProviderModeMap,
   ProviderState,
   ProviderStatus,
   Snapshot,
   Tab,
+  TabGroupPlan,
+  TransportMode,
 } from "./chat";
 import {
+  extractPageContent,
   importLocalEndpoint,
+  loadApiKeys,
   loadPrefs,
+  loadSessions,
   prepareDshPatch,
   probeLocal,
   refreshProviderModels,
   run,
-  runHttp,
+  runHttpChat,
   savePrefs,
+  saveProviderApiKey,
+  saveSessions,
 } from "./run";
+import type { SavedSession, StreamPartial } from "./run";
 
 type Turn = Message & {
-  page?: { title: string; url: string };
+  pages?: Array<{ title: string; url: string }>;
+  provider?: string;
+  model?: string;
 };
-type MenuKind = "provider" | "model" | null;
+type MenuKind = "provider" | "model" | "tabs" | "history" | null;
 
 let handle = 0,
   changing = false;
 let generation = 0;
-let current: { result: Promise<string>; stop: () => void } | undefined;
+let current: { result: Promise<unknown>; stop: () => void } | undefined;
 const watchers = new Map<number, (shown: boolean) => void>();
+const newChatListeners = new Set<() => void>();
+let globalListenersWired = false;
+
+const GROUP_COLORS = ["blue", "purple", "green", "orange", "cyan", "pink", "yellow"] as const;
 const headerIconButton =
   "flex items-center justify-center size-7 rounded-full hover:bg-surface-hover active:bg-selected cursor-pointer";
 const starterPill =
-  "flex flex-row items-center justify-center gap-2 h-9 px-4 rounded-full bg-surface/85 hover:bg-surface-hover active:bg-selected border border-border/60 hover:border-border shadow-2xs text-[13px] text-foreground cursor-pointer";
+  "flex flex-row items-center justify-between gap-2.5 w-full h-9 px-3.5 rounded-xl bg-surface/85 hover:bg-surface-hover active:bg-selected border border-border/60 hover:border-border shadow-2xs text-[12.5px] text-foreground cursor-pointer";
 const describe = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function isWebTab(tab: Tab | null | undefined): tab is Tab {
@@ -67,6 +102,26 @@ function isWebTab(tab: Tab | null | undefined): tab is Tab {
 function hostOf(url: string) {
   const part = url.split("/")[2] || "";
   return (part.split("@").pop() || "").replace(/^www\./i, "");
+}
+
+function maskKey(key: string): string {
+  const trimmed = key.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= 8) return "••••••••";
+  return trimmed.slice(0, 5) + "••••" + trimmed.slice(-4);
+}
+
+function makeSessionId(): string {
+  return "s_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+}
+
+function formatTime(ts: number): string {
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin < 1) return "刚刚";
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} 小时前`;
+  return `${Math.floor(diffHr / 24)} 天前`;
 }
 
 function dotClass(state?: ProviderState) {
@@ -83,15 +138,26 @@ function badgeClass(state?: ProviderState) {
   return "text-[11px] text-muted";
 }
 
-function modelPlaceholder(provider: Provider) {
-  if (isOpenCodeProvider(provider)) return "输入 服务商/模型（如 moonshotai/kimi-k2.5）…";
+function modelPlaceholder(provider: Provider, transport: "http" | "cli") {
+  if (transport === "cli" && isOpenCodeProvider(provider)) {
+    return "输入 服务商/模型（如 moonshotai/kimi-k2.5）…";
+  }
   if (provider === "Ollama") return "输入本地模型名（如 qwen2.5:7b）…";
   if (provider === "LM Studio") return "输入 LM Studio 已加载模型 ID…";
-  if (provider === "自定义 API") return "输入模型 ID（如 gpt-4.1 / claude-sonnet-4-5）…";
-  return "留空使用默认，或输入自定义模型 ID…";
+  if (provider === "OpenRouter" || provider === "SiliconFlow") {
+    return "输入模型 ID（如 deepseek-ai/DeepSeek-V3）…";
+  }
+  return "输入或搜索自定义模型 ID…";
 }
 
-function proposalMeta(item: NonNullable<ReturnType<typeof proposal>>) {
+function proposalMeta(item: ActionProposal) {
+  if (item.groups && item.groups.length > 0) {
+    return {
+      icon: "Folder",
+      heading: "建议智能整理标签页",
+      target: item.groups.map((g) => `${g.title} (${g.tabIds.length})`).join(" · "),
+    };
+  }
   if (item.row) {
     return { icon: "Wand", heading: "建议页面点击", target: item.row.name };
   }
@@ -113,6 +179,25 @@ function sync(shown: boolean) {
   for (const notifyView of watchers.values()) notifyView(shown);
 }
 
+async function openDock() {
+  if (handle || changing) return;
+  changing = true;
+  try {
+    handle = await registerDock({
+      id: "arko-chat.right",
+      title: "Arko Chat",
+      edge: "right",
+      header: false,
+      view: "src/panel.tsx",
+    });
+    sync(handle !== 0);
+  } catch (error) {
+    void notify("Arko Chat", describe(error));
+  } finally {
+    changing = false;
+  }
+}
+
 async function toggle() {
   if (changing) return;
   changing = true;
@@ -122,7 +207,7 @@ async function toggle() {
       current?.stop();
       await unregister(handle);
       handle = 0;
-    } else
+    } else {
       handle = await registerDock({
         id: "arko-chat.right",
         title: "Arko Chat",
@@ -130,6 +215,7 @@ async function toggle() {
         header: false,
         view: "src/panel.tsx",
       });
+    }
     sync(handle !== 0);
   } catch (error) {
     void notify("Arko Chat", describe(error));
@@ -137,6 +223,30 @@ async function toggle() {
     changing = false;
   }
 }
+
+function handleCommand(cmdId: string) {
+  if (cmdId === "arko-chat.toggle") {
+    void toggle();
+  } else if (cmdId === "arko-chat.new") {
+    void openDock().then(() => {
+      for (const listener of newChatListeners) listener();
+    });
+  }
+}
+
+function ensureGlobalCommands() {
+  if (globalListenersWired) return;
+  globalListenersWired = true;
+  chromeCommand?.on?.((ev: { id?: string; command?: string }) => {
+    const id = ev?.id || ev?.command || "";
+    if (id) handleCommand(id);
+  });
+  shortcutFired?.on?.((ev: { command?: string }) => {
+    if (ev?.command) handleCommand(ev.command);
+  });
+}
+
+ensureGlobalCommands();
 
 export function Toolbar(_props?: {}, cx?: ViewContext<{}>) {
   const [shown, setShown] = cx ? cx.useState(() => handle !== 0) : [handle !== 0, undefined];
@@ -150,145 +260,303 @@ export function Toolbar(_props?: {}, cx?: ViewContext<{}>) {
   return <ToolbarPill icon="Sparkles" label="Chat" active={shown} onClick={() => void toggle()} />;
 }
 
-async function capture(tab: Tab) {
-  if (!sameTab(tab, active()) || !/^https?:\/\//i.test(tab.url)) throw Error("请重新选择普通网页");
-  const snapshot = (await call("tabs.snapshot", {
-    tab: tab.id,
-    maxRefs: 150,
-    maxTextBytes: 12000,
-  })) as Snapshot;
-  if (!sameTab(tab, active())) throw Error("当前页已变化");
-  return pageOf(tab, snapshot);
+async function captureTab(tab: Tab, includeCdp = true): Promise<Page> {
+  if (tab.private || !/^https?:\/\//i.test(tab.url)) throw Error("请选择普通 HTTP(S) 网页标签");
+  const [snapshot, extracted] = await Promise.all([
+    call("tabs.snapshot", {
+      tab: tab.id,
+      maxRefs: 180,
+      maxTextBytes: 20000,
+      wholePage: true,
+    }) as Promise<Snapshot>,
+    includeCdp ? extractPageContent(tab.id) : Promise.resolve(undefined),
+  ]);
+  return pageOf(tab, snapshot, extracted);
+}
+
+function applyTabGroups(groups: TabGroupPlan[], windowId?: string, profile?: string) {
+  if (typeof readTabLayout !== "function" || typeof restoreLayout !== "function") {
+    throw Error("当前版本暂不支持自动分组");
+  }
+  const currentLayout = readTabLayout({ windowId, profile }) as Record<string, any>;
+  const existingTabs: Array<Record<string, any>> = Array.isArray(currentLayout?.tabs)
+    ? currentLayout.tabs
+    : [];
+  const existingGroups: Array<Record<string, any>> = Array.isArray(currentLayout?.groups)
+    ? currentLayout.groups
+    : [];
+  const tabGroupAssign = new Map<string, string>();
+  const createdGroups = groups.map((plan, idx) => {
+    const gid = `ai-group-${Date.now().toString(36)}-${idx + 1}`;
+    for (const tid of plan.tabIds) tabGroupAssign.set(tid, gid);
+    return {
+      id: gid,
+      title: plan.title,
+      color: GROUP_COLORS[idx % GROUP_COLORS.length],
+      icon: null,
+      collapsed: false,
+      pinned: false,
+      parentId: null,
+    };
+  });
+  const pinnedTabs = existingTabs.filter((t) => Boolean(t.pinKind));
+  const unpinnedTabs = existingTabs
+    .filter((t) => !t.pinKind)
+    .map((t) => {
+      const assigned = tabGroupAssign.get(String(t.id));
+      return assigned ? { ...t, groupId: assigned } : t;
+    });
+  restoreLayout({
+    ...currentLayout,
+    closeOthers: true,
+    tabs: [...pinnedTabs, ...unpinnedTabs],
+    groups: [...existingGroups, ...createdGroups],
+  });
 }
 
 export default function Chat(_props: {}, cx: ViewContext<{}>) {
-  const [provider, select] = cx.useState<Provider>("Antigravity");
+  const [provider, select] = cx.useState<Provider>("Claude");
   const [statuses, setStatuses] = cx.useState<Partial<Record<Provider, ProviderStatus>>>({});
   const [menu, show] = cx.useState<MenuKind>(null);
   const [models, setModels] = cx.useState<Record<string, string>>({});
   const [discovered, setDiscovered] = cx.useState<Record<string, ModelOption[]>>({});
-  const [refreshingModels, setRefreshingModels] = cx.useState(false);
-  const [endpoint, setEndpoint] = cx.useState<EndpointConfig>({
+  const [apiKeys, setApiKeys] = cx.useState<ApiKeyMap>({});
+  const [keyDraft, setKeyDraft] = cx.useState("");
+  const [revealKey, setRevealKey] = cx.useState(false);
+  const [showAdvancedUrl, setShowAdvancedUrl] = cx.useState(false);
+  const [endpoints, setEndpoints] = cx.useState<ProviderEndpointMap>({});
+  const [modes, setModes] = cx.useState<ProviderModeMap>({});
+  const [customConfig, setCustomConfig] = cx.useState<EndpointConfig>({
     baseUrl: "",
     model: "",
-    apiKey: "",
     anthropic: false,
   });
-  const [editingApi, setEditingApi] = cx.useState(false);
+  const [editingKey, setEditingKey] = cx.useState(false);
+  const [refreshingModels, setRefreshingModels] = cx.useState(false);
+
+  const [sessionId, setSessionId] = cx.useState<string>(() => makeSessionId());
+  const [sessions, setSessions] = cx.useState<SavedSession[]>([]);
   const [messages, setMessages] = cx.useState<Turn[]>([]);
+  const [streamingTurn, setStreamingTurn] = cx.useState<StreamPartial | null>(null);
+  const [expandedThinking, setExpandedThinking] = cx.useState<Record<number, boolean>>({});
+  const [copiedIdx, setCopiedIdx] = cx.useState<number | null>(null);
+
   const [draft, edit] = cx.useState("");
   const [liveTab, setLiveTab] = cx.useState<Tab | null>(() => active());
-  const [attached, attach] = cx.useState<Tab | null>(null);
-  const [pending, propose] = cx.useState<ReturnType<typeof proposal>>(undefined);
+  const [followPage, setFollowPage] = cx.useState(true);
+  const [extraTabs, setExtraTabs] = cx.useState<Tab[]>([]);
+  const [windowTabs, setWindowTabs] = cx.useState<Tab[]>([]);
+  const [pending, propose] = cx.useState<ActionProposal | undefined>(undefined);
   const [status, report] = cx.useState("");
   const [busy, wait] = cx.useState(false);
+
   const lock = cx.useRef(false);
   const origin = cx.useRef<Tab | null>(null);
   const wired = cx.useRef(false);
+  const streamThrottle = cx.useRef<number>(0);
 
   const customApi = provider === "自定义 API";
-  const localServer = provider === "Ollama" || provider === "LM Studio";
+  const localServer = isLocalServer(provider);
   const providerInfo = statuses[provider];
+  const currentMode: TransportMode = modes[provider] || "auto";
+  const endpoint = effectiveEndpoint(provider, apiKeys, endpoints, customConfig);
+  const hasSavedKey = Boolean(apiKeys[provider]?.trim());
+  const transport = resolveTransport(provider, providerInfo, hasSavedKey, currentMode);
   const providerDiscovered = discovered[provider];
-  const modelOptions = modelOptionsFor(provider, providerInfo, providerDiscovered);
-  const model = resolveModel(provider, models, providerInfo, endpoint, providerDiscovered);
-  const activeModelLabel = displayModelLabel(provider, model, modelOptions, providerInfo);
+  const modelOptions = modelOptionsFor(provider, providerInfo, providerDiscovered, transport);
+  const model = resolveModel(provider, models, providerInfo, customConfig, providerDiscovered, transport);
+  const activeModelLabel = displayModelLabel(provider, model, modelOptions, providerInfo, transport);
   const webTab = isWebTab(liveTab) ? liveTab : null;
+  const needsSetup = providerNeedsSetup(
+    provider,
+    providerInfo,
+    apiKeys,
+    endpoints,
+    customConfig,
+    currentMode,
+  );
+  const showSetupCard = editingKey || (needsSetup && supportsApiKey(provider));
   const canSend = Boolean(draft.trim()) && !busy && !pending;
   const fallback = providers.find((item) => item !== provider && statuses[item]?.state === "ready");
-  const apiReady = Boolean(endpoint.baseUrl.trim() && model.trim());
-  const refreshable = canRefreshModels(provider, endpoint);
+  const refreshable = canRefreshModels(provider, transport, endpoint);
+
+  const attachedTabs: Tab[] = [];
+  if (followPage && webTab) attachedTabs.push(webTab);
+  for (const t of extraTabs) {
+    if (isWebTab(t) && !attachedTabs.some((a) => a.id === t.id)) {
+      attachedTabs.push(t);
+    }
+  }
 
   async function refreshStatuses(
-    customOverride?: EndpointConfig,
+    nextCustom = customConfig,
+    nextKeys = apiKeys,
+    nextEndpoints = endpoints,
+    nextModes = modes,
     savedProvider?: Provider,
-    currentModels?: Record<string, string>,
+    currentModels = models,
   ) {
     try {
-      const found = await probeLocal(customOverride ?? endpoint);
+      const found = await probeLocal(nextCustom, nextKeys, nextEndpoints, nextModes);
       setStatuses(found);
-      if (savedProvider !== undefined) {
+      if (savedProvider !== undefined || !statuses[provider]) {
         const chosen = pickDefaultProvider(found, savedProvider);
         select(chosen);
+        setKeyDraft(nextKeys[chosen] || "");
       }
-      const baseModels = currentModels ?? models;
       let patched: Record<string, string> | undefined;
       for (const local of ["Ollama", "LM Studio"] as const) {
         const first = found[local]?.models?.[0];
-        if (first && !baseModels[local]) {
-          patched = { ...(patched || baseModels), [local]: first };
+        if (first && !currentModels[local]) {
+          patched = { ...(patched || currentModels), [local]: first };
         }
       }
       if (patched) setModels(patched);
     } catch {}
   }
 
-  if (!wired.current) {
-    wired.current = true;
-    activeChanged?.on?.((next: Tab | null) => {
-      setLiveTab(next);
-      attach((prev) => (prev && sameTab(prev, next) ? next : null));
-    });
-    updated?.on?.((next: Tab | null) => {
-      setLiveTab((prev) => (prev && next && prev.id === next.id ? next : prev));
-      attach((prev) => (prev && next && prev.id === next.id ? (sameTab(prev, next) ? next : null) : prev));
-    });
-    void Promise.resolve()
-      .then(async () => {
-        const prefs = await loadPrefs();
-        const loadedModels = prefs.models || {};
-        const loadedDiscovered = prefs.discovered || {};
-        const loadedCustom = prefs.custom || { baseUrl: "", model: "", apiKey: "", anthropic: false };
-        if (prefs.models) setModels(loadedModels);
-        if (prefs.discovered) setDiscovered(loadedDiscovered);
-        if (prefs.custom) setEndpoint(loadedCustom);
-        await refreshStatuses(loadedCustom, prefs.provider, loadedModels);
-      })
-      .catch(() => {});
-  }
-
   function persist(
-    nextProvider: Provider,
+    nextProvider = provider,
     nextModels = models,
-    nextCustom = endpoint,
+    nextCustom = customConfig,
     nextDiscovered = discovered,
+    nextEndpoints = endpoints,
+    nextModes = modes,
+    nextFollow = followPage,
   ) {
     void savePrefs({
       provider: nextProvider,
       models: nextModels,
       discovered: nextDiscovered,
       custom: nextCustom,
+      endpoints: nextEndpoints,
+      modes: nextModes,
+      followPage: nextFollow,
     });
   }
 
-  function reset(next: Provider) {
-    if (lock.current) return;
-    const nextReady = Boolean(endpoint.baseUrl.trim() && (endpoint.model.trim() || models[next]?.trim()));
-    select(next);
-    show(null);
-    attach(null);
+  function recordSession(nextTurns: Turn[], usedProvider = provider, usedModel = model) {
+    if (!nextTurns.length) return;
+    const firstUser = nextTurns.find((t) => t.role === "user")?.text || "新对话";
+    const title = firstUser.replace(/\s+/g, " ").trim().slice(0, 42) || "新对话";
+    const entry: SavedSession = {
+      id: sessionId,
+      title,
+      updatedAt: Date.now(),
+      provider: usedProvider,
+      model: usedModel,
+      turns: nextTurns,
+    };
+    const updatedList = [entry, ...sessions.filter((s) => s.id !== sessionId)].slice(0, 20);
+    setSessions(updatedList);
+    void saveSessions(updatedList);
+  }
+
+  function startNewChat() {
+    if (lock.current) {
+      generation++;
+      current?.stop();
+    }
+    setSessionId(makeSessionId());
     setMessages([]);
+    setStreamingTurn(null);
+    setExpandedThinking({});
+    setExtraTabs([]);
     propose(undefined);
     report("");
     edit("");
-    if (next === "自定义 API" && !nextReady) setEditingApi(true);
+    show(null);
+  }
+
+  if (!wired.current) {
+    wired.current = true;
+    newChatListeners.add(startNewChat);
+    activeChanged?.on?.((next: Tab | null) => {
+      setLiveTab(next);
+    });
+    updated?.on?.((next: Tab | null) => {
+      setLiveTab((prev) => (prev && next && prev.id === next.id ? next : prev));
+      setExtraTabs((prev) =>
+        prev.map((item) => (next && item.id === next.id ? next : item)).filter((item) => isWebTab(item)),
+      );
+    });
+    void Promise.resolve()
+      .then(async () => {
+        const [prefs, loadedKeys, savedSessions] = await Promise.all([
+          loadPrefs(),
+          loadApiKeys(),
+          loadSessions(),
+        ]);
+        const loadedModels = prefs.models || {};
+        const loadedDiscovered = prefs.discovered || {};
+        const loadedCustom = prefs.custom || { baseUrl: "", model: "", anthropic: false };
+        const loadedEndpoints = prefs.endpoints || {};
+        const loadedModes = prefs.modes || {};
+        setApiKeys(loadedKeys);
+        if (prefs.models) setModels(loadedModels);
+        if (prefs.discovered) setDiscovered(loadedDiscovered);
+        if (prefs.custom) setCustomConfig(loadedCustom);
+        if (prefs.endpoints) setEndpoints(loadedEndpoints);
+        if (prefs.modes) setModes(loadedModes);
+        if (typeof prefs.followPage === "boolean") setFollowPage(prefs.followPage);
+        if (savedSessions.length > 0) {
+          setSessions(savedSessions);
+        }
+        await refreshStatuses(
+          loadedCustom,
+          loadedKeys,
+          loadedEndpoints,
+          loadedModes,
+          prefs.provider,
+          loadedModels,
+        );
+      })
+      .catch(() => {});
+  }
+
+  function switchProvider(next: Provider) {
+    if (busy) return;
+    select(next);
+    setKeyDraft(apiKeys[next] || "");
+    setRevealKey(false);
+    setShowAdvancedUrl(Boolean(endpoints[next]?.baseUrl));
+    show(null);
+    report("");
+    const nextNeedsKey = providerNeedsSetup(
+      next,
+      statuses[next],
+      apiKeys,
+      endpoints,
+      customConfig,
+      modes[next] || "auto",
+    );
+    setEditingKey(nextNeedsKey && supportsApiKey(next));
     persist(next);
+  }
+
+  function switchTransportMode(nextMode: TransportMode) {
+    if (busy) return;
+    const nextModes = { ...modes, [provider]: nextMode };
+    setModes(nextModes);
+    persist(provider, models, customConfig, discovered, endpoints, nextModes);
+    void refreshStatuses(customConfig, apiKeys, endpoints, nextModes);
   }
 
   function updateModel(value: string) {
     if (busy) return;
     if (customApi) {
-      const nextCustom = { ...endpoint, model: value };
+      const nextCustom = { ...customConfig, model: value };
       const nextModels = { ...models, [provider]: value };
-      setEndpoint(nextCustom);
+      setCustomConfig(nextCustom);
       setModels(nextModels);
       persist(provider, nextModels, nextCustom);
-      void refreshStatuses(nextCustom);
+      void refreshStatuses(nextCustom, apiKeys, endpoints, modes);
       return;
     }
-    const nextModels = { ...models, [provider]: value };
+    const key = transport === "cli" ? `${provider}:cli` : provider;
+    const nextModels = { ...models, [key]: value, [provider]: value };
     setModels(nextModels);
-    persist(provider, nextModels, endpoint);
+    persist(provider, nextModels);
   }
 
   function chooseModel(value: string) {
@@ -296,30 +564,60 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
     show(null);
   }
 
+  async function commitApiKey(rawKey?: string) {
+    const val = (rawKey ?? keyDraft).trim();
+    if (/[\r\n]/.test(val)) {
+      report("API Key 不能包含换行符");
+      return;
+    }
+    const nextKeys: ApiKeyMap = { ...apiKeys };
+    if (val) nextKeys[provider] = val;
+    else delete nextKeys[provider];
+    setApiKeys(nextKeys);
+    setKeyDraft(val);
+    await saveProviderApiKey(provider, val);
+    const nextModes: ProviderModeMap = val ? { ...modes, [provider]: "api" } : modes;
+    if (val) setModes(nextModes);
+    persist(provider, models, customConfig, discovered, endpoints, nextModes);
+    await refreshStatuses(customConfig, nextKeys, endpoints, nextModes);
+    if (val && (!customApi || customConfig.baseUrl.trim())) {
+      setEditingKey(false);
+      report("");
+    }
+  }
+
+  function updateProviderBaseUrl(url: string) {
+    if (customApi) {
+      const nextCustom = { ...customConfig, baseUrl: url };
+      setCustomConfig(nextCustom);
+      persist(provider, models, nextCustom);
+      void refreshStatuses(nextCustom, apiKeys, endpoints, modes);
+      return;
+    }
+    const nextEndpoints: ProviderEndpointMap = {
+      ...endpoints,
+      [provider]: { ...endpoints[provider], baseUrl: url },
+    };
+    setEndpoints(nextEndpoints);
+    persist(provider, models, customConfig, discovered, nextEndpoints);
+    void refreshStatuses(customConfig, apiKeys, nextEndpoints, modes);
+  }
+
   async function refreshModelsList() {
     if (busy || refreshingModels) return;
     setRefreshingModels(true);
     report("");
     try {
-      const list = await refreshProviderModels(provider, providerInfo?.bin, endpoint);
+      const list = await refreshProviderModels(provider, providerInfo?.bin, endpoint, transport);
       await refreshStatuses();
       if (list.length) {
         const nextDiscovered = { ...discovered, [provider]: list };
         setDiscovered(nextDiscovered);
         const firstId = list[0]?.id || "";
-        if (!allowsDefaultModel(provider) && !model && firstId) {
-          if (customApi) {
-            const nextCustom = { ...endpoint, model: firstId };
-            setEndpoint(nextCustom);
-            persist(provider, models, nextCustom, nextDiscovered);
-          } else {
-            const nextModels = { ...models, [provider]: firstId };
-            setModels(nextModels);
-            persist(provider, nextModels, endpoint, nextDiscovered);
-          }
-        } else {
-          persist(provider, models, endpoint, nextDiscovered);
+        if (!allowsDefaultModel(provider, transport) && !model && firstId) {
+          updateModel(firstId);
         }
+        persist(provider, models, customConfig, nextDiscovered);
       }
     } catch (error) {
       report(explainFailure(provider, describe(error)).message);
@@ -328,26 +626,38 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
     }
   }
 
-  function updateEndpoint(patch: Partial<EndpointConfig>) {
-    if (busy) return;
-    const nextCustom = { ...endpoint, ...patch };
-    setEndpoint(nextCustom);
-    persist(provider, models, nextCustom);
-    void refreshStatuses(nextCustom);
-  }
-
   async function importConfig() {
     if (busy) return;
     const found = await importLocalEndpoint();
     if (!found) {
-      report("未找到 ~/.claude/settings.json 或 ~/.gemini/.env 中的可用 API 配置");
+      report("未检测到 ~/.claude/settings.json、~/.codex/auth.json 或 OpenCode 中的 API Key 配置");
       return;
     }
     report("");
-    setEndpoint(found);
-    setEditingApi(false);
-    persist(provider, models, found);
-    await refreshStatuses(found);
+    const targetProvider = found.provider;
+    select(targetProvider);
+    const nextKeys = { ...apiKeys };
+    if (found.config.apiKey) {
+      nextKeys[targetProvider] = found.config.apiKey;
+      setKeyDraft(found.config.apiKey);
+      await saveProviderApiKey(targetProvider, found.config.apiKey);
+    }
+    setApiKeys(nextKeys);
+    const nextEndpoints: ProviderEndpointMap = {
+      ...endpoints,
+      [targetProvider]: {
+        baseUrl: found.config.baseUrl,
+        anthropic: found.config.anthropic,
+      },
+    };
+    setEndpoints(nextEndpoints);
+    const nextModels = found.config.model
+      ? { ...models, [targetProvider]: found.config.model }
+      : models;
+    setModels(nextModels);
+    setEditingKey(false);
+    persist(targetProvider, nextModels, customConfig, discovered, nextEndpoints);
+    await refreshStatuses(customConfig, nextKeys, nextEndpoints, modes);
   }
 
   async function perform(task: () => Promise<void>) {
@@ -364,65 +674,201 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
     } finally {
       lock.current = false;
       wait(false);
+      setStreamingTurn(null);
     }
   }
 
-  function pickCurrentPage(promptText?: string) {
+  function openTabPicker() {
     if (busy) return;
-    const tab = active();
-    if (!isWebTab(tab)) {
-      report("请在普通窗口打开网页");
+    if (menu === "tabs") {
+      show(null);
       return;
     }
-    setLiveTab(tab);
-    attach(tab);
-    report("");
-    if (promptText !== undefined) edit(promptText);
+    try {
+      const current = active();
+      const all = (typeof listTabs === "function" ? listTabs() : []) as Tab[];
+      const candidates = all.filter(
+        (t) => isWebTab(t) && (!current || t.windowId === current.windowId),
+      );
+      setWindowTabs(candidates);
+    } catch {
+      setWindowTabs(webTab ? [webTab] : []);
+    }
+    show("tabs");
   }
 
-  function toggleAttach() {
-    if (busy) return;
-    if (attached) {
-      attach(null);
+  function toggleExtraTab(target: Tab) {
+    if (webTab && target.id === webTab.id) {
+      const nextFollow = !followPage;
+      setFollowPage(nextFollow);
+      persist(provider, models, customConfig, discovered, endpoints, modes, nextFollow);
       return;
     }
-    pickCurrentPage();
+    setExtraTabs((prev) =>
+      prev.some((t) => t.id === target.id)
+        ? prev.filter((t) => t.id !== target.id)
+        : [...prev.slice(-3), target],
+    );
   }
 
-  function send(value: string) {
+  function toggleFollowCurrent() {
+    if (busy) return;
+    const nextFollow = !followPage;
+    setFollowPage(nextFollow);
+    persist(provider, models, customConfig, discovered, endpoints, modes, nextFollow);
+  }
+
+  function sendPrompt(value: string, options?: { forceCurrentPage?: boolean; includeWindowTabs?: boolean; baseTurns?: Turn[] }) {
     const text = value.trim();
     if (!text || pending) return;
-    if (text.length > 3000) return report("请将问题缩短到 3000 字以内");
+    if (text.length > 6000) return report("请将单次提问控制在 6000 字以内");
+    if (editingKey && keyDraft.trim() && keyDraft.trim() !== (apiKeys[provider] || "")) {
+      void commitApiKey(keyDraft).then(() => sendPrompt(text, options));
+      return;
+    }
+    if (needsSetup) {
+      if (supportsApiKey(provider)) {
+        setEditingKey(true);
+        report(`请先在上方填入 ${provider} 的 API Key（或切换至本机已就绪工具）`);
+      } else {
+        report(providerInfo?.hint || `${provider} 尚未就绪，请检查配置或切换其他 AI 服务`);
+      }
+      return;
+    }
+
     void perform(async () => {
       const token = generation;
       const tab = active();
-      if (tab?.private) throw Error("请在普通窗口使用 Chat");
-      const page = attached ? await capture(attached) : undefined;
+      if (tab?.private) throw Error("隐私窗口不支持发送 AI 请求，请切换到普通窗口");
+
+      const tabsToCapture: Tab[] = [];
+      if ((options?.forceCurrentPage || followPage) && isWebTab(tab)) {
+        tabsToCapture.push(tab);
+      }
+      for (const extra of extraTabs) {
+        if (isWebTab(extra) && !tabsToCapture.some((t) => t.id === extra.id)) {
+          tabsToCapture.push(extra);
+        }
+      }
+
+      const capturedPages: Page[] = [];
+      for (let i = 0; i < tabsToCapture.length; i++) {
+        try {
+          const captured = await captureTab(tabsToCapture[i], true);
+          capturedPages.push(captured);
+        } catch {}
+      }
+
+      let candidateOpenTabs: Tab[] | undefined;
+      if (options?.includeWindowTabs || /整理.*标签|分组.*标签|归类.*标签|group.*tab|organize.*tab/i.test(text)) {
+        try {
+          const listed = (typeof listTabs === "function" ? listTabs() : []) as Tab[];
+          candidateOpenTabs = listed.filter(
+            (t) => isWebTab(t) && !t.pinned && (!tab || t.windowId === tab.windowId),
+          );
+        } catch {}
+      }
+
       if (token !== generation) throw Error("已停止");
       origin.current = tab;
-      const userTurn: Turn = page
-        ? { role: "user", text, page: { title: page.tab.title, url: page.tab.url } }
+
+      const priorTurns = options?.baseTurns ?? messages;
+      const userTurn: Turn = capturedPages.length
+        ? {
+            role: "user",
+            text,
+            pages: capturedPages.map((p) => ({ title: p.tab.title, url: p.tab.url })),
+          }
         : { role: "user", text };
-      const next: Turn[] = [...messages.slice(-38), userTurn];
+      const next: Turn[] = [...priorTurns.slice(-36), userTurn];
       const history: Message[] = next.map((item) => ({ role: item.role, text: item.text }));
-      const prompt = request(history, page);
-      if (current) throw Error("请等待上一次回复结束");
-      const dshPatch = provider === "DeepSeek" && model ? await prepareDshPatch(model) : undefined;
-      const task = isHttpProvider(provider)
-        ? runHttp(provider, model, prompt, endpoint)
-        : run(command(provider, model, prompt, dshPatch), providerInfo?.bin);
-      current = task;
+
+      if (current) throw Error("请等待当前回复完成");
+
+      const onStream = (partial: StreamPartial) => {
+        const now = Date.now();
+        if (now - streamThrottle.current < 36) return;
+        streamThrottle.current = now;
+        setStreamingTurn({
+          text: stripActionBlock(partial.text),
+          reasoning: partial.reasoning,
+        });
+      };
+
       edit("");
-      attach(null);
-      if (customApi && apiReady) setEditingApi(false);
+      if (editingKey) setEditingKey(false);
       setMessages(next);
+      setStreamingTurn({ text: "" });
+
       try {
-        const reply = await task.result;
-        const action = proposal(reply, page);
+        let finalReply = "";
+        let finalReasoning: string | undefined;
+
+        if (transport === "http") {
+          const task = runHttpChat(
+            provider,
+            model,
+            history,
+            endpoint,
+            capturedPages,
+            onStream,
+            candidateOpenTabs,
+          );
+          current = task;
+          const out = await task.result;
+          finalReply = out.text;
+          finalReasoning = out.reasoning;
+        } else {
+          const prompt = request(history, capturedPages, candidateOpenTabs);
+          const dshPatch = provider === "DeepSeek" && model ? await prepareDshPatch(model) : undefined;
+          const task = run(
+            command(provider as any, model, prompt, dshPatch),
+            providerInfo?.bin,
+            180000,
+            onStream,
+          );
+          current = task;
+          const rawOut = await task.result;
+          finalReply = rawOut;
+        }
+
+        const primaryPage = capturedPages[0];
+        const action = proposal(finalReply, primaryPage, candidateOpenTabs);
+        const cleaned = stripActionBlock(finalReply);
         propose(action);
-        setMessages([...next, { role: "assistant", text: action ? "已为你准备好操作，确认后执行：" : reply }]);
+        const assistantText = cleaned || (action ? "已为你准备好浏览器操作，请确认后执行：" : finalReply);
+        const completed: Turn[] = [
+          ...next,
+          {
+            role: "assistant",
+            text: assistantText,
+            reasoning: finalReasoning,
+            provider,
+            model: activeModelLabel,
+          },
+        ];
+        setMessages(completed);
+        recordSession(completed, provider, activeModelLabel);
       } catch (error) {
-        setMessages(messages);
+        if (describe(error) === "已停止") {
+          const partialText = streamingTurn?.text?.trim();
+          if (partialText) {
+            const partialCompleted: Turn[] = [
+              ...next,
+              {
+                role: "assistant",
+                text: partialText + "\n\n*(已停止)*",
+                reasoning: streamingTurn?.reasoning,
+                provider,
+                model: activeModelLabel,
+              },
+            ];
+            setMessages(partialCompleted);
+            recordSession(partialCompleted, provider, activeModelLabel);
+            return;
+          }
+        }
+        setMessages(priorTurns);
         edit(text);
         throw error;
       } finally {
@@ -431,38 +877,74 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
     });
   }
 
+  function regenerateLast() {
+    if (busy || pending || !messages.length) return;
+    let lastUserIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "user") {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    if (lastUserIdx === -1) return;
+    const targetPrompt = messages[lastUserIdx].text;
+    const baseTurns = messages.slice(0, lastUserIdx);
+    sendPrompt(targetPrompt, { baseTurns });
+  }
+
+  async function copyTurn(idx: number, text: string) {
+    try {
+      await writeClipboard(text);
+      setCopiedIdx(idx);
+      setTimeout(() => {
+        setCopiedIdx((prev) => (prev === idx ? null : prev));
+      }, 1600);
+    } catch {}
+  }
+
   function confirm() {
     if (!pending) return;
     void perform(async () => {
+      const action = pending;
       propose(undefined);
-      const tab = origin.current;
-      if (!tab || !sameTab(tab, active())) throw Error("当前标签页已变化，操作已取消");
-      if (pending.url) {
-        if (!(await open(pending.url, { windowId: tab.windowId, profile: tab.profile })))
+      const tab = origin.current || active();
+      if (action.groups && action.groups.length > 0) {
+        applyTabGroups(action.groups, action.windowId || tab?.windowId, action.profile || tab?.profile);
+      } else if (action.url) {
+        if (!tab) throw Error("未找到当前窗口");
+        if (!(await open(action.url, { windowId: tab.windowId, profile: tab.profile })))
           throw Error("无法打开新标签页");
-      } else if (pending.page && pending.row) {
-        const { page, row } = pending;
-        checkTarget(page, row, await capture(page.tab));
+      } else if (action.page && action.row) {
+        if (!tab || !sameTab(tab, active())) throw Error("当前标签页已变化，操作已取消");
+        const { page, row } = action;
+        checkTarget(page, row, await captureTab(page.tab, false));
         const result = (await call("tabs.click", { tab: page.tab.id, ref: row.ref })) as { clicked: boolean };
         if (!result.clicked) throw Error("页面元素无法安全点击");
-      } else throw Error("未知操作");
-      setMessages([...messages.slice(0, -1), { role: "assistant", text: "已执行 · **" + pending.label + "**" }]);
+      } else {
+        throw Error("未知操作");
+      }
+      const appended: Turn[] = [
+        ...messages,
+        { role: "assistant", text: "已执行 · **" + action.label + "**", provider },
+      ];
+      setMessages(appended);
+      recordSession(appended, provider, activeModelLabel);
     });
   }
 
   const meta = pending ? proposalMeta(pending) : null;
-  const setupHint =
-    providerInfo?.hint && providerInfo.state !== "ready" && providerInfo.state !== "installed"
-      ? providerInfo.hint
-      : "";
+  const dualCapable = supportsApiKey(provider) && supportsCli(provider);
+  const customBaseValue = customApi
+    ? customConfig.baseUrl
+    : endpoints[provider]?.baseUrl || "";
 
   return (
     <div class="relative flex flex-col size-full bg-background text-foreground">
-      <div class="flex flex-row items-center justify-between gap-1.5 shrink-0 h-[41px] pl-2.5 pr-2 bg-surface/30 border-b border-border/45">
-        <div class="flex flex-row items-center gap-1.5 min-w-0 flex-1">
+      <div class="flex flex-row items-center justify-between gap-1 shrink-0 h-[42px] pl-2.5 pr-1.5 bg-surface/30 border-b border-border/45">
+        <div class="flex flex-row items-center gap-1 min-w-0 flex-1">
           <div
             class={
-              "flex flex-row items-center gap-1.5 h-7 pl-2.5 pr-2 rounded-full border cursor-pointer shrink-0 max-w-[116px] " +
+              "flex flex-row items-center gap-1.5 h-7 pl-2.5 pr-2 rounded-full border cursor-pointer shrink-0 max-w-[108px] " +
               (menu === "provider"
                 ? "bg-selected border-border"
                 : "bg-surface/65 hover:bg-surface-hover active:bg-selected border-border/50 hover:border-border/85")
@@ -470,24 +952,52 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
             onClick={() => !busy && show(menu === "provider" ? null : "provider")}
           >
             <div class={dotClass(providerInfo?.state)} />
-            <div class="text-[12.5px] font-medium text-foreground truncate">{provider}</div>
+            <div class="text-[12px] font-medium text-foreground truncate">{provider}</div>
             <Icon name="ChevronDown" size={10} color="muted" />
           </div>
           <div
             class={
-              "flex flex-row items-center gap-1 h-7 pl-2.5 pr-2 rounded-full border cursor-pointer min-w-0 flex-1 max-w-[152px] " +
+              "flex flex-row items-center gap-1 h-7 pl-2.5 pr-2 rounded-full border cursor-pointer min-w-0 flex-1 max-w-[138px] " +
               (menu === "model"
                 ? "bg-selected border-border"
                 : "bg-surface/45 hover:bg-surface-hover active:bg-selected border-border/45 hover:border-border/85")
             }
             onClick={() => !busy && show(menu === "model" ? null : "model")}
           >
-            <div class="text-[12px] font-medium text-muted truncate flex-1">{activeModelLabel}</div>
+            <div class="text-[11.5px] font-medium text-muted truncate flex-1">{activeModelLabel}</div>
             <Icon name="ChevronDown" size={10} color="muted" />
           </div>
         </div>
         <div class="flex flex-row items-center gap-0.5 shrink-0">
-          <div class={headerIconButton} onClick={() => reset(provider)}>
+          {supportsApiKey(provider) ? (
+            <div
+              class={
+                headerIconButton +
+                (showSetupCard ? " bg-accent/15" : needsSetup ? " bg-warning/15" : "")
+              }
+              onClick={() => {
+                if (busy) return;
+                show(null);
+                setKeyDraft(apiKeys[provider] || "");
+                setEditingKey(!showSetupCard);
+              }}
+            >
+              <Icon
+                name="Key"
+                size={12}
+                color={needsSetup ? "warning" : hasSavedKey ? "accent" : "muted"}
+              />
+            </div>
+          ) : null}
+          {sessions.length > 0 ? (
+            <div
+              class={headerIconButton + (menu === "history" ? " bg-selected" : "")}
+              onClick={() => !busy && show(menu === "history" ? null : "history")}
+            >
+              <Icon name="History" size={12.5} color="muted" />
+            </div>
+          ) : null}
+          <div class={headerIconButton} onClick={startNewChat}>
             <Icon name="Plus" size={13} color="muted" />
           </div>
           <div class={headerIconButton} onClick={() => void toggle()}>
@@ -496,10 +1006,210 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
         </div>
       </div>
 
+      {showSetupCard ? (
+        <div class="flex flex-col gap-2 mx-3 mt-2 p-3 rounded-2xl bg-surface/85 border border-border/75 shadow-xs shrink-0">
+          <div class="flex flex-row items-center justify-between gap-2">
+            <div class="flex flex-row items-center gap-1.5 min-w-0">
+              <Icon name="Key" size={12} color="accent" />
+              <div class="text-[12px] font-semibold text-foreground truncate">
+                {provider + " 接入配置"}
+              </div>
+            </div>
+            <div class="flex flex-row items-center gap-1.5 shrink-0">
+              <div
+                class="px-2 py-0.5 rounded-full bg-accent/14 hover:bg-accent/22 text-[11px] font-medium text-accent cursor-pointer"
+                onClick={() => void importConfig()}
+              >
+                导入本机配置
+              </div>
+              {!needsSetup ? (
+                <div
+                  class="flex items-center justify-center size-5 rounded-full hover:bg-surface-hover cursor-pointer"
+                  onClick={() => setEditingKey(false)}
+                >
+                  <Icon name="XMark" size={10} color="muted" />
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div class="flex flex-row flex-wrap gap-1">
+            {quickKeyProviders.slice(0, 6).map((item) => {
+              const activeChip = item === provider;
+              const readyChip = statuses[item]?.state === "ready";
+              return (
+                <div
+                  key={item}
+                  class={
+                    "flex flex-row items-center gap-1 px-2 py-0.5 rounded-full text-[11px] border cursor-pointer " +
+                    (activeChip
+                      ? "bg-foreground text-background border-foreground font-medium"
+                      : "bg-background/60 hover:bg-surface-hover text-muted border-border/60")
+                  }
+                  onClick={() => switchProvider(item)}
+                >
+                  {readyChip && !activeChip ? (
+                    <div class="size-1 rounded-full bg-success shrink-0" />
+                  ) : null}
+                  <div>{item}</div>
+                </div>
+              );
+            })}
+          </div>
+
+          {dualCapable ? (
+            <div class="flex flex-row items-center justify-between gap-2 px-1">
+              <div class="text-[11px] text-muted">调用方式</div>
+              <div class="flex flex-row items-center gap-1">
+                <div
+                  class={
+                    "px-2 py-0.5 rounded-full text-[11px] cursor-pointer " +
+                    (transport === "http"
+                      ? "bg-selected text-foreground font-medium border border-border/80"
+                      : "text-muted hover:bg-surface-hover")
+                  }
+                  onClick={() => switchTransportMode("api")}
+                >
+                  API Key 直连
+                </div>
+                <div
+                  class={
+                    "px-2 py-0.5 rounded-full text-[11px] cursor-pointer " +
+                    (transport === "cli"
+                      ? "bg-selected text-foreground font-medium border border-border/80"
+                      : "text-muted hover:bg-surface-hover")
+                  }
+                  onClick={() => switchTransportMode("cli")}
+                >
+                  {"本机 CLI" + (providerInfo?.cliReady ? " (已就绪)" : " (未登录)")}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {customApi ? (
+            <div class="flex flex-row items-center gap-1">
+              <div
+                class={
+                  "px-2 py-0.5 rounded-full text-[11px] cursor-pointer " +
+                  (!customConfig.anthropic
+                    ? "bg-foreground text-background font-medium"
+                    : "text-muted hover:bg-surface-hover")
+                }
+                onClick={() => {
+                  const next = { ...customConfig, anthropic: false };
+                  setCustomConfig(next);
+                  persist(provider, models, next);
+                }}
+              >
+                OpenAI 兼容
+              </div>
+              <div
+                class={
+                  "px-2 py-0.5 rounded-full text-[11px] cursor-pointer " +
+                  (customConfig.anthropic
+                    ? "bg-foreground text-background font-medium"
+                    : "text-muted hover:bg-surface-hover")
+                }
+                onClick={() => {
+                  const next = { ...customConfig, anthropic: true };
+                  setCustomConfig(next);
+                  persist(provider, models, next);
+                }}
+              >
+                Anthropic 协议
+              </div>
+            </div>
+          ) : null}
+
+          {transport === "http" ? (
+            <div class="flex flex-col gap-1.5">
+              {customApi || showAdvancedUrl ? (
+                <TextInput
+                  class="border border-border/60 bg-background/80 px-2.5 h-7 rounded-lg"
+                  value={customBaseValue}
+                  placeholder={
+                    customApi
+                      ? "接口地址（如 https://api.openai.com/v1）"
+                      : `默认 ${PROVIDER_META[provider].defaultBaseUrl || ""}（可填代理地址）`
+                  }
+                  onChange={(v: string) => updateProviderBaseUrl(v)}
+                />
+              ) : null}
+
+              {customApi ? (
+                <TextInput
+                  class="border border-border/60 bg-background/80 px-2.5 h-7 rounded-lg"
+                  value={model}
+                  placeholder="模型 ID（如 gpt-5.4 / deepseek-chat）"
+                  onChange={(v: string) => updateModel(v)}
+                />
+              ) : null}
+
+              <div class="flex flex-row items-center gap-1.5">
+                <div class="flex-1 min-w-0">
+                  <TextInput
+                    class="border border-border/60 bg-background/80 px-2.5 h-7 rounded-lg"
+                    value={revealKey || !hasSavedKey || keyDraft !== (apiKeys[provider] || "") ? keyDraft : maskKey(keyDraft)}
+                    placeholder={PROVIDER_META[provider].keyPlaceholder || "粘贴 API Key 立即可用…"}
+                    onChange={(v: string) => setKeyDraft(v)}
+                    onSubmit={(v: string) => void commitApiKey(v)}
+                  />
+                </div>
+                {hasSavedKey ? (
+                  <div
+                    class="flex items-center justify-center size-7 rounded-lg hover:bg-surface-hover cursor-pointer shrink-0"
+                    onClick={() => setRevealKey(!revealKey)}
+                  >
+                    <Icon name={revealKey ? "EyeSlash" : "Eye"} size={12} color="muted" />
+                  </div>
+                ) : null}
+                <div
+                  class="flex items-center justify-center h-7 px-3 rounded-lg bg-foreground hover:opacity-90 text-background text-[11.5px] font-medium cursor-pointer shrink-0"
+                  onClick={() => void commitApiKey()}
+                >
+                  保存
+                </div>
+              </div>
+
+              <div class="flex flex-row items-center justify-between px-0.5 pt-0.5">
+                <div class="text-[10.5px] text-muted truncate">
+                  密钥加密存储于系统钥匙串，无需安装本机环境
+                </div>
+                <div class="flex flex-row items-center gap-2 shrink-0">
+                  {!customApi ? (
+                    <div
+                      class="text-[10.5px] text-muted hover:text-foreground cursor-pointer"
+                      onClick={() => setShowAdvancedUrl(!showAdvancedUrl)}
+                    >
+                      {showAdvancedUrl ? "收起地址" : "自定义地址"}
+                    </div>
+                  ) : null}
+                  {hasSavedKey ? (
+                    <div
+                      class="text-[10.5px] text-danger hover:opacity-80 cursor-pointer"
+                      onClick={() => void commitApiKey("")}
+                    >
+                      清除密钥
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div class="text-[11.5px] leading-relaxed text-muted px-1">
+              {providerInfo?.cliReady
+                ? `已连接本机 ${PROVIDER_META[provider].cliProgram} 工具，无需额外配置 API Key。`
+                : `本机未检测到已登录的 ${PROVIDER_META[provider].cliProgram}，建议切换上方「API Key 直连」免安装即刻使用。`}
+            </div>
+          )}
+        </div>
+      ) : null}
+
       {localServer && !model ? (
-        <div class="flex flex-row items-center justify-between gap-2 mx-3 mt-1 px-3 py-1.5 rounded-xl bg-surface/75 border border-border/60 shrink-0">
+        <div class="flex flex-row items-center justify-between gap-2 mx-3 mt-2 px-3 py-1.5 rounded-xl bg-surface/75 border border-border/60 shrink-0">
           <div class="text-[11.5px] text-muted truncate">
-            {providerInfo?.hint || "点击上方模型菜单选择或输入本地模型"}
+            {providerInfo?.hint || "点击上方模型菜单选择本地模型"}
           </div>
           <div
             class="text-[11px] font-medium text-accent hover:opacity-80 cursor-pointer shrink-0"
@@ -510,160 +1220,196 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
         </div>
       ) : null}
 
-      {customApi ? (
-        apiReady && !editingApi ? (
-          <div class="flex flex-row items-center justify-between gap-2 mx-3 mt-1 px-3 py-1.5 rounded-xl bg-surface/70 border border-border/60 shrink-0">
-            <div class="flex flex-row items-center gap-1.5 min-w-0">
-              <div class="size-1.5 rounded-full bg-success shrink-0" />
-              <div class="text-[11.5px] text-muted truncate">{hostOf(endpoint.baseUrl)}</div>
-            </div>
-            <div
-              class="text-[11px] font-medium text-muted hover:text-foreground cursor-pointer shrink-0"
-              onClick={() => !busy && setEditingApi(true)}
-            >
-              接口设置
-            </div>
-          </div>
-        ) : (
-          <div class="flex flex-col gap-2 mx-3 mt-1 p-3 rounded-2xl bg-surface/80 border border-border/70 shrink-0">
-            <div class="flex flex-row items-center justify-between gap-2">
-              <div class="flex flex-row items-center gap-1">
-                <div
-                  class={
-                    "px-2 py-0.5 rounded-full text-[11px] cursor-pointer " +
-                    (!endpoint.anthropic ? "bg-foreground text-background font-medium" : "text-muted hover:bg-surface-hover")
-                  }
-                  onClick={() => updateEndpoint({ anthropic: false })}
-                >
-                  OpenAI 兼容
-                </div>
-                <div
-                  class={
-                    "px-2 py-0.5 rounded-full text-[11px] cursor-pointer " +
-                    (endpoint.anthropic ? "bg-foreground text-background font-medium" : "text-muted hover:bg-surface-hover")
-                  }
-                  onClick={() => updateEndpoint({ anthropic: true })}
-                >
-                  Anthropic
-                </div>
-              </div>
-              <div
-                class="px-2 py-0.5 rounded-full bg-accent/14 hover:bg-accent/22 text-[11px] font-medium text-accent cursor-pointer"
-                onClick={() => void importConfig()}
-              >
-                导入本机配置
-              </div>
-            </div>
-            <TextInput
-              class="border-0 bg-background/70 px-2.5 h-7 rounded-lg"
-              value={endpoint.baseUrl}
-              placeholder="接口地址（如 https://api.openai.com/v1）"
-              onChange={(v: string) => updateEndpoint({ baseUrl: v })}
-            />
-            <TextInput
-              class="border-0 bg-background/70 px-2.5 h-7 rounded-lg"
-              value={model}
-              placeholder="模型 ID（如 gpt-4.1 / claude-sonnet-4-5）"
-              onChange={(v: string) => updateModel(v)}
-            />
-            <div class="flex flex-row items-center gap-2">
-              <div class="flex-1 min-w-0">
-                <TextInput
-                  class="border-0 bg-background/70 px-2.5 h-7 rounded-lg"
-                  value={endpoint.apiKey || ""}
-                  placeholder="API Key（本地免密端口可留空）"
-                  onChange={(v: string) => updateEndpoint({ apiKey: v })}
-                />
-              </div>
-              {apiReady ? (
-                <div
-                  class="flex items-center justify-center h-7 px-3 rounded-lg bg-foreground text-background text-[12px] font-medium cursor-pointer shrink-0"
-                  onClick={() => setEditingApi(false)}
-                >
-                  完成
-                </div>
-              ) : null}
-            </div>
-          </div>
-        )
-      ) : null}
-
-      {!messages.length ? (
+      {!messages.length && !streamingTurn ? (
         <div
           class={
-            "flex flex-col flex-1 min-h-0 items-center justify-center px-5 pb-4 gap-5 " +
+            "flex flex-col flex-1 min-h-0 items-center justify-center px-4 pb-3 gap-4 overflow-y-scroll " +
             (menu ? "opacity-35" : "")
           }
         >
-          <div class="flex flex-col items-center gap-2.5 text-center">
-            <div class="flex items-center justify-center size-11 rounded-2xl bg-surface/85 border border-border/60 shadow-2xs">
-              <Icon name="Sparkles" size={20} color="accent" />
+          <div class="flex flex-col items-center gap-2 text-center">
+            <div class="flex items-center justify-center size-10 rounded-2xl bg-surface/85 border border-border/60 shadow-2xs">
+              <Icon name="Sparkles" size={19} color="accent" />
             </div>
-            <div class="text-[18px] font-semibold text-foreground">有什么可以帮你？</div>
-            <div class="text-[12.5px] leading-relaxed text-muted text-center max-w-[248px]">
-              {setupHint
-                ? setupHint
+            <div class="text-[17px] font-semibold text-foreground">有什么可以帮你？</div>
+            <div class="text-[12px] leading-relaxed text-muted text-center max-w-[256px]">
+              {needsSetup && supportsApiKey(provider)
+                ? `在上方粘贴 ${provider} API Key 即可免本地环境直连对话`
                 : webTab
-                  ? "随时询问 " + provider + "，或结合「" + hostOf(webTab.url) + "」开始对话"
-                  : "与本机 " + provider + " 对话，按需附加当前页或确认执行操作"}
+                  ? `结合「${hostOf(webTab.url)}」正文精读问答，或跨标签页对比与整理`
+                  : `使用 ${provider} (${activeModelLabel}) 流式对话、阅读网页或管理标签`}
             </div>
           </div>
-          <div class="flex flex-col items-center gap-2 w-full">
-            <div class={starterPill} onClick={() => !menu && pickCurrentPage("总结当前页的三个要点")}>
-              <Icon name="Sparkles" size={13} color="accent" />
-              <div>总结当前页要点</div>
-            </div>
-            <div class={starterPill} onClick={() => !menu && pickCurrentPage("提炼当前页的核心结论与关键信息")}>
-              <Icon name="Reader" size={13} color="muted" />
-              <div>提炼核心结论</div>
+          <div class="flex flex-col items-center gap-1.5 w-full max-w-[280px]">
+            <div
+              class={starterPill}
+              onClick={() => !menu && sendPrompt("总结当前网页的核心内容与三个关键要点", { forceCurrentPage: true })}
+            >
+              <div class="flex flex-row items-center gap-2 min-w-0">
+                <Icon name="Sparkles" size={13} color="accent" />
+                <div class="truncate">总结当前页核心要点</div>
+              </div>
+              <Icon name="ArrowUpRight" size={11} color="muted" />
             </div>
             <div
               class={starterPill}
-              onClick={() => {
-                if (menu || busy) return;
-                report("");
-                edit("搜索 ");
-              }}
+              onClick={() =>
+                !menu &&
+                sendPrompt("精读当前网页正文，提炼核心结论、重要数据与行动建议", { forceCurrentPage: true })
+              }
             >
-              <Icon name="Search" size={13} color="muted" />
-              <div>搜索相关网页</div>
+              <div class="flex flex-row items-center gap-2 min-w-0">
+                <Icon name="Reader" size={13} color="muted" />
+                <div class="truncate">精读正文与提炼关键结论</div>
+              </div>
+              <Icon name="ArrowUpRight" size={11} color="muted" />
+            </div>
+            <div
+              class={starterPill}
+              onClick={() =>
+                !menu &&
+                sendPrompt(
+                  "如果我在当前网页选中了文字，请翻译并通俗解释选中段落；若未选中，请解读本页最核心的一段内容",
+                  { forceCurrentPage: true },
+                )
+              }
+            >
+              <div class="flex flex-row items-center gap-2 min-w-0">
+                <Icon name="TextFormat" size={13} color="muted" />
+                <div class="truncate">翻译与解读网页选中段落</div>
+              </div>
+              <Icon name="ArrowUpRight" size={11} color="muted" />
+            </div>
+            <div
+              class={starterPill}
+              onClick={() =>
+                !menu &&
+                sendPrompt("请根据当前窗口已打开的网页主题，帮我智能归类并整理成清晰的标签页分组", {
+                  includeWindowTabs: true,
+                })
+              }
+            >
+              <div class="flex flex-row items-center gap-2 min-w-0">
+                <Icon name="Folder" size={13} color="muted" />
+                <div class="truncate">按主题智能整理当前标签页</div>
+              </div>
+              <Icon name="ArrowUpRight" size={11} color="muted" />
             </div>
           </div>
         </div>
       ) : (
         <div
           class={
-            "flex flex-col flex-1 min-h-0 gap-4 px-3.5 py-3.5 overflow-y-scroll " +
+            "flex flex-col flex-1 min-h-0 gap-4 px-3.5 py-3 overflow-y-scroll " +
             (menu ? "opacity-35" : "")
           }
         >
           {messages.map((m, i) =>
             m.role === "user" ? (
               <div key={i} class="flex flex-col items-end gap-1 w-full">
-                {m.page ? (
-                  <div class="flex flex-row items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface/75 border border-border/50 max-w-[82%]">
-                    <Favicon url={m.page.url} title={m.page.title} size={11} />
-                    <div class="text-[11px] text-muted truncate">
-                      {m.page.title || hostOf(m.page.url)}
-                    </div>
+                {m.pages && m.pages.length > 0 ? (
+                  <div class="flex flex-row flex-wrap justify-end gap-1 max-w-[88%]">
+                    {m.pages.map((pg, pi) => (
+                      <div
+                        key={pi}
+                        class="flex flex-row items-center gap-1.5 px-2 py-0.5 rounded-full bg-surface/75 border border-border/50 max-w-[180px]"
+                      >
+                        <Favicon url={pg.url} title={pg.title} size={11} />
+                        <div class="text-[10.5px] text-muted truncate">
+                          {pg.title || hostOf(pg.url)}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ) : null}
-                <div class="max-w-[86%] px-3.5 py-2.5 rounded-[18px] rounded-br-md bg-surface border border-border/60 text-[13.5px] leading-relaxed text-foreground">
+                <div class="max-w-[88%] px-3.5 py-2.5 rounded-[18px] rounded-br-md bg-surface border border-border/60 text-[13.5px] leading-relaxed text-foreground">
                   {m.text}
                 </div>
               </div>
             ) : (
               <div key={i} class="flex flex-col gap-1.5 w-full px-0.5">
+                {m.reasoning ? (
+                  <div class="flex flex-col rounded-xl bg-surface/55 border border-border/50 overflow-hidden">
+                    <div
+                      class="flex flex-row items-center justify-between px-2.5 py-1.5 hover:bg-surface-hover cursor-pointer"
+                      onClick={() =>
+                        setExpandedThinking({ ...expandedThinking, [i]: !expandedThinking[i] })
+                      }
+                    >
+                      <div class="flex flex-row items-center gap-1.5">
+                        <Icon name="Sparkles" size={11} color="accent" />
+                        <div class="text-[11.5px] font-medium text-muted">已深度思考</div>
+                      </div>
+                      <Icon
+                        name={expandedThinking[i] ? "ChevronUp" : "ChevronDown"}
+                        size={10}
+                        color="muted"
+                      />
+                    </div>
+                    {expandedThinking[i] ? (
+                      <div class="px-2.5 pb-2 pt-0.5 text-[12px] leading-relaxed text-muted border-t border-border/40">
+                        {m.reasoning}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 <Markdown source={m.text} />
+                <div class="flex flex-row items-center justify-between pt-0.5">
+                  <div class="flex flex-row items-center gap-1">
+                    <div
+                      class="flex flex-row items-center gap-1 px-2 py-0.5 rounded-md hover:bg-surface-hover text-[11px] text-muted hover:text-foreground cursor-pointer"
+                      onClick={() => void copyTurn(i, m.text)}
+                    >
+                      <Icon
+                        name={copiedIdx === i ? "Check" : "Copy"}
+                        size={11}
+                        color={copiedIdx === i ? "success" : "muted"}
+                      />
+                      <div>{copiedIdx === i ? "已复制" : "复制"}</div>
+                    </div>
+                    {i === messages.length - 1 && !busy ? (
+                      <div
+                        class="flex flex-row items-center gap-1 px-2 py-0.5 rounded-md hover:bg-surface-hover text-[11px] text-muted hover:text-foreground cursor-pointer"
+                        onClick={regenerateLast}
+                      >
+                        <Icon name="Reload" size={10.5} color="muted" />
+                        <div>重新生成</div>
+                      </div>
+                    ) : null}
+                  </div>
+                  {m.provider ? (
+                    <div class="text-[10.5px] text-muted truncate max-w-[140px]">
+                      {m.provider + (m.model ? " · " + m.model : "")}
+                    </div>
+                  ) : null}
+                </div>
               </div>
             ),
           )}
+
           {busy ? (
-            <div class="flex flex-row items-center gap-2 px-1 py-0.5">
-              <Icon name="Sparkles" size={12} color="accent" />
-              <div class="text-[12px] font-medium text-muted">
-                {provider + (model ? " · " + activeModelLabel : "") + " 正在思考…"}
-              </div>
+            <div class="flex flex-col gap-2 w-full px-0.5">
+              {streamingTurn?.reasoning ? (
+                <div class="flex flex-col rounded-xl bg-surface/60 border border-border/55 px-2.5 py-2 gap-1">
+                  <div class="flex flex-row items-center gap-1.5">
+                    <Icon name="Sparkles" size={11} color="accent" />
+                    <div class="text-[11.5px] font-medium text-accent">正在深度思考…</div>
+                  </div>
+                  <div class="text-[12px] leading-relaxed text-muted max-h-28 overflow-y-scroll">
+                    {streamingTurn.reasoning}
+                  </div>
+                </div>
+              ) : null}
+              {streamingTurn?.text ? (
+                <Markdown source={streamingTurn.text} />
+              ) : !streamingTurn?.reasoning ? (
+                <div class="flex flex-row items-center gap-2 px-1 py-0.5">
+                  <Icon name="Sparkles" size={12} color="accent" />
+                  <div class="text-[12px] font-medium text-muted">
+                    {provider + (activeModelLabel ? " · " + activeModelLabel : "") + " 正在响应…"}
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -687,20 +1433,29 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
               <Icon name="XMark" size={10} color="danger" />
             </div>
           </div>
-          {fallback ? (
-            <div class="flex flex-row justify-end">
+          <div class="flex flex-row justify-end gap-1.5">
+            {supportsApiKey(provider) && !editingKey ? (
               <div
                 class="px-2.5 py-1 rounded-full bg-surface hover:bg-surface-hover border border-border/70 text-[11px] font-medium text-foreground cursor-pointer"
                 onClick={() => {
-                  select(fallback);
-                  persist(fallback);
+                  setEditingKey(true);
                   report("");
                 }}
               >
-                {"切换到已就绪的 " + fallback}
+                配置 API Key
               </div>
-            </div>
-          ) : null}
+            ) : null}
+            {fallback ? (
+              <div
+                class="px-2.5 py-1 rounded-full bg-surface hover:bg-surface-hover border border-border/70 text-[11px] font-medium text-foreground cursor-pointer"
+                onClick={() => {
+                  switchProvider(fallback);
+                }}
+              >
+                {"切换至已就绪的 " + fallback}
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -712,7 +1467,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
             </div>
             <div class="flex flex-col gap-0.5 min-w-0 flex-1">
               <div class="text-[11px] font-medium text-muted">{meta.heading}</div>
-              <div class="text-[13px] font-medium text-foreground leading-snug">{meta.target}</div>
+              <div class="text-[12.5px] font-medium text-foreground leading-snug">{meta.target}</div>
             </div>
           </div>
           <div class="flex flex-row justify-end gap-1.5">
@@ -720,7 +1475,6 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
               class="flex items-center justify-center h-7 px-3 rounded-full border border-border/70 hover:bg-surface-hover text-[12px] font-medium text-muted hover:text-foreground cursor-pointer"
               onClick={() => {
                 propose(undefined);
-                setMessages([...messages.slice(0, -1), { role: "assistant", text: "已取消该操作。" }]);
               }}
             >
               取消
@@ -739,45 +1493,88 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
       <div class="relative shrink-0 mx-3 mb-3 rounded-[20px] border border-border/80 shadow-sm overflow-hidden">
         <LiquidGlass radius={20} />
         <div class="relative flex flex-col gap-2 px-3 pt-2.5 pb-2.5">
+          {extraTabs.length > 0 ? (
+            <div class="flex flex-row flex-wrap gap-1">
+              {extraTabs.map((t) => (
+                <div
+                  key={t.id}
+                  class="flex flex-row items-center gap-1 h-6 pl-2 pr-1.5 rounded-full bg-accent/12 border border-accent/25 max-w-[156px] cursor-pointer"
+                  onClick={() => toggleExtraTab(t)}
+                >
+                  <Favicon url={t.url} title={t.title} size={11} />
+                  <div class="text-[11px] text-foreground truncate">{t.title || hostOf(t.url)}</div>
+                  <Icon name="XMark" size={9} color="muted" />
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           <TextInput
             class="border-0 px-0.5 h-7"
             value={draft}
-            placeholder={pending ? "请先确认或取消上方操作…" : "询问 " + provider + "…"}
+            placeholder={
+              pending
+                ? "请先确认或取消上方操作…"
+                : attachedTabs.length > 1
+                  ? `结合 ${attachedTabs.length} 个标签页询问 ${provider}…`
+                  : followPage && webTab
+                    ? `结合当前网页询问 ${provider}…`
+                    : `询问 ${provider}…`
+            }
             onChange={(v: string) => {
               if (!busy) edit(v);
             }}
-            onSubmit={send}
+            onSubmit={(v: string) => sendPrompt(v)}
           />
-          <div class="flex flex-row items-center justify-between gap-2">
-            {attached ? (
-              <div
-                class="flex flex-row items-center gap-1.5 h-7 pl-2 pr-2 rounded-full bg-accent/14 hover:bg-accent/22 border border-accent/30 min-w-0 max-w-[216px] cursor-pointer"
-                onClick={toggleAttach}
-              >
-                <Favicon url={attached.url} title={attached.title} size={13} />
-                <div class="text-[12px] font-medium text-foreground truncate">
-                  {attached.title || hostOf(attached.url)}
-                </div>
-                <Icon name="XMark" size={10} color="muted" />
-              </div>
-            ) : (
-              <div
-                class="flex flex-row items-center gap-1.5 h-7 px-2.5 rounded-full border border-border/75 bg-surface/55 hover:bg-surface-hover min-w-0 max-w-[208px] cursor-pointer"
-                onClick={toggleAttach}
-              >
-                {webTab ? (
+
+          <div class="flex flex-row items-center justify-between gap-1.5">
+            <div class="flex flex-row items-center gap-1 min-w-0 flex-1">
+              {followPage && webTab ? (
+                <div
+                  class="flex flex-row items-center gap-1.5 h-7 pl-2 pr-2 rounded-full bg-accent/14 hover:bg-accent/22 border border-accent/30 min-w-0 max-w-[178px] cursor-pointer"
+                  onClick={toggleFollowCurrent}
+                >
                   <Favicon url={webTab.url} title={webTab.title} size={12} />
-                ) : (
-                  <Icon name="Plus" size={11} color="muted" />
-                )}
-                <div class="text-[12px] font-medium text-muted truncate">
-                  {webTab ? "当前页 · " + hostOf(webTab.url) : "当前页"}
+                  <div class="text-[11.5px] font-medium text-foreground truncate">
+                    {webTab.title || hostOf(webTab.url)}
+                  </div>
+                  <Icon name="XMark" size={9.5} color="muted" />
                 </div>
+              ) : (
+                <div
+                  class="flex flex-row items-center gap-1.5 h-7 px-2.5 rounded-full border border-border/75 bg-surface/55 hover:bg-surface-hover min-w-0 max-w-[168px] cursor-pointer"
+                  onClick={toggleFollowCurrent}
+                >
+                  {webTab ? (
+                    <Favicon url={webTab.url} title={webTab.title} size={12} />
+                  ) : (
+                    <Icon name="Plus" size={11} color="muted" />
+                  )}
+                  <div class="text-[11.5px] font-medium text-muted truncate">
+                    {webTab ? "关联 · " + hostOf(webTab.url) : "关联当前页"}
+                  </div>
+                </div>
+              )}
+
+              <div
+                class={
+                  "flex flex-row items-center justify-center gap-1 h-7 px-2 rounded-full border cursor-pointer shrink-0 " +
+                  (menu === "tabs" || extraTabs.length > 0
+                    ? "bg-selected border-border text-foreground"
+                    : "border-border/70 bg-surface/45 hover:bg-surface-hover text-muted")
+                }
+                onClick={openTabPicker}
+              >
+                <Icon name="Tabs" size={11.5} color={extraTabs.length > 0 ? "accent" : "muted"} />
+                {extraTabs.length > 0 ? (
+                  <div class="text-[11px] font-medium text-accent">{"+" + extraTabs.length}</div>
+                ) : null}
               </div>
-            )}
+            </div>
+
             {busy ? (
               <div
-                class="flex items-center justify-center size-7 rounded-full bg-foreground/12 hover:bg-foreground/20 shrink-0 cursor-pointer"
+                class="flex items-center justify-center size-7 rounded-full bg-foreground/14 hover:bg-foreground/22 shrink-0 cursor-pointer"
                 onClick={() => {
                   generation++;
                   current?.stop();
@@ -793,7 +1590,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                     ? "bg-foreground hover:opacity-85 cursor-pointer shadow-2xs"
                     : "bg-foreground/10 opacity-50 cursor-default")
                 }
-                onClick={() => canSend && send(draft)}
+                onClick={() => canSend && sendPrompt(draft)}
               >
                 <Icon name="ArrowUp" size={13} color={canSend ? "background" : "muted"} />
               </div>
@@ -804,42 +1601,48 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
 
       {menu ? (
         <div
-          class="absolute top-[41px] inset-x-0 bottom-0 occlude"
+          class="absolute top-[42px] inset-x-0 bottom-0 occlude"
           onClick={() => show(null)}
         />
       ) : null}
 
       {menu === "provider" ? (
-        <div class="absolute top-[43px] left-2.5 w-[240px] rounded-2xl border border-border/80 shadow-lg overflow-hidden occlude">
+        <div class="absolute top-[44px] left-2.5 right-2.5 rounded-2xl border border-border/80 shadow-lg overflow-hidden occlude">
           <LiquidGlass radius={16} />
-          <div class="relative flex flex-col p-1.5 gap-0.5 max-h-[360px] overflow-y-scroll bg-elevated/92">
+          <div class="relative flex flex-col p-1.5 gap-0.5 max-h-[388px] overflow-y-scroll bg-elevated/94">
             <div class="flex flex-row items-center justify-between px-2.5 pt-1 pb-0.5">
-              <div class="text-[11px] font-medium text-muted">本机 CLI 工具</div>
+              <div class="text-[11px] font-medium text-muted">主流 AI 服务（支持 API Key 或本机环境）</div>
               <div
                 class="flex flex-row items-center gap-1 text-[11px] text-muted hover:text-foreground cursor-pointer"
                 onClick={() => void refreshStatuses()}
               >
                 <Icon name="Reload" size={10} color="muted" />
-                <div>检测</div>
+                <div>刷新状态</div>
               </div>
             </div>
-            {cliProviders.map((name) => {
+
+            {providers.map((name) => {
               const chosen = name === provider;
               const info = statuses[name];
               return (
                 <div
                   key={name}
                   class={
-                    "flex flex-row items-center justify-between h-8 px-2.5 rounded-lg text-[13px] cursor-pointer " +
+                    "flex flex-row items-center justify-between min-h-9 py-1 px-2.5 rounded-lg text-[12.5px] cursor-pointer gap-2 " +
                     (chosen
                       ? "bg-selected font-medium text-foreground"
                       : "text-foreground hover:bg-surface-hover")
                   }
-                  onClick={() => (chosen ? show("model") : reset(name))}
+                  onClick={() => (chosen ? show("model") : switchProvider(name))}
                 >
-                  <div class="flex flex-row items-center gap-2 min-w-0">
-                    <div class={dotClass(info?.state)} />
-                    <div class="truncate">{name}</div>
+                  <div class="flex flex-col min-w-0 flex-1">
+                    <div class="flex flex-row items-center gap-2">
+                      <div class={dotClass(info?.state)} />
+                      <div class="truncate">{name}</div>
+                    </div>
+                    <div class="text-[10.5px] text-muted truncate pl-3.5">
+                      {PROVIDER_META[name].tagline}
+                    </div>
                   </div>
                   <div class="flex flex-row items-center gap-1.5 shrink-0">
                     {info?.badge ? <div class={badgeClass(info.state)}>{info.badge}</div> : null}
@@ -848,36 +1651,9 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                 </div>
               );
             })}
-            <div class="px-2.5 pt-2 pb-0.5 mt-0.5 border-t border-border/50 text-[11px] font-medium text-muted">
-              本地服务与自定义接口
-            </div>
-            {httpProviders.map((name) => {
-              const chosen = name === provider;
-              const info = statuses[name];
-              return (
-                <div
-                  key={name}
-                  class={
-                    "flex flex-row items-center justify-between h-8 px-2.5 rounded-lg text-[13px] cursor-pointer " +
-                    (chosen
-                      ? "bg-selected font-medium text-foreground"
-                      : "text-foreground hover:bg-surface-hover")
-                  }
-                  onClick={() => (chosen ? show("model") : reset(name))}
-                >
-                  <div class="flex flex-row items-center gap-2 min-w-0">
-                    <div class={dotClass(info?.state)} />
-                    <div class="truncate">{name}</div>
-                  </div>
-                  <div class="flex flex-row items-center gap-1.5 shrink-0">
-                    {info?.badge ? <div class={badgeClass(info.state)}>{info.badge}</div> : null}
-                    {chosen ? <Icon name="Check" size={12} color="accent" /> : null}
-                  </div>
-                </div>
-              );
-            })}
+
             <div class="flex flex-row items-center justify-between px-2.5 pt-1.5 pb-1 mt-0.5 border-t border-border/50">
-              <div class="text-[11px] text-muted">切换工具将开启新对话</div>
+              <div class="text-[11px] text-muted">切换服务商保留当前对话上下文</div>
               <div
                 class="text-[11px] font-medium text-accent hover:opacity-80 cursor-pointer"
                 onClick={() => show("model")}
@@ -890,21 +1666,24 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
       ) : null}
 
       {menu === "model" ? (
-        <div class="absolute top-[43px] left-2.5 right-2.5 rounded-2xl border border-border/80 shadow-lg overflow-hidden occlude">
+        <div class="absolute top-[44px] left-2.5 right-2.5 rounded-2xl border border-border/80 shadow-lg overflow-hidden occlude">
           <LiquidGlass radius={16} />
-          <div class="relative flex flex-col p-2 gap-1.5 bg-elevated/92">
+          <div class="relative flex flex-col p-2 gap-1.5 bg-elevated/94">
             <div class="flex flex-row items-center justify-between px-1.5 pt-0.5">
-              <div class="text-[11px] font-medium text-muted">{provider + " 模型"}</div>
+              <div class="text-[11px] font-medium text-muted">
+                {provider + (transport === "cli" ? " (本机 CLI) 模型" : " 模型")}
+              </div>
               <div class="flex flex-row items-center gap-2.5">
-                {customApi ? (
+                {supportsApiKey(provider) ? (
                   <div
                     class="text-[11px] text-muted hover:text-foreground cursor-pointer"
                     onClick={() => {
                       show(null);
-                      setEditingApi(true);
+                      setKeyDraft(apiKeys[provider] || "");
+                      setEditingKey(true);
                     }}
                   >
-                    接口设置
+                    密钥设置
                   </div>
                 ) : null}
                 {refreshable ? (
@@ -913,22 +1692,22 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                     onClick={() => void refreshModelsList()}
                   >
                     <Icon name="Reload" size={10} color="muted" />
-                    <div>{refreshingModels ? "刷新中…" : "刷新列表"}</div>
+                    <div>{refreshingModels ? "刷新中…" : "拉取列表"}</div>
                   </div>
                 ) : null}
               </div>
             </div>
 
             <TextInput
-              class="border-0 bg-background/75 px-2.5 h-7 rounded-lg"
+              class="border border-border/50 bg-background/80 px-2.5 h-7 rounded-lg"
               value={model}
-              placeholder={modelPlaceholder(provider)}
+              placeholder={modelPlaceholder(provider, transport)}
               onChange={(v: string) => updateModel(v)}
               onSubmit={() => show(null)}
             />
 
-            <div class="flex flex-col gap-0.5 max-h-[268px] overflow-y-scroll">
-              {allowsDefaultModel(provider) ? (
+            <div class="flex flex-col gap-0.5 max-h-[280px] overflow-y-scroll">
+              {allowsDefaultModel(provider, transport) ? (
                 <div
                   key="__default__"
                   class={
@@ -973,12 +1752,114 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                 );
               })}
 
-              {!allowsDefaultModel(provider) && !modelOptions.length ? (
+              {!allowsDefaultModel(provider, transport) && !modelOptions.length ? (
                 <div class="px-2.5 py-2 text-[11.5px] leading-relaxed text-muted">
-                  {providerInfo?.hint || "可在上方直接输入模型 ID，或点击右上角刷新列表"}
+                  {providerInfo?.hint || "可在上方直接输入模型 ID，或点击拉取列表"}
                 </div>
               ) : null}
             </div>
+          </div>
+        </div>
+      ) : null}
+
+      {menu === "tabs" ? (
+        <div class="absolute bottom-[96px] left-3 right-3 rounded-2xl border border-border/80 shadow-lg overflow-hidden occlude">
+          <LiquidGlass radius={16} />
+          <div class="relative flex flex-col p-2 gap-1 max-h-[260px] overflow-y-scroll bg-elevated/95">
+            <div class="flex flex-row items-center justify-between px-2 py-0.5">
+              <div class="text-[11px] font-medium text-muted">选择要一并对比或阅读的网页（最多 5 个）</div>
+              <div
+                class="text-[11px] text-accent cursor-pointer"
+                onClick={() => show(null)}
+              >
+                完成
+              </div>
+            </div>
+            {windowTabs.length === 0 ? (
+              <div class="px-2 py-3 text-[12px] text-muted text-center">当前窗口暂无可附加的普通网页</div>
+            ) : (
+              windowTabs.map((t) => {
+                const isCurrent = Boolean(webTab && t.id === webTab.id);
+                const checked = isCurrent ? followPage : extraTabs.some((x) => x.id === t.id);
+                return (
+                  <div
+                    key={t.id}
+                    class={
+                      "flex flex-row items-center justify-between gap-2 h-8 px-2 rounded-lg text-[12px] cursor-pointer " +
+                      (checked ? "bg-selected text-foreground font-medium" : "hover:bg-surface-hover text-foreground")
+                    }
+                    onClick={() => toggleExtraTab(t)}
+                  >
+                    <div class="flex flex-row items-center gap-2 min-w-0 flex-1">
+                      <Favicon url={t.url} title={t.title} size={13} />
+                      <div class="truncate flex-1">{t.title || hostOf(t.url)}</div>
+                    </div>
+                    <div class="flex flex-row items-center gap-1.5 shrink-0">
+                      {isCurrent ? <div class="text-[10.5px] text-muted">当前页</div> : null}
+                      {checked ? <Icon name="Check" size={12} color="accent" /> : null}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {menu === "history" ? (
+        <div class="absolute top-[44px] left-2.5 right-2.5 rounded-2xl border border-border/80 shadow-lg overflow-hidden occlude">
+          <LiquidGlass radius={16} />
+          <div class="relative flex flex-col p-2 gap-1 max-h-[300px] overflow-y-scroll bg-elevated/95">
+            <div class="flex flex-row items-center justify-between px-2 py-0.5">
+              <div class="text-[11px] font-medium text-muted">最近对话记录</div>
+              <div
+                class="text-[11px] text-danger hover:opacity-80 cursor-pointer"
+                onClick={() => {
+                  setSessions([]);
+                  void saveSessions([]);
+                  show(null);
+                }}
+              >
+                清空记录
+              </div>
+            </div>
+            {sessions.map((item) => {
+              const activeSession = item.id === sessionId;
+              return (
+                <div
+                  key={item.id}
+                  class={
+                    "flex flex-row items-center justify-between gap-2 min-h-9 py-1 px-2.5 rounded-lg cursor-pointer " +
+                    (activeSession ? "bg-selected" : "hover:bg-surface-hover")
+                  }
+                  onClick={() => {
+                    setSessionId(item.id);
+                    setMessages(item.turns);
+                    propose(undefined);
+                    report("");
+                    show(null);
+                  }}
+                >
+                  <div class="flex flex-col min-w-0 flex-1">
+                    <div class="text-[12.5px] font-medium text-foreground truncate">{item.title}</div>
+                    <div class="text-[10.5px] text-muted truncate">
+                      {item.provider + " · " + formatTime(item.updatedAt)}
+                    </div>
+                  </div>
+                  <div
+                    class="flex items-center justify-center size-6 rounded-md hover:bg-danger/15 cursor-pointer shrink-0"
+                    onClick={() => {
+                      const nextList = sessions.filter((s) => s.id !== item.id);
+                      setSessions(nextList);
+                      void saveSessions(nextList);
+                      if (item.id === sessionId) startNewChat();
+                    }}
+                  >
+                    <Icon name="Trash" size={11} color="muted" />
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       ) : null}

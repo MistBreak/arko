@@ -1,13 +1,19 @@
 import { spawn, kill, output, exit, write, closeStdin } from "arko/process";
 import { exists, paths, readText, writeText } from "arko/fs";
-import { fetch } from "arko/net";
+import { chunk, close, end, fetch } from "arko/net";
 import { get, set } from "arko/storage";
+import { get as getSecret, remove as removeSecret, set as setSecret } from "arko/secrets";
+import { attach as attachCdp, detach as detachCdp, send as sendCdp } from "arko/cdp";
 
 import {
+  PROVIDER_META,
   answer,
+  apiCapableProviders,
+  createSseParser,
+  effectiveEndpoint,
   filterOpenCodeModelIds,
-  httpAnswer,
-  httpRequest,
+  httpAnswerDetailed,
+  httpChatRequest,
   isOpenCodeProvider,
   isProvider,
   modelsUrl,
@@ -15,21 +21,69 @@ import {
   parseImportedConfig,
   parseOpenAiModels,
   parseOpenCodeModels,
+  providers,
+  secretKeyFor,
+  splitThinkTags,
+  supportsApiKey,
+  supportsCli,
   validModelId,
 } from "./chat";
 import type {
+  ApiKeyMap,
   EndpointConfig,
-  HttpProvider,
+  Message,
   ModelOption,
+  Page,
+  PageExtract,
   Prefs,
   Provider,
+  ProviderEndpointMap,
+  ProviderModeMap,
   ProviderStatus,
+  Tab,
 } from "./chat";
 
-type Event = { id: number; stream: "stdout" | "stderr"; data: string } | { id: number; code: number | null };
+type ProcEvent =
+  | { id: number; stream: "stdout" | "stderr"; data: string }
+  | { id: number; code: number | null };
+type NetChunkEvent = { id: number; data: string };
+type NetEndEvent = { id: number; error: string | null };
 
-const PREFS_KEY = "prefs";
+export type StreamPartial = { text: string; reasoning?: string };
+export type SavedSession = {
+  id: string;
+  title: string;
+  updatedAt: number;
+  provider: Provider;
+  model?: string;
+  turns: Array<
+    Message & {
+      pages?: Array<{ title: string; url: string }>;
+      provider?: string;
+      model?: string;
+    }
+  >;
+};
+
+const PREFS_KEY = "prefs_v2";
+const LEGACY_PREFS_KEY = "prefs";
+const SESSIONS_KEY = "chat_sessions_v1";
 const DSH_PATCH_FILE = "dsh-model.yml";
+const memorySecrets = new Map<string, string>();
+
+const PAGE_EXTRACT_SCRIPT = `(() => {
+  const clean = (s, cap) => String(s || "").replace(/\\u00a0/g, " ").replace(/[ \\t]+/g, " ").replace(/\\n{3,}/g, "\\n\\n").trim().slice(0, cap);
+  const selection = clean(window.getSelection ? window.getSelection().toString() : "", 3500);
+  const metaDesc = document.querySelector('meta[name="description"],meta[property="og:description"]');
+  const description = clean(metaDesc ? metaDesc.getAttribute("content") : "", 500);
+  const root = document.querySelector("article, main, [role='main'], .markdown-body, .post-content, .article-content") || document.body;
+  let excerpt = "";
+  if (root) {
+    const raw = clean(root.innerText || root.textContent || "", 13000);
+    excerpt = raw.length >= 160 || root === document.body ? raw : clean(document.body ? document.body.innerText : "", 13000);
+  }
+  return { selection, description, excerpt };
+})()`;
 
 function homeDir(): string | null {
   try {
@@ -65,7 +119,6 @@ function candidates(program: string, home: string | null): string[] {
     ],
     codex: ["/opt/homebrew/bin/codex", "/usr/local/bin/codex", "~/.local/bin/codex"],
     claude: ["~/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"],
-    gemini: ["/opt/homebrew/bin/gemini", "/usr/local/bin/gemini", "~/.local/bin/gemini"],
     dsh: [
       "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
       "~/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh",
@@ -119,14 +172,57 @@ export async function prepareDshPatch(model: string): Promise<string | undefined
   return dir.replace(/\/+$/, "") + "/" + DSH_PATCH_FILE;
 }
 
-export function run([program, ...args]: string[], resolvedBin?: string, timeoutMs = 180000) {
+export async function extractPageContent(tabId: string): Promise<PageExtract | undefined> {
+  let sessionId = 0;
+  try {
+    const attached = (await Promise.race([
+      attachCdp(tabId),
+      new Promise<never>((_, reject) => setTimeout(() => reject(Error("cdp timeout")), 1500)),
+    ])) as { session?: number } | undefined;
+    if (!attached || typeof attached.session !== "number") return;
+    sessionId = attached.session;
+    const evaluated = (await Promise.race([
+      sendCdp(
+        sessionId,
+        "Runtime.evaluate",
+        {
+          expression: PAGE_EXTRACT_SCRIPT,
+          returnByValue: true,
+          awaitPromise: false,
+        },
+        null as unknown as string,
+      ),
+      new Promise<never>((_, reject) => setTimeout(() => reject(Error("eval timeout")), 1500)),
+    ])) as Record<string, any> | undefined;
+    const val = evaluated?.result?.value;
+    if (!val || typeof val !== "object") return;
+    return {
+      selection: typeof val.selection === "string" ? val.selection : undefined,
+      description: typeof val.description === "string" ? val.description : undefined,
+      excerpt: typeof val.excerpt === "string" ? val.excerpt : undefined,
+    };
+  } catch {
+    return;
+  } finally {
+    if (sessionId) {
+      await detachCdp(sessionId).catch(() => {});
+    }
+  }
+}
+
+export function run(
+  [program, ...args]: string[],
+  resolvedBin?: string,
+  timeoutMs = 180000,
+  onProgress?: (partial: StreamPartial) => void,
+) {
   let stop = () => {};
   const result = new Promise<string>((resolve, reject) => {
     let id = 0,
       done = false,
       stdout = "",
       stderr = "";
-    const early: Event[] = [];
+    const early: ProcEvent[] = [];
     const terminate = (pid: number) => kill(pid, "kill").catch(() => {});
     function finish(error?: unknown, text = "") {
       if (done) return;
@@ -138,7 +234,16 @@ export function run([program, ...args]: string[], resolvedBin?: string, timeoutM
       if (error) reject(error);
       else resolve(text);
     }
-    function receive(event: Event) {
+    function emitPartial() {
+      if (!onProgress || !stdout) return;
+      try {
+        const preview = program === "opencode" ? answer("opencode", stdout) : stdout.trimStart();
+        if (!preview) return;
+        const split = splitThinkTags(preview);
+        onProgress({ text: split.text, reasoning: split.reasoning || undefined });
+      } catch {}
+    }
+    function receive(event: ProcEvent) {
       if (done) return;
       if (!id) {
         if (early.length >= 256) return finish(Error("工具启动时输出过多"));
@@ -148,14 +253,18 @@ export function run([program, ...args]: string[], resolvedBin?: string, timeoutM
       if (event.id !== id) return;
       if ("data" in event) {
         if (event.stream === "stderr") stderr = (stderr + event.data).slice(-500);
-        else stdout += event.data;
-        if (stdout.length > 256000) finish(Error("回复过长，请缩小问题范围"));
+        else {
+          stdout += event.data;
+          emitPartial();
+        }
+        if (stdout.length > 320000) finish(Error("回复过长，请缩小问题范围"));
         return;
       }
       id = 0;
       try {
         const text = answer(program, stdout);
-        if (event.code !== 0 || !text) throw Error(program + " 未返回有效回答，请检查登录与配置。" + stderr);
+        if (event.code !== 0 || !text)
+          throw Error(program + " 未返回有效回答，请检查登录或改用 API Key。" + stderr);
         finish(undefined, text);
       } catch (error) {
         finish(error);
@@ -163,15 +272,14 @@ export function run([program, ...args]: string[], resolvedBin?: string, timeoutM
     }
     const offOutput = output.on(receive);
     const offExit = exit.on(receive);
-    const timer = setTimeout(() => finish(Error("等待超时，请检查工具是否已登录")), timeoutMs);
+    const timer = setTimeout(() => finish(Error("等待超时，请检查网络连接或登录状态")), timeoutMs);
     stop = () => finish(Error("已停止"));
     void Promise.resolve()
       .then(async () => {
         if (done) return;
-        const piped = ["codex", "claude", "gemini"].includes(program);
+        const piped = ["codex", "claude"].includes(program);
         const input = piped ? args.pop() : undefined;
         if (program === "codex") args.push("-");
-        if (program === "gemini") args.push("Answer the request from stdin.");
         let started: { id: number };
         try {
           started = await spawn(resolvedBin || program, args, { cwd: "." });
@@ -183,7 +291,6 @@ export function run([program, ...args]: string[], resolvedBin?: string, timeoutM
         }
         if (done) return terminate(started.id);
         id = started.id;
-
         for (const event of early) receive(event);
         early.length = 0;
         if (done) return;
@@ -195,32 +302,142 @@ export function run([program, ...args]: string[], resolvedBin?: string, timeoutM
   return { result, stop: () => stop() };
 }
 
-export function runHttp(provider: HttpProvider, model: string, prompt: string, custom?: EndpointConfig) {
+export function runHttpChat(
+  provider: Provider,
+  model: string,
+  messages: Message[],
+  endpoint: EndpointConfig,
+  pages: Page[] = [],
+  onProgress?: (partial: StreamPartial) => void,
+  openTabs?: Tab[],
+) {
   let stop = () => {};
-  const result = new Promise<string>((resolve, reject) => {
+  const result = new Promise<StreamPartial>((resolve, reject) => {
     let done = false;
-    const finish = (error?: unknown, text = "") => {
+    let streamId = 0;
+    let offChunk = () => {};
+    let offEnd = () => {};
+    const earlyChunks: NetChunkEvent[] = [];
+    let earlyEnd: NetEndEvent | undefined;
+
+    function cleanup() {
+      offChunk();
+      offEnd();
+      if (streamId) {
+        try {
+          close?.(streamId);
+        } catch {}
+        streamId = 0;
+      }
+    }
+
+    function finish(error?: unknown, out?: StreamPartial) {
       if (done) return;
       done = true;
+      cleanup();
       if (error) reject(error);
-      else resolve(text);
-    };
+      else resolve(out || { text: "" });
+    }
+
     stop = () => finish(Error("已停止"));
+
     void Promise.resolve()
       .then(async () => {
-        const prepared = httpRequest(provider, model, prompt, custom);
-        const response = await fetch(prepared.url, {
+        const prepared = httpChatRequest(provider, model, messages, endpoint, pages, true, openTabs);
+        const parser = createSseParser(prepared.anthropic);
+        let status = 200;
+
+        if (chunk?.on && end?.on) {
+          offChunk = chunk.on((ev: NetChunkEvent) => {
+            if (done) return;
+            if (!streamId) {
+              if (earlyChunks.length < 512) earlyChunks.push(ev);
+              return;
+            }
+            if (ev.id !== streamId) return;
+            const snap = parser.feed(ev.data);
+            if (status >= 200 && status < 300) onProgress?.(snap);
+          });
+          offEnd = end.on((ev: NetEndEvent) => {
+            if (done) return;
+            if (!streamId) {
+              earlyEnd = ev;
+              return;
+            }
+            if (ev.id !== streamId) return;
+            streamId = 0;
+            if (ev.error) {
+              finish(Error(ev.error));
+              return;
+            }
+            try {
+              finish(undefined, parser.finish(status));
+            } catch (err) {
+              finish(err);
+            }
+          });
+        }
+
+        const response = (await fetch(prepared.url, {
           method: "POST",
           headers: prepared.headers,
           body: prepared.body,
           timeoutMs: 180000,
-        });
-        if (done) return;
-        finish(undefined, httpAnswer(response.status, response.body || ""));
+          stream: Boolean(chunk?.on && end?.on),
+        })) as { id?: number; status: number; body?: string };
+
+        if (done) {
+          if (typeof response?.id === "number") {
+            try {
+              close?.(response.id);
+            } catch {}
+          }
+          return;
+        }
+
+        status = response.status;
+        if (typeof response?.id === "number" && chunk?.on && end?.on) {
+          streamId = response.id;
+          for (const ev of earlyChunks) {
+            if (ev.id === streamId) {
+              const snap = parser.feed(ev.data);
+              if (status >= 200 && status < 300) onProgress?.(snap);
+            }
+          }
+          earlyChunks.length = 0;
+          if (earlyEnd && earlyEnd.id === streamId) {
+            streamId = 0;
+            if (earlyEnd.error) finish(Error(earlyEnd.error));
+            else finish(undefined, parser.finish(status));
+          }
+          return;
+        }
+
+        const answered = httpAnswerDetailed(response.status, response.body || "");
+        onProgress?.(answered);
+        finish(undefined, answered);
       })
       .catch(finish);
   });
   return { result, stop: () => stop() };
+}
+
+export function runHttp(
+  provider: Provider,
+  model: string,
+  prompt: string,
+  custom?: EndpointConfig,
+) {
+  const endpoint = custom || {
+    baseUrl: PROVIDER_META[provider].defaultBaseUrl || "",
+    model,
+    anthropic: PROVIDER_META[provider].anthropic,
+  };
+  const task = runHttpChat(provider, model, [{ role: "user", text: prompt }], endpoint, []);
+  return {
+    result: task.result.then((res) => res.text),
+    stop: task.stop,
+  };
 }
 
 async function probeOllama(): Promise<ProviderStatus> {
@@ -232,10 +449,10 @@ async function probeOllama(): Promise<ProviderStatus> {
       ? parsed.models.map((m: any) => String(m?.name || "").trim()).filter(Boolean)
       : [];
     return models.length
-      ? { state: "ready", badge: "本地就绪", models }
-      : { state: "setup", badge: "无模型", hint: "Ollama 已运行，请先执行 ollama pull 拉取模型" };
+      ? { state: "ready", badge: "本地就绪", models, apiReady: true }
+      : { state: "setup", badge: "无模型", hint: "Ollama 已启动，请执行 ollama pull 拉取模型" };
   } catch {
-    return { state: "offline", badge: "未启动", hint: "打开本机 Ollama 客户端即可免登录本地运行" };
+    return { state: "offline", badge: "未启动", hint: "打开本机 Ollama 客户端即可免密钥运行" };
   }
 }
 
@@ -248,7 +465,7 @@ async function probeLmStudio(): Promise<ProviderStatus> {
       ? parsed.data.map((m: any) => String(m?.id || "").trim()).filter(Boolean)
       : [];
     return models.length
-      ? { state: "ready", badge: "本地就绪", models }
+      ? { state: "ready", badge: "本地就绪", models, apiReady: true }
       : { state: "setup", badge: "无模型", hint: "LM Studio 服务已开启，请先加载模型" };
   } catch {
     return { state: "offline", badge: "未启动", hint: "在 LM Studio 开启 Local Server（端口 1234）即可使用" };
@@ -306,26 +523,6 @@ async function readClaudeHints(home: string | null): Promise<{ defaultModel?: st
   }
 }
 
-async function readGeminiInfo(home: string | null): Promise<{ ready: boolean; defaultModel?: string; models: string[] }> {
-  if (!home) return { ready: false, models: [] };
-  const [settings, envText] = await Promise.all([
-    safeRead(home + "/.gemini/settings.json"),
-    safeRead(home + "/.gemini/.env"),
-  ]);
-  const hasEnvKey = Boolean(envText && /^\s*GEMINI_API_KEY\s*=\s*\S+/m.test(envText));
-  if (!settings) return { ready: hasEnvKey, models: [] };
-  try {
-    const parsed = JSON.parse(settings);
-    const ready = hasEnvKey || Boolean(parsed?.selectedAuthType || parsed?.security?.auth?.selectedType);
-    const rawModel = typeof parsed?.model === "string" ? parsed.model : parsed?.model?.name;
-    const picked = String(rawModel || "").trim();
-    const models = validModelId(picked) ? [picked] : [];
-    return { ready, defaultModel: models[0], models };
-  } catch {
-    return { ready: hasEnvKey, models: [] };
-  }
-}
-
 async function readOpenCodeConfigModels(home: string | null): Promise<string[]> {
   if (!home) return [];
   const raw = await safeRead(home + "/.config/opencode/opencode.json");
@@ -353,7 +550,8 @@ async function readOpenCodeConfigModels(home: string | null): Promise<string[]> 
 export async function refreshProviderModels(
   provider: Provider,
   resolvedBin?: string,
-  custom?: EndpointConfig,
+  endpoint?: EndpointConfig,
+  transport: "http" | "cli" = "http",
 ): Promise<ModelOption[]> {
   if (provider === "Ollama") {
     const status = await probeOllama();
@@ -363,34 +561,40 @@ export async function refreshProviderModels(
     const status = await probeLmStudio();
     return (status.models || []).map((id) => ({ id, label: id }));
   }
-  if (provider === "自定义 API") {
-    if (!custom?.baseUrl?.trim()) throw Error("请先填写自定义 API 接口地址");
-    const url = modelsUrl(custom.baseUrl);
-    const headers: Record<string, string> = {};
-    const key = (custom.apiKey || "").trim();
-    if (key && !/[\r\n]/.test(key)) {
-      headers.authorization = "Bearer " + key;
-      if (custom.anthropic) {
-        headers["x-api-key"] = key;
-        headers["anthropic-version"] = "2023-06-01";
-      }
+  if (transport === "cli") {
+    if (provider === "Antigravity") {
+      const out = await run(["agy", "models"], resolvedBin, 15000).result;
+      return parseAgyModels(out);
     }
-    const res = await fetch(url, { headers, timeoutMs: 4000 });
-    if (res.status < 200 || res.status >= 300) throw Error(`无法读取模型列表（HTTP ${res.status}）`);
-    return parseOpenAiModels(res.body || "");
+    if (isOpenCodeProvider(provider)) {
+      const raw = await run(["opencode", "models"], resolvedBin, 15000).result;
+      return parseOpenCodeModels(provider, raw);
+    }
+    return [];
   }
-  if (provider === "Antigravity") {
-    const out = await run(["agy", "models"], resolvedBin, 15000).result;
-    return parseAgyModels(out);
+  const baseUrl = (endpoint?.baseUrl || PROVIDER_META[provider].defaultBaseUrl || "").trim();
+  if (!baseUrl) throw Error("请先填写接口地址");
+  const url = modelsUrl(baseUrl);
+  const headers: Record<string, string> = {};
+  const key = (endpoint?.apiKey || "").trim();
+  if (key && !/[\r\n]/.test(key)) {
+    headers.authorization = "Bearer " + key;
+    if (endpoint?.anthropic ?? PROVIDER_META[provider].anthropic) {
+      headers["x-api-key"] = key;
+      headers["anthropic-version"] = "2023-06-01";
+    }
   }
-  if (isOpenCodeProvider(provider)) {
-    const raw = await run(["opencode", "models"], resolvedBin, 15000).result;
-    return parseOpenCodeModels(provider, raw);
-  }
-  return [];
+  const res = await fetch(url, { headers, timeoutMs: 5000 });
+  if (res.status < 200 || res.status >= 300) throw Error(`无法读取模型列表（HTTP ${res.status}）`);
+  return parseOpenAiModels(res.body || "");
 }
 
-export async function probeLocal(custom?: EndpointConfig): Promise<Record<Provider, ProviderStatus>> {
+export async function probeLocal(
+  custom?: EndpointConfig,
+  apiKeys: ApiKeyMap = {},
+  endpoints: ProviderEndpointMap = {},
+  modes: ProviderModeMap = {},
+): Promise<Record<Provider, ProviderStatus>> {
   const home = homeDir();
   const [
     ollama,
@@ -398,13 +602,11 @@ export async function probeLocal(custom?: EndpointConfig): Promise<Record<Provid
     agyBin,
     codexBin,
     claudeBin,
-    geminiBin,
     dshBin,
     opencodeBin,
     agyAuth,
     codexAuth,
     claudeAuth,
-    geminiInfo,
     dshHome,
     opencodeAuth,
     codexHints,
@@ -416,7 +618,6 @@ export async function probeLocal(custom?: EndpointConfig): Promise<Record<Provid
     resolveExecutable("agy"),
     resolveExecutable("codex"),
     resolveExecutable("claude"),
-    resolveExecutable("gemini"),
     resolveExecutable("dsh"),
     resolveExecutable("opencode"),
     home ? safeExists(home + "/.gemini/antigravity-cli") : Promise.resolve(false),
@@ -427,7 +628,6 @@ export async function probeLocal(custom?: EndpointConfig): Promise<Record<Provid
           safeExists(home + "/.claude/.credentials.json"),
         ]).then(([a, b]) => a || b)
       : Promise.resolve(false),
-    readGeminiInfo(home),
     home ? safeExists(home + "/.dsh") : Promise.resolve(false),
     home ? safeExists(home + "/.local/share/opencode/auth.json") : Promise.resolve(false),
     readCodexHints(home),
@@ -435,64 +635,136 @@ export async function probeLocal(custom?: EndpointConfig): Promise<Record<Provid
     readOpenCodeConfigModels(home),
   ]);
 
-  const cli = (
+  const hybrid = (
+    target: Provider,
     bin: string | undefined,
-    authed: boolean,
-    loginHint: string,
-    extra?: { installedOnly?: boolean; models?: string[]; defaultModel?: string },
+    cliAuthed: boolean,
+    extra?: { models?: string[]; defaultModel?: string },
   ): ProviderStatus => {
+    const ep = effectiveEndpoint(target, apiKeys, endpoints, custom);
+    const hasKey = Boolean(ep.apiKey);
+    const mode = modes[target] || "auto";
+    const cliReady = Boolean(bin && cliAuthed);
     const patch = {
+      bin,
+      cliReady,
+      apiReady: hasKey,
       ...(extra?.models?.length ? { models: extra.models } : {}),
       ...(extra?.defaultModel ? { defaultModel: extra.defaultModel } : {}),
     };
-    if (!bin) return { state: "missing", badge: "未安装", hint: loginHint, ...patch };
-    if (!authed) return { state: "auth", badge: "需登录", bin, hint: loginHint, ...patch };
-    return extra?.installedOnly
-      ? { state: "installed", badge: "已安装", bin, ...patch }
-      : { state: "ready", badge: "就绪", bin, ...patch };
+    if (mode === "api" && hasKey) {
+      return { state: "ready", badge: "API 就绪", ...patch };
+    }
+    if (mode === "cli" && cliReady) {
+      return { state: "ready", badge: "本机 CLI", ...patch };
+    }
+    if (hasKey) {
+      return { state: "ready", badge: "API 就绪", ...patch };
+    }
+    if (cliReady) {
+      return { state: "ready", badge: "本机就绪", ...patch };
+    }
+    if (supportsApiKey(target)) {
+      return {
+        state: "setup",
+        badge: "可填 Key",
+        hint: `粘贴 ${target} API Key 立即可用` + (bin ? "（或登录本机 CLI）" : ""),
+        ...patch,
+      };
+    }
+    if (!bin) {
+      return { state: "missing", badge: "未安装", hint: `未检测到本机 ${target} CLI`, ...patch };
+    }
+    return { state: "auth", badge: "需登录", hint: `请在终端完成 ${target} CLI 登录`, ...patch };
   };
 
   const openCodeFor = (target: Provider) => {
     const filtered = filterOpenCodeModelIds(target, openCodeModels).map((item) => item.id);
-    return cli(
-      opencodeBin,
-      opencodeAuth || openCodeModels.length > 0,
-      "桌面端登录态不互通，请在终端运行 opencode auth 登录服务商并在模型菜单选择模型",
-      { models: filtered },
-    );
+    return hybrid(target, opencodeBin, opencodeAuth || openCodeModels.length > 0, {
+      models: filtered,
+    });
   };
-  const customReady = Boolean(custom?.baseUrl?.trim() && custom?.model?.trim());
+
+  const customEp = effectiveEndpoint("自定义 API", apiKeys, endpoints, custom);
+  const customReady = Boolean(customEp.baseUrl);
 
   return {
-    Antigravity: cli(agyBin, agyAuth, "请在终端运行 agy login 登录 Antigravity"),
-    Codex: cli(codexBin, codexAuth, "与 ChatGPT.app 不互通，请在终端运行 codex login", codexHints),
-    Claude: cli(claudeBin, claudeAuth, "与 Claude.app 不互通，请在终端运行 claude login", claudeHints),
-    Gemini: cli(geminiBin, geminiInfo.ready, "与 Gemini.app 不互通，请在终端运行 gemini 完成登录", {
-      defaultModel: geminiInfo.defaultModel,
-      models: geminiInfo.models,
-    }),
-    DeepSeek: cli(dshBin, dshHome, "请在终端运行 dsh web 在 Models 页保存 DeepSeek API Key", {
-      installedOnly: true,
-    }),
+    Claude: hybrid("Claude", claudeBin, claudeAuth, claudeHints),
+    OpenAI: hybrid("OpenAI", codexBin, codexAuth, codexHints),
+    DeepSeek: hybrid("DeepSeek", dshBin, dshHome),
+    千问: openCodeFor("千问"),
     Kimi: openCodeFor("Kimi"),
     "智谱 GLM": openCodeFor("智谱 GLM"),
-    千问: openCodeFor("千问"),
+    OpenRouter: hybrid("OpenRouter", undefined, false),
+    SiliconFlow: hybrid("SiliconFlow", undefined, false),
+    Antigravity: agyBin
+      ? agyAuth
+        ? { state: "ready", badge: "本机就绪", bin: agyBin, cliReady: true }
+        : { state: "auth", badge: "需登录", bin: agyBin, hint: "请在终端运行 agy login 登录" }
+      : { state: "missing", badge: "未安装", hint: "未检测到本机 Antigravity CLI" },
     Ollama: ollama,
     "LM Studio": lmStudio,
     "自定义 API": customReady
-      ? { state: "ready", badge: "已配置", models: custom?.model ? [custom.model.trim()] : undefined }
-      : { state: "setup", badge: "需配置", hint: "可连接本机客户端本地端口、CC Switch 或任意兼容 API" },
+      ? {
+          state: "ready",
+          badge: "已配置",
+          apiReady: true,
+          models: custom?.model ? [custom.model.trim()] : undefined,
+        }
+      : {
+          state: "setup",
+          badge: "需配置",
+          hint: "填写任意 OpenAI 或 Anthropic 兼容接口地址与 API Key",
+        },
   };
 }
 
 export async function importLocalEndpoint() {
   const home = homeDir();
   if (!home) return;
-  const [claudeSettings, geminiEnv] = await Promise.all([
+  const [claudeSettings, codexAuth, openCodeConfig] = await Promise.all([
     safeRead(home + "/.claude/settings.json"),
-    safeRead(home + "/.gemini/.env"),
+    safeRead(home + "/.codex/auth.json"),
+    safeRead(home + "/.config/opencode/opencode.json"),
   ]);
-  return parseImportedConfig({ claudeSettings, geminiEnv });
+  return parseImportedConfig({ claudeSettings, codexAuth, openCodeConfig });
+}
+
+export async function loadApiKeys(): Promise<ApiKeyMap> {
+  const out: ApiKeyMap = {};
+  await Promise.all(
+    apiCapableProviders.map(async (provider) => {
+      const keyName = secretKeyFor(provider);
+      if (!keyName) return;
+      try {
+        const stored = await getSecret(keyName);
+        if (typeof stored === "string" && stored.trim()) {
+          out[provider] = stored.trim();
+          return;
+        }
+      } catch {}
+      const fallback = memorySecrets.get(keyName);
+      if (fallback) out[provider] = fallback;
+    }),
+  );
+  return out;
+}
+
+export async function saveProviderApiKey(provider: Provider, value: string): Promise<void> {
+  const keyName = secretKeyFor(provider);
+  if (!keyName) return;
+  const trimmed = value.trim();
+  if (!trimmed) {
+    memorySecrets.delete(keyName);
+    try {
+      await removeSecret(keyName);
+    } catch {}
+    return;
+  }
+  memorySecrets.set(keyName, trimmed);
+  try {
+    await setSecret(keyName, trimmed);
+  } catch {}
 }
 
 function sanitizeDiscovered(raw: unknown): Record<string, ModelOption[]> | undefined {
@@ -513,20 +785,54 @@ function sanitizeDiscovered(raw: unknown): Record<string, ModelOption[]> | undef
   return Object.keys(out).length ? out : undefined;
 }
 
+function migrateLegacyProvider(raw: unknown): Provider | undefined {
+  if (raw === "Codex") return "OpenAI";
+  return isProvider(raw) ? raw : undefined;
+}
+
 export async function loadPrefs(): Promise<Prefs> {
   try {
-    const raw = (await get(PREFS_KEY)) as Record<string, any> | null;
+    const v2 = (await get(PREFS_KEY)) as Record<string, any> | null;
+    const legacy = v2 ? null : ((await get(LEGACY_PREFS_KEY)) as Record<string, any> | null);
+    const raw = v2 || legacy;
     if (!raw || typeof raw !== "object") return {};
+    if (legacy?.custom?.apiKey && typeof legacy.custom.apiKey === "string") {
+      await saveProviderApiKey("自定义 API", legacy.custom.apiKey);
+    }
+    const endpoints: ProviderEndpointMap = {};
+    if (raw.endpoints && typeof raw.endpoints === "object") {
+      for (const name of providers) {
+        const item = raw.endpoints[name];
+        if (item && typeof item === "object") {
+          endpoints[name] = {
+            baseUrl: typeof item.baseUrl === "string" ? item.baseUrl : undefined,
+            anthropic: typeof item.anthropic === "boolean" ? item.anthropic : undefined,
+          };
+        }
+      }
+    }
+    const modes: ProviderModeMap = {};
+    if (raw.modes && typeof raw.modes === "object") {
+      for (const name of providers) {
+        const m = raw.modes[name];
+        if (m === "auto" || m === "api" || m === "cli") modes[name] = m;
+      }
+    }
     return {
-      provider: isProvider(raw.provider) ? raw.provider : undefined,
-      models: raw.models && typeof raw.models === "object" ? (raw.models as Record<string, string>) : undefined,
+      provider: migrateLegacyProvider(raw.provider),
+      models:
+        raw.models && typeof raw.models === "object"
+          ? (raw.models as Record<string, string>)
+          : undefined,
       discovered: sanitizeDiscovered(raw.discovered),
+      endpoints: Object.keys(endpoints).length ? endpoints : undefined,
+      modes: Object.keys(modes).length ? modes : undefined,
+      followPage: typeof raw.followPage === "boolean" ? raw.followPage : undefined,
       custom:
         raw.custom && typeof raw.custom === "object"
           ? {
               baseUrl: String(raw.custom.baseUrl || ""),
               model: String(raw.custom.model || ""),
-              apiKey: String(raw.custom.apiKey || ""),
               anthropic: Boolean(raw.custom.anthropic),
             }
           : undefined,
@@ -538,6 +844,43 @@ export async function loadPrefs(): Promise<Prefs> {
 
 export async function savePrefs(prefs: Prefs) {
   try {
-    await set(PREFS_KEY, prefs);
+    const cleanCustom = prefs.custom
+      ? {
+          baseUrl: prefs.custom.baseUrl,
+          model: prefs.custom.model,
+          anthropic: prefs.custom.anthropic,
+        }
+      : undefined;
+    await set(PREFS_KEY, { ...prefs, custom: cleanCustom });
+  } catch {}
+}
+
+export async function loadSessions(): Promise<SavedSession[]> {
+  try {
+    const raw = await get(SESSIONS_KEY);
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((s) => s && typeof s === "object" && typeof s.id === "string" && Array.isArray(s.turns))
+      .slice(0, 20) as SavedSession[];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSessions(sessions: SavedSession[]): Promise<void> {
+  try {
+    const trimmed = sessions.slice(0, 20).map((session) => ({
+      ...session,
+      title: session.title.slice(0, 80),
+      turns: session.turns.slice(-32).map((t) => ({
+        role: t.role,
+        text: t.text.slice(0, 16000),
+        reasoning: t.reasoning ? t.reasoning.slice(0, 6000) : undefined,
+        pages: t.pages?.slice(0, 5),
+        provider: t.provider,
+        model: t.model,
+      })),
+    }));
+    await set(SESSIONS_KEY, trimmed);
   } catch {}
 }

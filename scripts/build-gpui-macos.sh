@@ -745,10 +745,11 @@ else
   app_name=Arko
 fi
 chat_bundle="$contents/Resources/Plugins/arko-chat"
+run rm -rf "$chat_bundle"
 run mkdir -p "$chat_bundle/src"
-run cp "$repo/extras/plugins/arko-chat/plugin.json" "$chat_bundle/"
+run cp -X "$repo/extras/plugins/arko-chat/plugin.json" "$chat_bundle/"
 for module in chat.ts panel.tsx run.ts; do
-  run cp "$repo/extras/plugins/arko-chat/src/$module" "$chat_bundle/src/"
+  run cp -X "$repo/extras/plugins/arko-chat/src/$module" "$chat_bundle/src/"
 done
 run cp "$crate/resources/Arko.sdef" "$contents/Resources/Arko.sdef"
 if [[ $dry -eq 0 ]]; then

@@ -3513,7 +3513,7 @@
     {
       "id": "arko-chat:proposals",
       "source": "page",
-      "guard": "Arko Chat shares a bounded accessibility summary on request. Model output can propose a single HTTPS destination, search or listed link or button. Execution requires confirmation in the dock, the original active tab and a fresh target check before a click.",
+      "guard": "Arko Chat shares a bounded page text excerpt, selection and accessibility summary on request. Model output can propose a single HTTPS destination, search, listed link or button click, or unpinned tab grouping. Execution requires confirmation in the dock, valid window tabs or the original active tab and a fresh target check before a click.",
       "checks": [
         "extras/plugins/arko-chat/src/chat.ts#export function proposal(",
         "extras/plugins/arko-chat/src/chat.ts#export function checkTarget(",

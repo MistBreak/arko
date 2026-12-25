@@ -273,6 +273,15 @@ def stage_runtime(output, app_lib, root, content_blocker=None, version=None, cli
         (runtime / 'VERSION').chmod(0o644)
     if cli is not None:
         add_cli(runtime, cli, cli_digest)
+    chat_src = REPO / 'extras/plugins/arko-chat'
+    if (chat_src / 'plugin.json').is_file():
+        chat_dst = runtime / 'Resources/Plugins/arko-chat'
+        (chat_dst / 'src').mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(chat_src / 'plugin.json', chat_dst / 'plugin.json')
+        (chat_dst / 'plugin.json').chmod(0o644)
+        for module in ('chat.ts', 'panel.tsx', 'run.ts'):
+            shutil.copyfile(chat_src / 'src' / module, chat_dst / 'src' / module)
+            (chat_dst / 'src' / module).chmod(0o644)
     if content_blocker is not None:
         check_content_blocker(content_blocker)
         extensions = runtime / 'Resources/Extensions'

@@ -8,7 +8,7 @@ identity="${3:?missing identity}"
 
 echo "==> Official plugins (fetched on Install; the app carries only the pin and the program registry)"
 plist="$app/Contents/Info.plist"
-[ ! -e "$app/Contents/Resources/Plugins" ] || die "the export bundles plugins; official plugins are fetched on Install"
+[ ! -e "$app/Contents/Resources/Plugins" ] || [ "$(ls -A "$app/Contents/Resources/Plugins")" = "arko-chat" ] || die "the export bundles unexpected plugins; official plugins other than arko-chat are fetched on Install"
 /usr/libexec/PlistBuddy -c "Delete :ArkoBuiltInPlugins" "$plist" 2>/dev/null || true
 signed_pin="$(python3 -I "$root/scripts/release/official-plugins.py" signed-pin)" || die "the official plugins' pin couldn't be read"
 plutil -replace ArkoOfficialPlugins -json "$signed_pin" "$plist" || die "couldn't write ArkoOfficialPlugins into Info.plist"
