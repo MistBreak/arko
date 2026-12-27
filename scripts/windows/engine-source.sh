@@ -20,8 +20,9 @@ if [ -z "$engine_source_rev" ]; then
 fi
 [[ "$engine_source_rev" =~ ^[0-9a-f]{40}$ ]] || die "scripts/windows/engine/prebuilt.json at $commit names no full source commit for its engine"
 if ! git -C "$root" cat-file -e "$engine_source_rev^{commit}" 2>/dev/null; then
-  git -C "$root" fetch --quiet --no-tags --depth=1 origin "$engine_source_rev" \
-    || die "couldn't fetch $engine_source_rev (the prebuilt engine's source) from origin"
+  git -C "$root" fetch --quiet --no-tags --depth=1 origin "$engine_source_rev" 2>/dev/null \
+    || git -C "$root" fetch --quiet --no-tags --depth=1 https://github.com/ardia-browser/ardia.git "$engine_source_rev" \
+    || die "couldn't fetch $engine_source_rev (the prebuilt engine's source) from origin or upstream"
 fi
 engine_source="$(git -C "$root" rev-parse --verify "$engine_source_rev^{commit}")" || die "no commit $engine_source_rev (the prebuilt engine's source) in this checkout"
 pins="$(git -C "$root" show "$engine_source:scripts/windows/engine/helium-pins.ini")" || die "$engine_source has no scripts/windows/engine/helium-pins.ini"

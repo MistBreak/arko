@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use arko_engine::engine_api::ArkoEngineApi;
 
-use launch::{check_profile_folder, launch_args};
+use launch::{adopt_upstream_engine_dir, check_profile_folder, launch_args};
 
 #[cfg_attr(unix, path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
@@ -14,7 +14,10 @@ mod backend;
 
 pub(crate) use backend::remember_wide_failure;
 #[cfg(windows)]
-pub use backend::{ArkoAppPreTranslateMessage, ArkoAppStartFailure};
+pub use backend::{
+    ArdiaAppPreTranslateMessage, ArdiaAppStartFailure, ArkoAppPreTranslateMessage,
+    ArkoAppStartFailure,
+};
 
 type Engine = arko_engine::desktop::DesktopEngine<arko_engine::desktop::ApiTransport>;
 
@@ -40,11 +43,13 @@ pub(crate) unsafe fn start(api: *const ArkoEngineApi) -> anyhow::Result<()> {
             host,
         })
     });
-    let config = arko_app::hosted_desktop::launch_config(launch_args(
+    let mut config = arko_app::hosted_desktop::launch_config(launch_args(
         engine.host_launch_args(),
         std::env::args_os(),
     ));
-    check_profile_folder(&config, engine.host_user_data_dir().as_deref())?;
+    let engine_dir = engine.host_user_data_dir();
+    adopt_upstream_engine_dir(&mut config, engine_dir.as_deref());
+    check_profile_folder(&config, engine_dir.as_deref())?;
     arko_app::hosted_desktop::start(engine, app, config)
 }
 

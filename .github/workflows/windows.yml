@@ -64,7 +64,7 @@ concurrency:
 jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -88,7 +88,7 @@ jobs:
   identity:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -147,7 +147,7 @@ jobs:
   source:
     needs: identity
     if: ${{ !cancelled() && needs.identity.result == 'success' && inputs.version }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -216,10 +216,6 @@ jobs:
         if: env.SLUG == 'x64'
         shell: pwsh
         run: scripts/windows/update-verify.test.ps1
-      - id: ubo
-        uses: ./.github/actions/ubo
-        with:
-          out_dir: ${{ runner.temp }}/gpui-ubo
       - id: env
         uses: ./.github/actions/rust-env
         with:
@@ -232,17 +228,22 @@ jobs:
             target
           target: ${{ env.TARGET }}
           use_lld: "true"
+      - id: ubo
+        uses: ./.github/actions/ubo
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
       - id: verify-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: packages/core-rs/target
           key: gpui-win-verify-v1-${{ env.SLUG }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
           restore-keys: gpui-win-verify-v1-${{ env.SLUG }}-
-      - name: Build ArkoApp.dll, update verifier and fetch engine
+      - name: Build ArdiaApp.dll, update verifier and fetch engine
         id: build
         shell: bash
         env:
           ARKO_RELEASE_VERSION: ${{ env.VERSION }}
+          CARGO_PROFILE_RELEASE_STRIP: none
           GH_TOKEN: ${{ github.token }}
           FETCH_ENGINE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
         run: |
@@ -280,6 +281,9 @@ jobs:
           fi
           echo "engine_ok=$engine_ok" >> "$GITHUB_OUTPUT"
           [ "$failed" = 0 ]
+          node scripts/windows/app-symbols.mjs check \
+            "target/$TARGET/release/arko_app_host.dll" "target/$TARGET/release/arko_app_host.pdb" \
+            "$RUNNER_TEMP/update-verify/arko-update-verify.exe" "$RUNNER_TEMP/update-verify/arko_update_verify.pdb"
       - name: Assemble the shippable GPUI Windows app
         id: assemble
         if: ${{ !cancelled() && steps.build.outputs.engine_ok == 'true' }}
@@ -335,7 +339,7 @@ jobs:
         id: release-files
         if: ${{ success() && steps.installer-check.outcome == 'success' }}
         shell: pwsh
-        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArkoGPUI/Arko.build.json" -Cpu $env:SLUG -Out "${{ runner.temp }}/release"
+        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArkoGPUI/Arko.build.json" -Cpu $env:SLUG -AppDll "target/$env:TARGET/release/arko_app_host.dll" -AppPdb "target/$env:TARGET/release/arko_app_host.pdb" -VerifierExe "${{ runner.temp }}/update-verify/arko-update-verify.exe" -VerifierPdb "${{ runner.temp }}/update-verify/arko_update_verify.pdb" -Out "${{ runner.temp }}/release"
       - uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}

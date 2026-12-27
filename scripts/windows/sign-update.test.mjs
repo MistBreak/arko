@@ -176,7 +176,7 @@ test("a Windows update envelope is the magic line, the 64-byte signature and the
   const manifest = Buffer.from('{"version":"0.2.51","build":7500}');
   const signature = Buffer.alloc(64, 7);
   const envelope = windowsEnvelope(manifest, signature);
-  assert.equal(envelope.subarray(0, 23).toString(), "arko-windows-update 1\n");
+  assert.equal(envelope.subarray(0, WINDOWS_ENVELOPE_MAGIC.length).toString(), "arko-windows-update 1\n");
   assert.deepEqual(openWindowsEnvelope(envelope), { signature, manifest });
   assert.throws(() => windowsEnvelope(manifest, Buffer.alloc(63)), /64 bytes/);
   assert.throws(() => windowsEnvelope(Buffer.alloc(0), signature), /1 to 65536/);

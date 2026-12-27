@@ -1,7 +1,7 @@
 param(
   [Parameter(Mandatory = $true)][ValidateSet("x64", "arm64")][string]$Cpu,
   [Parameter(Mandatory = $true)][string]$Out,
-  [string]$Repository = "MistBreak/arko"
+  [string]$Repository = $(if ($env:ARKOCORE_PREBUILT_REPO) { $env:ARKOCORE_PREBUILT_REPO } else { "ardia-browser/ardia" })
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,9 +18,14 @@ if (Test-Path -LiteralPath $Out) {
 $scratch = Join-Path ([System.IO.Path]::GetTempPath()) ("arko-engine-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $scratch -Force | Out-Null
 try {
-  & gh release download $prebuilt.release --repo $Repository --pattern $entry.asset --dir $scratch
-  if ($LASTEXITCODE -ne 0) { throw "gh could not download $($entry.asset) from the release $($prebuilt.release) of $Repository" }
   $archive = Join-Path $scratch $entry.asset
+  $url = "https://github.com/$Repository/releases/download/$($prebuilt.release)/$($entry.asset)"
+  & curl.exe -fL --connect-timeout 15 --retry 3 --silent --show-error -o $archive $url
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $archive -PathType Leaf)) {
+    if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+    & gh release download $prebuilt.release --repo $Repository --pattern $entry.asset --dir $scratch
+    if ($LASTEXITCODE -ne 0) { throw "could not download $($entry.asset) from the release $($prebuilt.release) of $Repository" }
+  }
   $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($hash -ne $entry.sha256.ToLowerInvariant()) { throw "$($entry.asset) has SHA-256 $hash, not $($entry.sha256)" }
   $unpacked = Join-Path $scratch "unpacked"

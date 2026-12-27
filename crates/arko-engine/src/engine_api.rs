@@ -40,10 +40,11 @@ pub const ARKO_APP_LIBRARY_NAME: &str = "ArkoApp.dll";
 pub const ARKO_APP_LIBRARY_NAME: &str = "libarko_app.so";
 
 pub const UNSUPPORTED_REPLY: &str = "unsupported";
-pub const LEGACY_UNSUPPORTED_REPLIES: [&str; 3] = [
+pub const LEGACY_UNSUPPORTED_REPLIES: [&str; 4] = [
     "unknown verb",
     "unknown method",
     "the arko command is not on Windows yet",
+    "the ardia command is not on Windows yet",
 ];
 
 pub fn is_unsupported_reply(message: &str) -> bool {

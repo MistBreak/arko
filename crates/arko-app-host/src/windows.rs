@@ -45,3 +45,13 @@ pub unsafe extern "C" fn ArkoAppPreTranslateMessage(message: *const std::ffi::c_
     }))
     .map_or(0, i32::from)
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ArdiaAppStartFailure() -> *const u16 {
+    unsafe { ArkoAppStartFailure() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ArdiaAppPreTranslateMessage(message: *const std::ffi::c_void) -> i32 {
+    unsafe { ArkoAppPreTranslateMessage(message) }
+}

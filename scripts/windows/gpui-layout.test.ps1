@@ -18,7 +18,7 @@ function Check-Throws([string]$Name, [string]$Pattern, [scriptblock]$Action) {
 
 function New-ValidLayout([string]$Path) {
   New-Item -ItemType Directory -Force -Path (Join-Path $Path "Resources\Extensions\ublock") | Out-Null
-  foreach ($name in "Arko.exe", "ArkoApp.dll", "chrome.dll", "Arko.build.json", "arko-update-verify.exe", "windows-update.pem") {
+  foreach ($name in "Arko.exe", "ArdiaApp.dll", "chrome.dll", "Arko.build.json", "arko-update-verify.exe", "windows-update.pem") {
     [System.IO.File]::WriteAllText((Join-Path $Path $name), "stub")
   }
   [System.IO.File]::WriteAllText((Join-Path $Path "Resources\Extensions\ublock\manifest.json"), "{}")
@@ -36,13 +36,13 @@ try {
   $manifest = Join-Path $scratch "arko-gpui-files.txt"
   Write-GpuiManifest $good $manifest
   $entries = @(Get-Content -LiteralPath $manifest | Where-Object { $_ })
-  Check "manifest includes ArkoApp.dll" $true ($entries -contains "ArkoApp.dll")
+  Check "manifest includes ArdiaApp.dll" $true ($entries -contains "ArdiaApp.dll")
   Check "manifest includes bundled uBlock manifest" $true ($entries -contains "Resources\Extensions\ublock\manifest.json")
 
-  [System.IO.File]::WriteAllText((Join-Path $good "Arko.test-build"), "")
+  [System.IO.File]::WriteAllText((Join-Path $good "Ardia.test-build"), "")
   Check "test-build marker fails shippable layout check" 1 (Get-GpuiLayoutProblems $good).Count
   Check "test-build marker allowed with -AllowTestBuild" 0 (Get-GpuiLayoutProblems $good -AllowTestBuild).Count
-  Remove-Item -LiteralPath (Join-Path $good "Arko.test-build") -Force
+  Remove-Item -LiteralPath (Join-Path $good "Ardia.test-build") -Force
 
   New-Item -ItemType Directory -Force -Path (Join-Path $good "arko-ui") | Out-Null
   Check "retired arko-ui folder fails layout check" 1 (Get-GpuiLayoutProblems $good).Count
@@ -58,10 +58,10 @@ try {
   Remove-Item -LiteralPath (Join-Path $good "fr-FR") -Recurse -Force
 
   [System.IO.File]::WriteAllText((Join-Path $good "arko-webui-migrate.exe"), "stub")
-  [System.IO.File]::WriteAllText((Join-Path $good "Arko.test-build"), "")
+  [System.IO.File]::WriteAllText((Join-Path $good "Ardia.test-build"), "")
   Check "every problem is counted" 2 (Get-GpuiLayoutProblems $good).Count
   Remove-Item -LiteralPath (Join-Path $good "arko-webui-migrate.exe") -Force
-  Remove-Item -LiteralPath (Join-Path $good "Arko.test-build") -Force
+  Remove-Item -LiteralPath (Join-Path $good "Ardia.test-build") -Force
 
   [System.IO.File]::WriteAllText((Join-Path $good "arko-plugin-host.exe"), "stub")
   Check "a leftover arko-plugin-host.exe fails layout check" 1 (Get-GpuiLayoutProblems $good).Count
@@ -69,8 +69,8 @@ try {
   Remove-Item -LiteralPath (Join-Path $good "arko-plugin-host.exe") -Force
   Check "the installed file list no longer names arko-plugin-host.exe" $false ((Get-GpuiInstalledFiles) -contains "arko-plugin-host.exe")
 
-  Remove-Item -LiteralPath (Join-Path $good "ArkoApp.dll") -Force
-  Check "missing ArkoApp.dll fails layout check" 1 (Get-GpuiLayoutProblems $good).Count
+  Remove-Item -LiteralPath (Join-Path $good "ArdiaApp.dll") -Force
+  Check "missing ArdiaApp.dll fails layout check" 1 (Get-GpuiLayoutProblems $good).Count
 
   $copySource = New-ValidLayout (Join-Path $scratch "copy-source")
   Check "the copy source is a valid shippable layout" 0 (Get-GpuiLayoutProblems $copySource).Count

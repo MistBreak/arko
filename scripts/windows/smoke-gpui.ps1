@@ -10,9 +10,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot "gpui-layout.ps1")
 $exe = Join-Path (Resolve-Path -LiteralPath $App).Path "Arko.exe"
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "'$App' has no Arko.exe" }
-if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) "ArkoApp.dll") -PathType Leaf)) { throw "'$App' has no ArkoApp.dll" }
+if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $exe) $GpuiLayout.AppLibrary) -PathType Leaf)) { throw "'$App' has no $($GpuiLayout.AppLibrary)" }
 
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $outRoot = (Resolve-Path -LiteralPath $Out).Path
@@ -157,9 +158,14 @@ $psi.UseShellExecute = $false
 $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 $psi.EnvironmentVariables["ARKO_BACKGROUND"] = "1"
+$psi.EnvironmentVariables["ARDIA_BACKGROUND"] = "1"
 $psi.EnvironmentVariables["ARKO_DATA_DIR"] = $dataDir
+$psi.EnvironmentVariables["ARDIA_DATA_DIR"] = $dataDir
 $psi.EnvironmentVariables["RUST_LOG"] = "info,arko_app=debug"
-if (-not $NoFeatures) { $psi.EnvironmentVariables["ARKO_REMOTE_DEBUGGING_PORT"] = "$cdpPort" }
+if (-not $NoFeatures) {
+  $psi.EnvironmentVariables["ARKO_REMOTE_DEBUGGING_PORT"] = "$cdpPort"
+  $psi.EnvironmentVariables["ARDIA_REMOTE_DEBUGGING_PORT"] = "$cdpPort"
+}
 
 $proc = New-Object System.Diagnostics.Process
 $proc.StartInfo = $psi

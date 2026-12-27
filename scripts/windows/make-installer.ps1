@@ -28,10 +28,10 @@ function Install-Compiler([string]$installed, [string]$scratch) {
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $Source "Arko.exe") -PathType Leaf)) { throw "'$Source' has no Arko.exe" }
-if (-not (Test-Path -LiteralPath (Join-Path $Source "ArkoApp.dll") -PathType Leaf)) { throw "'$Source' has no ArkoApp.dll" }
+if (-not (Test-Path -LiteralPath (Join-Path $Source $GpuiLayout.AppLibrary) -PathType Leaf)) { throw "'$Source' has no $($GpuiLayout.AppLibrary)" }
 if (-not (Test-Path -LiteralPath (Join-Path $Source "chrome.dll") -PathType Leaf)) { throw "'$Source' has no chrome.dll: the installer ships the app assembled with the engine" }
 $sourceRoot = (Resolve-Path -LiteralPath $Source).Path
-if (Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Force -Filter "Arko.test-build" | Select-Object -First 1) { throw "'$Source' holds an Arko.test-build marker" }
+if (Get-ChildItem -LiteralPath $sourceRoot -Recurse -File -Force -Filter $GpuiLayout.TestMarker | Select-Object -First 1) { throw "'$Source' holds a $($GpuiLayout.TestMarker) marker" }
 $problems = Get-GpuiLayoutProblems $sourceRoot
 if ($problems.Count) { throw "'$Source' is not a shippable GPUI build: $($problems -join '; ')" }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null

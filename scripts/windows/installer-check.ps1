@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)][string]$Setup
 )
 
@@ -93,7 +93,7 @@ try {
   $shipped = Get-GpuiInstalledFiles
   $missing = @($shipped | Where-Object { -not (Test-Path -LiteralPath (Join-Path $folder $_) -PathType Leaf) })
   if ($missing.Count) { throw "the install in $folder lacks $($missing -join ', ')" }
-  if (Get-ChildItem -LiteralPath $folder -Recurse -File -Force -Filter "Arko.test-build" | Select-Object -First 1) { throw "the install in $folder carries an Arko.test-build marker" }
+  if (Get-ChildItem -LiteralPath $folder -Recurse -File -Force -Filter $GpuiLayout.TestMarker | Select-Object -First 1) { throw "the install in $folder carries a $($GpuiLayout.TestMarker) marker" }
   $layoutProblems = Get-GpuiLayoutProblems $folder
   if ($layoutProblems.Count) { throw "the GPUI install in $folder is wrong: $($layoutProblems -join '; ')" }
   if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw "no Start Menu shortcut at $shortcut" }

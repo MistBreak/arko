@@ -1,5 +1,5 @@
 #define Shell "gpui"
-#define ShellMarker "ArkoApp.dll"
+#define ShellMarker "ArdiaApp.dll"
 #define LoginItemName "Arko"
 #define RetiredLoginItemName "Arko WebUI"
 #ifndef CompressionLevel
@@ -129,7 +129,7 @@ end;
 
 function AppInUse: Boolean;
 begin
-  Result := InUse(ExpandConstant('{app}\Arko.exe')) or InUse(ExpandConstant('{app}\chrome.dll')) or InUse(ExpandConstant('{app}\ArkoApp.dll'));
+  Result := InUse(ExpandConstant('{app}\Arko.exe')) or InUse(ExpandConstant('{app}\chrome.dll')) or InUse(ExpandConstant('{app}\{#ShellMarker}'));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

@@ -14,7 +14,10 @@ use arko_engine::engine_api::{
 mod platform;
 
 #[cfg(windows)]
-pub use platform::{ArkoAppPreTranslateMessage, ArkoAppStartFailure};
+pub use platform::{
+    ArdiaAppPreTranslateMessage, ArdiaAppStartFailure, ArkoAppPreTranslateMessage,
+    ArkoAppStartFailure,
+};
 
 pub const START_REFUSED: i32 = 1;
 pub const START_PANICKED: i32 = 2;
@@ -81,6 +84,26 @@ pub unsafe extern "C" fn ArkoAppStartFailureText() -> *const c_char {
         .ok()
         .flatten();
     failure.map_or(c"".as_ptr(), CStr::as_ptr)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ArdiaAppAbiVersion() -> u32 {
+    unsafe { ArkoAppAbiVersion() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ArdiaAppStart(engine: *const ArkoEngineApi) -> i32 {
+    unsafe { ArkoAppStart(engine) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ArdiaAppStop() {
+    unsafe { ArkoAppStop() }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ArdiaAppStartFailureText() -> *const c_char {
+    unsafe { ArkoAppStartFailureText() }
 }
 
 fn tear_down() {

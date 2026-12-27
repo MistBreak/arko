@@ -2,11 +2,11 @@ $GpuiLayout = @{
   Launcher = "Arko.exe"
   Engine = "chrome.dll"
   EngineLauncher = "chrome.exe"
-  AppLibrary = "ArkoApp.dll"
+  AppLibrary = "ArdiaApp.dll"
   BuildIdentity = "Arko.build.json"
   UpdateVerifier = "arko-update-verify.exe"
   UpdateKey = "windows-update.pem"
-  TestMarker = "Arko.test-build"
+  TestMarker = "Ardia.test-build"
   LegacyUiFolder = "arko-ui"
   LegacyUiEntry = "arko-ui\index.html"
   LegacyMigrator = "arko-webui-migrate.exe"
@@ -15,7 +15,7 @@ $GpuiLayout = @{
 }
 
 $GpuiOwnedEntries = @(
-  "ArkoApp.dll",
+  "ArdiaApp.dll",
   "Resources\Extensions\ublock.fingerprint"
 )
 
@@ -25,7 +25,7 @@ $GpuiOwnedFolders = @(
 
 $GpuiKeptFiles = @(
   "Arko.exe",
-  "ArkoApp.dll",
+  "ArdiaApp.dll",
   "Arko.ico",
   "Arko.build.json",
   "arko-update-verify.exe",

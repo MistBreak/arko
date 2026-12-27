@@ -42,12 +42,12 @@ fn opened_tab(answer: &Value) -> Result<bool, String> {
     }
 }
 
-fn windows_profile_directory(wire_name: &str) -> String {
+fn windows_profile_directory_with_prefix(wire_name: &str, prefix: &str) -> String {
     if wire_name.is_empty() {
         return "Default".to_owned();
     }
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut dir = String::from("Arko ");
+    let mut dir = String::from(prefix);
     for byte in wire_name.bytes() {
         if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' {
             dir.push(byte as char);
@@ -58,6 +58,10 @@ fn windows_profile_directory(wire_name: &str) -> String {
         }
     }
     dir
+}
+
+fn windows_profile_directory(wire_name: &str) -> String {
+    windows_profile_directory_with_prefix(wire_name, "Arko ")
 }
 
 fn normalize_profile_info_path(
@@ -73,10 +77,11 @@ fn normalize_profile_info_path(
         return info;
     }
     let expected_physical = windows_profile_directory(wire_name);
+    let upstream_physical = windows_profile_directory_with_prefix(wire_name, "Ardia ");
     let logical = profile_folder(wire_name);
     let last_sep = info.path.rfind(['/', '\\']);
     let basename = last_sep.map_or(info.path.as_str(), |idx| &info.path[idx + 1..]);
-    if basename == expected_physical && basename != logical {
+    if (basename == expected_physical || basename == upstream_physical) && basename != logical {
         info.path = match last_sep {
             Some(idx) => format!("{}{}", &info.path[..=idx], logical),
             None => logical,

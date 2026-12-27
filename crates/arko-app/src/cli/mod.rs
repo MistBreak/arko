@@ -230,8 +230,10 @@ pub fn parse(
     let program = args.next().unwrap_or_else(|| "arko".to_owned());
     let mut data_dir: Option<PathBuf> = None;
     let mut mock = flag_on(env(MOCK_ENGINE_ENV));
-    let mut background = flag_on(env(BACKGROUND_ENV));
-    let mut remote_debugging_port = env(REMOTE_DEBUGGING_PORT_ENV).and_then(|value| port(&value));
+    let mut background = flag_on(env(BACKGROUND_ENV)) || flag_on(env("ARDIA_BACKGROUND"));
+    let mut remote_debugging_port = env(REMOTE_DEBUGGING_PORT_ENV)
+        .or_else(|| env("ARDIA_REMOTE_DEBUGGING_PORT"))
+        .and_then(|value| port(&value));
     let mut open_urls = Vec::new();
     let mut switches = Vec::new();
     let mut framework = env(FRAMEWORK_ENV)
@@ -331,6 +333,7 @@ pub fn parse(
     }
     let env_data_dir = env(DATA_DIR_ENV)
         .filter(|dir| !dir.is_empty())
+        .or_else(|| env("ARDIA_DATA_DIR").filter(|dir| !dir.is_empty()))
         .map(PathBuf::from);
     let data_dir_from_env = data_dir.is_none() && env_data_dir.is_some();
     let named = data_dir.or(env_data_dir);

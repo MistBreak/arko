@@ -1023,7 +1023,15 @@ export function launchArgs({ platform, cdpPort, noSandbox = false }) {
 export function launchEnv({ platform, dataDir, marker, cdpPort = null, base = process.env, realHome = homedir(), exists = existsSync }) {
   const env = { ...base, ARKO_BACKGROUND: "1", ARKO_DATA_DIR: dataDir, [RUN_MARKER]: marker };
   delete env.ARKO_REMOTE_DEBUGGING_PORT;
-  if (platform === "windows" && cdpPort) env.ARKO_REMOTE_DEBUGGING_PORT = String(cdpPort);
+  delete env.ARDIA_REMOTE_DEBUGGING_PORT;
+  if (platform === "windows") {
+    env.ARDIA_BACKGROUND = "1";
+    env.ARDIA_DATA_DIR = dataDir;
+    if (cdpPort) {
+      env.ARKO_REMOTE_DEBUGGING_PORT = String(cdpPort);
+      env.ARDIA_REMOTE_DEBUGGING_PORT = String(cdpPort);
+    }
+  }
   if (platform !== "linux") return env;
   const home = join(dataDir, "home");
   const xauthority = base.XAUTHORITY || (exists(join(realHome, ".Xauthority")) ? join(realHome, ".Xauthority") : null);

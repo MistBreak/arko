@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use super::{DesktopEngine, DesktopTransport, EngineError, EngineResult, Value, json};
 
 const EXTENSION_WINDOWS_CAPABILITY: &str = "ArkoShell.extensionWindows";
+const UPSTREAM_EXTENSION_WINDOWS_CAPABILITY: &str = "ArdiaShell.extensionWindows";
 const UNKNOWN: u8 = 0;
 const SUPPORTED: u8 = 1;
 const UNSUPPORTED: u8 = 2;
@@ -37,8 +38,10 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         let info = self.sync("host.info", json!({}), 0)?;
         self.tab_containers
             .set(info.get("tabContainers").and_then(Value::as_bool));
-        self.extension_windows
-            .set(Some(lists_capability(&info, EXTENSION_WINDOWS_CAPABILITY)));
+        self.extension_windows.set(Some(
+            lists_capability(&info, EXTENSION_WINDOWS_CAPABILITY)
+                || lists_capability(&info, UPSTREAM_EXTENSION_WINDOWS_CAPABILITY),
+        ));
         Ok(info)
     }
 

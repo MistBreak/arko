@@ -8,6 +8,32 @@ pub(crate) fn launch_args(
     }
 }
 
+pub(crate) fn adopt_upstream_engine_dir(
+    config: &mut arko_app::cli::LaunchConfig,
+    engine_dir: Option<&str>,
+) {
+    if config.scratch
+        || config.data_dir_from_env
+        || config.named_engine_dir.is_some()
+        || config.kept_engine_dir.is_some()
+    {
+        return;
+    }
+    let Some(engine_dir) = engine_dir else {
+        return;
+    };
+    let engine_path = std::path::Path::new(engine_dir);
+    if arko_app::cli::same_folder(engine_path, &config.chromium_data_dir()) {
+        return;
+    }
+    if let Some(parent) = config.data_dir.parent() {
+        let upstream = parent.join("Ardia").join("User Data");
+        if arko_app::cli::same_folder(engine_path, &upstream) {
+            config.kept_engine_dir = Some(engine_path.to_path_buf());
+        }
+    }
+}
+
 pub(crate) fn check_profile_folder(
     config: &arko_app::cli::LaunchConfig,
     engine_dir: Option<&str>,
@@ -29,7 +55,7 @@ mod tests {
 
     use arko_app::cli::{CliOutcome, parse};
 
-    use super::{check_profile_folder, launch_args};
+    use super::{adopt_upstream_engine_dir, check_profile_folder, launch_args};
 
     #[test]
     fn without_the_engines_launch_arguments_the_process_arguments_count() {
@@ -74,5 +100,32 @@ mod tests {
             assert!(check_profile_folder(&config, expected.to_str()).is_ok());
             assert!(check_profile_folder(&config, None).is_ok());
         }
+    }
+
+    #[test]
+    fn upstream_windows_engine_profile_is_adopted_only_for_standard_installed_launches() {
+        let temp = tempfile::tempdir().unwrap();
+        let local = temp.path().join("Local");
+        let upstream = local.join("Ardia").join("User Data");
+        let other = local.join("Other").join("User Data");
+        std::fs::create_dir_all(&upstream).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let CliOutcome::Run(mut config) = parse(
+            vec![OsString::from("arko")],
+            &|name| (name == "LOCALAPPDATA").then(|| local.to_string_lossy().into_owned()),
+        ) else {
+            panic!("installed launch must parse");
+        };
+        config.data_dir = local.join("Arko");
+        config.scratch = false;
+        config.data_dir_from_env = false;
+        config.named_engine_dir = None;
+        config.kept_engine_dir = None;
+        adopt_upstream_engine_dir(&mut config, other.to_str());
+        assert!(config.kept_engine_dir.is_none());
+        assert!(check_profile_folder(&config, other.to_str()).is_err());
+        adopt_upstream_engine_dir(&mut config, upstream.to_str());
+        assert_eq!(config.kept_engine_dir.as_deref(), Some(upstream.as_path()));
+        assert!(check_profile_folder(&config, upstream.to_str()).is_ok());
     }
 }
