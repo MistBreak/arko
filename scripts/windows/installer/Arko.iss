@@ -522,7 +522,7 @@ begin
       for I := 0 to GetArrayLength(WebUiOwned) - 1 do
       begin
         Entry := Trim(WebUiOwned[I]);
-        if (CompareText(Copy(Entry, 1, 9), 'arko-ui\') = 0) and ExactEntryValid(Entry) and not InList(Kept, Entry) then
+        if (CompareText(Copy(Entry, 1, Length('arko-ui\')), 'arko-ui\') = 0) and ExactEntryValid(Entry) and not InList(Kept, Entry) then
           RemoveOwnedFile(Folder, Entry, Removed, Failed);
       end;
     RemoveEmptyFolders(Folder, Removed);
