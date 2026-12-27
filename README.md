@@ -18,7 +18,7 @@
 
 ## Install
 
-The GPUI preview targets Apple Silicon Macs running macOS 14 or later. See [GitHub Releases](https://github.com/MistBreak/arko/releases) for downloads and signing status. The previous stable release remains available [here](https://github.com/MistBreak/arko/releases/tag/v0.7.0).
+Arko runs on Apple Silicon Macs (macOS 14 or later) and Windows 10 & 11 (x64 and Arm64). See [GitHub Releases](https://github.com/MistBreak/arko/releases) or [mistbreak.github.io/arko/downloads](https://mistbreak.github.io/arko/downloads/) for installers and signing status.
 
 ## On desktop
 
