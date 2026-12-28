@@ -276,7 +276,7 @@ pub fn terminate_network_service(hint_pid: Option<i32>) -> bool {
         let Some(process) = OwnedHandle::open(unsafe { OpenProcess(access, 0, pid) }) else {
             continue;
         };
-        if !verified_identity(process.0, pid, ppid) {
+        if parent_of(process.0, pid) != Some(ppid) {
             continue;
         }
         let Some(child_created) = creation_time(process.0) else {
