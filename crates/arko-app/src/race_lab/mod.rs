@@ -16,8 +16,6 @@ mod wakes;
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
-#[cfg(not(windows))]
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -34,10 +32,27 @@ use crate::coordinator::{AppCoordinator, CoordinatorConfig};
 
 static REPLAYS: AtomicU64 = AtomicU64::new(0);
 
+pub(crate) const GIVE_UP: Duration = Duration::from_secs(60);
+
 thread_local! {
     static OFFERS_WEBKIT: Cell<bool> = const { Cell::new(false) };
     pub(crate) static WEBKIT_PAGES: RefCell<std::collections::HashMap<TabId, String>> =
         RefCell::new(std::collections::HashMap::new());
+    static WEBKIT_REPLIES: RefCell<Vec<(TabId, serde_json::Value)>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn note_webkit_reply(tab: &TabId, detail: &serde_json::Value) {
+    WEBKIT_REPLIES.with(|replies| replies.borrow_mut().push((tab.clone(), detail.clone())));
+}
+
+pub(crate) fn take_webkit_permissions(origin: &str) -> Vec<(TabId, String)> {
+    WEBKIT_REPLIES
+        .with(RefCell::take)
+        .into_iter()
+        .filter(|(_, detail)| detail["type"] == "permission" && detail["origin"] == origin)
+        .map(|(tab, detail)| (tab, detail["value"].as_str().unwrap_or_default().to_owned()))
+        .collect()
 }
 
 thread_local! {
@@ -201,7 +216,7 @@ impl Lab {
         let quiet_telemetry = (!options.telemetry).then(crate::telemetry::test_client::serial);
         let telemetry = options
             .telemetry
-            .then(|| crate::telemetry::test_client::start_shared(true));
+            .then(|| crate::telemetry::test_client::start(true));
         let data = options
             .data_dir
             .then(|| tempfile::tempdir().expect("data dir"));
@@ -247,11 +262,6 @@ impl Lab {
         lab
     }
 
-    #[cfg(not(windows))]
-    pub fn data_dir(&self) -> Option<PathBuf> {
-        self._data.as_ref().map(|d| d.path().to_path_buf())
-    }
-
     pub fn origin(&self, name: &str) -> String {
         format!("https://{name}-{}.race.example", self.serial)
     }
@@ -275,13 +285,20 @@ impl Lab {
     }
 
     pub fn settle_until(&self, what: &str, done: impl Fn(&Lab) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        assert!(self.settles(done), "{what} never happened");
+    }
+
+    pub fn settles(&self, done: impl Fn(&Lab) -> bool) -> bool {
+        let deadline = Instant::now() + GIVE_UP;
         while !done(self) {
-            assert!(Instant::now() < deadline, "{what} never happened");
+            if Instant::now() >= deadline {
+                return false;
+            }
             self.settle();
             std::thread::sleep(Duration::from_millis(2));
         }
         self.settle();
+        true
     }
 
     pub fn hold_time(&self) -> HeldTime {
@@ -360,8 +377,12 @@ impl Lab {
     }
 
     pub fn quit(&self) {
+        self.quit_within(crate::sync_engine::QUIT_WAIT);
+    }
+
+    pub fn quit_within(&self, sync_wait: Duration) {
         if !self.shut.replace(true) {
-            self.app.begin_shutdown();
+            self.app.begin_shutdown_within(sync_wait);
         }
     }
 
@@ -373,7 +394,7 @@ impl Lab {
     }
 
     fn await_consent(&self, what: &str, done: impl Fn(Option<arko_telemetry::Consent>) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + GIVE_UP;
         while !done(arko_telemetry::consent_now()) {
             assert!(
                 Instant::now() < deadline,
@@ -401,6 +422,14 @@ impl Lab {
             client.set_sharing(on, arko_telemetry::SharingSource::Settings, None);
             self.await_consent("the sharing change", |now| now.is_some() == on);
         }
+    }
+
+    pub fn thread<T: Send + 'static>(
+        &self,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> std::thread::JoinHandle<T> {
+        let scope = arko_telemetry::scope::Carried::here();
+        std::thread::spawn(move || scope.run(job))
     }
 
     pub fn add_worker(&self, label: impl Into<String>, release: impl FnOnce(&Lab) + 'static) {

@@ -1,0 +1,22 @@
+id: quit-save-wait
+language: rust
+severity: error
+message: "[arko perf] only the quit's save worker and its drain may wait for saves"
+note: "A busy or full disk would hold the main thread here. Start the save with BrowserStore::flush_soon and let the drain wait for it, or go through coordinator/quit/saving.rs."
+files:
+  - crates/arko-app/src/**
+ignores:
+  - crates/arko-app/src/coordinator/quit/saving.rs
+  - crates/**/tests/**
+  - crates/**/tests.rs
+rule:
+  all:
+    - any:
+        - pattern: $S.flush_before_quit($$$)
+        - pattern: arko_fs::durable::flush($$$)
+        - pattern: durable::flush($$$)
+        - pattern: arko_fs::durable::flush_folder($$$)
+        - pattern: durable::flush_folder($$$)
+        - pattern: arko_fs::durable::end_folder_by($$$)
+    - not:
+        matches: in-test-code

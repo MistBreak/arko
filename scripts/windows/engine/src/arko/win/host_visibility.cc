@@ -1,6 +1,7 @@
 #include "arko/core/ac_host_visibility.h"
 
 #include "arko/core/ac_windowless_page.h"
+#include "arko/desktop/ac_desktop_host_core.h"
 #include "arko/win/host.h"
 #include "chrome/browser/arko/ac_page_commands.h"
 #include "content/public/browser/web_contents.h"
@@ -39,6 +40,10 @@ void NoteTabShownByHost(content::WebContents* contents, bool shown) {
   if (shown) {
     arko::RefreshWebModalDialogs(contents);
   }
+}
+
+void ForgetTabShownByHost(content::WebContents* contents) {
+  contents->RemoveUserData(HostShown::UserDataKey());
 }
 
 std::optional<bool> ShownByHost(content::WebContents* contents) {

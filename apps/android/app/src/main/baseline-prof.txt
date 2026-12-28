@@ -14,8 +14,8 @@ HSPLcom/arko/android/ui/SettingsKitKt;->**(**)**
 HSPLcom/arko/android/ui/MaterialSymbols;->**(**)**
 HSPLcom/arko/android/sync/SyncSettingsKt;->**(**)**
 HSPLcom/arko/mobile/**;->**(**)**
-PLcom/arko/android/ArkoRustApp;
-PLcom/arko/android/MainActivity;
-PLcom/arko/android/core/CoreStore;
-PLcom/arko/android/browse/Browser;
-PLcom/arko/android/ui/MaterialSymbols;
+Lcom/arko/android/ArkoRustApp;
+Lcom/arko/android/MainActivity;
+Lcom/arko/android/core/CoreStore;
+Lcom/arko/android/browse/Browser;
+Lcom/arko/android/ui/MaterialSymbols;

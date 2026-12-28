@@ -1,5 +1,6 @@
 package com.arko.android.chatgpt
 
+import com.arko.chatgpt.ChatGPTFailure
 import com.arko.chatgpt.LoopbackRequest
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
@@ -26,7 +27,13 @@ class ChatGPTLoopback private constructor(private val socket: ServerSocket, priv
         if (!acceptor.isAlive) acceptor.start()
     }
 
+    suspend fun answerOr(failure: ChatGPTFailure): LoopbackRequest.Outcome {
+        outcome.completeExceptionally(failure)
+        return outcome.await()
+    }
+
     fun stop() {
+        outcome.cancel()
         runCatching { socket.close() }
         clients.shutdownNow()
     }

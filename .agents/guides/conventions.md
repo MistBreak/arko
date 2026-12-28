@@ -296,12 +296,10 @@ writeDocument(DOC, versionedJson(data, VERSION));
   `camelCase.test.mjs` (or `PascalCase.test.mjs` for a component). A platform's twin of a file adds its suffix:
   `.macos`, `.ios`, `.windows`, `.linux`, `.win`, `.mac`, `.desktop`, `.web`, `.native`.
 - At most 400 lines per TS/TSX file (`apps/browser/src`, `packages/*/src`), 600 per native file (`crates/**/*.rs`,
-  `packages/phone` for iPhone's Swift and Android's Kotlin and Java alike, `engine/ardiacore/src`, `engine/chromium/src`). Tests, fixtures and generated files (`packages/core/src/bangList.ts`)
+  `packages/phone` for iPhone's Swift and Android's Kotlin and Java alike, `engine/ardiacore/src`, `engine/chromium/src`). Tests, fixtures and generated files (`packages/core/src/bangList.json`)
   are exempt, and so is `packages/arkocore/ios/page_script.js`: it is
   injected as one closure into every frame, and its helpers share builtins captured before page code runs, so
-  splitting it would need a bundling step. So is
-  `packages/core/src/suggest.reference.ts`, the frozen spec the suggestion code was tuned against
-  (`suggest.property.test.ts` holds the live code to it, `SUGGEST_BEFORE=1` benches it): it stays as written.
+  splitting it would need a bundling step.
 - One type per native file, named after it.
 - No comments (AGENTS.md › Hard rules), in any source, script or config file the repository owns, including comments
   inside injected page JS and shader source held in strings. Allowed: license headers, shebangs, tool directives
@@ -393,8 +391,8 @@ file git tracks in a language the scanners read (`apps/browser/scripts/conventio
 PowerShell, Python, YAML (in a workflow or `action.yml`, `run:` as the shell that step uses and an
 `actions/github-script` `script:` as JS; elsewhere a block scalar is text), TOML, GN, Ruby
 (`Podfile`, `.podspec`), Dockerfiles, HTML, Astro and XML. Left out: `node_modules`, lockfiles, `gradlew`, `fixtures/`
-folders outside the scopes above, any folder holding its own `LICENSE` or `COPYING` (a third-party copy), files whose
-first lines say they are generated, and `packages/phone/ios/ArkoKit/Sources/ArkoShared/Scripts/arko-core.js`. Outside the first scope, JS held in
+folders outside the scopes above, any folder holding its own `LICENSE` or `COPYING` (a third-party copy), and files whose
+first lines say they are generated. Outside the first scope, JS held in
 strings isn't scanned: there, those strings are test fixtures.
 
 | Rule | What it counts |

@@ -1,0 +1,9 @@
+{
+  "productionLines": 2099,
+  "structBools": {
+    "FieldButtons": 9,
+    "FieldInputs": 9,
+    "PaneBar": 4,
+    "TrailingItems": 4
+  }
+}

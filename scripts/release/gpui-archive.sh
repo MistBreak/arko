@@ -87,7 +87,7 @@ done
 clone_tree() {
   local src="$1" dst="$2"
   rm -rf "$dst"
-  cp -cpR "$src" "$dst" 2>/dev/null || { rm -rf "$dst"; ditto "$src" "$dst"; }
+  cp -cpRH "$src" "$dst" 2>/dev/null || { rm -rf "$dst"; ditto "$src" "$dst"; }
 }
 
 echo "==> Lay it out as the release archive"
@@ -99,36 +99,40 @@ rm -rf "$app/Contents/_CodeSignature"
 
 echo "==> Info.plist"
 plist="$app/Contents/Info.plist"
-set_string() { plutil -replace "$1" -string "$2" "$plist" || die "couldn't set $1"; }
-set_string CFBundleIdentifier com.arko.browser
-set_string CFBundleExecutable Arko
-set_string CFBundleName Arko
-set_string CFBundleDisplayName Arko
-set_string CFBundleShortVersionString "$version"
-set_string CFBundleVersion "$build"
-set_string LSMinimumSystemVersion "$min_macos"
-set_string ACUpdateChannel "$channel"
-set_string ArkoMacApp gpui
-set_string ArkoGpuiCommit "$port_commit"
-python3 -I - "$release_plist" "$plist" SUFeedURL SUPublicEDKey SUEnableAutomaticChecks SUAutomaticallyUpdate \
-  SUScheduledCheckInterval ACReleaseNotesURL ACFeedbackURL ACFeedbackEmail ACVideoTourURL \
+feed_suffix="$(mac_arch_suffix "$arch")"
+python3 -I - "$release_plist" "$plist" "$version" "$build" "$min_macos" "$channel" "$port_commit" "$feed_suffix" \
+  SUFeedURL SUPublicEDKey SUEnableAutomaticChecks SUAutomaticallyUpdate \
+  SUScheduledCheckInterval ACReleaseNotesURL ACFeedbackURL ACFeedbackEmail \
   NSCalendarsFullAccessUsageDescription CFBundleLocalizations <<'PY' || die "the update and app keys didn't carry over from crates/arko-app/resources/release/Info.plist (above)"
 import plistlib, sys
-source_path, target_path, *keys = sys.argv[1:]
+source_path, target_path, version, build, min_macos, channel, port_commit, feed_suffix, *keys = sys.argv[1:]
 source = plistlib.load(open(source_path, "rb"))
 target = plistlib.load(open(target_path, "rb"))
+target.update({
+    "CFBundleIdentifier": "com.arko.browser",
+    "CFBundleExecutable": "Arko",
+    "CFBundleName": "Arko",
+    "CFBundleDisplayName": "Arko",
+    "CFBundleShortVersionString": version,
+    "CFBundleVersion": build,
+    "LSMinimumSystemVersion": min_macos,
+    "ACUpdateChannel": channel,
+    "ArkoMacApp": "gpui",
+    "ArkoGpuiCommit": port_commit,
+})
 for key in keys:
     if key not in source:
         sys.exit(f"error: the release Info.plist has no {key}")
     if "$(" in repr(source[key]):
         sys.exit(f"error: {key} in the release Info.plist is a build setting ({source[key]!r})")
     target[key] = source[key]
+if feed_suffix:
+    feed_url = target["SUFeedURL"]
+    if feed_url.endswith(".xml"):
+        target["SUFeedURL"] = feed_url[:-4] + feed_suffix + ".xml"
 with open(target_path, "wb") as handle:
     plistlib.dump(target, handle)
 PY
-if [ "$arch" != arm64 ]; then
-  set_string SUFeedURL "$(mac_feed_url "$(plutil -extract SUFeedURL raw "$plist")" "$arch")"
-fi
 plutil -lint -s "$plist" || die "the GPUI app's Info.plist doesn't read"
 
 echo "==> Symbols"

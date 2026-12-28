@@ -8,6 +8,7 @@
 #include "arko/desktop/ac_desktop_profile_ops.h"
 #include "base/functional/bind.h"
 #include "arko/win/private_sessions.h"
+#include "chrome/browser/arko/ac_profile_deletion.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -149,7 +150,8 @@ Profile* FindLoadedProfile(std::string_view name,
   const base::FilePath path =
       arko::desktop::DesktopProfilePath(manager, *parsed);
   Profile* loaded = manager->GetProfileByPath(path);
-  if (!loaded || loaded->ShutdownStarted()) {
+  if (!loaded || loaded->ShutdownStarted() ||
+      arko::IsProfileDeletionPending(path)) {
     return nullptr;
   }
   if (!parsed->off_the_record) {
@@ -177,6 +179,13 @@ std::string NameOfProfilePath(const base::FilePath& path) {
 
 arko::desktop::ProfileDirectoryFn ProfileDirectoryMapping() {
   return base::BindRepeating(&ProfileDirectory);
+}
+
+std::optional<std::string> DirectoryOfAppFolder(std::string_view folder) {
+  constexpr std::string_view kAppPrefix = "Profile ";
+  return folder.starts_with(kAppPrefix)
+             ? ProfileDirectory(folder.substr(kAppPrefix.size()))
+             : std::nullopt;
 }
 
 arko::desktop::ProfileDisplayNameFn ProfileDisplayNames() {

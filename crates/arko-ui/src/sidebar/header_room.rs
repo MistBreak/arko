@@ -109,7 +109,6 @@ pub(super) fn field_accessory_room(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DownloadsHome {
-    Header,
     Strip,
 }
 
@@ -149,34 +148,12 @@ pub fn land_downloads(window: &arko_state::WindowId) {
             tween.jump(tween.to);
         }
     });
+    crate::content::toolbar::land_edge(window);
 }
 
 pub fn forget_downloads(window: &arko_state::WindowId) {
     DOWNLOADS_SHOWN.with_borrow_mut(|all| all.retain(|(w, _), _| w != window));
-}
-
-pub fn header_downloads(
-    c: &crate::window::chrome::Chrome,
-    here: bool,
-    after_update: bool,
-) -> [Option<gpui::AnyElement>; 2] {
-    use gpui::IntoElement;
-    let still = crate::sidebar::motion_clock::still();
-    let (shown, showing) = downloads_presence(&c.window.id, DownloadsHome::Header, here, still);
-    let lead = if after_update {
-        crate::sidebar::update_button::GAP
-    } else {
-        0.0
-    };
-    let button = (shown > 0.0).then(|| {
-        let button = crate::sidebar::header::downloads_button(
-            c,
-            crate::popovers::downloads::ButtonSpot::Header,
-        );
-        downloads_slot(button, shown, lead + DOWNLOADS_SIZE).into_any_element()
-    });
-    let driver = crate::sidebar::strip_motion::frame_driver(showing).into_any_element();
-    [button, Some(driver)]
+    crate::content::toolbar::forget_edge(window);
 }
 
 pub fn downloads_slot(button: gpui::AnyElement, shown: f32, room: f32) -> gpui::Div {

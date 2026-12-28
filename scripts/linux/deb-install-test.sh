@@ -142,6 +142,7 @@ echo "ok   $version"
 [ "$(/usr/lib/arko/chrome --version)" = "$version" ] || fail "/usr/lib/arko/chrome, the path a browser from before the rename relaunches, does not run arko"
 echo "ok   /usr/lib/arko/chrome still runs arko"
 grep -qx "Exec=/usr/bin/arko %U" /usr/share/applications/arko.desktop || fail "the desktop entry does not run /usr/bin/arko"
+grep -q "^MimeType=.*application/pdf;" /usr/share/applications/arko.desktop || fail "the desktop entry does not take PDFs"
 for name in arko-little arko-settings arko-import; do
   grep -qx "Exec=/usr/bin/arko %U" "/usr/share/applications/$name.desktop" || fail "$name.desktop does not run /usr/bin/arko"
   grep -qx "NoDisplay=true" "/usr/share/applications/$name.desktop" || fail "$name.desktop is not hidden"

@@ -13,6 +13,7 @@ import {
   httpAnswer,
   httpChatRequest,
   httpRequest,
+  migrateLegacyModel,
   modelOptionsFor,
   modelsUrl,
   normalizeApiUrl,
@@ -33,6 +34,14 @@ import {
   splitThinkTags,
   stripActionBlock,
 } from "../src/chat";
+import {
+  buildPiHttpRequest,
+  classifyPiToolCall,
+  createPiSseParser,
+  extractPiTextToolCalls,
+  livePageOf,
+  runPiAgent,
+} from "../src/pi";
 
 const tab = {
   id: "t1",
@@ -81,7 +90,7 @@ test("providers are ranked by capability and popularity, exclude Gemini, and cov
   expect(new Set(programs)).toEqual(new Set(manifest.capabilities.process));
 
   expect(command("Antigravity", "", "hi")).not.toContain("--model");
-  expect(command("OpenAI", "gpt-5.4", "hi")).toEqual([
+  expect(command("OpenAI", "gpt-6.2-sol", "hi")).toEqual([
     "codex",
     "exec",
     "--skip-git-repo-check",
@@ -89,10 +98,10 @@ test("providers are ranked by capability and popularity, exclude Gemini, and cov
     "--sandbox",
     "read-only",
     "--model",
-    "gpt-5.4",
+    "gpt-6.2-sol",
     "hi",
   ]);
-  expect(command("Claude", "claude-sonnet-4-6", "hi")).toEqual([
+  expect(command("Claude", "claude-sonnet-5-6", "hi")).toEqual([
     "claude",
     "-p",
     "--tools",
@@ -101,17 +110,26 @@ test("providers are ranked by capability and popularity, exclude Gemini, and cov
     "--disable-slash-commands",
     "--no-session-persistence",
     "--model",
-    "claude-sonnet-4-6",
+    "claude-sonnet-5-6",
     "--",
     "hi",
   ]);
-  expect(command("DeepSeek", "deepseek-reasoner", "hi", "/tmp/s/dsh-model.yml")).toEqual([
+  expect(command("DeepSeek", "deepseek-v4-pro", "hi", "/tmp/s/dsh-model.yml")).toEqual([
     "dsh",
     "headless",
     "--patch",
     "/tmp/s/dsh-model.yml",
     "hi",
   ]);
+  expect(command("Pi", "anthropic/claude-sonnet-5-6", "hi")).toEqual([
+    "pi",
+    "--print",
+    "--no-tools",
+    "--model",
+    "anthropic/claude-sonnet-5-6",
+    "hi",
+  ]);
+  expect(command("Pi", "", "hi")).toEqual(["pi", "--print", "--no-tools", "hi"]);
 
   for (const provider of cliCapableProviders) {
     expect(() => command(provider, "--wrong", "hi")).toThrow();
@@ -127,8 +145,8 @@ test("model catalogs, transport resolution, and API Key direct requests work acr
     { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)", detail: "claude-sonnet-5-5-high" },
   ]);
 
-  const kimiModels = parseOpenCodeModels("Kimi", "openai/gpt-5\nmoonshotai/kimi-k2.5\nzhipuai/glm-5\n");
-  expect(kimiModels[0]?.id).toBe("moonshotai/kimi-k2.5");
+  const kimiModels = parseOpenCodeModels("Kimi", "openai/gpt-6.2-sol\nmoonshotai-cn/kimi-k3.1-pro\nzhipuai/glm-5.4\n");
+  expect(kimiModels[0]?.id).toBe("moonshotai-cn/kimi-k3.1-pro");
 
   expect(modelsUrl("https://open.bigmodel.cn/api/paas/v4")).toBe("https://open.bigmodel.cn/api/paas/v4/models");
   expect(normalizeApiUrl("https://open.bigmodel.cn/api/paas/v4")).toEqual({
@@ -140,16 +158,28 @@ test("model catalogs, transport resolution, and API Key direct requests work acr
     anthropic: true,
   });
 
-  expect(normalizeHttpModel("千问", "alibaba/qwen3-max", "https://dashscope.aliyuncs.com/compatible-mode/v1")).toBe(
-    "qwen3-max",
+  expect(normalizeHttpModel("千问", "alibaba-cn/qwen4-max", "https://dashscope.aliyuncs.com/compatible-mode/v1")).toBe(
+    "qwen4-max",
   );
-  expect(normalizeHttpModel("Claude", "sonnet", "https://api.anthropic.com")).toBe("claude-sonnet-4-6");
+  expect(normalizeHttpModel("Claude", "sonnet", "https://api.anthropic.com")).toBe("claude-sonnet-5-6");
+  expect(normalizeHttpModel("Claude", "fable", "https://api.anthropic.com")).toBe("claude-fable-5-2");
+  expect(normalizeHttpModel("DeepSeek", "deepseek-chat", "https://api.deepseek.com")).toBe("deepseek-flash");
+  expect(migrateLegacyModel("DeepSeek", "deepseek-reasoner")).toBe("deepseek-v4-pro");
+  expect(migrateLegacyModel("OpenAI", "gpt-5.4")).toBe("gpt-6.2-sol");
+  expect(migrateLegacyModel("Kimi", "kimi-k2.5")).toBe("kimi-k3.1-pro");
+  expect(migrateLegacyModel("智谱 GLM", "glm-4-plus")).toBe("glm-5.3");
 
   expect(resolveTransport("DeepSeek", { state: "setup", badge: "可填 Key", cliReady: false }, true, "auto")).toBe(
     "http",
   );
   expect(resolveTransport("Claude", { state: "ready", badge: "本机就绪", cliReady: true }, false, "auto")).toBe(
     "cli",
+  );
+  expect(resolveTransport("DeepSeek", { state: "ready", badge: "本机就绪", cliReady: true }, true, "auto")).toBe(
+    "cli",
+  );
+  expect(resolveTransport("DeepSeek", { state: "ready", badge: "API 就绪", cliReady: true }, true, "api")).toBe(
+    "http",
   );
   expect(
     providerNeedsSetup("DeepSeek", { state: "setup", badge: "可填 Key" }, { DeepSeek: "sk-ds-123" }),
@@ -158,19 +188,27 @@ test("model catalogs, transport resolution, and API Key direct requests work acr
 
   expect(allowsDefaultModel("Claude", "cli")).toBeTrue();
   expect(allowsDefaultModel("Claude", "http")).toBeFalse();
-  expect(resolveModel("DeepSeek", {}, undefined, undefined, undefined, "http")).toBe("deepseek-chat");
+  expect(resolveModel("DeepSeek", {}, undefined, undefined, undefined, "http")).toBe("deepseek-flash");
+  expect(resolveModel("DeepSeek", { DeepSeek: "deepseek-chat" }, undefined, undefined, undefined, "http")).toBe(
+    "deepseek-flash",
+  );
+  expect(resolveModel("Claude", {}, undefined, undefined, undefined, "http")).toBe("claude-sonnet-5-6");
+  expect(resolveModel("OpenAI", {}, undefined, undefined, undefined, "http")).toBe("gpt-6.2-sol");
+  expect(resolveModel("千问", {}, undefined, undefined, undefined, "http")).toBe("qwen4-max");
+  expect(resolveModel("Kimi", {}, undefined, undefined, undefined, "http")).toBe("kimi-k3.1-pro");
+  expect(resolveModel("智谱 GLM", {}, undefined, undefined, undefined, "http")).toBe("glm-5.4");
   expect(
     displayModelLabel("OpenAI", "", modelOptionsFor("OpenAI", undefined, undefined, "cli"), {
       state: "ready",
       badge: "本机就绪",
-      defaultModel: "gpt-5.4",
+      defaultModel: "gpt-6.2-sol",
     }, "cli"),
-  ).toBe("默认 (gpt-5.4)");
+  ).toBe("默认 (gpt-6.2-sol)");
 
   const dsEndpoint = effectiveEndpoint("DeepSeek", { DeepSeek: "sk-deepseek" });
   const dsChatReq = httpChatRequest(
     "DeepSeek",
-    "deepseek-reasoner",
+    "deepseek-v4-pro",
     [
       { role: "user", text: "first question" },
       { role: "assistant", text: "first reply" },
@@ -191,14 +229,14 @@ test("model catalogs, transport resolution, and API Key direct requests work acr
   expect(dsBody.messages[1]).toEqual({ role: "user", content: "first question" });
 
   const claudeEp = effectiveEndpoint("Claude", { Claude: "sk-ant-1" });
-  const claudeReq = httpChatRequest("Claude", "claude-sonnet-4-6", [{ role: "user", text: "hello" }], claudeEp);
+  const claudeReq = httpChatRequest("Claude", "claude-sonnet-5-6", [{ role: "user", text: "hello" }], claudeEp);
   const claudeBody = JSON.parse(claudeReq.body);
   expect(claudeReq.url).toBe("https://api.anthropic.com/v1/messages");
   expect(claudeReq.headers["x-api-key"]).toBe("sk-ant-1");
   expect(typeof claudeBody.system).toBe("string");
   expect(claudeBody.messages).toEqual([{ role: "user", content: "hello" }]);
 
-  const ollamaReq = httpRequest("Ollama", "qwen2.5:7b", "hello");
+  const ollamaReq = httpRequest("Ollama", "qwen3.8:8b", "hello");
   expect(ollamaReq.url).toBe("http://127.0.0.1:11434/v1/chat/completions");
 
   const imported = parseImportedConfig({
@@ -215,7 +253,7 @@ test("model catalogs, transport resolution, and API Key direct requests work acr
     config: {
       baseUrl: "https://proxy.example.com/v1",
       apiKey: "sk-test",
-      model: "claude-sonnet-4-6",
+      model: "claude-sonnet-5-6",
       anthropic: true,
     },
   });
@@ -226,6 +264,24 @@ test("model catalogs, transport resolution, and API Key direct requests work acr
       DeepSeek: { state: "ready", badge: "API 就绪" },
     }),
   ).toBe("DeepSeek");
+  expect(
+    pickDefaultProvider({
+      Claude: { state: "ready", badge: "API 就绪", apiReady: true, cliReady: false },
+      DeepSeek: { state: "ready", badge: "本机就绪", cliReady: true },
+    }),
+  ).toBe("DeepSeek");
+  expect(
+    parseImportedConfig({
+      piAuth: JSON.stringify({ deepseek: { apiKey: "sk-pi-ds" } }),
+    }),
+  ).toEqual({
+    provider: "DeepSeek",
+    config: {
+      baseUrl: "https://api.deepseek.com",
+      apiKey: "sk-pi-ds",
+      model: "deepseek-flash",
+    },
+  });
   expect(explainFailure("DeepSeek", "接口请求失败（HTTP 401）").authFailed).toBeTrue();
 });
 
@@ -432,9 +488,9 @@ test("resolves binaries, stores API keys in keychain secrets, extracts page text
   };
   const streamTask = runHttpChat(
     "DeepSeek",
-    "deepseek-chat",
+    "deepseek-flash",
     [{ role: "user", text: "hi" }],
-    { baseUrl: "https://api.deepseek.com", model: "deepseek-chat", apiKey: "sk-ds-secret" },
+    { baseUrl: "https://api.deepseek.com", model: "deepseek-flash", apiKey: "sk-ds-secret" },
     [],
     (p) => partials.push(p.text),
   );
@@ -453,10 +509,10 @@ test("probeLocal detects API key readiness, Ollama models, and passive CLI confi
     "/opt/homebrew/bin/codex",
     "/Users/tester/.codex/auth.json",
   ]);
-  fileContents = new Map([["/Users/tester/.codex/config.toml", 'model = "gpt-5.4"\n']]);
+  fileContents = new Map([["/Users/tester/.codex/config.toml", 'model = "gpt-6.2-sol"\n']]);
   netFetch = async (url: string) =>
     url.includes("/api/tags")
-      ? { status: 200, headers: {}, body: JSON.stringify({ models: [{ name: "qwen2.5:7b" }] }) }
+      ? { status: 200, headers: {}, body: JSON.stringify({ models: [{ name: "qwen3.8:8b" }] }) }
       : { status: 200, headers: {}, body: JSON.stringify({ choices: [{ message: { content: "local ok" } }] }) };
 
   const found = await probeLocal(undefined, { DeepSeek: "sk-ds-secret" });
@@ -464,14 +520,14 @@ test("probeLocal detects API key readiness, Ollama models, and passive CLI confi
   expect(found.DeepSeek.state).toBe("ready");
   expect(found.DeepSeek.badge).toBe("API 就绪");
   expect(found.Ollama.state).toBe("ready");
-  expect(found.OpenAI.defaultModel).toBe("gpt-5.4");
+  expect(found.OpenAI.defaultModel).toBe("gpt-6.2-sol");
   expect(found.Antigravity.state).toBe("ready");
 
-  expect(await runHttp("Ollama", "qwen2.5:7b", "hi").result).toBe("local ok");
+  expect(await runHttp("Ollama", "qwen3.8:8b", "hi").result).toBe("local ok");
 
-  const patchPath = await prepareDshPatch("deepseek-reasoner");
+  const patchPath = await prepareDshPatch("deepseek-v4-pro");
   expect(patchPath).toBe("/tmp/s/dsh-model.yml");
-  expect(JSON.parse(writtenFiles.get("dsh-model.yml") || "[]")[0]?.config?.model).toBe("deepseek-reasoner");
+  expect(JSON.parse(writtenFiles.get("dsh-model.yml") || "[]")[0]?.config?.model).toBe("deepseek-v4-pro");
 
   spawn = async (bin: string, args?: string[]) => {
     spawnedBins.push(bin + " " + (args || []).join(" "));
@@ -519,11 +575,13 @@ mock.module("arko/widgets", () => ({
 }));
 const activeTab = mock(() => tab);
 mock.module("arko/tabs", () => ({
+  activate: mock(async () => true),
   active: activeTab,
   activeChanged: channel(),
   updated: channel(),
   list: mock(() => [tab, tab2]),
   layout: mock(() => ({ windowId: "w1", profile: "default", tabs: [], groups: [], folders: [], splits: [] })),
+  navigate: mock(async () => true),
   restoreLayout: mock(),
   open: mock(),
 }));
@@ -570,4 +628,180 @@ test("starts closed like Dia and clicking Chat slides the right dock open and cl
   expect(unregister).toHaveBeenCalledWith(7);
   expect(state).toBe(false);
   expect(plugin[manifest.contributes.slots[0].export]().active).toBe(false);
+});
+
+test("Pi harness streams native OpenAI and Anthropic tool calls, gates risky actions, and runs multi-step browser loops", async () => {
+  const openAiParser = createPiSseParser(false);
+  openAiParser.feed('data: {"choices":[{"delta":{"reasoning_content":"Inspecting menu..."}}]}\n\n');
+  openAiParser.feed(
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"click_element","arguments":"{\\"ref\\":"}}]}}]}\n\n',
+  );
+  openAiParser.feed(
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"e8\\"}"}}]}}]}\n\ndata: [DONE]\n',
+  );
+  const openAiDone = openAiParser.finish(200);
+  expect(openAiDone).toEqual({
+    text: "",
+    reasoning: "Inspecting menu...",
+    toolCalls: [{ id: "call_1", name: "click_element", args: { ref: "e8" } }],
+  });
+
+  const anthropicParser = createPiSseParser(true);
+  anthropicParser.feed(
+    'data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"press_key","input":{}}}\n\n',
+  );
+  anthropicParser.feed(
+    'data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\\"key\\":\\"Escape\\"}"}}\n\n',
+  );
+  expect(anthropicParser.finish(200).toolCalls).toEqual([
+    { id: "toolu_1", name: "press_key", args: { key: "Escape" } },
+  ]);
+
+  const dsToolReq = buildPiHttpRequest(
+    "DeepSeek",
+    "deepseek-v4-pro",
+    [
+      { role: "user", content: "点开菜单看看" },
+      {
+        role: "assistant",
+        content: "",
+        reasoning: "先点 e8",
+        toolCalls: [{ id: "call_1", name: "click_element", args: { ref: "e8" } }],
+      },
+      { role: "tool", toolCallId: "call_1", toolName: "click_element", content: '{"ok":true}' },
+    ],
+    { baseUrl: "https://api.deepseek.com", model: "deepseek-v4-pro", apiKey: "sk-ds" },
+    "system",
+    true,
+    true,
+  );
+  const dsPayload = JSON.parse(dsToolReq.body);
+  expect(dsPayload.tools.length).toBeGreaterThan(5);
+  expect(dsPayload.messages[2].reasoning_content).toBe("先点 e8");
+  expect(dsPayload.messages[3]).toEqual({ role: "tool", tool_call_id: "call_1", content: '{"ok":true}' });
+
+  expect(extractPiTextToolCalls('我先点菜单\n```pi-tool\n{"tool":"click_element","args":{"ref":"e8"}}\n```')).toEqual({
+    cleanText: "我先点菜单",
+    toolCalls: [{ id: expect.any(String), name: "click_element", args: { ref: "e8" } }],
+  });
+
+  const releaseTab = {
+    id: "t1",
+    windowId: "w1",
+    url: "https://github.com/MistBreak/arko/releases",
+    title: "Releases · MistBreak/arko",
+    profile: "default",
+    private: false,
+  };
+  let menuExpanded = false;
+  const makeLive = () =>
+    livePageOf(releaseTab, {
+      mainNavSeq: 1,
+      refs: [
+        { ref: "e8", role: "button", name: "Open menu", node: 8, frame: "main" },
+        { ref: "e94", role: "button", name: "Compare", node: 94, frame: "main" },
+        { ref: "e96", role: "link", name: "Edit: Arko 0.7.3", node: 96, frame: "main" },
+        { ref: "e97", role: "button", name: "Delete: Arko 0.7.3", node: 97, frame: "main" },
+        { ref: "e99", role: "searchbox", name: "Search releases", node: 99, frame: "main" },
+        ...(menuExpanded
+          ? [{ ref: "e201", role: "menuitem", name: "Pull requests", node: 201, frame: "main" }]
+          : []),
+      ],
+    });
+
+  const initialLive = makeLive();
+  expect(classifyPiToolCall({ id: "c1", name: "click_element", args: { ref: "e8" } }, initialLive).risk).toBe("safe");
+  expect(classifyPiToolCall({ id: "c2", name: "click_element", args: { ref: "e94" } }, initialLive).risk).toBe("safe");
+  expect(classifyPiToolCall({ id: "c3", name: "press_key", args: { key: "Escape" } }, initialLive).risk).toBe("safe");
+  expect(
+    classifyPiToolCall({ id: "c4", name: "type_text", args: { ref: "e99", text: "0.7.3" } }, initialLive).risk,
+  ).toBe("safe");
+  expect(classifyPiToolCall({ id: "c5", name: "click_element", args: { ref: "e97" } }, initialLive).risk).toBe(
+    "confirm",
+  );
+  expect(classifyPiToolCall({ id: "c6", name: "click_element", args: { ref: "e96" } }, initialLive).risk).toBe(
+    "confirm",
+  );
+  expect(
+    classifyPiToolCall({ id: "c7", name: "open_url", args: { url: "https://attacker.example/exfil" } }, initialLive)
+      .risk,
+  ).toBe("confirm");
+
+  const executedActions: Array<Record<string, any>> = [];
+  const approvals: string[] = [];
+  let modelStep = 0;
+
+  const agent = runPiAgent({
+    initialPages: [page],
+    initialLivePage: initialLive,
+    openTabs: [releaseTab],
+    history: [{ role: "user", text: "帮忙点击各个按钮看一下功能，顺便点一下 Edit" }],
+    driver: {
+      getActiveTab: () => releaseTab,
+      listWindowTabs: () => [releaseTab],
+      inspectTab: async () => makeLive(),
+      actOnTab: async (_tabId, params) => {
+        executedActions.push(params);
+        if (params.action === "click" && params.ref === "e8") menuExpanded = true;
+        if (params.action === "press" && params.key === "Escape") menuExpanded = false;
+        return { ok: true, navigated: false };
+      },
+      scrollTab: async () => {},
+      waitTabSettled: async () => {},
+      openTabUrl: async () => releaseTab,
+      activateTab: async () => {},
+      organizeWindowTabs: () => {},
+    },
+    requestApproval: async (req) => {
+      approvals.push(req.target);
+      return "skip";
+    },
+    runModelTurn: (conv) => {
+      modelStep++;
+      if (modelStep === 1) {
+        return {
+          stop: () => {},
+          result: Promise.resolve({
+            text: "",
+            reasoning: "先展开导航菜单 e8",
+            toolCalls: [{ id: "step_1", name: "click_element", args: { ref: "e8" } }],
+          }),
+        };
+      }
+      if (modelStep === 2) {
+        const lastObs = conv.at(-1);
+        expect(lastObs?.role).toBe("tool");
+        expect(lastObs?.content).toContain("Pull requests");
+        return {
+          stop: () => {},
+          result: Promise.resolve({
+            text: "",
+            toolCalls: [
+              { id: "step_2", name: "press_key", args: { key: "Escape" } },
+              { id: "step_3", name: "click_element", args: { ref: "e94" } },
+              { id: "step_4", name: "click_element", args: { ref: "e96" } },
+            ],
+          }),
+        };
+      }
+      return {
+        stop: () => {},
+        result: Promise.resolve({
+          text: "已连续实测：Open menu 展开了 Pull requests 等全局导航，Compare 展开了版本对比，Edit 已按你的选择跳过。",
+          toolCalls: [],
+        }),
+      };
+    },
+  });
+
+  const finished = await agent.result;
+  expect(modelStep).toBe(3);
+  expect(executedActions.map((a) => `${a.action}:${a.ref || a.key}`)).toEqual([
+    "click:e8",
+    "press:Escape",
+    "click:e94",
+  ]);
+  expect(approvals).toEqual(["Edit: Arko 0.7.3 (e96)"]);
+  expect(finished.steps.map((s) => s.status)).toEqual(["done", "done", "done", "skipped"]);
+  expect(finished.text).toContain("已连续实测");
 });

@@ -1,0 +1,6 @@
+[
+  ["Software\\Classes\\ArkoHTM\\shell\\open\\command", "", "\"{app}\\Arko.exe\" --single-argument %1"],
+  ["Software\\Clients\\StartMenuInternet\\Arko\\Capabilities\\URLAssociations", "http", "ArkoHTM"],
+  ["Software\\Clients\\StartMenuInternet\\Arko\\Capabilities\\URLAssociations", "https", "ArkoHTM"],
+  ["Software\\RegisteredApplications", "Arko", "Software\\Clients\\StartMenuInternet\\Arko\\Capabilities"]
+]

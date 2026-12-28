@@ -4,9 +4,13 @@
 
 namespace {
 
-BOOL WhereTheThrowMathsMayPutIt(NSRect rect) {
+BOOL WhereTheThrowMathsMayPutIt(ArkoPiPController *controller, NSRect rect) {
   const auto screens = arko_pip::ThrowScreens();
-  return !screens.empty() && arko_pip_throw::Shortfall(arko_pip::ThrowRect(rect), screens.data(), (int)screens.size()) <= 1e-9;
+  if (screens.empty()) return NO;
+  const auto placed = arko_pip::ThrowRect(rect);
+  if (arko_pip_throw::Shortfall(placed, screens.data(), (int)screens.size()) <= 1e-9) return YES;
+  return controller.stashedEdge != ArkoPiPEdgeNone &&
+         arko_pip_throw::StillPeeks(placed, arko_pip::kPeek, screens.data(), (int)screens.size());
 }
 
 }
@@ -17,7 +21,8 @@ BOOL WhereTheThrowMathsMayPutIt(NSRect rect) {
   SEL constrain = @selector(constrainFrameRect:toScreen:);
   arko_runtime::ReplaceMethod(NSClassFromString(@"NativeWidgetMacFramelessNSWindow"), constrain, ^id(IMP original) {
     return ^NSRect(NSWindow *window, NSRect rect, NSScreen *screen) {
-      if ([ArkoPiPController forWindow:window] && WhereTheThrowMathsMayPutIt(rect)) return rect;
+      ArkoPiPController *controller = [ArkoPiPController forWindow:window];
+      if (controller && WhereTheThrowMathsMayPutIt(controller, rect)) return rect;
       return ((NSRect (*)(id, SEL, NSRect, NSScreen *))original)(window, constrain, rect, screen);
     };
   });

@@ -5,6 +5,8 @@ message: "arko-engine-ipc denies unwrap, expect and panic; allowing them lets a 
 note: "Return a Result or drop the frame and log it. Test code asserts with assert!/assert_eq! instead of unwrap."
 files:
   - crates/arko-engine-ipc/src/**/*.rs
+  - crates/arko-engine/src/out_of_process.rs
+  - crates/arko-engine/src/out_of_process/**/*.rs
 rule:
   all:
     - any:

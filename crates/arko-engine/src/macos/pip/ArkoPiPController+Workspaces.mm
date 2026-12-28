@@ -155,6 +155,15 @@ extern "C" void arko_bridge_prepare_little_link_window(void *window) {
   }
 }
 
+extern "C" void arko_bridge_bring_little_window_here(void *window) {
+  if (!window || !NSThread.isMainThread) return;
+  NSWindow *little = (__bridge NSWindow *)window;
+  if (little.isOnActiveSpace) return;
+  little.collectionBehavior = LittleWindowBehavior(little, little.collectionBehavior);
+  [little orderOut:nil];
+  [little orderFrontRegardless];
+}
+
 void arko_host::PreparePagePopup(NSWindow *popup, NSWindow *opener) {
   if (!opener) return;
   if (FollowsToActiveSpace(opener)) popup.collectionBehavior = LittleWindowBehavior(popup, popup.collectionBehavior);

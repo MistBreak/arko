@@ -92,7 +92,7 @@
 +    const std::wstring base = GetEnvironmentString(variable);
 +    if (base.empty())
 +      continue;
-+    const std::wstring root = WithTrailingSlash(base) + L"Arko";
++    const std::wstring root = WithTrailingSlash(base) + L"Ardia";
 +    folders.push_back(ResolvedFolder(root));
 +    folders.push_back(ResolvedFolder(root + L"\\User Data"));
 +  }
@@ -178,10 +178,10 @@
 +  std::wstring marker = ExecutableDirectory();
 +  if (marker.empty())
 +    return;
-+  marker.append(L"Arko.test-build");
++  marker.append(L"Ardia.test-build");
 +  if (::GetFileAttributesW(marker.c_str()) == INVALID_FILE_ATTRIBUTES)
 +    return;
-+  const std::wstring pause = GetEnvironmentString(L"ARKO_TEST_PIN_PAUSE_MS");
++  const std::wstring pause = GetEnvironmentString(L"ARDIA_TEST_PIN_PAUSE_MS");
 +  if (pause.empty())
 +    return;
 +  DWORD milliseconds = 0;
@@ -255,7 +255,7 @@
 +    const std::wstring name = key.substr(SwitchPrefixLength(key));
 +    const std::wstring value =
 +        equals == std::wstring::npos ? std::wstring() : arg.substr(equals + 1);
-+    if (name == L"arko-shell")
++    if (name == L"ardia-shell")
 +      switches.shell = value;
 +    else if (name == L"type")
 +      switches.process_type = value;
@@ -378,7 +378,7 @@
 +  const std::wstring folder = ExecutableDirectory();
 +  if (folder.empty())
 +    return std::wstring();
-+  const std::wstring library = ExtendedLengthPath(folder + L"ArkoApp.dll");
++  const std::wstring library = ExtendedLengthPath(folder + L"ArdiaApp.dll");
 +  return PlainFileExists(library) ? library : std::wstring();
 +}
 +
@@ -407,8 +407,8 @@
 +bool IsWebUIShellCommandLine(const std::wstring& command_line) {
 +  const LaunchSwitches switches = ParseLaunchSwitches(command_line);
 +  return switches.process_type.empty() && switches.shell != L"rnw" &&
-+         (switches.shell == L"webui" ||
-+          (!switches.headless && !ReactNativeAppLibraryBesideExe()));
++         (switches.shell == L"webui" || !switches.headless) &&
++         !ReactNativeAppLibraryBesideExe();
 +}
 +
 +bool WebUIShellSelectedForUserDataDirectory() {
@@ -433,7 +433,7 @@
 +  if (webui && user_data_dir.empty()) {
 +    const std::wstring local = GetEnvironmentString(L"LOCALAPPDATA");
 +    if (!local.empty())
-+      user_data_dir = WithTrailingSlash(local) + L"Arko WebUI\\Chromium";
++      user_data_dir = WithTrailingSlash(local) + L"Ardia WebUI\\Chromium";
 +  }
 +
    // Headless Chrome instances are expected to run in parallel with the headful
@@ -648,16 +648,16 @@
 +
 +constexpr ShellSwitchCase kShellSwitchCases[] = {
 +    {L"chrome.exe --ardia-shell=rnw", 0},
-+    {L"chrome.exe --ARKO-SHELL=rnw", 0},
-+    {L"chrome.exe --Arko-Shell=rnw", 0},
-+    {L"chrome.exe -arko-shell=rnw", 0},
-+    {L"chrome.exe /arko-shell=rnw", 0},
++    {L"chrome.exe --ARDIA-SHELL=rnw", 0},
++    {L"chrome.exe --Ardia-Shell=rnw", 0},
++    {L"chrome.exe -ardia-shell=rnw", 0},
++    {L"chrome.exe /ardia-shell=rnw", 0},
 +    {L"chrome.exe\t--ardia-shell=rnw", 0},
 +    {L"chrome.exe --ardia-shell=RNW", 1},
 +    {L"chrome.exe --ardia-shell", 1},
 +    {L"chrome.exe --ardia-shell=", 1},
 +    {L"chrome.exe --ardia-shell=rnw --ardia-shell=webui", 1},
-+    {L"chrome.exe --ardia-shell=webui --ARKO-SHELL=rnw", 0},
++    {L"chrome.exe --ardia-shell=webui --ARDIA-SHELL=rnw", 0},
 +    {L"chrome.exe -- --ardia-shell=rnw", 1},
 +    {L"chrome.exe --ardia-shell=rnw -- --ardia-shell=webui", 0},
 +    {L"chrome.exe \" -- \" --ardia-shell=rnw", 1},
@@ -671,7 +671,7 @@
 +    {L"chrome.exe \x3000--ardia-shell=rnw", 0},
 +    {L"chrome.exe ---ardia-shell=rnw", 1},
 +    {L"chrome.exe --ardia-shell==rnw", 1},
-+    {L"chrome.exe --arko\x2011shell=rnw", 1},
++    {L"chrome.exe --ardia\x2011shell=rnw", 1},
 +    {L"chrome.exe --ardia-shell=r\x00E9" L"nw", 1},
 +    {L"chrome.exe --single-argument --ardia-shell=rnw", 1},
 +    {L"chrome.exe --SINGLE-ARGUMENT --ardia-shell=rnw", 0},
@@ -683,7 +683,7 @@
 +    {L"   chrome.exe --ardia-shell=rnw", 0},
 +    {L" --ardia-shell=rnw", 1},
 +    {L"\"--ardia-shell=rnw\" --other", 1},
-+    {L"\"C:\\Program Files\\Arko\\chrome.exe\" --ardia-shell=rnw", 0},
++    {L"\"C:\\Program Files\\Ardia\\chrome.exe\" --ardia-shell=rnw", 0},
 +    {L"chrome.exe --user-data-dir=\"C:\\a b\" --ardia-shell=rnw", 0},
 +    {L"chrome.exe --ardia-shell=rnw \"\"", 0},
 +    {L"chrome.exe \"\"--ardia-shell=rnw", kEither},
@@ -736,7 +736,7 @@
 +  return tokens;
 +}
 +
-+TEST_F(UserDataDir, ArkoShellSwitchMatchesBaseCommandLine) {
++TEST_F(UserDataDir, ArdiaShellSwitchMatchesBaseCommandLine) {
 +  for (const bool react_native_app_present : {false, true}) {
 +    SetReactNativeAppLibraryPresentForTesting(react_native_app_present);
 +    for (const ShellSwitchCase& c : kShellSwitchCases) {
@@ -745,11 +745,11 @@
 +      const bool early = IsWebUIShellCommandLine(c.command_line);
 +      const base::CommandLine parsed =
 +          base::CommandLine::FromString(c.command_line);
-+      const std::wstring shell = parsed.GetSwitchValueNative("arko-shell");
++      const std::wstring shell = parsed.GetSwitchValueNative("ardia-shell");
 +      const bool late =
 +          parsed.GetSwitchValueNative("type").empty() && shell != L"rnw" &&
-+          (shell == L"webui" ||
-+           (!parsed.HasSwitch("headless") && !react_native_app_present));
++          (shell == L"webui" || !parsed.HasSwitch("headless")) &&
++          !react_native_app_present;
 +      EXPECT_EQ(early, late);
 +      if (!react_native_app_present && c.webui != kEither)
 +        EXPECT_EQ(late, c.webui == 1);
@@ -757,7 +757,7 @@
 +  }
 +}
 +
-+TEST_F(UserDataDir, ArkoShellDefaultsToWebUIWithoutTheReactNativeApp) {
++TEST_F(UserDataDir, ArdiaShellDefaultsToWebUIWithoutTheReactNativeApp) {
 +  SetReactNativeAppLibraryPresentForTesting(false);
 +  EXPECT_TRUE(IsWebUIShellCommandLine(L"chrome.exe"));
 +  EXPECT_TRUE(IsWebUIShellCommandLine(L"chrome.exe --ardia-shell=webui"));
@@ -765,10 +765,10 @@
 +  EXPECT_FALSE(IsWebUIShellCommandLine(L"chrome.exe --type=renderer"));
 +}
 +
-+TEST_F(UserDataDir, ArkoShellDefaultsToReactNativeBesideTheReactNativeApp) {
++TEST_F(UserDataDir, ArdiaShellIsAlwaysTheAppBesideTheApp) {
 +  SetReactNativeAppLibraryPresentForTesting(true);
 +  EXPECT_FALSE(IsWebUIShellCommandLine(L"chrome.exe"));
-+  EXPECT_TRUE(IsWebUIShellCommandLine(L"chrome.exe --ardia-shell=webui"));
++  EXPECT_FALSE(IsWebUIShellCommandLine(L"chrome.exe --ardia-shell=webui"));
 +  EXPECT_FALSE(IsWebUIShellCommandLine(L"chrome.exe --ardia-shell=rnw"));
 +  EXPECT_FALSE(
 +      IsWebUIShellCommandLine(L"chrome.exe --type=renderer --ardia-shell=webui"));
@@ -801,7 +801,7 @@
 +  std::wstring result, invalid;
 +  ASSERT_TRUE(GetUserDataDirectoryImpl(command_line, kFakeInstallConstants,
 +                                       &result, &invalid, nullptr));
-+  EXPECT_EQ(webui, result.ends_with(L"\\Arko WebUI\\Chromium"));
++  EXPECT_EQ(webui, result.ends_with(L"\\Ardia WebUI\\Chromium"));
 +  EXPECT_EQ(!webui, result.ends_with(kUserDataDirNameSuffix));
 +  EXPECT_EQ(std::wstring(), invalid);
 +}
@@ -817,7 +817,7 @@
 +                                         &result, &invalid, nullptr));
 +    EXPECT_TRUE(IsTemporaryUserDataDirectoryCreatedForHeadless());
 +    EXPECT_THAT(result, HasSubstr(L"\\Headless"));
-+    EXPECT_FALSE(result.ends_with(L"\\Arko WebUI\\Chromium"));
++    EXPECT_FALSE(result.ends_with(L"\\Ardia WebUI\\Chromium"));
 +    EXPECT_EQ(std::wstring(), invalid);
 +    EXPECT_TRUE(::RemoveDirectory(result.c_str()));
 +  }
@@ -833,10 +833,10 @@
  
 +TEST_F(UserDataDir, ExtendedLengthPathPrefixesOnlyLongAbsolutePaths) {
 +  const std::wstring tail(MAX_PATH, L'a');
-+  EXPECT_EQ(L"C:\\Arko\\ArkoApp.dll",
-+            ExtendedLengthPath(L"C:\\Arko\\ArkoApp.dll"));
-+  EXPECT_EQ(L"C:/Arko/ArkoApp.dll",
-+            ExtendedLengthPath(L"C:/Arko/ArkoApp.dll"));
++  EXPECT_EQ(L"C:\\Ardia\\ArdiaApp.dll",
++            ExtendedLengthPath(L"C:\\Ardia\\ArdiaApp.dll"));
++  EXPECT_EQ(L"C:/Ardia/ArdiaApp.dll",
++            ExtendedLengthPath(L"C:/Ardia/ArdiaApp.dll"));
 +  EXPECT_EQ(L"\\\\?\\C:\\" + tail, ExtendedLengthPath(L"C:\\" + tail));
 +  EXPECT_EQ(L"\\\\?\\d:\\" + tail + L"\\x",
 +            ExtendedLengthPath(L"d:/" + tail + L"/x"));
@@ -848,9 +848,9 @@
 +            ExtendedLengthPath(L"\\\\?\\C:\\" + tail));
 +  EXPECT_EQ(L"\\\\.\\C:\\" + tail,
 +            ExtendedLengthPath(L"\\\\.\\C:\\" + tail));
-+  EXPECT_EQ(L"Arko\\" + tail, ExtendedLengthPath(L"Arko\\" + tail));
-+  EXPECT_EQ(L"Arko/" + tail + L"/x",
-+            ExtendedLengthPath(L"Arko/" + tail + L"/x"));
++  EXPECT_EQ(L"Ardia\\" + tail, ExtendedLengthPath(L"Ardia\\" + tail));
++  EXPECT_EQ(L"Ardia/" + tail + L"/x",
++            ExtendedLengthPath(L"Ardia/" + tail + L"/x"));
 +  EXPECT_EQ(L"\\" + tail, ExtendedLengthPath(L"\\" + tail));
 +  EXPECT_EQ(L"C:" + tail, ExtendedLengthPath(L"C:" + tail));
 +  EXPECT_EQ(L"\\\\?\\C:\\a\\" + tail + L"\\y",
@@ -877,7 +877,7 @@
 +  base::ScopedTempDir temp;
 +  ASSERT_TRUE(temp.CreateUniqueTempDir());
 +  const std::wstring root = temp.GetPath().value();
-+  const std::wstring file = root + L"\\ArkoApp.dll";
++  const std::wstring file = root + L"\\ArdiaApp.dll";
 +  const std::wstring folder = root + L"\\Folder.dll";
 +  const std::wstring missing = root + L"\\Missing.dll";
 +  const std::wstring dangling = root + L"\\Dangling.dll";
@@ -901,17 +901,17 @@
 +  EXPECT_FALSE(PlainFileExists(std::wstring()));
 +}
 +
-+TEST_F(UserDataDir, ArkoShellPicksTheProfileForEachLaunch) {
++TEST_F(UserDataDir, ArdiaShellPicksTheProfileForEachLaunch) {
 +  ExpectShellProfile(L"m.exe", false, true);
 +  ExpectShellProfile(L"m.exe", true, false);
-+  ExpectShellProfile(L"m.exe --ardia-shell=webui", true, true);
++  ExpectShellProfile(L"m.exe --ardia-shell=webui", true, false);
 +  ExpectShellProfile(L"m.exe --ardia-shell=rnw", false, false);
 +  ExpectShellProfile(L"m.exe --type=renderer", false, false);
 +  ExpectShellProfile(L"m.exe --type=renderer --ardia-shell=webui", true,
 +                     false);
 +}
 +
-+TEST_F(UserDataDir, ArkoShellTokensMatchCommandLineToArgvW) {
++TEST_F(UserDataDir, ArdiaShellTokensMatchCommandLineToArgvW) {
 +  for (const ShellSwitchCase& c : kShellSwitchCases) {
 +    SCOPED_TRACE(base::WideToUTF8(c.command_line));
 +    const std::wstring trimmed(

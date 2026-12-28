@@ -76,11 +76,11 @@ impl AppCoordinator {
                 if self.internal_page_of(&tab).is_some() || self.webkit_stop(&tab) {
                     return;
                 }
+                self.remember_first_load(&tab);
                 self.with_engine_tab(&tab, "stop", |engine, id| engine.stop(id));
             }
             HostCommand::RecoverCrashedPage(tab) => self.reload(tab, false),
             HostCommand::ResolveUnresponsive(tab, exit) => self.resolve_unresponsive_in(&tab, exit),
-            HostCommand::SetMuted(tab, muted) => self.dispatch(Action::SetMuted { tab, muted }),
             HostCommand::SetZoom(tab, factor) => {
                 self.dispatch(Action::SetZoom { tab, zoom: factor })
             }
@@ -180,38 +180,6 @@ impl AppCoordinator {
         }
     }
 
-    pub(super) fn remove_engine_downloads(&self, outcome: &Outcome) {
-        let engine_rows = outcome.removed_downloads.iter().filter(|d| {
-            arko_state::downloads::is_engine_download_id(d.id.as_str())
-                && !crate::webkit::downloads::handles(d.id.as_str())
-        });
-        for removed in engine_rows {
-            let profile = removed.profile.as_deref().unwrap_or_default();
-            self.remove_from_engine(profile, removed.id.as_str());
-        }
-    }
-
-    pub(crate) fn remove_from_engine(&self, profile: &str, id: &str) {
-        let Some(engine) = self.engine() else { return };
-        let reply = Services::new(engine.as_ref(), profile)
-            .downloads()
-            .command(id, DownloadCommand::Remove);
-        let (me, id) = (self.weak(), id.to_owned());
-        self.spawn(async move {
-            match reply.await {
-                Ok(_) => {
-                    arko_telemetry::counts::count("downloads_removed_from_engine_history");
-                    if let Some(me) = me.upgrade() {
-                        me.dispatch_quietly(Action::ForgetEngineRemovals { ids: vec![id] });
-                    }
-                }
-                Err(problem) => {
-                    log::debug!("the engine kept a download the list let go of: {problem}")
-                }
-            }
-        });
-    }
-
     fn command_download(&self, download_id: String, profile_dir: String, command: DownloadCommand) {
         if crate::webkit::downloads::handles(&download_id) {
             crate::webkit::downloads::command(command.as_str(), &download_id);
@@ -303,7 +271,8 @@ impl AppCoordinator {
         let Some(origin) = arko_ui::content::toolbar_menus::site_origin(&listed.url) else {
             return;
         };
-        let host = origin.split("://").nth(1).unwrap_or(&origin).to_owned();
+        let host = origin.split("://").nth(1).unwrap_or(&origin);
+        let host = arko_state::omnibox::url::display_host(host);
         let answer = self.ask_in_window(
             &listed.window_id,
             arko_ui::Confirmation {
@@ -404,9 +373,9 @@ impl AppCoordinator {
     }
 
     fn sleep_tabs_from_menu(&self, tabs: Vec<TabId>) {
-        self.bridge.lock().lifecycle.note_menu_sleeps(
+        self.bridge.lock().lifecycle.menu_sleeps.note(
             &tabs,
-            arko_state::store::now_ms(),
+            crate::tab_lifecycle::lifecycle_now(),
             crate::counted::token(),
         );
         self.dispatch(Action::SleepTabs { tabs });
@@ -456,7 +425,10 @@ impl AppCoordinator {
             log::debug!("{tab} has no page yet to reload");
             return;
         };
-        let result = if ignore_cache {
+        self.remember_first_load(&tab);
+        let result = if let Some(address) = self.stopped_load_to_retry(&tab, engine_tab) {
+            engine.load_url(engine_tab, &address, true)
+        } else if ignore_cache {
             engine.reload_ignoring_cache(engine_tab)
         } else {
             engine.reload(engine_tab)
@@ -508,7 +480,7 @@ impl AppCoordinator {
         } else if query.is_empty() {
             self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
         } else {
-            self.with_engine_tab(&tab, "find", |engine, id| engine.find(id, &query, forward));
+            self.find_after_keeping_the_field(tab, query, forward);
         }
     }
 
@@ -516,10 +488,11 @@ impl AppCoordinator {
         if !self.webkit_stop_finding(&tab) {
             self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
         }
-        self.dispatch(Action::SetFind {
+        let stopped = Action::SetFind {
             tab,
             find: FindState::default(),
-        });
+        };
+        super::new_tab::dispatch(self, stopped);
     }
 
     fn enter_pip(&self, tab: TabId) {

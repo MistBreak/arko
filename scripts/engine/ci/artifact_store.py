@@ -11,9 +11,11 @@ fetched back from any earlier run on the branch.
                                       every part the index names, each into DIR/<part directory>
   artifact_store.py fetch-tree --prefix P --parts DIR [--dest INDEX_DIR] [--branch main]
                                [--max-candidates N] [--check-signature] [--require-complete]
+                               [--unpack-root DIR]
                                       restore the newest healthy trusted index snapshot (falling back
                                       to earlier trusted index snapshots, then seed-index), reusing
-                                      already-downloaded healthy parts across attempts
+                                      already-downloaded healthy parts across attempts; with --unpack-root,
+                                      verify each part's SHA-256 as it finishes and stream-unpack into DIR
   artifact_store.py fetch --name N --dest DIR [--branch main]
                                       the newest unexpired artifact called N from a run on the branch
 
@@ -25,6 +27,9 @@ GH_TOKEN (actions: read) and GITHUB_REPOSITORY come from the job. Downloads foll
 import argparse
 import atexit
 import concurrent.futures
+import contextlib
+import datetime
+import email.utils
 import errno
 import hashlib
 import http.client
@@ -34,7 +39,9 @@ import os
 import pathlib
 import random
 import shutil
+import signal
 import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -58,6 +65,7 @@ MAX_INDEX_CANDIDATES = 5
 CHUNK = 64 << 20
 STREAMS_PER_FILE = 4
 PARALLEL_PARTS = 8
+PARALLEL_PARTS_STREAMING = 3
 MAX_CONCURRENT_STREAMS = min(24, max(8, (os.cpu_count() or 6) * 4))
 MAX_REDIRECTS = 5
 INLINE_DIGESTS_FILE = ".inline-digests.json"
@@ -67,10 +75,14 @@ RANGE_ATTEMPTS = 8
 UNRANGED_ATTEMPTS = 6
 BACKOFF_BASE = 0.5
 BACKOFF_CAP = 30.0
+RATE_LIMIT_CAP = 1200.0
+RATE_LIMIT_BUDGET = 1200.0
+RATE_LIMIT_RESET_MARGIN = 1.0
 URL_REFRESH_AFTER_ERRORS = 2
 RETRYABLE_HTTP_CODES = {408, 429}
 LOCAL_FS_ERRNOS = {errno.ENOSPC, errno.EBADF, errno.EROFS, errno.EACCES, errno.EPERM, errno.EFBIG}
 TRANSIENT_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError)
+SIGNAL_CHECK_SECONDS = 0.2
 SLEEP = time.sleep
 NOW = time.time
 UNIFORM = random.uniform
@@ -246,6 +258,32 @@ def open_blob(location, headers=None, timeout=120):
     return _BLOB_POOL.open(location, headers=headers, timeout=timeout)
 
 
+def completed(futures):
+    pending = set(futures)
+    while pending:
+        done, pending = concurrent.futures.wait(pending, timeout=SIGNAL_CHECK_SECONDS, return_when="FIRST_COMPLETED")
+        yield from done
+
+
+def result_of(future):
+    while not future.done():
+        concurrent.futures.wait([future], timeout=SIGNAL_CHECK_SECONDS)
+    return future.result(timeout=0)
+
+
+@contextlib.contextmanager
+def worker_pool(workers):
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+    interrupted = False
+    try:
+        yield pool
+    except KeyboardInterrupt:
+        interrupted = True
+        raise
+    finally:
+        pool.shutdown(wait=not interrupted, cancel_futures=interrupted)
+
+
 class LocalFilesystemError(OSError):
     def __init__(self, error):
         super().__init__(getattr(error, "errno", None), str(error))
@@ -259,7 +297,7 @@ def is_retryable_http(code):
 def is_local_fs_error(error):
     if isinstance(error, LocalFilesystemError):
         return True
-    return isinstance(error, OSError) and error.errno in LOCAL_FS_ERRNOS
+    return isinstance(error, OSError) and not isinstance(error, ssl.SSLError) and error.errno in LOCAL_FS_ERRNOS
 
 
 class ArtifactUnavailableError(RuntimeError):
@@ -279,6 +317,10 @@ class SnapshotFetchError(RuntimeError):
         super().__init__(summary)
 
 
+class PartIntegrityError(SystemExit):
+    pass
+
+
 def api_error_body(error):
     if not hasattr(error, "github_body"):
         try:
@@ -288,12 +330,31 @@ def api_error_body(error):
     return error.github_body
 
 
+def header_value(headers, name):
+    if not headers:
+        return None
+    value = headers.get(name)
+    if value is not None:
+        return value
+    target = name.lower()
+    if hasattr(headers, "items"):
+        for key, val in headers.items():
+            if str(key).lower() == target:
+                return val
+    return None
+
+
 def is_github_rate_limit(error):
     headers = error.headers or {}
     return error.code == 403 and (
-        headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After") is not None
+        header_value(headers, "X-RateLimit-Remaining") == "0"
+        or header_value(headers, "Retry-After") is not None
         or "rate limit" in api_error_body(error).lower()
     )
+
+
+def is_rate_limit_http(error):
+    return error.code == 429 or is_github_rate_limit(error)
 
 
 def is_github_api_auth_error(error):
@@ -322,25 +383,32 @@ def close_quietly(response):
             pass
 
 
-def retry_after_seconds(headers):
-    if not headers:
-        return None
-    raw = headers.get("Retry-After")
+def retry_after_seconds(headers, cap=BACKOFF_CAP, now=None):
+    raw = header_value(headers, "Retry-After")
     if raw is None:
         return None
     try:
         value = float(raw)
     except (TypeError, ValueError):
+        try:
+            parsed = email.utils.parsedate_to_datetime(str(raw))
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+        current = NOW() if now is None else now
+        value = max(0.0, parsed.timestamp() - current)
+    if value < 0:
         return None
-    return min(value, BACKOFF_CAP) if value >= 0 else None
+    return value if cap is None else min(value, cap)
 
 
-def backoff_delay(attempt, retry_after=None, uniform=None):
+def backoff_delay(attempt, retry_after=None, uniform=None, cap=BACKOFF_CAP):
     capped = min(BACKOFF_CAP, BACKOFF_BASE * (2 ** attempt))
     sampler = UNIFORM if uniform is None else uniform
     jittered = sampler(capped * 0.5, capped)
     if retry_after is not None:
-        return max(jittered, min(retry_after, BACKOFF_CAP))
+        return max(jittered, min(retry_after, cap))
     return jittered
 
 
@@ -349,7 +417,7 @@ def log_retry(label, attempt, max_attempts, reason, delay):
           file=sys.stderr)
 
 
-def log_api_failure(path, error):
+def log_api_failure(path, error, detail=None):
     headers = error.headers or {}
     body = api_error_body(error)
     try:
@@ -362,35 +430,53 @@ def log_api_failure(path, error):
     if secret:
         snippet = snippet.replace(secret, "[redacted]")
     fields = ("X-RateLimit-Remaining", "X-RateLimit-Reset", "Retry-After")
-    limits = " ".join(f"{key}={headers.get(key, '-')}" for key in fields)
-    print(f"artifact_store: HTTP {error.code} for {path} {limits} message={json.dumps(snippet[:240])}",
+    limits = " ".join(f"{key}={'-' if (v := header_value(headers, key)) is None else v}" for key in fields)
+    extra = f" {detail}" if detail else ""
+    print(f"artifact_store: HTTP {error.code} for {path} {limits}{extra} message={json.dumps(snippet[:240])}",
           file=sys.stderr)
 
 
-def api_retry_delay(error):
+def api_retry_delay(error, now=None):
     headers = error.headers or {}
-    delay = retry_after_seconds(headers)
-    if delay is not None or error.code != 403 or headers.get("X-RateLimit-Remaining") != "0":
-        return delay
+    delay = retry_after_seconds(headers, cap=None, now=now)
+    if delay is not None:
+        return delay, "Retry-After"
+    if error.code not in (403, 429) or header_value(headers, "X-RateLimit-Remaining") != "0":
+        return None, None
     try:
-        reset = float(headers.get("X-RateLimit-Reset"))
+        reset = float(header_value(headers, "X-RateLimit-Reset"))
     except (TypeError, ValueError):
-        return None
-    return min(BACKOFF_CAP, max(0, reset - NOW()))
+        return None, None
+    current = NOW() if now is None else now
+    return max(0.0, reset - current) + RATE_LIMIT_RESET_MARGIN, "X-RateLimit-Reset"
 
 
-def classify_api_error(error, attempt, max_attempts, path):
+def classify_api_error(error, attempt, max_attempts, path, uniform=None, now=None, remaining_rate_budget=None):
     if isinstance(error, urllib.error.HTTPError):
         try:
-            if attempt == max_attempts - 1 or not (is_retryable_http(error.code) or is_github_rate_limit(error)):
+            rate_limited = is_rate_limit_http(error)
+            if attempt == max_attempts - 1 or not (is_retryable_http(error.code) or rate_limited):
                 log_api_failure(path, error)
                 return None
-            return f"HTTP {error.code}", api_retry_delay(error)
+            retry_after, source = api_retry_delay(error, now=now)
+            if rate_limited:
+                budget = RATE_LIMIT_BUDGET if remaining_rate_budget is None else remaining_rate_budget
+                cap = min(budget, RATE_LIMIT_CAP)
+                if retry_after is not None and retry_after > cap:
+                    log_api_failure(path, error, detail=f"wait={retry_after:.0f}s exceeds budget={cap:.0f}s")
+                    return None
+                delay = backoff_delay(attempt, retry_after=retry_after, uniform=uniform, cap=RATE_LIMIT_CAP)
+                if delay > cap:
+                    log_api_failure(path, error, detail=f"wait={delay:.0f}s exceeds budget={cap:.0f}s")
+                    return None
+                reason = f"HTTP {error.code} ({source}, wait {retry_after:.0f}s)" if source else f"HTTP {error.code} (rate limit)"
+                return reason, delay, True
+            return f"HTTP {error.code}", backoff_delay(attempt, retry_after=retry_after, uniform=uniform), False
         finally:
             close_quietly(error)
     if is_local_fs_error(error) or attempt == max_attempts - 1:
         return None
-    return type(error).__name__, None
+    return type(error).__name__, backoff_delay(attempt, uniform=uniform), False
 
 
 def classify_signed_url_error(url, generation, error, attempt, max_attempts):
@@ -425,25 +511,29 @@ def token():
     return value
 
 
-def api_request(path):
+def api_request(path, accept="application/vnd.github+json"):
     return urllib.request.Request(f"{API}{path}", headers={
-        "Authorization": f"Bearer {token()}", "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token()}", "Accept": accept,
         "User-Agent": f"arko-engine-ci ({REPO})", "X-GitHub-Api-Version": "2022-11-28"})
 
 
-def api(path, sleep=None, uniform=None):
+def api(path, sleep=None, uniform=None, now=None):
     wait = SLEEP if sleep is None else sleep
     request = api_request(path)
+    rate_budget = RATE_LIMIT_BUDGET
     for attempt in range(API_ATTEMPTS):
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 return json.load(response)
         except TRANSIENT_ERRORS as error:
-            outcome = classify_api_error(error, attempt, API_ATTEMPTS, path)
+            outcome = classify_api_error(
+                error, attempt, API_ATTEMPTS, path, uniform=uniform, now=now, remaining_rate_budget=rate_budget
+            )
             if outcome is None:
                 raise
-            reason, retry_after = outcome
-        delay = backoff_delay(attempt, retry_after=retry_after, uniform=uniform)
+            reason, delay, rate_limited = outcome
+            if rate_limited:
+                rate_budget -= delay
         log_retry(f"api {path}", attempt, API_ATTEMPTS, reason, delay)
         wait(delay)
 
@@ -522,11 +612,12 @@ class SignedUrl:
             return False
 
 
-def redirect_location(artifact, sleep=None, uniform=None):
+def redirect_location(artifact, sleep=None, uniform=None, now=None):
     wait = SLEEP if sleep is None else sleep
     opener = urllib.request.build_opener(NoRedirect)
-    path = f"/repos/{REPO}/actions/artifacts/{artifact['id']}/zip"
-    request = api_request(path)
+    path = artifact.get("path") or f"/repos/{REPO}/actions/artifacts/{artifact['id']}/zip"
+    request = api_request(path, "application/octet-stream" if "/releases/assets/" in path else "application/vnd.github+json")
+    rate_budget = RATE_LIMIT_BUDGET
     for attempt in range(API_ATTEMPTS):
         try:
             response = opener.open(request, timeout=60)
@@ -539,11 +630,14 @@ def redirect_location(artifact, sleep=None, uniform=None):
                 if not location:
                     sys.exit(f"artifact_store: {artifact['name']} redirected without a Location header")
                 return location
-            outcome = classify_api_error(error, attempt, API_ATTEMPTS, path)
+            outcome = classify_api_error(
+                error, attempt, API_ATTEMPTS, path, uniform=uniform, now=now, remaining_rate_budget=rate_budget
+            )
             if outcome is None:
                 raise
-            reason, retry_after = outcome
-        delay = backoff_delay(attempt, retry_after=retry_after, uniform=uniform)
+            reason, delay, rate_limited = outcome
+            if rate_limited:
+                rate_budget -= delay
         log_retry(f"redirect {artifact['name']}", attempt, API_ATTEMPTS, reason, delay)
         wait(delay)
 
@@ -669,9 +763,9 @@ def ranged_download(url, tmp, sleep=None, uniform=None):
     except OSError as error:
         raise LocalFilesystemError(error) from error
     spans = [(start, min(start + CHUNK, size) - 1) for start in range(0, size, CHUNK)]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=STREAMS_PER_FILE) as pool:
+    with worker_pool(STREAMS_PER_FILE) as pool:
         for future in [pool.submit(fetch_range, url, tmp.fileno(), a, b, sleep, uniform) for a, b in spans]:
-            future.result()
+            result_of(future)
 
 
 class RangeReader(io.RawIOBase):
@@ -709,7 +803,7 @@ class RangeReader(io.RawIOBase):
             if block not in self.blocks:
                 end = min(block + self.block_size, self.size) - 1
                 self.blocks[block] = self.pool.submit(fetch_range, self.url, None, block, end)
-        data = memoryview(self.blocks[start].result())
+        data = memoryview(result_of(self.blocks[start]))
         chunk = data[self.offset - start:self.offset - start + len(buffer)]
         buffer[:len(chunk)] = chunk
         self.offset += len(chunk)
@@ -765,7 +859,7 @@ def download(artifact, dest):
         with io.BufferedReader(RangeReader(url, size, shared_pool)) as source:
             extract(source, artifact, dest, digests=digests)
     else:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=STREAMS_PER_FILE) as pool:
+        with worker_pool(STREAMS_PER_FILE) as pool:
             with io.BufferedReader(RangeReader(url, size, pool)) as source:
                 extract(source, artifact, dest, digests=digests)
     run_id = (artifact.get("workflow_run") or {}).get("id", "unknown")
@@ -866,12 +960,317 @@ def fetch_index(prefix, kind, dest, run, branch):
     print(f"found=true\nname={best['name']}")
 
 
-def part_jobs(index, parts):
+def part_jobs(index, parts, streaming=False):
     parts = pathlib.Path(parts)
-    jobs = [("out", index["out"]["key"], parts / PART_DIRS["out"])]
-    jobs += [(f"base-{i}", key, parts / f"base-{i}") for i, key in enumerate(index["base"]["keys"], 1)]
-    jobs += [(part, index[part]["key"], parts / PART_DIRS[part]) for part in ("overlay", "listing")]
-    return jobs
+    base_jobs = [(f"base-{i}", key, parts / f"base-{i}") for i, key in enumerate(index["base"]["keys"], 1)]
+    out_job = ("out", index["out"]["key"], parts / PART_DIRS["out"])
+    overlay_job = ("overlay", index["overlay"]["key"], parts / PART_DIRS["overlay"])
+    listing_job = ("listing", index["listing"]["key"], parts / PART_DIRS["listing"])
+    if streaming:
+        jobs = [listing_job, overlay_job]
+        if base_jobs:
+            jobs.append(base_jobs[0])
+        jobs.append(out_job)
+        jobs.extend(base_jobs[1:])
+        return jobs
+    return [out_job, *base_jobs, overlay_job, listing_job]
+
+
+def sanitized_unpack_env():
+    return {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "TRIPWIRE_KEY")}
+
+
+def unpack_tools():
+    zstd_bin = shutil.which("zstd")
+    tar_bin = shutil.which("bsdtar") or shutil.which("tar")
+    if not zstd_bin:
+        sys.exit("artifact_store: zstd is required for --unpack-root")
+    if not tar_bin:
+        sys.exit("artifact_store: bsdtar or tar is required for --unpack-root")
+    return zstd_bin, tar_bin
+
+
+def prepare_unpack_root(root):
+    root = pathlib.Path(root)
+    if root.exists():
+        if not root.is_dir() or os.listdir(root):
+            sys.exit(f"artifact_store: {root} isn't empty")
+        return root
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        env = sanitized_unpack_env()
+        subprocess.run(["sudo", "mkdir", "-p", str(root)], check=True, env=env)
+        subprocess.run(["sudo", "chown", f"{os.getuid()}:{os.getgid()}", str(root)], check=True, env=env)
+    return root
+
+
+def clear_unpack_root(root, parts):
+    root = pathlib.Path(root)
+    if root.is_dir():
+        for entry in list(root.iterdir()):
+            remove_path(entry)
+    remove_path(pathlib.Path(parts) / "listing.tsv")
+    remove_path(pathlib.Path(parts) / ".listing.tsv.tmp")
+
+
+def part_expected_digests(index, folder):
+    if folder == "listing":
+        return [("listing.zst", index["listing"]["sha256"])]
+    if folder == "overlay":
+        return [("part.tar.zst", index["overlay"]["sha256"])]
+    if folder == "out":
+        expected = [("part.tar.zst", index["out"]["sha256"])]
+        mtimes_sha = index["out"].get("mtimes_sha256")
+        if mtimes_sha:
+            expected.append(("mtimes.gz", mtimes_sha))
+        return expected
+    if folder.startswith("base-"):
+        pieces = index["base"].get("pieces")
+        if isinstance(pieces, list) and len(pieces) == len(index["base"]["keys"]):
+            piece_idx = int(folder.split("-", 1)[1]) - 1
+            return [("piece", pieces[piece_idx])]
+        return None
+    return []
+
+
+def verify_folder_digests(index, dest, folder, folder_digests):
+    expected = part_expected_digests(index, folder)
+    if expected is None:
+        return False
+    for filename, want_sha in expected:
+        entry = (folder_digests or {}).get(filename)
+        if isinstance(entry, dict) and isinstance(entry.get("sha256"), str):
+            actual = entry["sha256"]
+        else:
+            path = pathlib.Path(dest) / filename
+            if not path.is_file():
+                raise PartIntegrityError(f"snapshot: {folder}/{filename} is missing")
+            actual = snapshot_index.tree_scan.digest(path)
+        if actual != want_sha:
+            raise PartIntegrityError(f"snapshot: {folder} doesn't match its SHA-256")
+    return True
+
+
+def verify_legacy_base_digests(index, parts):
+    base_paths = snapshot_index.part_files(index, str(parts), "base")
+    combined, _ = snapshot_index.legacy_base(base_paths)
+    if combined != index["base"]["sha256"]:
+        raise PartIntegrityError("snapshot: the base doesn't match its SHA-256")
+
+
+class StreamUnpacker:
+    def __init__(self, index, parts, root):
+        self.index = index
+        self.parts = pathlib.Path(parts)
+        self.root = pathlib.Path(root)
+        self.zstd_bin, self.tar_bin = unpack_tools()
+        self.env = sanitized_unpack_env()
+        self.base_count = len(index["base"]["keys"])
+        pieces = index["base"].get("pieces")
+        self.base_per_piece = isinstance(pieces, list) and len(pieces) == self.base_count
+        self.lock = threading.Lock()
+        self.cond = threading.Condition(self.lock)
+        self.ready_base = {}
+        self.overlay_path = None
+        self.aborted = False
+        self.error = None
+        self.procs = []
+        self.workers = []
+        self._start_thread(self._run_base_and_overlay)
+
+    def _start_thread(self, target, *args):
+        ended = concurrent.futures.Future()
+        thread = threading.Thread(target=self._run_guarded, args=(ended, target, *args), daemon=True)
+        with self.lock:
+            self.workers.append(ended)
+        thread.start()
+
+    def _run_guarded(self, ended, target, *args):
+        if not ended.set_running_or_notify_cancel():
+            return
+        try:
+            target(*args)
+        except BaseException as error:
+            with self.lock:
+                if self.aborted and isinstance(error, (BrokenPipeError, OSError)):
+                    return
+                if self.error is None:
+                    self.error = error
+                self.aborted = True
+                self.cond.notify_all()
+            self._terminate_procs()
+        finally:
+            ended.set_result(None)
+
+    def _spawn(self, args, **kwargs):
+        with self.lock:
+            if self.aborted:
+                raise RuntimeError("unpacker aborted")
+            proc = subprocess.Popen(args, env=self.env, **kwargs)
+            self.procs.append(proc)
+            return proc
+
+    def _terminate_procs(self):
+        with self.lock:
+            procs = list(self.procs)
+        for proc in procs:
+            if proc.poll() is None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+        for proc in procs:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+
+    def _extract_archive_file(self, archive_path):
+        zstd_proc = self._spawn([self.zstd_bin, "-d", "-T0", "-q", "-c", str(archive_path)], stdout=subprocess.PIPE)
+        try:
+            tar_proc = self._spawn(
+                [self.tar_bin, "-xpf", "-", "--no-same-owner", "-C", str(self.root)],
+                stdin=zstd_proc.stdout,
+            )
+        finally:
+            if zstd_proc.stdout is not None:
+                zstd_proc.stdout.close()
+        tar_rc = tar_proc.wait()
+        zstd_rc = zstd_proc.wait()
+        if zstd_rc != 0 or tar_rc != 0:
+            raise RuntimeError(f"artifact_store: failed to unpack {archive_path} (zstd={zstd_rc}, tar={tar_rc})")
+
+    def _decompress_listing(self, listing_path):
+        with self.lock:
+            if self.aborted:
+                return
+        fd, tmp_name = tempfile.mkstemp(prefix=".listing-", suffix=".tmp", dir=self.parts)
+        tmp_path = pathlib.Path(tmp_name)
+        final_path = self.parts / "listing.tsv"
+        try:
+            with os.fdopen(fd, "wb") as output:
+                proc = self._spawn([self.zstd_bin, "-d", "-q", "-c", str(listing_path)], stdout=output)
+                rc = proc.wait()
+            if rc != 0:
+                raise RuntimeError(f"artifact_store: failed to decompress {listing_path} (zstd={rc})")
+            with self.lock:
+                if self.aborted:
+                    return
+                os.replace(tmp_path, final_path)
+        finally:
+            remove_path(tmp_path)
+
+    def _wait_for_base_piece(self, piece_idx):
+        with self.cond:
+            while not self.aborted and piece_idx not in self.ready_base:
+                self.cond.wait()
+            if self.aborted:
+                return None
+            return self.ready_base[piece_idx]
+
+    def _run_base_and_overlay(self):
+        if not self.base_per_piece:
+            with self.cond:
+                while not self.aborted and len(self.ready_base) < self.base_count:
+                    self.cond.wait()
+                if self.aborted:
+                    return
+            verify_legacy_base_digests(self.index, self.parts)
+        first_piece = self._wait_for_base_piece(1)
+        if first_piece is None:
+            return
+        zstd_proc = self._spawn([self.zstd_bin, "-d", "-T0", "-q"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            tar_proc = self._spawn(
+                [self.tar_bin, "-xpf", "-", "--no-same-owner", "-C", str(self.root)],
+                stdin=zstd_proc.stdout,
+            )
+        finally:
+            if zstd_proc.stdout is not None:
+                zstd_proc.stdout.close()
+        try:
+            for piece_idx in range(1, self.base_count + 1):
+                piece_path = first_piece if piece_idx == 1 else self._wait_for_base_piece(piece_idx)
+                if piece_path is None:
+                    break
+                with pathlib.Path(piece_path).open("rb") as src:
+                    while True:
+                        with self.lock:
+                            if self.aborted:
+                                break
+                        chunk = src.read(4 << 20)
+                        if not chunk:
+                            break
+                        zstd_proc.stdin.write(chunk)
+        finally:
+            if zstd_proc.stdin is not None:
+                try:
+                    zstd_proc.stdin.close()
+                except OSError:
+                    pass
+        tar_rc = tar_proc.wait()
+        zstd_rc = zstd_proc.wait()
+        with self.lock:
+            if self.aborted:
+                return
+        if zstd_rc != 0 or tar_rc != 0:
+            raise RuntimeError(f"artifact_store: failed to unpack base (zstd={zstd_rc}, tar={tar_rc})")
+        with self.cond:
+            while not self.aborted and self.overlay_path is None:
+                self.cond.wait()
+            if self.aborted:
+                return
+            overlay_path = self.overlay_path
+        self._extract_archive_file(overlay_path)
+
+    def on_part_ready(self, folder, dest, folder_digests):
+        with self.lock:
+            if self.error is not None:
+                raise self.error
+        verify_folder_digests(self.index, dest, folder, folder_digests)
+        dest = pathlib.Path(dest)
+        if folder == "listing":
+            self._start_thread(self._decompress_listing, dest / "listing.zst")
+        elif folder == "out":
+            self._start_thread(self._extract_archive_file, dest / "part.tar.zst")
+        elif folder == "overlay":
+            with self.cond:
+                self.overlay_path = dest / "part.tar.zst"
+                self.cond.notify_all()
+        elif folder.startswith("base-"):
+            piece_idx = int(folder.split("-", 1)[1])
+            with self.cond:
+                self.ready_base[piece_idx] = dest / "piece"
+                self.cond.notify_all()
+
+    def finish(self):
+        with self.lock:
+            workers = list(self.workers)
+        for ended in workers:
+            result_of(ended)
+        with self.lock:
+            if self.error is not None:
+                raise self.error
+
+    def abort(self):
+        with self.cond:
+            self.aborted = True
+            self.cond.notify_all()
+        self._terminate_procs()
+        with self.lock:
+            workers = list(self.workers)
+        for ended in workers:
+            if not ended.cancel():
+                result_of(ended)
+        clear_unpack_root(self.root, self.parts)
 
 
 def remove_path(path):
@@ -924,10 +1323,10 @@ def fetch_part_with_pool(fn, key, dest, branch, stream_pool):
     return digests
 
 
-def fetch_snapshot_parts(index, parts, branch, reusable=None, digests_by_folder=None):
+def fetch_snapshot_parts(index, parts, branch, reusable=None, digests_by_folder=None, unpacker=None):
     parts = pathlib.Path(parts)
     parts.mkdir(parents=True, exist_ok=True)
-    jobs = part_jobs(index, parts)
+    jobs = part_jobs(index, parts, streaming=unpacker is not None)
     desired = {folder: key for folder, key, _ in jobs}
     if reusable is not None:
         for folder in list(reusable):
@@ -945,6 +1344,8 @@ def fetch_snapshot_parts(index, parts, branch, reusable=None, digests_by_folder=
     for folder, key, dest in jobs:
         if reusable is not None and reusable.get(folder) == key and dest.is_dir():
             print(f"artifact_store: reusing {folder} ({key})", file=sys.stderr)
+            if unpacker is not None:
+                unpacker.on_part_ready(folder, dest, (digests_by_folder or {}).get(folder))
             continue
         remove_path(dest)
         if digests_by_folder is not None:
@@ -954,18 +1355,20 @@ def fetch_snapshot_parts(index, parts, branch, reusable=None, digests_by_folder=
         return
     fatal_error = None
     recoverable_errors = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_STREAMS) as stream_pool, \
-            concurrent.futures.ThreadPoolExecutor(max_workers=PARALLEL_PARTS) as pool:
+    part_workers = PARALLEL_PARTS_STREAMING if unpacker is not None else PARALLEL_PARTS
+    with worker_pool(MAX_CONCURRENT_STREAMS) as stream_pool, worker_pool(part_workers) as pool:
         futures = {
             pool.submit(fetch_part_with_pool, fetch_artifact, key, dest, branch, stream_pool): (folder, key, dest)
             for folder, key, dest in to_fetch
         }
-        for future in concurrent.futures.as_completed(futures):
+        for future in completed(futures):
             folder, key, dest = futures[future]
             try:
-                part_digests = future.result()
+                part_digests = future.result(timeout=0)
             except concurrent.futures.CancelledError:
                 continue
+            except KeyboardInterrupt:
+                raise
             except BaseException as error:
                 shutil.rmtree(dest, ignore_errors=True)
                 if reusable is not None:
@@ -983,6 +1386,15 @@ def fetch_snapshot_parts(index, parts, branch, reusable=None, digests_by_folder=
                     reusable[folder] = key
                 if digests_by_folder is not None:
                     digests_by_folder[folder] = part_digests
+                if unpacker is not None and fatal_error is None and not recoverable_errors:
+                    try:
+                        unpacker.on_part_ready(folder, dest, part_digests)
+                    except KeyboardInterrupt:
+                        raise
+                    except BaseException as error:
+                        for pending in futures:
+                            pending.cancel()
+                        fatal_error = error
     if fatal_error is not None:
         raise fatal_error
     if recoverable_errors:
@@ -997,8 +1409,7 @@ def fetch_parts(index_file, parts, branch):
     jobs = [(f"base-{i}", key, parts / f"base-{i}") for i, key in enumerate(index["base"]["keys"], 1)]
     jobs += [(PART_DIRS[part], index[part]["key"], parts / PART_DIRS[part]) for part in ("overlay", "out", "listing")]
     digests_by_folder = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_STREAMS) as stream_pool, \
-            concurrent.futures.ThreadPoolExecutor(max_workers=PARALLEL_PARTS) as pool:
+    with worker_pool(MAX_CONCURRENT_STREAMS) as stream_pool, worker_pool(PARALLEL_PARTS) as pool:
         futures = [
             (folder, pool.submit(fetch_part_with_pool, fetch, key, dest, branch, stream_pool))
             for folder, key, dest in jobs
@@ -1006,7 +1417,9 @@ def fetch_parts(index_file, parts, branch):
         first_error = None
         for folder, future in futures:
             try:
-                digests_by_folder[folder] = future.result()
+                digests_by_folder[folder] = result_of(future)
+            except KeyboardInterrupt:
+                raise
             except BaseException as error:
                 if first_error is None:
                     first_error = error
@@ -1051,13 +1464,15 @@ def publish_index_copies(src, dest_dirs):
 
 
 def fetch_tree(prefix, parts, branch, index_dest=None, max_candidates=MAX_INDEX_CANDIDATES,
-               check_signature=False, require_complete=False):
+               check_signature=False, require_complete=False, unpack_root=None):
     if not prefix or not parts:
         sys.exit("artifact_store: fetch-tree requires --prefix and --parts")
     if max_candidates < 1:
         sys.exit("artifact_store: --max-candidates must be at least 1")
     parts = pathlib.Path(parts)
     parts.mkdir(parents=True, exist_ok=True)
+    if unpack_root is not None:
+        unpack_root = prepare_unpack_root(unpack_root)
     stale_index = parts / "index.json"
     if stale_index.exists():
         stale_index.unlink()
@@ -1107,9 +1522,24 @@ def fetch_tree(prefix, parts, branch, index_dest=None, max_candidates=MAX_INDEX_
                       f"references already-failed part(s) {', '.join(overlap)}", file=sys.stderr)
                 continue
             tried += 1
+            unpacker = StreamUnpacker(index, parts, unpack_root) if unpack_root is not None else None
             try:
-                fetch_snapshot_parts(index, parts, branch, reusable=reusable, digests_by_folder=digests_by_folder)
+                fetch_snapshot_parts(
+                    index,
+                    parts,
+                    branch,
+                    reusable=reusable,
+                    digests_by_folder=digests_by_folder,
+                    unpacker=unpacker,
+                )
+                if unpacker is not None:
+                    unpacker.finish()
+                write_inline_digests(parts, digests_by_folder)
+                dest_dirs = [parts] + ([index_dest] if index_dest else [])
+                publish_index_copies(stage_index, dest_dirs)
             except SnapshotFetchError as error:
+                if unpacker is not None:
+                    unpacker.abort()
                 for key, failure in error.failures:
                     if not isinstance(failure, ArtifactLookupError):
                         failed_keys.add(key)
@@ -1117,9 +1547,10 @@ def fetch_tree(prefix, parts, branch, index_dest=None, max_candidates=MAX_INDEX_
                 print(f"artifact_store: snapshot {candidate['name']} from run {run_id} failed ({error}); "
                       f"trying earlier snapshot", file=sys.stderr)
                 continue
-            write_inline_digests(parts, digests_by_folder)
-            dest_dirs = [parts] + ([index_dest] if index_dest else [])
-            publish_index_copies(stage_index, dest_dirs)
+            except BaseException:
+                if unpacker is not None:
+                    unpacker.abort()
+                raise
             print(f"found=true\nname={candidate['name']}\nrun={run_id}")
             print(f"artifact_store: restored {candidate['name']} from run {run_id} (attempt {tried})", file=sys.stderr)
             return candidate
@@ -1146,6 +1577,7 @@ def main():
     p.add_argument("--max-candidates", type=int, default=MAX_INDEX_CANDIDATES)
     p.add_argument("--check-signature", action="store_true")
     p.add_argument("--require-complete", action="store_true")
+    p.add_argument("--unpack-root")
     a = p.parse_args()
     branch = a.branch
     if a.command == "fetch":
@@ -1161,10 +1593,17 @@ def main():
             max_candidates=a.max_candidates,
             check_signature=a.check_signature,
             require_complete=a.require_complete,
+            unpack_root=a.unpack_root,
         )
     else:
         fetch_parts(a.index, a.parts, branch)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+        signal.raise_signal(signal.SIGINT)

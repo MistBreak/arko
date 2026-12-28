@@ -81,6 +81,15 @@ impl MockBrowserEngine {
         Ok(())
     }
 
+    pub fn stall_tab_loads(&self, tab: EngineTabId, stalled: bool) {
+        let mut state = self.state.lock();
+        if stalled {
+            state.stalled_loads.insert(tab);
+        } else {
+            state.stalled_loads.remove(&tab);
+        }
+    }
+
     pub fn push_same_document(&self, tab: EngineTabId, url: &str) -> EngineResult<()> {
         let (can_go_back, can_go_forward) = {
             let mut state = self.state.lock();
@@ -93,11 +102,12 @@ impl MockBrowserEngine {
             entry.history.truncate(keep);
             for item in &mut entry.history {
                 item.current = false;
+                item.last_committed = false;
             }
             entry.history.push(NavigationEntry {
                 url: url.to_owned(),
                 title: title_for(url),
-                committed: true,
+                last_committed: true,
                 current: true,
             });
             entry.index = entry.history.len() - 1;

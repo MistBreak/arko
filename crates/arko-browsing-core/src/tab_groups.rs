@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use arko_omnibox::safety::clamp_text;
-use arko_omnibox::url::host_of;
+use arko_omnibox::safety::clean_label;
+use arko_omnibox::url::{display_host, host_of};
 
 use crate::adaptive_dark::site_of;
 
@@ -57,13 +57,7 @@ pub struct TidyPlan {
 
 #[must_use]
 pub fn clean_name(name: &str) -> String {
-    let single: String = name
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    clamp_text(single.trim(), LONGEST_GROUP_NAME)
-        .trim()
-        .to_owned()
+    clean_label(name, LONGEST_GROUP_NAME)
 }
 
 fn is_ipv4(host: &str) -> bool {
@@ -108,8 +102,17 @@ pub fn site_label_key(url: &str) -> String {
 }
 
 #[must_use]
+pub fn shown_label(host: &str) -> String {
+    let label = host_label(host);
+    host.split('.')
+        .zip(display_host(host).split('.'))
+        .find(|(stored, _)| *stored == label)
+        .map_or_else(|| label.clone(), |(_, shown)| shown.to_owned())
+}
+
+#[must_use]
 pub fn site_name(key: &str) -> String {
-    let label = host_label(key);
+    let label = shown_label(key);
     let mut chars = label.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -274,6 +277,12 @@ mod tests {
     fn clean_name_trims_flattens_control_chars_and_clamps() {
         assert_eq!(clean_name("  Work\nStuff\tNow\r "), "Work Stuff Now");
         assert_eq!(clean_name("   \n\t  "), "");
+        assert_eq!(
+            clean_name("Work\u{2028}\u{202E}Stuff\u{2029}"),
+            "Work Stuff"
+        );
+        assert_eq!(clean_name("\u{2067}\u{202E}"), "");
+        assert_eq!(clean_name("עבודה (2)\u{200F}"), "עבודה (2)\u{200F}");
         let long = "x".repeat(500);
         assert_eq!(clean_name(&long).chars().count(), LONGEST_GROUP_NAME);
     }
@@ -315,6 +324,25 @@ mod tests {
         assert_eq!(site_label_key("http://127.0.0.1:9471/d"), "127.0.0.1");
         assert_eq!(site_label_key("http://[::1]:8080/"), "[::1]");
         assert_eq!(site_label_key("about:blank"), "");
+    }
+
+    #[test]
+    fn the_site_label_is_chosen_before_it_is_shown_in_letters() {
+        for (host, shown, name) in [
+            ("shop.xn--5ca.dk", "å", "Å"),
+            ("mail.xn--5ca.dk", "å", "Å"),
+            ("shop.xn--blbr-roah.dk", "blåbær", "Blåbær"),
+            ("xn--5ca.example.com", "example", "Example"),
+            ("news.bbc.co.uk", "bbc", "Bbc"),
+            ("login.xn--ggle-graa.com", "xn--ggle-graa", "Xn--ggle-graa"),
+            ("127.0.0.1", "127.0.0.1", "127.0.0.1"),
+            ("[::1]", "[::1]", "[::1]"),
+            ("localhost", "localhost", "Localhost"),
+            ("", "", FALLBACK_GROUP_NAME),
+        ] {
+            assert_eq!(shown_label(host), shown, "{host}");
+            assert_eq!(site_name(host), name, "{host}");
+        }
     }
 
     #[test]

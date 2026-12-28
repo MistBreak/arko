@@ -10,6 +10,7 @@ export const PAGES = {
   cli: "cli/",
   arc: "arc/",
   benchmarks: "benchmarks/",
+  agentBench: "benchmarks/agents/",
   downloads: "downloads/",
   notes: "release-notes/",
   vsDia: "vs/dia/",

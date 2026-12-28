@@ -6,6 +6,7 @@ pub mod host_module;
 mod hover_motion;
 pub mod loader;
 pub mod materialize;
+mod platform;
 pub mod quickjs;
 pub mod runtime;
 pub mod scroll_view;
@@ -18,13 +19,10 @@ pub mod widgets;
 
 pub use diagnostics::{ConsoleLevel, ConsoleLine, Diagnostics, RenderTiming};
 pub use dts::generate_dts;
-pub use engine::{
-    EngineFactory, EngineLimits, ErrorKind, HandlerId, ScriptEngine, ScriptError, ViewId,
-};
+pub use engine::{EngineLimits, ErrorKind, HandlerId, ScriptError, ViewId};
 pub use host_module::{HostEmitter, HostModule, Responder, Signature};
 pub use loader::{DirectorySource, MemorySource, ModuleSource};
 pub use materialize::{ImageKind, ImageLoader, Materializer};
-pub use quickjs::QuickJsFactory;
 pub use runtime::{
     Coalesce, DispatchStamp, Emitted, MAX_QUEUED_EMIT_BYTES, Mailbox, MountSpec, RuntimeConfig,
     RuntimeStats, ShellRuntime, ViewFailure, ViewUpdate,

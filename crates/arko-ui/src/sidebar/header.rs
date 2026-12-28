@@ -31,7 +31,7 @@ pub use crate::sidebar::header_room::indicator_room;
 use crate::sidebar::header_room::{
     centred_indicator_room, centred_leading, corner_claim, corner_over_peek,
 };
-pub use downloads_button::downloads_button;
+pub use downloads_button::{downloads_button, downloads_button_in_toolbar};
 pub use press_to_drag::PressToDrag;
 
 pub const INDICATOR_X: f32 = 84.0;
@@ -97,6 +97,18 @@ pub fn indicator_shape(room: f32, text_width: f32, wanted: bool) -> IndicatorSha
 }
 
 pub fn downloads_in_footer(c: &Chrome) -> bool {
+    c.layout.sidebar_shows_address()
+}
+
+pub fn downloads_in_toolbar(c: &Chrome) -> bool {
+    c.layout.layout == arko_state::model::EffectiveLayout::Sidebar && c.window.kind.shows_sidebar()
+}
+
+pub fn toolbar_downloads_shown(c: &Chrome) -> bool {
+    downloads_in_toolbar(c) && has_downloads(c)
+}
+
+pub fn update_in_footer(c: &Chrome) -> bool {
     c.layout.sidebar_shows_address() || header_actions_crowded(c)
 }
 
@@ -115,17 +127,7 @@ fn header_actions_crowded(c: &Chrome) -> bool {
         return false;
     }
     let update = crate::sidebar::update_button::width(c, crate::sidebar::update_button::Fit::Icon);
-    let downloads = if reserve_downloads_space(c) {
-        DOWNLOADS_SIZE
-    } else {
-        0.0
-    };
-    let gap = if update > 0.0 && downloads > 0.0 {
-        crate::sidebar::update_button::GAP
-    } else {
-        0.0
-    };
-    INDICATOR_X + overhang + update + gap + downloads + header_menu_room(c) + HEADER_RIGHT + corner
+    INDICATOR_X + overhang + update + header_menu_room(c) + HEADER_RIGHT + corner
         > c.layout.sidebar_width + 0.01
 }
 
@@ -817,7 +819,6 @@ fn header_tools(c: &Chrome, nav: ArcNav) -> Vec<AnyElement> {
 
 pub fn header(c: &Chrome) -> AnyElement {
     let arc = c.layout.sidebar_shows_address();
-    let downloads_here = has_downloads(c) && !downloads_in_footer(c);
     let base = window_drag(div())
         .id("sidebar-header")
         .debug_selector(|| "sidebar-header".into())
@@ -878,7 +879,7 @@ pub fn header(c: &Chrome) -> AnyElement {
     let centred = c.layout.window_frame.full_screen || c.layout.lights_in_toolbar();
     let sides = if centred { 2.0 } else { 1.0 };
     let menu_room = header_menu_room(c);
-    let actions_here = !downloads_in_footer(c);
+    let actions_here = !update_in_footer(c);
     let update_slot = |fit| {
         if actions_here {
             crate::sidebar::update_button::slot(c, fit)
@@ -893,9 +894,9 @@ pub fn header(c: &Chrome) -> AnyElement {
     };
     let [corner_room, row_y] = corner_over_peek(c.layout).unwrap_or_else(|| [0.0, lights_y(c)]);
     let buttons_room = if centred {
-        centred_indicator_room(c.layout.sidebar_width, downloads_here)
+        centred_indicator_room(c.layout.sidebar_width, false)
     } else {
-        indicator_room(c.layout.sidebar_width, downloads_here)
+        indicator_room(c.layout.sidebar_width, false)
     } - menu_room
         - overhang
         - corner_room;
@@ -919,13 +920,11 @@ pub fn header(c: &Chrome) -> AnyElement {
             } else {
                 0.0
             },
-            downloads_here,
+            false,
         )
     } else {
         INDICATOR_X + overhang
     };
-    let downloads =
-        crate::sidebar::header_room::header_downloads(c, downloads_here, update.is_some());
     base.pl(px(leading))
         .pr(px(HEADER_RIGHT + corner_room))
         .pt(px(row_y - INDICATOR_HEIGHT / 2.0))
@@ -947,7 +946,6 @@ pub fn header(c: &Chrome) -> AnyElement {
                     .child(update),
             )
         })
-        .children(downloads.into_iter().flatten())
         .when(header_menu(c), |this| {
             this.child(
                 div()

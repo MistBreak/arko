@@ -5,7 +5,6 @@ use arko_platform::HostWindowHandle;
 pub use arko_platform::WindowRole;
 use arko_state::WindowId;
 use arko_state::windows::WindowKind;
-use arko_ui::UiHost;
 use arko_ui::host::UtilityWindowKind;
 
 use crate::AppCoordinator;
@@ -44,20 +43,11 @@ impl WindowLayer {
     }
 }
 
-pub fn browser_layer(kind: WindowKind) -> WindowLayer {
-    let _ = kind;
-    WindowLayer::Normal
-}
-
-pub fn browser_window_layer(
-    kind: WindowKind,
-    child_popup: bool,
-    floating_window_open: bool,
-) -> WindowLayer {
-    if kind == WindowKind::LittleArko && child_popup && floating_window_open {
+pub fn browser_layer(kind: WindowKind, little_arko_stays_on_top: bool) -> WindowLayer {
+    if kind == WindowKind::LittleArko && little_arko_stays_on_top {
         WindowLayer::AboveOtherApps
     } else {
-        browser_layer(kind)
+        WindowLayer::Normal
     }
 }
 
@@ -67,14 +57,6 @@ pub fn utility_layer(floating_window_open: bool) -> WindowLayer {
     } else {
         WindowLayer::Normal
     }
-}
-
-pub fn keep_above_other_apps(window: &mut gpui::Window) -> bool {
-    crate::host_window::keep_above_other_apps(window)
-}
-
-pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
-    crate::host_window::toggle_keep_on_top(window)
 }
 
 pub fn utility_keeps_on_top(
@@ -101,17 +83,27 @@ pub fn utility_level(
     (current != wanted).then_some(wanted)
 }
 
-fn floats_above_other_apps(window: &mut gpui::Window) -> bool {
-    crate::host_window::floats_above_other_apps(window)
-}
-
 fn settle_utility_level(window: &mut gpui::Window, kind: UtilityWindowKind, floating: bool) {
-    crate::popup_host::with_bridge(|host| host.settle_utility(window, kind, floating));
+    crate::host_window::settle_utility_level(window, kind, floating);
 }
 
 thread_local! {
     static UTILITIES: RefCell<Vec<(gpui::AnyWindowHandle, UtilityWindowKind)>> =
         const { RefCell::new(Vec::new()) };
+}
+
+fn little_arko_opens_on_top(
+    coordinator: &AppCoordinator,
+    window: &WindowId,
+    cx: &mut gpui::App,
+) -> bool {
+    let extension_popup = coordinator.take_opening_extension_popup(window);
+    coordinator
+        .store()
+        .snapshot()
+        .settings
+        .little_arko_stays_on_top
+        || (extension_popup && floating_browser_open(coordinator, cx))
 }
 
 pub fn mark_browser_window(
@@ -121,15 +113,14 @@ pub fn mark_browser_window(
     kind: WindowKind,
     cx: &mut gpui::App,
 ) {
-    let child_popup = coordinator.opens_as_child_popup(window);
-    let floating_open = child_popup && floating_browser_open(coordinator, cx);
-    let layer = browser_window_layer(kind, child_popup, floating_open);
+    let layer = browser_layer(kind, little_arko_opens_on_top(coordinator, window, cx));
     let kept = handle
         .update(cx, |_, native_window, _| {
             if let Some(native) = crate::window_frames::utility_native(native_window) {
                 describe_browser_window(native, kind);
             }
-            layer == WindowLayer::AboveOtherApps && keep_above_other_apps(native_window)
+            layer == WindowLayer::AboveOtherApps
+                && crate::host_window::keep_above_other_apps(native_window)
         })
         .unwrap_or(false);
     if kept {
@@ -162,7 +153,9 @@ fn browser_windows(coordinator: &AppCoordinator) -> Vec<gpui::AnyWindowHandle> {
 pub fn floating_browser_open(coordinator: &AppCoordinator, cx: &mut gpui::App) -> bool {
     browser_windows(coordinator).into_iter().any(|handle| {
         handle
-            .update(cx, |_, window, _| floats_above_other_apps(window))
+            .update(cx, |_, window, _| {
+                crate::host_window::floats_above_other_apps(window)
+            })
             .unwrap_or(false)
     })
 }
@@ -257,25 +250,19 @@ mod tests {
     }
 
     #[test]
-    fn browser_windows_open_at_normal_level_while_child_popups_join_pinned_little_arko() {
-        for kind in [
-            WindowKind::LittleArko,
-            WindowKind::Main,
-            WindowKind::Incognito,
-        ] {
-            assert_eq!(browser_layer(kind), WindowLayer::Normal);
-            assert_eq!(
-                browser_window_layer(kind, false, false),
-                WindowLayer::Normal
-            );
-            assert_eq!(browser_window_layer(kind, false, true), WindowLayer::Normal);
-            assert_eq!(browser_window_layer(kind, true, false), WindowLayer::Normal);
-        }
+    fn little_arko_stays_above_other_apps_and_browser_windows_stay_normal() {
+        let floating = browser_layer(WindowKind::LittleArko, true);
+        assert_eq!(floating, WindowLayer::AboveOtherApps);
+        assert_eq!(floating.level(), 3);
         assert_eq!(
-            browser_window_layer(WindowKind::LittleArko, true, true),
-            WindowLayer::AboveOtherApps
+            browser_layer(WindowKind::LittleArko, false),
+            WindowLayer::Normal
         );
-        assert_eq!(WindowLayer::AboveOtherApps.level(), 3);
+        assert_eq!(browser_layer(WindowKind::Main, true), WindowLayer::Normal);
+        assert_eq!(
+            browser_layer(WindowKind::Incognito, true),
+            WindowLayer::Normal
+        );
         assert_eq!(WindowLayer::Normal.level(), 0);
     }
 

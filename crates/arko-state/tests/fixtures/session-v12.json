@@ -836,10 +836,10 @@
   "cleanUpInactiveTabsAfterMinutes": null,
   "cliControl": true,
   "cliPrivateWindows": false,
-  "cliRemoteControl": false,
   "closedTopAppTiles": true,
   "cmdClickCreatesTabGroup": false,
   "commandBarHistory": true,
+  "commandBarSwitchToTab": true,
   "commandBarPlacement": "field",
   "commandBarShowPinned": null,
   "commandBarStart": {},
@@ -872,6 +872,7 @@
   "launchActions": [],
   "littleArkoOpensNewTabLinks": true,
   "littleArkoShortcutFromAnyApp": false,
+  "littleArkoStaysOnTop": true,
   "littleArkoSize": [
    900,
    640

@@ -5,7 +5,9 @@ use arko_engine::{
     FilePanelAsk, HostPolicy, KeyChord, NewBrowserKind, NewBrowserWindow,
 };
 use arko_state::WindowId;
+use arko_state::platform::PlatformProfile;
 use arko_state::windows::WindowKind;
+use arko_ui::keybindings::PageKeyReach;
 
 use crate::coordinator::AppCoordinator;
 use crate::maps::ProfileOwner;
@@ -104,7 +106,7 @@ impl HostPolicy for AppPolicy {
     fn pre_handle_key(&self, window: EngineWindowId, event: &arko_engine::KeyEvent) -> bool {
         self.coordinator.upgrade().is_some_and(|coordinator| {
             coordinator.take_mac_safe_mode_key(window, event)
-                || coordinator.take_mac_page_key(window, event)
+                || coordinator.take_mac_page_key(window, event, PageKeyReach::Reserved)
                 || coordinator.take_linux_page_shortcut(window, event)
         })
     }
@@ -116,7 +118,7 @@ impl HostPolicy for AppPolicy {
         if is_unmodified_escape(coordinator.backend(), event) {
             return coordinator.handle_unclaimed_escape(window);
         }
-        coordinator.run_page_key(window, event, arko_ui::keybindings::PageKeyReach::Unhandled)
+        coordinator.run_or_keep_page_key(window, event, PageKeyReach::Unhandled)
     }
 
     fn window_should_close(&self, window: EngineWindowId) -> bool {
@@ -149,6 +151,10 @@ impl HostPolicy for AppPolicy {
             })
     }
 
+    fn dialog_parent(&self) -> Option<u64> {
+        self.coordinator.upgrade()?.front_windows.lock().front()
+    }
+
     fn holds_terminate(&self) -> bool {
         self.coordinator
             .upgrade()
@@ -164,6 +170,12 @@ impl HostPolicy for AppPolicy {
             .upgrade()
             .map(|coordinator| coordinator.context_menu_items_for(tab, target))
             .unwrap_or_default()
+    }
+
+    fn swipe_back(&self, tab: EngineTabId, go: bool) -> bool {
+        self.coordinator
+            .upgrade()
+            .is_some_and(|coordinator| coordinator.swipe_back(tab, go))
     }
 
     fn link_to_copy(&self, tab: EngineTabId, link: &str) -> Option<String> {
@@ -211,12 +223,10 @@ impl HostPolicy for AppPolicy {
 const MAC_ESCAPE_KEY_CODE: u16 = 53;
 const VIRTUAL_ESCAPE_KEY_CODE: u16 = 0x1b;
 
-fn escape_key_code(backend: arko_engine::EngineBackend) -> u16 {
+fn escape_key_code(backend: arko_engine::EngineBackend, mac_key_codes: bool) -> u16 {
     match backend {
         arko_engine::EngineBackend::Mac => MAC_ESCAPE_KEY_CODE,
-        arko_engine::EngineBackend::Mock if arko_platform::OsKind::current().is_mac() => {
-            MAC_ESCAPE_KEY_CODE
-        }
+        arko_engine::EngineBackend::Mock if mac_key_codes => MAC_ESCAPE_KEY_CODE,
         _ => VIRTUAL_ESCAPE_KEY_CODE,
     }
 }
@@ -240,8 +250,9 @@ fn is_unmodified_escape(
         | arko_engine::Modifiers::OPTION
         | arko_engine::Modifiers::CONTROL
         | arko_engine::Modifiers::SHIFT;
+    let mac_key_codes = PlatformProfile::current().capabilities.mac_key_codes();
     crate::popup_host::plain_escape(
-        event.key_code == escape_key_code(backend)
+        event.key_code == escape_key_code(backend, mac_key_codes)
             || event.characters_ignoring_modifiers == "\u{1b}",
         event.is_repeat,
         || (event.modifiers.0 & blocked.0) != 0,
@@ -304,6 +315,7 @@ impl AppCoordinator {
         &self,
         engine_window: EngineWindowId,
         event: &arko_engine::KeyEvent,
+        reach: PageKeyReach,
     ) -> bool {
         use arko_engine::{EngineBackend, KeyEventKind};
 
@@ -321,13 +333,13 @@ impl AppCoordinator {
             return false;
         }
         let Some(command) =
-            crate::mac_switcher_keys::mac_page_command(self, &state, &window, event, || {
+            crate::mac_switcher_keys::mac_page_command(self, &state, &window, event, reach, || {
                 self.docked_devtools_focused(engine_window)
             })
         else {
             return false;
         };
-        if kind == WindowKind::LittleArko && !arko_ui::little_arko::handles_command(command) {
+        if kind == WindowKind::LittleArko && !arko_ui::little_arko::handles_command(&command) {
             return false;
         }
         if command.starts_with("tabSwitcher:") {
@@ -336,7 +348,7 @@ impl AppCoordinator {
         self.effect(crate::coordinator::ShellEffect::RunCommand {
             window,
             window_number: None,
-            command: command.to_owned(),
+            command,
             mouse_flags: None,
         });
         true
@@ -377,27 +389,26 @@ impl AppCoordinator {
             }
             return false;
         }
-        self.run_page_key(
-            engine_window,
-            event,
-            arko_ui::keybindings::PageKeyReach::Reserved,
-        )
+        self.run_or_keep_page_key(engine_window, event, PageKeyReach::Reserved)
     }
 
-    fn run_page_key(
+    pub(crate) fn run_page_key(
         &self,
         engine_window: EngineWindowId,
         event: &arko_engine::KeyEvent,
-        reach: arko_ui::keybindings::PageKeyReach,
+        reach: PageKeyReach,
     ) -> bool {
         use arko_engine::EngineBackend;
         use arko_state::shortcuts::Platform;
-        use arko_ui::keybindings::PageKeyReach;
 
         let platform = match self.backend() {
             EngineBackend::Windows => Platform::Windows,
             EngineBackend::Linux => Platform::Linux,
-            EngineBackend::Mac | EngineBackend::Mock => return false,
+            EngineBackend::Mac => {
+                return event.modifiers.contains(arko_engine::Modifiers::OPTION)
+                    && self.take_mac_page_key(engine_window, event, reach);
+            }
+            EngineBackend::Mock => return false,
         };
         let keys = crate::linux_page_keys::keystrokes(event);
         if keys.is_empty() {
@@ -445,6 +456,7 @@ impl AppCoordinator {
             return false;
         }
         let hold = self.linux_page_holds.lock().take(event.modifiers);
+        let pressed = crate::linux_page_keys::key_names(event);
         arko_telemetry::counts::count(match reach {
             PageKeyReach::Reserved => "linux_page_shortcuts_taken",
             PageKeyReach::Unhandled => "linux_page_unhandled_shortcuts_taken",
@@ -453,17 +465,18 @@ impl AppCoordinator {
             window,
             command,
             hold,
+            key_hold: gpui::key_hold(&pressed),
+            pressed,
+            is_repeat: event.is_repeat,
         });
         true
     }
 
     pub fn step_linux_page_hold(&self, hold: u64, step: crate::linux_page_keys::HoldStep) {
-        let mut holds = self.linux_page_holds.lock();
-        match step {
-            crate::linux_page_keys::HoldStep::Activate { window_active } => {
-                holds.activate(hold, window_active)
-            }
-            crate::linux_page_keys::HoldStep::Finish => holds.finish(hold),
+        let press_ran_out = self.linux_page_holds.lock().step(hold, step);
+        if press_ran_out {
+            self.signal
+                .emit(arko_ui::host_data::HostTopics::SWITCHER_KEYS);
         }
     }
 
@@ -586,6 +599,7 @@ impl AppCoordinator {
             .map(|entry| entry.live.find.clone())
             .unwrap_or_default();
         arko_ui::host::UiHost::send(self, arko_ui::HostCommand::StopFinding(tab.clone()));
+        self.forget_find_field(&tab);
         self.dispatch_quietly(arko_state::Action::SetFind {
             tab,
             find: arko_state::tabs::FindState {
@@ -615,18 +629,25 @@ impl AppCoordinator {
     }
 
     pub fn window_for_new_tabs(&self, profile: Option<EngineProfileId>) -> Option<EngineWindowId> {
+        self.windows_for_new_tabs(profile)
+            .iter()
+            .filter_map(|window| self.engine_windows.left(window))
+            .find(|window| !self.closing_engine_windows.contains_key(window))
+    }
+
+    fn windows_for_new_tabs(&self, profile: Option<EngineProfileId>) -> Vec<WindowId> {
         let state = self.store().snapshot();
         let profiles = &self.engine_profiles;
-        let owner = match profile {
-            Some(profile) => Some(profiles.owner(profile)?),
-            None => None,
-        };
-        let window = state
+        let owner = profile.and_then(|profile| profiles.owner(profile));
+        if profile.is_some() && owner.is_none() {
+            return Vec::new();
+        }
+        state
             .focus_order
             .iter()
             .chain(state.window_order.iter())
             .filter_map(|id| state.window(id.as_str()))
-            .find(|w| match &owner {
+            .filter(|w| match &owner {
                 None => w.kind == WindowKind::Main,
                 Some(ProfileOwner::Private(_)) => {
                     w.kind == WindowKind::Incognito && profiles.engine_of(&w.profile_id) == profile
@@ -644,8 +665,9 @@ impl AppCoordinator {
                                 ) == crate::reconcile::canonical_profile_folder(&state, owner))
                             || !state.view_tabs(w.id.as_str(), Some(owner)).is_empty())
                 }
-            })?;
-        self.engine_windows.left(&window.id)
+            })
+            .map(|w| w.id.clone())
+            .collect()
     }
 
     pub fn engine_window_closing(&self, window: EngineWindowId) {
@@ -656,7 +678,7 @@ impl AppCoordinator {
     }
 
     pub fn command_enabled(&self, command: &str, arg: Option<&str>) -> bool {
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         let window = self.command_window(&state);
         let marks = self.menu_marks(&state);
         self.command_enabled_in(&state, window.as_ref(), &marks, command, arg)
@@ -708,7 +730,7 @@ impl AppCoordinator {
                     && (t.url.starts_with("http://") || t.url.starts_with("https://"))
             }),
             "openInApp" => tab.is_some_and(|t| {
-                !t.profile_id.is_incognito() && self.installed_app_for(&t.id).is_some()
+                !t.profile_id.is_incognito() && self.shown_installed_app(&t.id).is_some()
             }),
             "capture" | "captureVisiblePage" => tab.is_some_and(|t| {
                 crate::capture::captures_frames(&t.url) && self.engine_tab(&t.id).is_some()
@@ -729,9 +751,8 @@ impl AppCoordinator {
             "switchProfile" => arg.is_some_and(|profile| state.profile(profile).is_some()),
             "nextProfile" | "previousProfile" => state.profile_order.len() > 1,
             "findNext" | "findPrevious" => tab.is_some_and(|t| !t.live.find.query.is_empty()),
-            "togglePageEngine" => {
-                tab.is_some_and(|t| arko_state::engines::switchable_engine(&state.settings, &t.url))
-            }
+            "togglePageEngine" => tab
+                .is_some_and(|t| arko_state::engines::switchable_engine(&state.settings, &t.url)),
             "toggleAdaptiveDarkModeForSite" => tab.is_some_and(|t| {
                 arko_ui::site::model::adaptive_dark_offered(
                     state,
@@ -831,6 +852,26 @@ mod tests {
     }
 
     #[test]
+    fn only_the_mock_engine_takes_its_escape_code_from_the_os() {
+        use arko_engine::EngineBackend;
+        use arko_state::platform::Platform;
+        for platform in Platform::ALL {
+            let mac_key_codes = PlatformProfile::for_os(platform)
+                .capabilities
+                .mac_key_codes();
+            let code = |backend| escape_key_code(backend, mac_key_codes);
+            let mock = match platform {
+                Platform::Mac => 53,
+                Platform::Windows | Platform::Linux => 0x1b,
+            };
+            assert_eq!(code(EngineBackend::Mock), mock, "{platform:?}");
+            assert_eq!(code(EngineBackend::Mac), 53, "{platform:?}");
+            assert_eq!(code(EngineBackend::Windows), 0x1b, "{platform:?}");
+            assert_eq!(code(EngineBackend::Linux), 0x1b, "{platform:?}");
+        }
+    }
+
+    #[test]
     fn a_windows_page_escape_is_counted_once_by_the_key_hook_not_again_here() {
         use arko_engine::EngineBackend;
         assert!(page_escape_feeds_recovery(EngineBackend::Mac, true, true));
@@ -912,6 +953,66 @@ mod tests {
         assert_eq!(
             policy.new_browser_window(Some(profile), NewBrowserKind::App),
             NewBrowserWindow::Refuse
+        );
+    }
+
+    #[test]
+    fn a_popup_passes_over_an_attaching_front_window_and_a_new_browser_does_not() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, window) = started_app("attaching-front-window");
+        app.dispatch_action(arko_state::Action::NewTab {
+            window: window.clone(),
+            tab: arko_state::actions::NewTab {
+                url: Some("https://hosted.example/".into()),
+                ..arko_state::actions::NewTab::default()
+            },
+        })
+        .unwrap();
+        for _ in 0..24 {
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        let engine_window = app.engine_window(&window).expect("engine window");
+        let profile = app
+            .engine_profile(&arko_state::ProfileId::default_profile())
+            .expect("engine profile");
+        app.dispatch_action(arko_state::Action::UpdateSettings {
+            patch: arko_state::settings::SettingsPatch::new().set("popupsOpenAsTabs", true),
+            from_sync: false,
+        })
+        .unwrap();
+        let attaching = app
+            .dispatch_action(arko_state::Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .expect("a second window");
+        assert_eq!(
+            app.store().snapshot().focus_order.first(),
+            Some(&attaching),
+            "the new window is in front"
+        );
+        app.bridge.lock().windows.remove_left(&attaching);
+        let policy = AppPolicy::new(std::sync::Arc::downgrade(&app), Vec::new());
+        assert_eq!(
+            policy.new_browser_window(Some(profile), NewBrowserKind::Popup),
+            NewBrowserWindow::Use(engine_window),
+            "a popup set to open as a tab joins the window that can take it"
+        );
+        app.bridge.lock().tabs.clear();
+        assert!(
+            !app.window_hosts_engine_profile(engine_window, profile),
+            "nothing bound in the older window says it hosts the profile"
+        );
+        assert_eq!(
+            policy.new_browser_window(Some(profile), NewBrowserKind::Normal),
+            NewBrowserWindow::Create,
+            "a new browser never joins an older window, even one whose page has yet to bind"
         );
     }
 
@@ -1005,6 +1106,7 @@ mod tests {
                 window.clone(),
                 crate::extensions::PopupEntry {
                     extension_id: "sample".into(),
+                    anchor: None,
                     name: "Sample".into(),
                     engine_tab: popup,
                     opened_on: source,
@@ -1088,6 +1190,63 @@ mod tests {
         );
         assert!(!state.tab(peek.as_str()).expect("expanded").live.can_go_back);
         assert!(go_back_enabled(&app, &window));
+    }
+
+    #[test]
+    fn the_command_bar_refuses_whatever_the_menu_refuses_because_of_the_page() {
+        use arko_state::commands::Command;
+        use arko_ui::omnibox::page_commands::runs_on;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let web = "https://example.com/article";
+        let (app, window) = started_app("page-commands");
+        let tab = app
+            .dispatch_action(arko_state::Action::NewTab {
+                window: window.clone(),
+                tab: arko_state::actions::NewTab {
+                    url: Some(web.into()),
+                    ..arko_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .expect("a tab");
+        for _ in 0..24 {
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        assert!(app.engine_tab(&tab).is_some());
+        let enabled_on = |url: &str| -> Vec<Command> {
+            let mut state = (*app.store().snapshot()).clone();
+            let tabs = std::sync::Arc::make_mut(&mut state.tabs);
+            std::sync::Arc::make_mut(tabs.get_mut(&tab).unwrap()).url = url.into();
+            app.store().replace(state);
+            let state = app.store().snapshot();
+            let marks = crate::menu_marks::MenuMarks::default();
+            let enabled = |command: &Command| {
+                app.command_enabled_in(&state, Some(&window), &marks, command.id(), None)
+            };
+            Command::ALL.iter().copied().filter(enabled).collect()
+        };
+        let on_a_page = enabled_on(web);
+        for command in Command::ALL.iter().copied() {
+            assert!(runs_on(command, web), "{command:?}");
+        }
+        for url in ["", "arko://newtab", "arko://history", "arko://bookmarks"] {
+            let here = enabled_on(url);
+            let refused: Vec<Command> = on_a_page
+                .iter()
+                .copied()
+                .filter(|command| !here.contains(command))
+                .collect();
+            assert!(refused.contains(&Command::CaptureFullPage), "{url:?}");
+            for command in refused {
+                assert!(!runs_on(command, url), "{command:?} on {url:?}");
+            }
+            let emailed = crate::app_commands::email_page_link(None, url).is_some();
+            assert_eq!(runs_on(Command::EmailPageLocation, url), emailed, "{url:?}");
+        }
     }
 
     #[test]

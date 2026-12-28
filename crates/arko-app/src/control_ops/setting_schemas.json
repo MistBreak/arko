@@ -201,6 +201,15 @@
   "synced": true
  },
  {
+  "key": "commandBarSwitchToTab",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "showSelectionSearch",
   "schema": {
    "type": "boolean"
@@ -1238,16 +1247,6 @@
   "synced": false
  },
  {
-  "key": "cliRemoteControl",
-  "schema": {
-   "type": "boolean"
-  },
-  "default": false,
-  "writable": false,
-  "why": "cliRemoteControl is set with nothing: a program can't enable remote control on its own",
-  "synced": false
- },
- {
   "key": "showCliPill",
   "schema": {
    "type": "boolean"
@@ -1343,7 +1342,7 @@
     "thin"
    ]
   },
-  "default": "system",
+  "default": "thin",
   "writable": true,
   "synced": true
  },
@@ -1736,6 +1735,15 @@
    "type": "boolean"
   },
   "default": false,
+  "writable": true,
+  "synced": false
+ },
+ {
+  "key": "littleArkoStaysOnTop",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
   "writable": true,
   "synced": false
  },

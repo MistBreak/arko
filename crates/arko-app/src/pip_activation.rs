@@ -66,6 +66,41 @@ impl Leaving {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameForward {
+    ForArko,
+    ForLittleArko,
+    WaitedForLittleArko,
+}
+
+impl CameForward {
+    pub fn new(little_expected: bool, may_bring_a_link: bool, just_left: bool) -> Self {
+        if little_expected || (may_bring_a_link && !just_left) {
+            Self::ForLittleArko
+        } else {
+            Self::ForArko
+        }
+    }
+
+    pub fn next(self, little_opened: bool, pip_took_the_key: bool) -> NextFocus {
+        match self {
+            Self::ForArko => NextFocus::Browser,
+            _ if little_opened && pip_took_the_key => NextFocus::LittleArko,
+            _ if little_opened => NextFocus::Leave,
+            Self::ForLittleArko => NextFocus::WaitForLittleArko,
+            Self::WaitedForLittleArko => NextFocus::Browser,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NextFocus {
+    Browser,
+    LittleArko,
+    Leave,
+    WaitForLittleArko,
+}
+
 pub fn note_hand_back(again: bool, consent: Option<&arko_telemetry::Consent>) {
     log::info!("an activation over the Picture in Picture handed focus back (again: {again})");
     arko_telemetry::counts::add_for(consent, "pip_activation_hand_backs", 1);
@@ -117,6 +152,51 @@ mod tests {
         let mut leaving = Leaving::default();
         leaving.resigned(at, false);
         leaving
+    }
+
+    #[test]
+    fn arko_comes_forward_for_little_arko_when_one_or_a_link_is_expected() {
+        for just_left in [false, true] {
+            assert_eq!(
+                CameForward::new(true, false, just_left),
+                CameForward::ForLittleArko
+            );
+            assert_eq!(
+                CameForward::new(false, false, just_left),
+                CameForward::ForArko
+            );
+        }
+        assert_eq!(
+            CameForward::new(false, true, false),
+            CameForward::ForLittleArko
+        );
+        assert_eq!(
+            CameForward::new(false, true, true),
+            CameForward::ForArko,
+            "an activation just after leaving still gives focus back"
+        );
+    }
+
+    #[test]
+    fn the_browser_comes_forward_only_when_no_little_arko_opened() {
+        use CameForward::{ForArko, ForLittleArko, WaitedForLittleArko};
+        for pip_took_the_key in [false, true] {
+            for opened in [false, true] {
+                assert_eq!(ForArko.next(opened, pip_took_the_key), NextFocus::Browser);
+            }
+            assert_eq!(
+                ForLittleArko.next(false, pip_took_the_key),
+                NextFocus::WaitForLittleArko
+            );
+            assert_eq!(
+                WaitedForLittleArko.next(false, pip_took_the_key),
+                NextFocus::Browser
+            );
+        }
+        for came in [ForLittleArko, WaitedForLittleArko] {
+            assert_eq!(came.next(true, true), NextFocus::LittleArko);
+            assert_eq!(came.next(true, false), NextFocus::Leave);
+        }
     }
 
     #[test]

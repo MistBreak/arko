@@ -58,6 +58,7 @@ impl LittleArkoWindowView {
                             .is_some_and(|handle| handle.is_focused(window))
                         {
                             host.focus_page(tab);
+                            window.tell_window_manager_focus_moved();
                         }
                     });
                     window.refresh();
@@ -109,6 +110,7 @@ impl LittleArkoWindowView {
                 match page {
                     Some(page) => {
                         host.focus_page(page);
+                        window.tell_window_manager_focus_moved();
                     }
                     None => arko_telemetry::counts::count("page_focus_requests_dropped_for_chrome"),
                 }

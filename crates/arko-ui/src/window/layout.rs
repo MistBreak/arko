@@ -1,9 +1,11 @@
 mod address;
+mod corners;
 mod docked_sidebar;
 mod traffic_lights;
 pub use traffic_lights::STRIP_LANDING_FADE;
 
 pub use address::{AddressChrome, ToolbarPlace};
+pub use corners::window_corner_in;
 pub use docked_sidebar::FloatMorph;
 
 use crate::content::held_viewport::HeldPageSpans;
@@ -94,7 +96,6 @@ pub struct ChromeLayout {
     pub controls: Option<[f32; 2]>,
     pub caption_corner: Option<[f32; 2]>,
     pub peek: Option<Rect>,
-    pub edge_band: f32,
     pub resize: Option<Rect>,
     pub sidebar_clip: Option<Rect>,
     pub float_morph: f32,
@@ -216,15 +217,6 @@ impl ChromeLayout {
         )
     }
 
-    pub fn sidebar_peek_radius(&self) -> f32 {
-        let gap = self.frame.peek;
-        if gap.left == self.frame.inset {
-            self.frame.radius
-        } else {
-            gap.radius.max(arko_theme::tokens::radius::CONTROL)
-        }
-    }
-
     pub fn resting_peek(&self) -> Rect {
         resting_peek(
             self.frame,
@@ -284,25 +276,13 @@ fn resting_peek(
     sidebar_width: f32,
     trailing: bool,
 ) -> Rect {
-    let gap = frame.peek;
+    let inset = frame.inset;
     let x = if trailing {
-        width - gap.left - sidebar_width
+        width - inset - sidebar_width
     } else {
-        gap.left
+        inset
     };
-    Rect::new(x, gap.top, sidebar_width, height - gap.top - gap.bottom)
-}
-
-pub fn window_corner_in(measured: Option<crate::host::WindowCorner>) -> crate::host::WindowCorner {
-    let plausible = |radius: f32| radius.is_finite() && radius >= 0.0;
-    let corner = measured
-        .filter(|corner| plausible(corner.current) && plausible(corner.windowed))
-        .unwrap_or(crate::host::WindowCorner::same(WINDOW_CORNER_RADIUS));
-    let scale = crate::scale::current();
-    crate::host::WindowCorner {
-        current: corner.current / scale,
-        windowed: corner.windowed / scale,
-    }
+    Rect::new(x, inset, sidebar_width, height - 2.0 * inset)
 }
 
 fn wants_corner(spot: crate::window::caption_buttons::Spot, frame: WindowFrame) -> bool {
@@ -484,7 +464,6 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             })
             .flatten(),
             peek: None,
-            edge_band: frame.edge_watch_band(),
             resize: None,
             sidebar_clip: None,
             float_morph: 0.0,
@@ -588,7 +567,6 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         .then(|| caption_corner(card, row, input.full_screen))
         .flatten(),
         peek: peek_rect,
-        edge_band: frame.edge_watch_band(),
         resize,
         sidebar_clip,
         float_morph: if peek_rect.is_some() { float } else { 0.0 },

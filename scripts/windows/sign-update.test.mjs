@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_PUBLIC_KEY, openWindowsEnvelope, parseArguments, rawPublicKey, windowsEnvelope, windowsInstallerName, writeWindowsManifest, writeWindowsSignature } from "./sign-update.mjs";
+import { DEFAULT_PUBLIC_KEY, WINDOWS_ENVELOPE_MAGIC, openWindowsEnvelope, parseArguments, rawPublicKey, windowsEnvelope, windowsInstallerName, writeWindowsManifest, writeWindowsSignature } from "./sign-update.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./sign-update.mjs", import.meta.url));
 const RELEASE_WORKFLOW = fileURLToPath(new URL("../../.github/workflows/release.yml", import.meta.url));

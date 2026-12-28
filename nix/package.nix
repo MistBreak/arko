@@ -44,12 +44,15 @@
   vulkan-loader,
   xdg-utils,
 }:
+let
+  cpu = if stdenvNoCC.hostPlatform.isAarch64 then "arm64" else "x64";
+in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "arko";
   inherit (release) version;
 
   src = fetchurl {
-    url = "https://github.com/MistBreak/arko/releases/download/v${finalAttrs.version}/Arko-${finalAttrs.version}-linux-x64.tar.xz";
+    url = "https://github.com/MistBreak/arko/releases/download/v${finalAttrs.version}/Arko-${finalAttrs.version}-linux-${cpu}.tar.xz";
     inherit (release) hash;
   };
 
@@ -113,7 +116,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     cp -r share/{applications,icons} "$out/share/"
     cp -r lib/arko "$out/lib/"
     cd "$out/lib/arko"
-    tar -xzf cli/arko-cli-${finalAttrs.version}-linux-x64.tar.gz \
+    tar -xzf cli/arko-cli-${finalAttrs.version}-linux-${cpu}.tar.gz \
       --strip-components=1 -C "$out/lib/arko-cli/current"
     ln -s "$out/lib/arko-cli/current/bin/arko" "$out/bin/arko-cli"
     rm -r cli chrome-sandbox libqt5_shim.so arko-update-verify
@@ -167,7 +170,10 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     homepage = "https://mistbreak.github.io/arko";
     license = lib.licenses.gpl3Only;
     mainProgram = "arko";
-    platforms = [ "x86_64-linux" ];
+    platforms = [
+      "x86_64-linux"
+      "aarch64-linux"
+    ];
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
   };
 })

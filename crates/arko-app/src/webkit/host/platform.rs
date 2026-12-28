@@ -33,4 +33,6 @@ impl arko_webkit::site_sync::CookieObserver for AppCoordinator {}
 pub(crate) fn carry_host_zoom(_: &arko_state::BrowserState, _: &arko_state::tabs::Tab, _: &str) {}
 
 #[cfg(test)]
-pub use arko_webkit::services::page_url;
+pub fn page_url(tab: &arko_state::TabId) -> Option<String> {
+    crate::race_lab::WEBKIT_PAGES.with(|pages| pages.borrow().get(tab).cloned())
+}

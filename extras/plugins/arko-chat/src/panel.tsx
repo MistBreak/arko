@@ -4,10 +4,12 @@ import { fired as shortcutFired } from "arko/shortcuts";
 import { writeText as writeClipboard } from "arko/clipboard";
 import { Favicon, Icon, LiquidGlass, Markdown, TextInput, ToolbarPill } from "arko/widgets";
 import {
+  activate,
   active,
   activeChanged,
   layout as readTabLayout,
   list as listTabs,
+  navigate,
   open,
   restoreLayout,
   updated,
@@ -31,11 +33,10 @@ import {
   providerNeedsSetup,
   providers,
   quickKeyProviders,
-  request,
   resolveModel,
   resolveTransport,
   sameTab,
-  stripActionBlock,
+  splitThinkTags,
   supportsApiKey,
   supportsCli,
 } from "./chat";
@@ -57,6 +58,20 @@ import type {
   TransportMode,
 } from "./chat";
 import {
+  buildPiSystemPrompt,
+  extractPiTextToolCalls,
+  formatCliPromptFromPiConversation,
+  livePageOf,
+  runPiAgent,
+} from "./pi";
+import type {
+  LivePageState,
+  PiAgentController,
+  PiApprovalDecision,
+  PiApprovalRequest,
+  PiToolStep,
+} from "./pi";
+import {
   extractPageContent,
   importLocalEndpoint,
   loadApiKeys,
@@ -66,7 +81,7 @@ import {
   probeLocal,
   refreshProviderModels,
   run,
-  runHttpChat,
+  runPiHttpTurn,
   savePrefs,
   saveProviderApiKey,
   saveSessions,
@@ -77,13 +92,20 @@ type Turn = Message & {
   pages?: Array<{ title: string; url: string }>;
   provider?: string;
   model?: string;
+  harness?: string;
+  steps?: PiToolStep[];
+};
+type StreamingState = StreamPartial & { steps?: PiToolStep[] };
+type PendingApprovalState = {
+  request: PiApprovalRequest;
+  resolve: (decision: PiApprovalDecision) => void;
 };
 type MenuKind = "provider" | "model" | "tabs" | "history" | null;
 
 let handle = 0,
   changing = false;
 let generation = 0;
-let current: { result: Promise<unknown>; stop: () => void } | undefined;
+let current: (PiAgentController & { result: Promise<unknown> }) | { result: Promise<unknown>; stop: () => void; steer?: (msg: string) => void } | undefined;
 const watchers = new Map<number, (shown: boolean) => void>();
 const newChatListeners = new Set<() => void>();
 let globalListenersWired = false;
@@ -140,12 +162,12 @@ function badgeClass(state?: ProviderState) {
 
 function modelPlaceholder(provider: Provider, transport: "http" | "cli") {
   if (transport === "cli" && isOpenCodeProvider(provider)) {
-    return "输入 服务商/模型（如 moonshotai/kimi-k2.5）…";
+    return "输入 服务商/模型（如 moonshotai-cn/kimi-k3.1-pro）…";
   }
-  if (provider === "Ollama") return "输入本地模型名（如 qwen2.5:7b）…";
+  if (provider === "Ollama") return "输入本地模型名（如 qwen3.8:8b）…";
   if (provider === "LM Studio") return "输入 LM Studio 已加载模型 ID…";
   if (provider === "OpenRouter" || provider === "SiliconFlow") {
-    return "输入模型 ID（如 deepseek-ai/DeepSeek-V3）…";
+    return "输入模型 ID（如 deepseek-ai/DeepSeek-V4.1-Flash）…";
   }
   return "输入或搜索自定义模型 ID…";
 }
@@ -274,6 +296,33 @@ async function captureTab(tab: Tab, includeCdp = true): Promise<Page> {
   return pageOf(tab, snapshot, extracted);
 }
 
+async function captureLivePage(
+  tab: Tab,
+  options?: { includeOffscreen?: boolean; includeExcerpt?: boolean },
+): Promise<LivePageState> {
+  if (tab.private || !/^https?:\/\//i.test(tab.url)) throw Error("请选择普通 HTTP(S) 网页标签");
+  const includeOffscreen = Boolean(options?.includeOffscreen);
+  const includeExcerpt = options?.includeExcerpt !== false;
+  const [snapshot, extracted] = await Promise.all([
+    call("tabs.snapshot", {
+      tab: tab.id,
+      maxRefs: 180,
+      maxTextBytes: 24000,
+      wholePage: includeOffscreen,
+    }) as Promise<Snapshot & { snapshotGen?: number; modal?: unknown }>,
+    includeExcerpt ? extractPageContent(tab.id) : Promise.resolve(undefined),
+  ]);
+  return livePageOf(tab, snapshot, extracted, includeOffscreen);
+}
+
+function stepStatusIcon(status: PiToolStep["status"]): { name: string; color: string } {
+  if (status === "done") return { name: "Check", color: "success" };
+  if (status === "waiting") return { name: "ExclamationCircleFill", color: "warning" };
+  if (status === "error") return { name: "ExclamationCircleFill", color: "danger" };
+  if (status === "skipped") return { name: "XMark", color: "muted" };
+  return { name: "Sparkles", color: "accent" };
+}
+
 function applyTabGroups(groups: TabGroupPlan[], windowId?: string, profile?: string) {
   if (typeof readTabLayout !== "function" || typeof restoreLayout !== "function") {
     throw Error("当前版本暂不支持自动分组");
@@ -337,7 +386,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
   const [sessionId, setSessionId] = cx.useState<string>(() => makeSessionId());
   const [sessions, setSessions] = cx.useState<SavedSession[]>([]);
   const [messages, setMessages] = cx.useState<Turn[]>([]);
-  const [streamingTurn, setStreamingTurn] = cx.useState<StreamPartial | null>(null);
+  const [streamingTurn, setStreamingTurn] = cx.useState<StreamingState | null>(null);
   const [expandedThinking, setExpandedThinking] = cx.useState<Record<number, boolean>>({});
   const [copiedIdx, setCopiedIdx] = cx.useState<number | null>(null);
 
@@ -347,6 +396,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
   const [extraTabs, setExtraTabs] = cx.useState<Tab[]>([]);
   const [windowTabs, setWindowTabs] = cx.useState<Tab[]>([]);
   const [pending, propose] = cx.useState<ActionProposal | undefined>(undefined);
+  const [pendingApproval, setPendingApproval] = cx.useState<PendingApprovalState | undefined>(undefined);
   const [status, report] = cx.useState("");
   const [busy, wait] = cx.useState(false);
 
@@ -376,7 +426,11 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
     currentMode,
   );
   const showSetupCard = editingKey || (needsSetup && supportsApiKey(provider));
-  const canSend = Boolean(draft.trim()) && !busy && !pending;
+  const hasBlockingApproval = Boolean(pending || pendingApproval);
+  const canSteer = Boolean(busy && !hasBlockingApproval && draft.trim() && current?.steer);
+  const canSend = (Boolean(draft.trim()) && !busy && !hasBlockingApproval) || canSteer;
+  const activeHarnessName =
+    transport === "cli" ? PROVIDER_META[provider].cliProgram || "cli" : "Pi";
   const fallback = providers.find((item) => item !== provider && statuses[item]?.state === "ready");
   const refreshable = canRefreshModels(provider, transport, endpoint);
 
@@ -463,6 +517,10 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
     setExpandedThinking({});
     setExtraTabs([]);
     propose(undefined);
+    if (pendingApproval) {
+      pendingApproval.resolve("abort");
+      setPendingApproval(undefined);
+    }
     report("");
     edit("");
     show(null);
@@ -576,8 +634,10 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
     setApiKeys(nextKeys);
     setKeyDraft(val);
     await saveProviderApiKey(provider, val);
-    const nextModes: ProviderModeMap = val ? { ...modes, [provider]: "api" } : modes;
-    if (val) setModes(nextModes);
+    const nextModes: ProviderModeMap = val
+      ? { ...modes, [provider]: "api" }
+      : { ...modes, [provider]: "auto" };
+    setModes(nextModes);
     persist(provider, models, customConfig, discovered, endpoints, nextModes);
     await refreshStatuses(customConfig, nextKeys, endpoints, nextModes);
     if (val && (!customApi || customConfig.baseUrl.trim())) {
@@ -720,7 +780,13 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
 
   function sendPrompt(value: string, options?: { forceCurrentPage?: boolean; includeWindowTabs?: boolean; baseTurns?: Turn[] }) {
     const text = value.trim();
-    if (!text || pending) return;
+    if (!text || pending || pendingApproval) return;
+    if (busy && current?.steer) {
+      current.steer(text);
+      edit("");
+      return;
+    }
+    if (busy) return;
     if (text.length > 6000) return report("请将单次提问控制在 6000 字以内");
     if (editingKey && keyDraft.trim() && keyDraft.trim() !== (apiKeys[provider] || "")) {
       void commitApiKey(keyDraft).then(() => sendPrompt(text, options));
@@ -729,7 +795,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
     if (needsSetup) {
       if (supportsApiKey(provider)) {
         setEditingKey(true);
-        report(`请先在上方填入 ${provider} 的 API Key（或切换至本机已就绪工具）`);
+        report(`请先在上方填入 ${provider} 的 API Key（或切换至本机已就绪 Client）`);
       } else {
         report(providerInfo?.hint || `${provider} 尚未就绪，请检查配置或切换其他 AI 服务`);
       }
@@ -752,22 +818,33 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
       }
 
       const capturedPages: Page[] = [];
+      let initialLivePage: LivePageState | undefined;
       for (let i = 0; i < tabsToCapture.length; i++) {
         try {
-          const captured = await captureTab(tabsToCapture[i], true);
-          capturedPages.push(captured);
+          if (i === 0) {
+            const [captured, live] = await Promise.all([
+              captureTab(tabsToCapture[i], true),
+              captureLivePage(tabsToCapture[i], { includeOffscreen: false, includeExcerpt: true }),
+            ]);
+            capturedPages.push(captured);
+            initialLivePage = live;
+          } else {
+            const captured = await captureTab(tabsToCapture[i], true);
+            capturedPages.push(captured);
+          }
         } catch {}
       }
 
       let candidateOpenTabs: Tab[] | undefined;
-      if (options?.includeWindowTabs || /整理.*标签|分组.*标签|归类.*标签|group.*tab|organize.*tab/i.test(text)) {
-        try {
-          const listed = (typeof listTabs === "function" ? listTabs() : []) as Tab[];
-          candidateOpenTabs = listed.filter(
-            (t) => isWebTab(t) && !t.pinned && (!tab || t.windowId === tab.windowId),
-          );
-        } catch {}
-      }
+      try {
+        const listed = (typeof listTabs === "function" ? listTabs() : []) as Tab[];
+        const filtered = listed.filter(
+          (t) => isWebTab(t) && (!tab || t.windowId === tab.windowId),
+        );
+        if (options?.includeWindowTabs || filtered.length > 0) {
+          candidateOpenTabs = filtered;
+        }
+      } catch {}
 
       if (token !== generation) throw Error("已停止");
       origin.current = tab;
@@ -785,82 +862,182 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
 
       if (current) throw Error("请等待当前回复完成");
 
-      const onStream = (partial: StreamPartial) => {
+      let lastStepsHash = "";
+      const onAgentUpdate = (snap: { text: string; reasoning?: string; steps: PiToolStep[] }) => {
         const now = Date.now();
-        if (now - streamThrottle.current < 36) return;
+        const stepsHash = snap.steps.map((s) => `${s.id}:${s.status}`).join("|");
+        if (stepsHash === lastStepsHash && now - streamThrottle.current < 36) return;
+        lastStepsHash = stepsHash;
         streamThrottle.current = now;
         setStreamingTurn({
-          text: stripActionBlock(partial.text),
-          reasoning: partial.reasoning,
+          text: snap.text,
+          reasoning: snap.reasoning,
+          steps: snap.steps,
         });
+      };
+
+      const browserDriver = {
+        getActiveTab: () => active(),
+        listWindowTabs: (winId?: string) => {
+          try {
+            const all = (typeof listTabs === "function" ? listTabs() : []) as Tab[];
+            return all.filter((t) => isWebTab(t) && (!winId || t.windowId === winId));
+          } catch {
+            return [];
+          }
+        },
+        inspectTab: (targetTab: Tab, opts?: { includeOffscreen?: boolean; includeExcerpt?: boolean }) =>
+          captureLivePage(targetTab, opts),
+        actOnTab: async (tabId: string, params: Record<string, any>) =>
+          (await call("tabs.act", { tab: tabId, ...params })) as Record<string, any>,
+        scrollTab: async (tabId: string, deltaY: number) => {
+          await call("tabs.input", {
+            tab: tabId,
+            action: "wheel",
+            x: 420,
+            y: 360,
+            deltaX: 0,
+            deltaY,
+          });
+        },
+        waitTabSettled: async (tabId: string, timeoutMs = 1500) => {
+          await call("tabs.waitSettled", { tab: tabId, timeoutMs }).catch(() => {});
+        },
+        openTabUrl: async (
+          url: string,
+          opts: { windowId: string; profile: string; inCurrentTab?: boolean; tabId?: string },
+        ) => {
+          if (opts.inCurrentTab && opts.tabId) {
+            if (typeof navigate === "function") {
+              await navigate(opts.tabId, url);
+            } else {
+              await call("tabs.act", { tab: opts.tabId, action: "navigate", url, settle: true });
+            }
+            return active();
+          }
+          const created = (await open(url, { windowId: opts.windowId, profile: opts.profile })) as unknown;
+          if (!created) throw Error("无法打开新标签页");
+          if (typeof created === "object" && created !== null && "id" in (created as Record<string, any>)) {
+            return created as Tab;
+          }
+          return active();
+        },
+        activateTab: async (tabId: string) => {
+          if (typeof activate === "function") {
+            await activate(tabId);
+          }
+        },
+        organizeWindowTabs: (groups: TabGroupPlan[], windowId?: string, profile?: string) => {
+          applyTabGroups(groups, windowId, profile);
+        },
       };
 
       edit("");
       if (editingKey) setEditingKey(false);
       setMessages(next);
-      setStreamingTurn({ text: "" });
+      setStreamingTurn({ text: "", steps: [] });
 
       try {
-        let finalReply = "";
-        let finalReasoning: string | undefined;
-
-        if (transport === "http") {
-          const task = runHttpChat(
-            provider,
-            model,
-            history,
-            endpoint,
-            capturedPages,
-            onStream,
-            candidateOpenTabs,
-          );
-          current = task;
-          const out = await task.result;
-          finalReply = out.text;
-          finalReasoning = out.reasoning;
-        } else {
-          const prompt = request(history, capturedPages, candidateOpenTabs);
-          const dshPatch = provider === "DeepSeek" && model ? await prepareDshPatch(model) : undefined;
-          const task = run(
-            command(provider as any, model, prompt, dshPatch),
-            providerInfo?.bin,
-            180000,
-            onStream,
-          );
-          current = task;
-          const rawOut = await task.result;
-          finalReply = rawOut;
-        }
+        const dshPatch =
+          transport === "cli" && provider === "DeepSeek" && model ? await prepareDshPatch(model) : undefined;
+        const agent = runPiAgent({
+          initialPages: capturedPages,
+          initialLivePage,
+          openTabs: candidateOpenTabs,
+          history,
+          driver: browserDriver,
+          onUpdate: onAgentUpdate,
+          requestApproval: (req) =>
+            new Promise<PiApprovalDecision>((resolve) => {
+              setPendingApproval({
+                request: req,
+                resolve: (decision) => {
+                  setPendingApproval(undefined);
+                  resolve(decision);
+                },
+              });
+            }),
+          runModelTurn: (conversation, systemPrompt, useNativeTools, onPartial) => {
+            if (transport === "http") {
+              return runPiHttpTurn(
+                provider,
+                model,
+                conversation,
+                endpoint,
+                systemPrompt,
+                useNativeTools,
+                onPartial,
+              );
+            }
+            const cliSystem = buildPiSystemPrompt(
+              capturedPages,
+              initialLivePage,
+              candidateOpenTabs,
+              false,
+            );
+            const cliPrompt = formatCliPromptFromPiConversation(
+              useNativeTools ? cliSystem : systemPrompt,
+              conversation,
+            );
+            const task = run(
+              command(provider as any, model, cliPrompt, dshPatch),
+              providerInfo?.bin,
+              180000,
+              onPartial,
+            );
+            return {
+              stop: task.stop,
+              result: task.result.then((rawOut) => {
+                const split = splitThinkTags(rawOut);
+                const extracted = extractPiTextToolCalls(split.text);
+                return {
+                  text: extracted.cleanText,
+                  reasoning: split.reasoning || undefined,
+                  toolCalls: extracted.toolCalls,
+                };
+              }),
+            };
+          },
+        });
+        current = agent;
+        const out = await agent.result;
 
         const primaryPage = capturedPages[0];
-        const action = proposal(finalReply, primaryPage, candidateOpenTabs);
-        const cleaned = stripActionBlock(finalReply);
-        propose(action);
-        const assistantText = cleaned || (action ? "已为你准备好浏览器操作，请确认后执行：" : finalReply);
+        const fallbackProposal = !out.steps.length
+          ? proposal(out.text, primaryPage, candidateOpenTabs)
+          : undefined;
+        if (fallbackProposal) propose(fallbackProposal);
+
         const completed: Turn[] = [
           ...next,
           {
             role: "assistant",
-            text: assistantText,
-            reasoning: finalReasoning,
+            text: out.text,
+            reasoning: out.reasoning,
+            steps: out.steps.length ? out.steps : undefined,
             provider,
             model: activeModelLabel,
+            harness: activeHarnessName,
           },
         ];
         setMessages(completed);
         recordSession(completed, provider, activeModelLabel);
       } catch (error) {
+        setPendingApproval(undefined);
         if (describe(error) === "已停止") {
           const partialText = streamingTurn?.text?.trim();
-          if (partialText) {
+          const partialSteps = streamingTurn?.steps?.length ? streamingTurn.steps : undefined;
+          if (partialText || partialSteps) {
             const partialCompleted: Turn[] = [
               ...next,
               {
                 role: "assistant",
-                text: partialText + "\n\n*(已停止)*",
+                text: (partialText ? partialText + "\n\n" : "") + "*(已停止)*",
                 reasoning: streamingTurn?.reasoning,
+                steps: partialSteps,
                 provider,
                 model: activeModelLabel,
+                harness: activeHarnessName,
               },
             ];
             setMessages(partialCompleted);
@@ -878,7 +1055,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
   }
 
   function regenerateLast() {
-    if (busy || pending || !messages.length) return;
+    if (busy || pending || pendingApproval || !messages.length) return;
     let lastUserIdx = -1;
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].role === "user") {
@@ -903,6 +1080,10 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
   }
 
   function confirm() {
+    if (pendingApproval) {
+      pendingApproval.resolve("approve");
+      return;
+    }
     if (!pending) return;
     void perform(async () => {
       const action = pending;
@@ -932,7 +1113,17 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
     });
   }
 
-  const meta = pending ? proposalMeta(pending) : null;
+  const meta = pendingApproval
+    ? {
+        icon: pendingApproval.request.icon,
+        heading: pendingApproval.request.heading,
+        target: pendingApproval.request.target,
+        reason: pendingApproval.request.reason,
+        inLoop: true,
+      }
+    : pending
+      ? { ...proposalMeta(pending), reason: "", inLoop: false }
+      : null;
   const dualCapable = supportsApiKey(provider) && supportsCli(provider);
   const customBaseValue = customApi
     ? customConfig.baseUrl
@@ -1059,19 +1250,8 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
 
           {dualCapable ? (
             <div class="flex flex-row items-center justify-between gap-2 px-1">
-              <div class="text-[11px] text-muted">调用方式</div>
+              <div class="text-[11px] text-muted">执行引擎</div>
               <div class="flex flex-row items-center gap-1">
-                <div
-                  class={
-                    "px-2 py-0.5 rounded-full text-[11px] cursor-pointer " +
-                    (transport === "http"
-                      ? "bg-selected text-foreground font-medium border border-border/80"
-                      : "text-muted hover:bg-surface-hover")
-                  }
-                  onClick={() => switchTransportMode("api")}
-                >
-                  API Key 直连
-                </div>
                 <div
                   class={
                     "px-2 py-0.5 rounded-full text-[11px] cursor-pointer " +
@@ -1081,7 +1261,18 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                   }
                   onClick={() => switchTransportMode("cli")}
                 >
-                  {"本机 CLI" + (providerInfo?.cliReady ? " (已就绪)" : " (未登录)")}
+                  {"本机 Client" + (providerInfo?.cliReady ? " (默认)" : " (未就绪)")}
+                </div>
+                <div
+                  class={
+                    "px-2 py-0.5 rounded-full text-[11px] cursor-pointer " +
+                    (transport === "http"
+                      ? "bg-selected text-foreground font-medium border border-border/80"
+                      : "text-muted hover:bg-surface-hover")
+                  }
+                  onClick={() => switchTransportMode("api")}
+                >
+                  API Key (Pi)
                 </div>
               </div>
             </div>
@@ -1141,7 +1332,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                 <TextInput
                   class="border border-border/60 bg-background/80 px-2.5 h-7 rounded-lg"
                   value={model}
-                  placeholder="模型 ID（如 gpt-5.4 / deepseek-chat）"
+                  placeholder="模型 ID（如 gpt-6.2-sol / deepseek-flash）"
                   onChange={(v: string) => updateModel(v)}
                 />
               ) : null}
@@ -1174,7 +1365,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
 
               <div class="flex flex-row items-center justify-between px-0.5 pt-0.5">
                 <div class="text-[10.5px] text-muted truncate">
-                  密钥加密存储于系统钥匙串，无需安装本机环境
+                  默认由内置 Pi Harness 驱动多步网页操作，密钥存于系统钥匙串
                 </div>
                 <div class="flex flex-row items-center gap-2 shrink-0">
                   {!customApi ? (
@@ -1353,6 +1544,24 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                     ) : null}
                   </div>
                 ) : null}
+                {m.steps && m.steps.length > 0 ? (
+                  <div class="flex flex-col gap-1 px-2.5 py-2 rounded-xl bg-surface/50 border border-border/45">
+                    {m.steps.map((st) => {
+                      const ic = stepStatusIcon(st.status);
+                      return (
+                        <div key={st.id} class="flex flex-row items-center justify-between gap-2 text-[11.5px]">
+                          <div class="flex flex-row items-center gap-1.5 min-w-0 flex-1">
+                            <Icon name={ic.name} size={11} color={ic.color} />
+                            <div class="text-foreground truncate">{st.label}</div>
+                          </div>
+                          {st.detail ? (
+                            <div class="text-[10.5px] text-muted truncate max-w-[128px] shrink-0">{st.detail}</div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 <Markdown source={m.text} />
                 <div class="flex flex-row items-center justify-between pt-0.5">
                   <div class="flex flex-row items-center gap-1">
@@ -1378,8 +1587,8 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                     ) : null}
                   </div>
                   {m.provider ? (
-                    <div class="text-[10.5px] text-muted truncate max-w-[140px]">
-                      {m.provider + (m.model ? " · " + m.model : "")}
+                    <div class="text-[10.5px] text-muted truncate max-w-[180px]">
+                      {(m.harness ? m.harness + " · " : "") + m.provider + (m.model ? " · " + m.model : "")}
                     </div>
                   ) : null}
                 </div>
@@ -1400,13 +1609,35 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
                   </div>
                 </div>
               ) : null}
+              {streamingTurn?.steps && streamingTurn.steps.length > 0 ? (
+                <div class="flex flex-col gap-1 px-2.5 py-2 rounded-xl bg-surface/55 border border-border/50">
+                  {streamingTurn.steps.map((st) => {
+                    const ic = stepStatusIcon(st.status);
+                    return (
+                      <div key={st.id} class="flex flex-row items-center justify-between gap-2 text-[11.5px]">
+                        <div class="flex flex-row items-center gap-1.5 min-w-0 flex-1">
+                          <Icon name={ic.name} size={11} color={ic.color} />
+                          <div class="text-foreground truncate">{st.label}</div>
+                        </div>
+                        {st.detail ? (
+                          <div class="text-[10.5px] text-muted truncate max-w-[128px] shrink-0">{st.detail}</div>
+                        ) : st.status === "running" ? (
+                          <div class="text-[10.5px] text-accent shrink-0">执行中…</div>
+                        ) : st.status === "waiting" ? (
+                          <div class="text-[10.5px] text-warning shrink-0">待确认</div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
               {streamingTurn?.text ? (
                 <Markdown source={streamingTurn.text} />
-              ) : !streamingTurn?.reasoning ? (
+              ) : !streamingTurn?.reasoning && !(streamingTurn?.steps && streamingTurn.steps.length > 0) ? (
                 <div class="flex flex-row items-center gap-2 px-1 py-0.5">
                   <Icon name="Sparkles" size={12} color="accent" />
                   <div class="text-[12px] font-medium text-muted">
-                    {provider + (activeModelLabel ? " · " + activeModelLabel : "") + " 正在响应…"}
+                    {activeHarnessName + " · " + provider + (activeModelLabel ? " · " + activeModelLabel : "") + " 正在响应…"}
                   </div>
                 </div>
               ) : null}
@@ -1459,7 +1690,7 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
         </div>
       ) : null}
 
-      {pending && meta ? (
+      {(pending || pendingApproval) && meta ? (
         <div class="flex flex-col gap-2.5 mx-3 mb-2 p-3 rounded-2xl bg-elevated border border-border/80 shadow-xs shrink-0">
           <div class="flex flex-row items-start gap-2.5">
             <div class="flex items-center justify-center size-7 rounded-lg bg-accent/14 shrink-0 mt-0.5">
@@ -1468,22 +1699,34 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
             <div class="flex flex-col gap-0.5 min-w-0 flex-1">
               <div class="text-[11px] font-medium text-muted">{meta.heading}</div>
               <div class="text-[12.5px] font-medium text-foreground leading-snug">{meta.target}</div>
+              {meta.reason ? (
+                <div class="text-[11px] text-muted leading-snug">{meta.reason}</div>
+              ) : null}
             </div>
           </div>
           <div class="flex flex-row justify-end gap-1.5">
             <div
-              class="flex items-center justify-center h-7 px-3 rounded-full border border-border/70 hover:bg-surface-hover text-[12px] font-medium text-muted hover:text-foreground cursor-pointer"
+              class="flex items-center justify-center h-7 px-2.5 rounded-full border border-border/70 hover:bg-surface-hover text-[11.5px] font-medium text-muted hover:text-foreground cursor-pointer"
               onClick={() => {
-                propose(undefined);
+                if (pendingApproval) pendingApproval.resolve("abort");
+                else propose(undefined);
               }}
             >
-              取消
+              {meta.inLoop ? "停止" : "取消"}
             </div>
+            {meta.inLoop ? (
+              <div
+                class="flex items-center justify-center h-7 px-2.5 rounded-full border border-border/70 hover:bg-surface-hover text-[11.5px] font-medium text-foreground cursor-pointer"
+                onClick={() => pendingApproval?.resolve("skip")}
+              >
+                跳过此步
+              </div>
+            ) : null}
             <div
               class="flex flex-row items-center justify-center gap-1 h-7 px-3.5 rounded-full bg-foreground hover:opacity-90 text-background text-[12px] font-medium cursor-pointer"
               onClick={confirm}
             >
-              <div>确认执行</div>
+              <div>{meta.inLoop ? "确认并继续" : "确认执行"}</div>
               <Icon name="ArrowUpRight" size={11} color="background" />
             </div>
           </div>
@@ -1513,16 +1756,18 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
             class="border-0 px-0.5 h-7"
             value={draft}
             placeholder={
-              pending
-                ? "请先确认或取消上方操作…"
-                : attachedTabs.length > 1
-                  ? `结合 ${attachedTabs.length} 个标签页询问 ${provider}…`
-                  : followPage && webTab
-                    ? `结合当前网页询问 ${provider}…`
-                    : `询问 ${provider}…`
+              hasBlockingApproval
+                ? "请先确认、跳过或停止上方操作…"
+                : busy
+                  ? "执行中可输入补充指令实时纠偏…"
+                  : attachedTabs.length > 1
+                    ? `结合 ${attachedTabs.length} 个标签页询问 ${provider}…`
+                    : followPage && webTab
+                      ? `结合当前网页询问 ${provider}…`
+                      : `询问 ${provider}…`
             }
             onChange={(v: string) => {
-              if (!busy) edit(v);
+              if (!hasBlockingApproval) edit(v);
             }}
             onSubmit={(v: string) => sendPrompt(v)}
           />
@@ -1573,14 +1818,24 @@ export default function Chat(_props: {}, cx: ViewContext<{}>) {
             </div>
 
             {busy ? (
-              <div
-                class="flex items-center justify-center size-7 rounded-full bg-foreground/14 hover:bg-foreground/22 shrink-0 cursor-pointer"
-                onClick={() => {
-                  generation++;
-                  current?.stop();
-                }}
-              >
-                <div class="size-2.5 rounded-[2px] bg-foreground" />
+              <div class="flex flex-row items-center gap-1 shrink-0">
+                {canSteer ? (
+                  <div
+                    class="flex items-center justify-center size-7 rounded-full bg-accent hover:opacity-85 shrink-0 cursor-pointer"
+                    onClick={() => sendPrompt(draft)}
+                  >
+                    <Icon name="ArrowUp" size={13} color="background" />
+                  </div>
+                ) : null}
+                <div
+                  class="flex items-center justify-center size-7 rounded-full bg-foreground/14 hover:bg-foreground/22 shrink-0 cursor-pointer"
+                  onClick={() => {
+                    generation++;
+                    current?.stop();
+                  }}
+                >
+                  <div class="size-2.5 rounded-[2px] bg-foreground" />
+                </div>
               </div>
             ) : (
               <div

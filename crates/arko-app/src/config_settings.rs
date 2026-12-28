@@ -3,8 +3,9 @@ use std::path::Path;
 
 use arko_state::ProfileId;
 use arko_state::persistence::session::LoadOptions;
+use arko_state::platform::current_default_sources;
 use arko_state::settings::{PeekModifier, RETIRED_SETTING_KEYS, Settings, SplitLinkModifier};
-use arko_state::shortcuts::{Platform, Shortcut, default_sources};
+use arko_state::shortcuts::Shortcut;
 use serde_json::{Map, Value};
 
 use crate::plugins::defaults::{CONFIG_FILE, CONFIG_SETTING_KEYS, same_value};
@@ -27,6 +28,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("searchEngine", "must be a string"),
     ("searchSuggestions", "must be true or false"),
     ("commandBarHistory", "must be true or false"),
+    ("commandBarSwitchToTab", "must be true or false"),
     ("showSelectionSearch", "must be true or false"),
     ("blockNotificationRequests", "must be true or false"),
     ("tabLayout", "must be sidebar or top"),
@@ -177,6 +179,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("openLinksInApps", "must be true or false"),
     ("littleArkoOpensNewTabLinks", "must be true or false"),
     ("littleArkoShortcutFromAnyApp", "must be true or false"),
+    ("littleArkoStaysOnTop", "must be true or false"),
     ("littleArkoSize", "must be a list of 2 numbers above 0"),
     ("omniboxProviders", "must be a list of strings"),
     ("launchActions", "must be a list of strings"),
@@ -344,6 +347,9 @@ pub fn changed(values: &[(String, Value)], settings: &Settings) -> Vec<(String, 
 }
 
 pub(crate) fn launch_action_problem(entry: &str) -> Option<String> {
+    if let Some(problem) = arko_state::commands::refusal_of(entry) {
+        return Some(problem);
+    }
     let (command, arg) = match entry.split_once(':') {
         Some((command, arg)) => (command, Some(arg)),
         None => (entry, None),
@@ -470,9 +476,8 @@ pub fn config_shortcuts(
             )],
         );
     };
-    let platform = Platform::current();
-    let statics = default_sources(platform, &[]);
-    let known = default_sources(platform, profiles);
+    let statics = current_default_sources(&[]);
+    let known = current_default_sources(profiles);
     let mut overrides = current.clone();
     let mut problems = Vec::new();
     for (id, value) in given {
@@ -490,11 +495,15 @@ pub fn config_shortcuts(
                 })
             });
         let Some(defaults) = defaults else {
-            problems.push(if id.starts_with("system:") {
-                format!("{file}: shortcuts.{id} can't be rebound")
-            } else {
-                format!("{file}: shortcuts.{id} isn't a command")
-            });
+            problems.push(
+                if let Some(problem) = arko_state::commands::refusal_of(id) {
+                    format!("{file}: shortcuts.{problem}")
+                } else if id.starts_with("system:") {
+                    format!("{file}: shortcuts.{id} can't be rebound")
+                } else {
+                    format!("{file}: shortcuts.{id} isn't a command")
+                },
+            );
             continue;
         };
         let Some(text) = value.as_str() else {

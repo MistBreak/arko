@@ -263,6 +263,10 @@ fn every_command_reaches_a_handler_and_app_commands_never_bounce_to_the_window()
         }
         let id = command.id();
         let result = app.run_command(id, command.spec().variants.first().map(|v| v.arg));
+        if let Some(reason) = command.refusal() {
+            assert_eq!(result, Err(reason.to_owned()), "{id}");
+            continue;
+        }
         if unrouted(&result) {
             dead.push(id);
         }
@@ -282,6 +286,176 @@ fn every_command_reaches_a_handler_and_app_commands_never_bounce_to_the_window()
         bounced.is_empty(),
         "app commands sent back to the window, which would loop: {bounced:?}"
     );
+}
+
+fn close_every_window(app: &crate::AppCoordinator) {
+    for window in app.store().snapshot().window_order.iter().cloned() {
+        app.dispatch_action(Action::CloseWindow { window })
+            .expect("closed");
+    }
+    app.pump();
+    app.take_effects();
+    assert!(app.store().snapshot().windows.is_empty());
+}
+
+const REFUSED_IN_A_TEST: [(Command, &str); 3] = [
+    (
+        Command::ReleaseNotes,
+        "release notes aren't set for this build",
+    ),
+    (Command::VideoTour, "there's no video tour yet"),
+    (
+        Command::OpenFile,
+        "a hidden or closing instance doesn't show the file picker",
+    ),
+];
+
+#[test]
+fn the_commands_said_to_run_without_a_window_are_the_ones_that_do() {
+    use arko_ui::window::command_home::{CommandHome, home, runs_without_a_window};
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let app = routed_app();
+    let mut wrong = Vec::new();
+    for command in Command::ALL.iter().copied().filter(|c| c.is_app_wide()) {
+        if matches!(command, Command::Quit | Command::Undo | Command::Redo)
+            || home(command) == CommandHome::Platform
+            || command.refusal().is_some()
+        {
+            continue;
+        }
+        close_every_window(&app);
+        let id = command.id();
+        let newest = app
+            .recently_closed()
+            .first()
+            .map(|(id, _)| id.as_str().to_owned());
+        let arg = match command {
+            Command::RestoreClosed => Some(newest.expect("a closed entry")),
+            _ => command.spec().variants.first().map(|v| v.arg.to_owned()),
+        };
+        let result = app.run_command(id, arg.as_deref());
+        let as_said = match &result {
+            Ok(CommandOutcome::Ran) => runs_without_a_window(command),
+            Ok(CommandOutcome::ForUi) => false,
+            Err(problem) if runs_without_a_window(command) => {
+                REFUSED_IN_A_TEST.contains(&(command, problem.as_str()))
+            }
+            Err(problem) => {
+                problem.starts_with("there's no window") || problem.starts_with("there's no tab")
+            }
+        };
+        if !as_said {
+            wrong.push((id, result));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn every_utility_window_opens_windows_when_no_browser_window_is_left() {
+    use arko_ui::UiHost;
+    use arko_ui::UtilityWindowKind::{Import, Onboarding, PluginInspector, Settings};
+    use arko_ui::window::app_shortcuts::window_id;
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let app = routed_app();
+    let press_in = |kind, id: &str| {
+        close_every_window(&app);
+        app.run_app_command(arko_state::WindowId::new(window_id(kind)), id);
+        app.store()
+            .snapshot()
+            .windows
+            .values()
+            .map(|window| window.kind)
+            .collect::<Vec<_>>()
+    };
+    for kind in [Settings, Import, Onboarding, PluginInspector] {
+        let press = |id: &str| press_in(kind, id);
+        assert_eq!(press("newIncognitoWindow"), [WindowKind::Incognito]);
+        assert_eq!(press("newLittleArko"), [WindowKind::LittleArko]);
+        assert_eq!(press("reopenClosedWindow"), [WindowKind::Main]);
+        assert_eq!(press("reopenClosedTab"), [WindowKind::Main]);
+        app.take_effects();
+        assert_eq!(press("searchWithLittleArko"), []);
+        assert!(
+            app.take_effects()
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::ToggleLittleSearch { .. })),
+            "{kind:?}"
+        );
+    }
+}
+
+#[test]
+fn a_command_this_platform_refuses_says_why_on_every_route() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let app = routed_app();
+    let listed = crate::control_tabs::commands_listing();
+    let listed: Vec<&str> = listed
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(|command| command["id"].as_str())
+        .collect();
+    let mut refused = 0;
+    for command in Command::ALL.iter().copied() {
+        let Some(reason) = command.refusal() else {
+            continue;
+        };
+        refused += 1;
+        let id = command.id();
+        app.take_effects();
+        assert_eq!(app.run_command(id, None), Err(reason.to_owned()), "{id}");
+        assert_eq!(
+            app.run_menu_command(id, None),
+            Err(reason.to_owned()),
+            "{id}"
+        );
+        assert!(app.take_effects().is_empty(), "{id} had an effect");
+        assert!(!app.command_enabled(id, None), "{id}");
+        assert!(!listed.contains(&id), "{id}");
+        let answer = crate::control_methods::runnable_command(id).expect_err(id);
+        assert_eq!(answer.code, "refused", "{id}");
+        assert!(answer.message.contains(reason), "{id}: {}", answer.message);
+        let launch = crate::config_settings::launch_action_problem(id).expect(id);
+        assert!(launch.contains(reason), "{id}: {launch}");
+    }
+    assert!(refused > 0);
+}
+
+#[test]
+fn copy_last_freeze_copies_what_was_recorded() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let app = routed_app();
+    app.take_effects();
+    assert_eq!(
+        app.run_command("copyLastFreeze", None),
+        Ok(CommandOutcome::Ran)
+    );
+    let copied = app
+        .take_effects()
+        .into_iter()
+        .find_map(|effect| match effect {
+            crate::coordinator::ShellEffect::Copy(text) => Some(text),
+            _ => None,
+        })
+        .expect("copied text");
+    let (version, report) = copied.split_once('\n').expect("a version, then a report");
+    assert_eq!(
+        version,
+        format!("Arko {}", crate::cli::current_app_version())
+    );
+    let whole = match report.split_once('\n') {
+        Some((froze, fields)) => {
+            froze.starts_with("The main thread froze for ")
+                && froze.ends_with(" s ago")
+                && serde_json::from_str::<serde_json::Value>(fields).is_ok()
+        }
+        None => {
+            report == crate::app_commands::NO_FREEZES
+                || (report.starts_with("No freeze ") && report.ends_with(" ms."))
+        }
+    };
+    assert!(whole, "{copied}");
 }
 
 #[test]

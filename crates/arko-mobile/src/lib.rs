@@ -33,13 +33,18 @@ mod core;
 mod delivery;
 mod error;
 mod events;
+mod exit_clear;
 mod features;
 mod flight;
 mod groups;
+mod icon_face;
 mod library;
+mod listed_icons;
 mod logging;
 mod omnibox;
+mod ranked_tabs;
 mod remote;
+mod remote_suggestions;
 mod site_searches;
 mod sync;
 mod sync_remote;
@@ -50,6 +55,7 @@ use std::path::Path;
 
 pub use arko_core as core_ffi;
 pub use arko_import as import_ffi;
+use arko_mobile_store::downloads::{self, DownloadRecord, StoredFile};
 use arko_mobile_store::outbox::{self, OutboxAction};
 use arko_omnibox::safety::{self, DisplayUrl, UrlSource, ValidatedUrl};
 use arko_sync_core::phrase;
@@ -78,13 +84,15 @@ pub use crate::core::{
 };
 pub use crate::error::{CoreError, CoreResult, InvalidReason, StorageCode, SyncCode};
 pub use crate::events::{CoreEvent, EventStream};
+pub use crate::exit_clear::{ClearOnExit, ExitClearAttempt};
 pub use crate::features::{
     MobileFeatureArea, MobileFeatureInfo, MobileFeatureSupport, MobilePlatform,
     is_mobile_feature_available, mobile_features_for,
 };
 pub use crate::flight::FlightSample;
 pub use crate::groups::TabGroups;
-pub use crate::library::{BookmarkAdded, SettingEntry, Settings, Space};
+pub use crate::icon_face::{IconFace, icon_face};
+pub use crate::library::{BookmarkAdded, GonePages, SettingEntry, Settings, Space};
 pub use crate::logging::{CoreLogger, LogLevel, clear_logger, set_logger};
 pub use crate::omnibox::{
     CustomEngine, EngineInfo, InputKind, Omnibox, RemoteSite, RemoteSuggestions, SearchConfig,
@@ -94,8 +102,8 @@ pub use crate::site_searches::{SearchScopeInfo, SearchScopeKind, SiteSearchInfo,
 pub use crate::sync::{
     CachedSyncView, LocalStore, LocalStoreError, SyncAttention, SyncCycle, SyncFolder,
     SyncFolderError, SyncSearch, SyncSession, SyncSnapshot, SyncStart, SyncStarted, SyncView,
-    sync_check_folder, sync_entropy_of, sync_folder_at, sync_generate_entropy, sync_new_device_id,
-    sync_phrase_of, sync_prepare_fresh, sync_store_at,
+    sync_check_folder, sync_entropy_of, sync_folder_at, sync_generate_entropy, sync_material_of,
+    sync_new_device_id, sync_phrase_of, sync_prepare_fresh, sync_store_at,
 };
 pub use crate::ux::{
     BarFoldInput, BarFoldPolicy, BarGestureKind, BarPresentation, BarSurfaceState, PagerConfig,
@@ -135,8 +143,30 @@ pub fn display_url(url: String) -> DisplayUrl {
 
 #[uniffi::export]
 #[must_use]
+pub fn readable_url(url: String) -> String {
+    arko_omnibox::readable::readable_url(&url)
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn shared_app_icon(url: String) -> Option<String> {
+    arko_browsing_core::shared_hosts::app_icon(&url).map(str::to_owned)
+}
+
+#[uniffi::export]
+#[must_use]
 pub fn clean_file_name(name: String) -> String {
     safety::clean_file_name(&name)
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn saved_file(
+    record: DownloadRecord,
+    listed: Vec<DownloadRecord>,
+    files: Vec<StoredFile>,
+) -> Option<u32> {
+    downloads::saved_file(&record, &listed, &files)
 }
 
 #[uniffi::export]
@@ -147,8 +177,20 @@ pub fn shown_file_name(name: String) -> String {
 
 #[uniffi::export]
 #[must_use]
+pub fn markdown_link(title: String, url: String) -> String {
+    arko_omnibox::copied_link::markdown_link(&title, &url)
+}
+
+#[uniffi::export]
+#[must_use]
 pub fn clean_title(title: String) -> String {
     safety::clean_title(&title)
+}
+
+#[uniffi::export]
+#[must_use]
+pub fn clean_url(url: String) -> String {
+    arko_omnibox::url::clean_url(&url)
 }
 
 #[uniffi::export]
@@ -195,6 +237,10 @@ mod browsing_tests;
 #[cfg(test)]
 mod delivery_tests;
 #[cfg(test)]
+mod exit_clear_tests;
+#[cfg(test)]
 mod library_tests;
+#[cfg(test)]
+mod main_thread_tests;
 #[cfg(test)]
 mod tests;

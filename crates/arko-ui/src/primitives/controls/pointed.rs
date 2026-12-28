@@ -17,7 +17,7 @@ pub const ARROW_WIDTH: f32 = 20.0;
 pub const ARROW_HEIGHT: f32 = 9.0;
 
 pub fn popover_arrow_x(target: f32, width: f32, arrow_width: f32) -> f32 {
-    let inset = radius::card() + arrow_width / 2.0;
+    let inset = radius::card() + arrow_width / 2.0 + 2.0 * POPOVER_BORDER;
     if width <= 2.0 * inset {
         return width / 2.0;
     }

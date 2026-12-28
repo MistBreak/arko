@@ -3,8 +3,19 @@ pub mod area;
 pub mod claims;
 pub mod extract;
 mod homes;
+mod ids;
+#[cfg(test)]
+mod old_key_tests;
 pub mod open_tabs;
+mod removed_pins;
+mod shared_key;
+#[cfg(test)]
+mod shared_key_tests;
 pub mod small;
+mod told_pages;
+mod tree;
+#[cfg(test)]
+mod unsent_move_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -243,6 +254,10 @@ pub fn anchor_in(value: Option<&Value>) -> Option<Option<String>> {
 }
 
 pub fn synced_home(value: Option<&Value>) -> Option<String> {
+    offered_home(value).filter(|home| homes::is_syncable(home))
+}
+
+fn offered_home(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
         .filter(|s| !arko_state::tabs::is_blank_address(s))
@@ -321,6 +336,15 @@ pub fn windows_home_first(s: &BrowserState, home: Option<&WindowId>) -> Vec<Arc<
             .collect(),
         None => all,
     }
+}
+
+fn keys_in_use(s: &BrowserState) -> HashSet<String> {
+    let mut keys: HashSet<String> = s.tabs.keys().map(|k| k.to_string()).collect();
+    keys.extend(s.tabs.values().map(|t| t.pin_key().to_owned()));
+    for park in s.persisted.parked_pins.values() {
+        keys.extend(park.tabs.iter().map(|p| p.id.clone()));
+    }
+    keys
 }
 
 pub fn choices(s: &BrowserState, profile: &ProfileId) -> Map<String, Value> {
@@ -402,6 +426,21 @@ pub(super) fn tab_mut<'a>(
     Arc::make_mut(&mut s.tabs).get_mut(id).map(Arc::make_mut)
 }
 
+fn unpin(s: &mut BrowserState, gone: &IndexSet<String>) {
+    if gone.is_empty() {
+        return;
+    }
+    for id in gone {
+        if let Some(tab) = tab_mut(s, id) {
+            tab.pin = None;
+            tab.pinned_url = None;
+            tab.pin_key = None;
+        }
+    }
+    let gone = gone.iter().map(arko_state::TabId::new).collect();
+    s.groups = Arc::new(arko_state::groups::leave_groups(&s.groups, &gone));
+}
+
 pub fn new_tab_id() -> arko_state::TabId {
     arko_state::TabId::new(format!("tab-{}", uuid::Uuid::new_v4().simple()))
 }
@@ -433,6 +472,7 @@ impl Adapter for PinnedAdapter {
         let before = self.cx.host.state();
         let ok = apply::apply_pinned(&self.cx, &self.profile, visible, changed, records);
         let after = self.cx.host.state();
+        removed_pins::note_removals_that_arrived(&self.cx, &self.profile, &before, &after);
         open_tabs::note_pin_pages(&self.cx, &self.profile, &before, &after);
         ok
     }

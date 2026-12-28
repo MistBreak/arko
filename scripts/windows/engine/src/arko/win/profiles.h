@@ -1,6 +1,7 @@
 #ifndef ARKO_WIN_PROFILES_H_
 #define ARKO_WIN_PROFILES_H_
 
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -39,6 +40,7 @@ std::string NameOfProfile(Profile* profile);
 std::string NameOfProfilePath(const base::FilePath& path);
 
 arko::desktop::ProfileDirectoryFn ProfileDirectoryMapping();
+std::optional<std::string> DirectoryOfAppFolder(std::string_view folder);
 
 arko::desktop::ProfileDisplayNameFn ProfileDisplayNames();
 

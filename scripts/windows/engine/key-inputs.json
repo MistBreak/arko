@@ -19,7 +19,7 @@
     "engine/ardiacore/src/ardia/core/ac_content_hooks.h",
     "engine/ardiacore/src/ardia/core/ac_host_visibility.h",
     "engine/ardiacore/src/ardia/core/ac_windowless_page.h",
-    "engine/ardiacore/src/ardia/core/arko_page_snapshot.h",
+    "engine/ardiacore/src/ardia/core/ardia_page_snapshot.h",
     "engine/ardiacore/src/ardia/core/ac_launch_switches.cc",
     "engine/ardiacore/src/ardia/core/ac_launch_switches.h",
     "engine/ardiacore-linux/src/ardia/linux/ac_linux_document_reducer.cc",
@@ -49,7 +49,7 @@
     "engine/ardiacore-linux/src/ardia/linux/ac_linux_content_hooks.h"
   ],
   "resource_lists": [
-    "engine/patches/build/arko_resources.txt",
+    "engine/patches/build/ardia_resources.txt",
     "scripts/windows/engine/arko_resources_win.txt"
   ],
   "excluded": [

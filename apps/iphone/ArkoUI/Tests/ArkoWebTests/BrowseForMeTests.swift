@@ -1,3 +1,4 @@
+import ArkoTestSupport
 import Foundation
 import Testing
 @testable import ArkoWeb
@@ -59,7 +60,7 @@ import Testing
   }
 
   @Test func `summaries stay off until Pinch to Summarize is turned on`() throws {
-    let defaults = try #require(UserDefaults(suiteName: "summaries-\(UUID().uuidString)"))
+    let defaults = ScratchDefaults()
     let summarizer = OnDeviceSummarizer(defaults: defaults)
     #expect(summarizer.availability() == .turnedOff)
     defaults.set(true, forKey: "pageSummaries.enabled")

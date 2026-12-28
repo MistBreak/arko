@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -8,10 +9,11 @@ use serde::{Deserialize, Serialize};
 use super::capabilities::Capability;
 pub use super::grant_set::{Activation, Grant, GrantSet};
 use super::manifest::ManifestV3;
+use crate::state_files::{self, Saved};
 
 pub const GRANTS_FOLDER: &str = "PluginsV3";
 pub const GRANTS_FILE: &str = "grants.json";
-pub const MAX_GRANTS_BYTES: u64 = 512 * 1024;
+pub const MAX_GRANTS_BYTES: usize = 512 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Grants {
@@ -114,11 +116,40 @@ struct Stored {
     plugins: BTreeMap<String, Grants>,
 }
 
+#[derive(Default)]
+struct Loaded {
+    plugins: BTreeMap<String, Grants>,
+    damaged_on_disk: bool,
+}
+
+impl Loaded {
+    fn read(path: &Path) -> Result<Self, String> {
+        let saved =
+            state_files::read_saved_object::<Stored>(path, MAX_GRANTS_BYTES).map_err(|error| {
+                format!("Arko couldn't read plugin access, so nothing was changed: {error}")
+            })?;
+        let damaged_on_disk = saved == Saved::Damaged;
+        let plugins = match saved {
+            Saved::Good(stored) => stored.plugins,
+            Saved::Missing | Saved::Damaged => BTreeMap::new(),
+        };
+        Ok(Loaded {
+            plugins: plugins
+                .into_iter()
+                .filter(|(id, _)| super::manifest::valid_id(id))
+                .collect(),
+            damaged_on_disk,
+        })
+    }
+}
+
 pub struct GrantBook {
     bundled: Option<(String, Grants)>,
     path: Option<PathBuf>,
-    plugins: BTreeMap<String, Grants>,
+    loaded: OnceCell<Loaded>,
     landed: u64,
+    #[cfg(test)]
+    reads_to_refuse: std::cell::Cell<u32>,
 }
 
 impl GrantBook {
@@ -126,27 +157,70 @@ impl GrantBook {
         GrantBook {
             bundled: None,
             path: None,
-            plugins: BTreeMap::new(),
+            loaded: OnceCell::from(Loaded::default()),
             landed: 0,
+            #[cfg(test)]
+            reads_to_refuse: Default::default(),
         }
     }
 
     pub fn load(data_dir: &Path) -> Self {
         let path = data_dir.join(GRANTS_FOLDER).join(GRANTS_FILE);
-        let plugins = crate::plugins::folders::read_regular_capped(&path, MAX_GRANTS_BYTES)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Stored>(&text).ok())
-            .map(|stored| stored.plugins)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(id, _)| super::manifest::valid_id(id))
-            .collect();
+        let loaded = OnceCell::new();
+        match Loaded::read(&path) {
+            Ok(read) => {
+                if read.damaged_on_disk {
+                    log::warn!(target: "arko_app::plugins::v3", "plugin access was damaged, so every plugin stays off until it's turned on again");
+                }
+                loaded.get_or_init(|| read);
+            }
+            Err(problem) => log::warn!(target: "arko_app::plugins::v3", "{problem}"),
+        }
         GrantBook {
             bundled: None,
             path: Some(path),
-            plugins,
+            loaded,
             landed: 0,
+            #[cfg(test)]
+            reads_to_refuse: Default::default(),
         }
+    }
+
+    fn loaded(&self) -> Result<&Loaded, String> {
+        if let Some(loaded) = self.loaded.get() {
+            return Ok(loaded);
+        }
+        #[cfg(test)]
+        if self.reads_to_refuse.get() > 0 {
+            self.reads_to_refuse.set(self.reads_to_refuse.get() - 1);
+            return Err("refused by the test".into());
+        }
+        let loaded = match &self.path {
+            Some(path) => Loaded::read(path)?,
+            None => Loaded::default(),
+        };
+        Ok(self.loaded.get_or_init(|| loaded))
+    }
+
+    fn loaded_mut(&mut self) -> Result<&mut Loaded, String> {
+        self.loaded()?;
+        self.loaded
+            .get_mut()
+            .ok_or_else(|| "Arko couldn't read plugin access".to_owned())
+    }
+
+    pub fn retry_failed_read(&self) {
+        if let Err(problem) = self.loaded() {
+            log::warn!(target: "arko_app::plugins::v3", "{problem}");
+        }
+    }
+
+    pub fn lost_earlier_choices(&self) -> bool {
+        self.loaded().map_or(true, |loaded| loaded.damaged_on_disk)
+            || self
+                .path
+                .as_deref()
+                .is_some_and(|path| !state_files::kept_aside(path).is_empty())
     }
 
     pub fn landed(&self) -> u64 {
@@ -161,10 +235,13 @@ impl GrantBook {
     }
 
     pub fn get(&self, id: &str) -> Option<&Grants> {
-        self.plugins.get(id).or_else(|| {
-            let (name, grants) = self.bundled.as_ref()?;
-            (name == id).then_some(grants)
-        })
+        self.loaded
+            .get()
+            .and_then(|loaded| loaded.plugins.get(id))
+            .or_else(|| {
+                let (name, grants) = self.bundled.as_ref()?;
+                (name == id).then_some(grants)
+            })
     }
 
     pub fn set(
@@ -184,14 +261,14 @@ impl GrantBook {
 
     pub fn turn_on_with_access(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
         let grants = Grants::all_access(manifest.capability_hash(), Activation::Enabled);
-        if self.plugins.get(&manifest.id) == Some(&grants) {
+        if self.loaded()?.plugins.get(&manifest.id) == Some(&grants) {
             return Ok(false);
         }
         self.commit(&manifest.id, grants, true)
     }
 
     pub fn refresh_official_approved(&mut self, manifest: &ManifestV3) -> Result<bool, String> {
-        let Some(mut grants) = self.plugins.get(&manifest.id).cloned() else {
+        let Some(mut grants) = self.loaded()?.plugins.get(&manifest.id).cloned() else {
             return Ok(false);
         };
         if !grants.is_enabled() {
@@ -216,7 +293,7 @@ impl GrantBook {
             Activation::Enabled
         };
         let grants = Grants::all_access(manifest.capability_hash(), activation);
-        if self.plugins.get(&manifest.id) == Some(&grants) {
+        if self.loaded()?.plugins.get(&manifest.id) == Some(&grants) {
             return Ok(false);
         }
         self.commit(&manifest.id, grants, true)
@@ -236,6 +313,7 @@ impl GrantBook {
     }
 
     pub fn turn_off(&mut self, id: &str) -> Result<bool, String> {
+        let _ = self.loaded()?;
         let Some(mut grants) = self.get(id).cloned() else {
             return Ok(false);
         };
@@ -247,13 +325,14 @@ impl GrantBook {
     }
 
     fn commit(&mut self, id: &str, grants: Grants, widens: bool) -> Result<bool, String> {
-        let previous = self.plugins.insert(id.to_owned(), grants);
+        let previous = self.loaded_mut()?.plugins.insert(id.to_owned(), grants);
         match self.save() {
             Ok(()) => Ok(true),
             Err(problem) if widens => {
+                let plugins = &mut self.loaded_mut()?.plugins;
                 match previous {
-                    Some(previous) => self.plugins.insert(id.to_owned(), previous),
-                    None => self.plugins.remove(id),
+                    Some(previous) => plugins.insert(id.to_owned(), previous),
+                    None => plugins.remove(id),
                 };
                 Err(problem)
             }
@@ -262,19 +341,22 @@ impl GrantBook {
     }
 
     pub fn forget(&mut self, id: &str) -> Result<(), String> {
-        if self.plugins.remove(id).is_some() {
+        if self.loaded_mut()?.plugins.remove(id).is_some() {
             self.save()?;
         }
         Ok(())
     }
 
     fn save(&mut self) -> Result<(), String> {
-        let Some(path) = self.path.as_ref() else {
+        let Some(path) = self.path.clone() else {
             self.landed += 1;
             return Ok(());
         };
-        let mut plugins = self.plugins.clone();
-        if let Some((id, _)) = &self.bundled
+        let path = path.as_path();
+        let bundled_id = self.bundled.as_ref().map(|(id, _)| id.clone());
+        let loaded = self.loaded_mut()?;
+        let mut plugins = loaded.plugins.clone();
+        if let Some(id) = &bundled_id
             && plugins.get(id).is_some_and(Grants::is_enabled)
         {
             plugins.remove(id);
@@ -283,8 +365,16 @@ impl GrantBook {
             version: 1,
             plugins,
         };
-        let written = serde_json::to_vec_pretty(&stored)
-            .map_err(std::io::Error::other)
+        let kept = if loaded.damaged_on_disk {
+            state_files::keep_aside(path).map_err(std::io::Error::other)
+        } else {
+            Ok(())
+        };
+        if kept.is_ok() {
+            loaded.damaged_on_disk = false;
+        }
+        let written = kept
+            .and_then(|()| serde_json::to_vec_pretty(&stored).map_err(std::io::Error::other))
             .and_then(|bytes| {
                 arko_fs::durable::replace(
                     path,
@@ -654,6 +744,130 @@ mod tests {
         let again = GrantBook::load(dir.path());
         let now = effective(&declared, again.get("p").unwrap());
         assert!(now.enabled && now.private_windows && now.subprocesses);
+    }
+
+    fn grants_file(data: &Path) -> PathBuf {
+        data.join(GRANTS_FOLDER).join(GRANTS_FILE)
+    }
+
+    #[test]
+    fn a_damaged_access_file_is_kept_aside_and_never_brings_back_removed_access() {
+        let first = manifest("{}");
+        let other = parse(r#"{"manifest":3,"id":"q","name":"Q","main":"m.ts"}"#).unwrap();
+        for damage in [
+            &br#"{"version": 1, "plug"#[..],
+            b"\xff\x00garbage",
+            b"[]",
+            b"",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = grants_file(dir.path());
+            let mut book = GrantBook::load(dir.path());
+            book.turn_on_with_access(&first).unwrap();
+            book.turn_off("p").unwrap();
+            let backup = std::fs::read(arko_fs::durable::backup_path(&file).unwrap()).unwrap();
+            let earlier: Stored = serde_json::from_slice(&backup).unwrap();
+            assert!(
+                earlier.plugins["p"].is_enabled(),
+                "the backup still says on, so it can't be restored"
+            );
+            std::fs::write(&file, damage).unwrap();
+
+            let mut book = GrantBook::load(dir.path());
+            assert!(book.get("p").is_none());
+            assert!(book.lost_earlier_choices());
+            book.turn_on_with_access(&other).unwrap();
+            let copies = state_files::kept_aside(&file);
+            assert_eq!(copies.len(), 1);
+            assert_eq!(std::fs::read(&copies[0]).unwrap(), damage);
+
+            let next = GrantBook::load(dir.path());
+            assert!(next.get("p").is_none() && next.get("q").unwrap().is_enabled());
+            assert!(next.lost_earlier_choices(), "the next launch still knows");
+        }
+    }
+
+    #[test]
+    fn an_earlier_approval_never_turns_a_plugin_back_on_after_its_access_was_lost() {
+        use super::super::migrate::{LegacyApproval, Migration, carry_over};
+        let declared = manifest("{}");
+        let other = parse(r#"{"manifest":3,"id":"q","name":"Q","main":"m.ts"}"#).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = GrantBook::load(dir.path());
+        book.turn_on_with_access(&declared).unwrap();
+        book.turn_off("p").unwrap();
+        std::fs::write(grants_file(dir.path()), b"{\"version").unwrap();
+        let mut book = GrantBook::load(dir.path());
+        for _ in 0..2 {
+            assert_eq!(
+                carry_over(&mut book, &declared, true, LegacyApproval::Approved),
+                Ok(Migration::NotApproved)
+            );
+            assert!(book.get("p").is_none());
+            book.turn_on_with_access(&other).unwrap();
+            book = GrantBook::load(dir.path());
+        }
+    }
+
+    #[test]
+    fn a_read_error_refuses_changes_and_a_later_good_read_finds_every_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let declared = manifest("{}");
+        let other = parse(r#"{"manifest":3,"id":"q","name":"Q","main":"m.ts"}"#).unwrap();
+        GrantBook::load(dir.path())
+            .turn_on_with_access(&declared)
+            .unwrap();
+        let file = grants_file(dir.path());
+        let away = dir.path().join("away");
+        std::fs::rename(&file, &away).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let mut book = GrantBook::load(dir.path());
+        assert!(book.get("p").is_none() && book.lost_earlier_choices());
+        let refused = book.turn_on_with_access(&other).unwrap_err();
+        assert!(refused.contains("nothing was changed"), "{refused}");
+        assert!(book.turn_off("p").is_err());
+        assert!(book.forget("p").is_err());
+        assert_eq!(book.landed(), 0);
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+        assert!(book.get("p").is_none(), "a lookup never reads the file");
+        book.retry_failed_read();
+        assert!(book.get("p").unwrap().is_enabled());
+        assert!(!book.lost_earlier_choices());
+        book.turn_on_with_access(&other).unwrap();
+        let again = GrantBook::load(dir.path());
+        assert!(again.get("p").is_some() && again.get("q").is_some());
+        assert!(state_files::kept_aside(&file).is_empty());
+    }
+
+    #[test]
+    fn a_read_that_fails_once_never_turns_a_plugin_back_on() {
+        use super::super::migrate::{LegacyApproval, Migration, carry_over};
+        let declared = manifest("{}");
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = GrantBook::load(dir.path());
+        book.turn_on_with_access(&declared).unwrap();
+        book.turn_off("p").unwrap();
+        for refused in 1..4 {
+            let mut book = GrantBook::load(dir.path());
+            book.loaded = OnceCell::new();
+            book.reads_to_refuse.set(refused);
+            let moved = carry_over(&mut book, &declared, true, LegacyApproval::Approved);
+            assert_ne!(moved, Ok(Migration::Migrated), "{refused} refused");
+            assert!(!GrantBook::load(dir.path()).get("p").unwrap().is_enabled());
+        }
+    }
+
+    #[test]
+    fn a_missing_access_file_starts_empty_and_still_takes_an_earlier_approval() {
+        use super::super::migrate::{LegacyApproval, Migration, carry_over};
+        let dir = tempfile::tempdir().unwrap();
+        let mut book = GrantBook::load(dir.path());
+        assert!(!book.lost_earlier_choices());
+        assert_eq!(
+            carry_over(&mut book, &manifest("{}"), true, LegacyApproval::Approved),
+            Ok(Migration::Migrated)
+        );
     }
 
     #[test]

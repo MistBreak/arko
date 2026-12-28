@@ -4,6 +4,10 @@ use std::mem::{offset_of, size_of};
 use crate::abi::{AcEngineDispatch, AcEngineReply, AcEngineSetEventSink};
 use crate::error::{EngineError, EngineResult};
 
+mod platform;
+
+pub use platform::ARKO_APP_LIBRARY_NAME;
+
 pub const ARKO_ENGINE_API_VERSION: u32 = 2;
 pub const ARKO_ENGINE_API_MIN_VERSION: u32 = 1;
 pub const ARKO_ENGINE_API_V1_SIZE: usize = offset_of!(ArkoEngineApi, post_task);
@@ -33,11 +37,6 @@ pub const ARKO_APP_PRE_TRANSLATE_MESSAGE_SYMBOL: &str = "ArkoAppPreTranslateMess
 pub const ARKO_APP_STOP_SYMBOL: &str = "ArkoAppStop";
 pub const ARKO_APP_START_FAILURE_SYMBOL: &str = "ArkoAppStartFailure";
 pub const ARKO_APP_START_FAILURE_TEXT_SYMBOL: &str = "ArkoAppStartFailureText";
-
-#[cfg(windows)]
-pub const ARKO_APP_LIBRARY_NAME: &str = "ArkoApp.dll";
-#[cfg(not(windows))]
-pub const ARKO_APP_LIBRARY_NAME: &str = "libarko_app.so";
 
 pub const UNSUPPORTED_REPLY: &str = "unsupported";
 pub const LEGACY_UNSUPPORTED_REPLIES: [&str; 4] = [

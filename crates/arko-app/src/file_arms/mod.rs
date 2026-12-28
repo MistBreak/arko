@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use arko_state::BrowserState;
 use arko_state::downloads::{Download, DownloadState};
+use arko_state::platform::PlatformProfile;
 use arko_telemetry::Consent;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -33,7 +34,9 @@ pub const UNSUPPORTED: &str =
     "Answering file panels for the arko command needs Arko on macOS for now.";
 
 pub fn supported() -> bool {
-    arko_platform::OsKind::current().is_mac()
+    PlatformProfile::current()
+        .capabilities
+        .answers_file_panels()
 }
 
 pub fn now_seconds() -> f64 {

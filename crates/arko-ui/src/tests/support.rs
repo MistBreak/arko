@@ -28,6 +28,14 @@ pub fn chord(keys: &str) -> String {
     chord_on(arko_state::shortcuts::Platform::current(), keys)
 }
 
+pub fn split_enter(platform: arko_state::shortcuts::Platform) -> &'static str {
+    if platform.is_mac() {
+        "alt-enter"
+    } else {
+        "alt-shift-enter"
+    }
+}
+
 pub fn chord_on(platform: arko_state::shortcuts::Platform, keys: &str) -> String {
     if platform.is_mac() {
         return keys.to_owned();
@@ -246,7 +254,7 @@ impl Browser {
         Self::show(cx, host, self.window)
     }
 
-    pub(super) fn show(
+    pub(crate) fn show(
         cx: &mut TestAppContext,
         host: Arc<MockUiHost>,
         window: WindowId,
@@ -738,6 +746,24 @@ impl Browser {
         visual.run_until_parked();
     }
 
+    pub fn rapid_click_at(&self, cx: &mut TestAppContext, at: gpui::Point<Pixels>) {
+        let mut visual = self.visual(cx);
+        visual.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        visual.simulate_event(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 2,
+        });
+        visual.run_until_parked();
+    }
+
     pub fn hold_makes(&self, cx: &mut TestAppContext, value: &str) {
         self.act(
             cx,
@@ -747,6 +773,12 @@ impl Browser {
             },
         );
         self.redraw(cx);
+    }
+
+    pub fn next_frame(&self, cx: &mut TestAppContext) -> usize {
+        cx.in_window(self.handle.into(), |_, window, cx| {
+            window.simulate_next_frame(cx)
+        })
     }
 
     pub fn redraw(&self, cx: &mut TestAppContext) {

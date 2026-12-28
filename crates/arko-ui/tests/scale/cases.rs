@@ -659,9 +659,8 @@ mod mac {
 
     fn peek_strip(run: &mut Run, out: &mut Vec<Interaction>, suffix: &str) {
         for n in 0..2 {
-            use arko_ui::sidebar::tab_strip::{
-                PEEK_CLOSE_DEBOUNCE, PEEK_HEIGHT, PEEK_IN, PEEK_OUT,
-            };
+            use arko_ui::sidebar::tab_strip::{PEEK_CLOSE_DEBOUNCE, PEEK_IN, PEEK_OUT};
+            use arko_ui::window::layout::STRIP_PEEK_HEIGHT;
             let at_least = |motion: Duration| (motion.as_micros() / FRAME.as_micros()) as usize;
             let closed = run.demand().layout_nodes_last_frame;
             let reveal = run.point_at_top(STRIP_PEEK_EDGE_Y, Duration::from_secs(2));
@@ -678,7 +677,7 @@ mod mac {
                 PEEK_IN.as_millis()
             );
             let peek_top = f32::from(arko_theme::layout::PAGE_FRAME_DEFAULT);
-            run.point_at_top(peek_top + PEEK_HEIGHT / 2.0, Duration::ZERO);
+            run.point_at_top(peek_top + STRIP_PEEK_HEIGHT / 2.0, Duration::ZERO);
             run.settle();
             let hide = run.point_at_top(STRIP_PEEK_AWAY_Y, Duration::from_secs(2));
             run.settle();

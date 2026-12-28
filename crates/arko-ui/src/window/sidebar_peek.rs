@@ -19,7 +19,7 @@ pub(crate) struct SidebarEdge {
     pub(crate) peek: EdgePeek,
     sent: Option<SidebarEdgeWatch>,
     sink: SidebarEdgeSink,
-    timer: Option<Task<()>>,
+    pub(super) timer: Option<Task<()>>,
     full_screen_peek_at: Option<Instant>,
     pub(crate) empty: EmptyWindowPeek,
     _events: Task<()>,
@@ -33,13 +33,11 @@ impl SidebarEdge {
             let _ = sender.unbounded_send(event);
         });
         let events = cx.spawn_in(window, async move |view, cx| {
+            let mut missed_one = false;
             while let Some(event) = receiver.next().await {
-                if view
-                    .update_in(cx, |view, window, cx| {
-                        view.native_sidebar_edge(event, window, cx)
-                    })
-                    .is_err()
-                {
+                if !crate::store_link::deliver(&view, cx, &mut missed_one, |view, window, cx| {
+                    view.native_sidebar_edge(event, window, cx)
+                }) {
                     break;
                 }
             }
@@ -73,6 +71,7 @@ pub(crate) struct EmptyWindowPeek {
     seen: Option<bool>,
     pub(crate) shown: bool,
     asked: bool,
+    pub(super) pressed_away: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,13 +172,15 @@ impl BrowserWindowView {
         let chrome = self.state.window(id).map(|w| &w.chrome);
         let popover = chrome.and_then(|c| c.popover.as_ref());
         let field_in_sidebar = self.state.effective_layout(id) == EffectiveLayout::ArcSidebar;
+        let downloads_in_peek = self.state.effective_layout(id) != EffectiveLayout::Sidebar;
         PeekHolders {
             menu: self.ui.menu.is_some(),
             rename: self.ui.rename.is_some(),
             icon_picker: crate::sidebar::icon_picker::is_open(id),
             resize: self.ui.sidebar_drag.is_some(),
-            downloads: chrome.is_some_and(|c| c.downloads_open)
-                || matches!(popover, Some(Popover::Downloads)),
+            downloads: downloads_in_peek
+                && (chrome.is_some_and(|c| c.downloads_open)
+                    || matches!(popover, Some(Popover::Downloads))),
             popover: field_in_sidebar
                 && popover.is_some_and(|p| !matches!(p, Popover::Downloads | Popover::History)),
             history_menu: field_in_sidebar
@@ -191,7 +192,11 @@ impl BrowserWindowView {
         self.sidebar_edge.peek.pointer_at_edge()
             || self.ui.peek_hover
             || self.sidebar_edge.empty.shown
-            || (self.panel.is_open() && self.panel.variant == crate::omnibox::Variant::Dropdown)
+            || self.sidebar_peek_in_use(window)
+    }
+
+    pub(super) fn sidebar_peek_in_use(&self, window: &Window) -> bool {
+        (self.panel.is_open() && self.panel.variant == crate::omnibox::Variant::Dropdown)
             || crate::sidebar::hover_card::pointer_on_card(
                 self.window_id.as_str(),
                 window.mouse_position(),
@@ -508,6 +513,7 @@ impl BrowserWindowView {
             self.sidebar_edge.peek.strip_over,
             !self.sidebar_edge.peek.arm.armed || self.sidebar_edge.peek.dwelling(),
             over_page,
+            self.sidebar_edge.empty.shown && holding,
         ))
     }
 

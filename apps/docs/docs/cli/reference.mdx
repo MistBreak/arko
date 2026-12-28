@@ -11,6 +11,8 @@ order: 7
 
 This reference covers Command Line 0.11.0. Run `arko --version` to check your installed version.
 
+On Linux, the default config folder of this version is `~/.config/arko/config`, not `~/.config/arko`. See [Config and themes](/config#the-config-folder).
+
 Run `arko --help-all` or `arko browse --help-all` for the full command lists. Use `arko <command> --help` or `arko browse <command> --help` for individual commands.
 
 ## arko
@@ -1264,6 +1266,8 @@ arko tabs unmute [--data-dir DIR] [--json] ID [ID ...]
 ### arko tabs sleep
 
 Puts tabs to sleep: pinned ones unload, others are discarded. Never the tab a window shows.
+
+An unpinned tab that is in use stays awake, for example one you typed in, one playing sound or one with a live connection. The command still exits `0`, and prints `refused` for that tab instead of `asleep` (in `outcomes` with `--json`).
 
 ```text
 arko tabs sleep [--data-dir DIR] [--json] ID [ID ...]

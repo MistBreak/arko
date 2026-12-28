@@ -13,23 +13,29 @@ or base directory instead.
 
 Each `chromium` line must apply with `git apply` and its exact context: a hunk that would need fuzz fails, naming the
 patch, its series line, the file and the hunk. Each `layer` line runs its apply.sh on the scratch copy. A file a patch
-changes that the archive lacks means the archive predates that patch: re-run series-base-pack.py on the builder.
+changes that the archive lacks means the archive predates that patch: pin the pristine file for that archive in
+scripts/engine/series-extensions.tsv, which is staged from Chromium's tag, or re-run series-base-pack.py on the builder.
 When a step fails, each hunk is checked alone against the file before the step, at its header's old-file line, so the
 lines its earlier hunks add or remove never show as an offset; a hunk that lands elsewhere is listed as an offset.
 
 A hunk that lands at an offset from the line its header gives fails when it does so on every platform checked that
 applies the patch (a patch for both platforms can sit exactly on only one when platform-only steps shift its file).
 With --offsets warn that holds only for the patches --strict names or that changed since --strict-since REF (git diff
-REF HEAD), so a patch a pull request edits must land exactly while the others are listed. --refresh-offsets rewrites
-those hunks' headers in place, nothing else; it needs --platform all.
+REF HEAD), so a patch a pull request edits must land exactly while the others are listed. An unedited patch fails too
+when its hunk landed exactly at REF and no longer does: REF's own checker says so in a temporary copy of it.
+--refresh-offsets rewrites those hunks' headers in place, nothing else; it needs --platform all.
 
 Exit 0: every step applies strictly. 1: a step doesn't. 2: the base is missing, stale or invalid.
 """
 
 import argparse
 import contextlib
+import functools
+import hashlib
 import http.client
+import importlib
 import io
+import json
 import os
 import pathlib
 import re
@@ -39,16 +45,19 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import series_base  # noqa: E402
 
+packer = importlib.import_module("series-base-pack")
+
 DEFAULT_REPO = os.environ.get("ARKO_SERIES_BASE_REPO", "MistBreak/arko")
 REPACK = "re-run scripts/engine/series-base-pack.py on the builder (spec/engine/build.md, \"The series base archive\")"
-FETCH_ATTEMPTS = 4
-FETCH_BACKOFF_BASE = 1.0
-FETCH_BACKOFF_CAP = 15.0
+FETCH_ATTEMPTS = 7
+FETCH_BACKOFF_BASE = 2.0
+FETCH_BACKOFF_CAP = 60.0
 FETCH_RETRY_CODES = {408, 429}
 SLEEP = time.sleep
 
@@ -175,7 +184,7 @@ def missing_from_base(steps, present):
 
 
 def missing_messages(missing):
-    return [f"error: {path} (changed by {step}) isn't in the series base: {REPACK}" for path, step in sorted(missing.items())]
+    return [f"error: {path} (changed by {step}) isn't in the series base: pin it in scripts/engine/series-extensions.tsv, or {REPACK}" for path, step in sorted(missing.items())]
 
 
 def check_tree(steps, tree, env=None, report=print):
@@ -233,6 +242,63 @@ def changed_patches(ref, repo=series_base.REPO):
     return {line[len(prefix):] for line in result.stdout.splitlines() if line.startswith(prefix)}
 
 
+def offset_hunks(output):
+    patch, found = None, set()
+    for line in output.splitlines():
+        named = re.match(r"^FAIL offset (.+)$", line)
+        hunk = re.match(r"^ {7}(.+) hunk #(\d+) lands at an offset on ", line)
+        if named:
+            patch = named.group(1)
+        elif hunk and patch:
+            found.add((patch, hunk.group(1), int(hunk.group(2))))
+        else:
+            patch = None
+    return found
+
+
+def export_series(ref, scratch, repo=series_base.REPO):
+    def run(*command):
+        made = subprocess.run(command, capture_output=True, text=True)
+        if made.returncode:
+            raise series_base.Problem(f"couldn't export {ref}: {made.stderr.strip()}")
+        return made.stdout
+
+    tracked = dict.fromkeys(run("git", "-C", str(repo), "ls-tree", "-r", "--name-only", ref).splitlines())
+    paths = ["engine", "scripts/engine"]
+    for listed in tracked:
+        if re.fullmatch(r"engine/[^/]+/copies\.tsv", listed):
+            sources = [line.split("\t")[0] for line in run("git", "-C", str(repo), "show", f"{ref}:{listed}").splitlines()]
+            paths += [source for source in sources if source in tracked and not source.startswith("engine/")]
+    packed = os.path.join(scratch, "ref.tar")
+    run("git", "-C", str(repo), "archive", "--format=tar", "-o", packed, ref, *dict.fromkeys(paths))
+    run("tar", "-xf", packed, "-C", scratch)
+
+
+def offsets_at(ref, options, repo=series_base.REPO):
+    with tempfile.TemporaryDirectory(prefix="ac-series-since-") as scratch:
+        export_series(ref, scratch, repo)
+        result = subprocess.run([sys.executable, "-B", os.path.join(scratch, "scripts/engine/series-zero-fuzz.py"), *options],
+                                capture_output=True, text=True)
+    if result.returncode not in (0, 1, 2) or not result.stdout.startswith("== "):
+        raise series_base.Problem(f"the check of {ref} stopped: {(result.stderr or result.stdout).strip()}")
+    started = re.findall(r"^== (\w+)/", result.stdout, re.M)
+    if started != re.findall(r"^(\w+): all \d+ steps apply with zero fuzz$", result.stdout, re.M):
+        for line in re.findall(r"^(?:error: |STALE BASE|FAIL (?:chromium|layer) ).*(?:\n {7}.*)*", result.stdout, re.M):
+            print(f"{ref}: {line}")
+        if result.stderr:
+            print(f"{ref}: {result.stderr.strip()}")
+        return None
+    return offset_hunks(result.stdout)
+
+
+def split_shifted(warned, before):
+    shifted, known = {}, {}
+    for name, verdict in warned.items():
+        for hunk in verdict:
+            (known if (name, *hunk[:2]) in before else shifted).setdefault(name, []).append(hunk)
+    return shifted, known
+
+
 def copy_capped(source, sink, limit):
     length = source.headers.get("Content-Length") if hasattr(source, "headers") else None
     if length and length.isdigit() and int(length) > limit:
@@ -266,37 +332,47 @@ def is_retryable_fetch_error(error):
 
 
 def fetch(row, cache, repo, sleep=None):
-    os.makedirs(cache, exist_ok=True)
-    path = os.path.join(cache, row["asset"])
-    if os.path.exists(path) and series_base.sha256_file(path) == row["sha256"]:
-        return path
     url = f"https://github.com/{repo}/releases/download/{row['tag']}/{row['asset']}"
+    return fetch_pinned(url, row["asset"], row["sha256"], cache, sleep)
+
+
+def download(url, asset, sink, limit, sleep=None):
     wait = SLEEP if sleep is None else sleep
-    handle, partial = tempfile.mkstemp(prefix=row["asset"] + ".", suffix=".part", dir=cache)
-    os.close(handle)
+    for attempt in range(FETCH_ATTEMPTS):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response:
+                sink.seek(0)
+                sink.truncate()
+                copy_capped(response, sink, limit)
+            return
+        except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as error:
+            if attempt == FETCH_ATTEMPTS - 1 or not is_retryable_fetch_error(error):
+                raise series_base.Problem(f"couldn't download {url}: {error}")
+            delay = fetch_retry_delay(error, attempt)
+            print(f"series-zero-fuzz: retry {attempt + 1}/{FETCH_ATTEMPTS - 1} for {asset} after {error} (sleep {delay:.1f}s)", file=sys.stderr)
+            wait(delay)
+
+
+def fetch_pinned(url, asset, digest, cache, sleep=None):
+    os.makedirs(cache, exist_ok=True)
+    path = os.path.join(cache, asset)
+    if os.path.exists(path) and series_base.sha256_file(path) == digest:
+        return path
+    handle, partial = tempfile.mkstemp(prefix=asset + ".", suffix=".part", dir=cache)
     try:
-        for attempt in range(FETCH_ATTEMPTS):
-            try:
-                with urllib.request.urlopen(url, timeout=120) as response, open(partial, "wb") as sink:
-                    copy_capped(response, sink, series_base.MAX_ARCHIVE_BYTES)
-                break
-            except series_base.Problem:
-                raise
-            except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError) as error:
-                if attempt == FETCH_ATTEMPTS - 1 or not is_retryable_fetch_error(error):
-                    raise series_base.Problem(f"couldn't download {url}: {error}")
-                delay = fetch_retry_delay(error, attempt)
-                print(f"series-zero-fuzz: retry {attempt + 1}/{FETCH_ATTEMPTS - 1} for {row['asset']} after {error} (sleep {delay:.1f}s)", file=sys.stderr)
-                wait(delay)
+        with os.fdopen(handle, "wb") as sink:
+            download(url, asset, sink, series_base.MAX_ARCHIVE_BYTES, sleep)
         series_base.check_archive_size(partial)
         got = series_base.sha256_file(partial)
-        if got != row["sha256"]:
-            raise series_base.Problem(f"{row['asset']} has sha256 {got}, but series-bases.tsv pins {row['sha256']}")
+        if got != digest:
+            raise series_base.Problem(f"{asset} has sha256 {got}, expected {digest}")
         os.replace(partial, path)
         return path
-    except BaseException:
+    except BaseException as error:
         if os.path.exists(partial):
             os.unlink(partial)
+        if isinstance(error, OSError):
+            raise series_base.Problem(f"couldn't cache {asset}: {error}") from error
         raise
 
 
@@ -354,6 +430,99 @@ def tarball_for(tarballs, platform):
     raise series_base.Problem(f"no --tarball for {platform}")
 
 
+def directory_blobs(listing, url):
+    try:
+        entries = json.loads(listing.removeprefix(b")]}'\n"))["entries"]
+        return {entry["name"]: (entry["mode"], entry["id"]) for entry in entries if entry["type"] == "blob"}
+    except (ValueError, TypeError, KeyError) as error:
+        raise series_base.Problem(f"invalid Chromium directory at {url}: {error}") from error
+
+
+@functools.lru_cache(maxsize=None)
+def tag_directory(version, directory, cache):
+    folder = urllib.parse.quote(directory + "/" if directory else "")
+    url = f"{packer.CHROMIUM_REMOTE}/+/refs/tags/{version}/{folder}?format=JSON"
+    kept = pathlib.Path(cache, f"chromium-{version}-{hashlib.sha256(directory.encode()).hexdigest()}.json")
+    with contextlib.suppress(OSError, series_base.Problem):
+        return directory_blobs(kept.read_bytes(), url)
+    data = io.BytesIO()
+    download(url, directory, data, series_base.MAX_MANIFEST_BYTES)
+    blobs = directory_blobs(data.getvalue(), url)
+    store(kept, data.getvalue())
+    return blobs
+
+
+def store(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, partial = tempfile.mkstemp(prefix=path.name + ".", suffix=".part", dir=path.parent)
+    try:
+        with os.fdopen(handle, "wb") as sink:
+            sink.write(data)
+        os.replace(partial, path)
+    except OSError as error:
+        pathlib.Path(partial).unlink(missing_ok=True)
+        raise series_base.Problem(f"couldn't cache {path.name}: {error}") from error
+
+
+def stage_extensions(row, manifest, scratch, cache, table=series_base.TABLE.with_name("series-extensions.tsv")):
+    if not table.exists():
+        return
+    selected = {}
+    pinned = packer.helium_pin("chromium", "commit")
+    for number, line in enumerate(table.read_text().splitlines(), 1):
+        fields = line.split("\t")
+        if len(fields) != 5:
+            raise series_base.Problem(f"{table}:{number}: expected five tab-separated fields")
+        parent, commit, mode, digest, path = fields
+        if parent != row["sha256"]:
+            continue
+        if not (re.fullmatch("[a-f0-9]{40}", commit) and re.fullmatch("[a-f0-9]{64}", digest)
+                and mode in ("644", "755") and series_base.safe_relative(path)):
+            raise series_base.Problem(f"{table}:{number}: invalid extension pin")
+        if commit != pinned:
+            raise series_base.Problem(f"{table}:{number}: {path} is not pinned to Chromium {pinned}")
+        if path in selected or path in manifest["files"] or path in manifest["absent"]:
+            raise series_base.Problem(f"{table}:{number}: the base already records {path}")
+        selected[path] = (mode, digest)
+    if not selected:
+        return
+    checkouts = packer.helium_for_check(manifest, cache)
+    blocked = packer.step3_blockers(selected, checkouts, manifest["absent"])
+    if blocked:
+        raise series_base.Problem(packer.REPACK + "\n  ".join(blocked.values()))
+    pristine = {}
+    for path, (mode, digest) in selected.items():
+        directory, name = os.path.split(path)
+        entry = tag_directory(manifest["chromium"], directory, cache).get(name)
+        if not entry or entry[0] != 0o100000 | int(mode, 8):
+            raise series_base.Problem(f"{path} is not a regular file with mode {mode} at Chromium's tag")
+        url = f"https://raw.githubusercontent.com/chromium/chromium/{pinned}/{urllib.parse.quote(path)}"
+        try:
+            data = pathlib.Path(fetch_pinned(url, f"chromium-{digest}", digest, cache)).read_bytes()
+        except OSError as error:
+            raise series_base.Problem(f"couldn't read {path} from the cache: {error}") from error
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise series_base.Problem(f"{path} changed while staging the pinned extension")
+        blob = subprocess.run(["git", "hash-object", "--no-filters", "--stdin"], input=data, capture_output=True)
+        if blob.returncode or blob.stdout.decode().strip() != entry[1]:
+            raise series_base.Problem(f"{path} does not match Chromium's blob at the tag")
+        pristine[path] = (data, int(mode, 8))
+    for path, (data, mode) in packer.domain_substituted(checkouts[0], pristine).items():
+        target = pathlib.Path(scratch, path)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as out:
+                out.write(data)
+            target.chmod(mode)
+        except OSError as error:
+            raise series_base.Problem(f"couldn't stage {path}: {error}") from error
+        original = pristine[path][0]
+        added = packer.extension_entry(path, data, f"chromium {pinned}", manifest["helium_chromium"],
+                                       {path: original} if data != original else {})
+        manifest["files"][path] = {"sha256": added["sha256"], "mode": f"{mode:o}"}
+        manifest.setdefault("extensions", []).append(added)
+
+
 def stage_base(args, ident, scratch):
     if args.base:
         for path in series_base.base_paths(args.steps)[0].keys() | series_base.base_paths(args.steps)[1].keys():
@@ -374,6 +543,8 @@ def stage_base(args, ident, scratch):
     for key in series_base.IDENTITY:
         if manifest.get(key) != ident[key]:
             raise series_base.Problem(f"{tarball} is for {key} {manifest.get(key)}, not {ident[key]}")
+    if not args.tarball:
+        stage_extensions(row, manifest, scratch, args.cache)
     return dict(manifest, source=tarball)
 
 
@@ -430,7 +601,7 @@ def main():
     parser.add_argument("--offsets", choices=("fail", "warn"), default="fail")
     parser.add_argument("--strict", action="append", default=[], metavar="PATCH",
                         help="with --offsets warn, a patch whose offsets still fail")
-    parser.add_argument("--strict-since", metavar="REF", help="with --offsets warn, patches changed since REF still fail")
+    parser.add_argument("--strict-since", metavar="REF", help="with --offsets warn, patches changed or shifted since REF still fail")
     parser.add_argument("--refresh-offsets", action="store_true")
     args = parser.parse_args()
     args.strict = set(args.strict)
@@ -454,7 +625,30 @@ def main():
     except series_base.Problem as error:
         series_base.die(str(error), 2)
     codes = [code for _, (code, _) in runs]
-    failing, warned, moves = judge([(platform, results) for platform, (_, results) in runs], args.strict, args.offsets)
+    unchecked = [platform for platform, (code, results) in runs if code and not results]
+    if unchecked and len(platforms) > 1:
+        print(f"not judging where hunks land: {', '.join(unchecked)} couldn't be checked (the error above), and a hunk only "
+              "has to land exactly on one platform")
+        failing, warned, moves = {}, {}, {}
+    else:
+        failing, warned, moves = judge([(platform, results) for platform, (_, results) in runs], args.strict, args.offsets)
+    if warned and args.strict_since:
+        options = ["--platform", args.platform, "--cache", args.cache, "--repo", args.repo]
+        options += ["--cpu", args.cpu] if args.cpu else []
+        options += ["--base", args.base] if args.base else []
+        options += [part for tarball in args.tarball for part in ("--tarball", tarball)]
+        try:
+            before = offsets_at(args.strict_since, options)
+        except series_base.Problem as error:
+            series_base.die(str(error), 2)
+        if before is None:
+            print(f"the series at {args.strict_since} doesn't apply cleanly, so a patch this change shifts is only listed")
+        else:
+            shifted, warned = split_shifted(warned, before)
+            failing.update(shifted)
+            if shifted:
+                print(f"this change shifts {len(shifted)} patches it doesn't edit: run scripts/engine/series-zero-fuzz.py "
+                      "--platform all --refresh-offsets and commit them too")
     if warned:
         print(f"== warning: {len(warned)} patches you didn't change land "
               f"{sum(len(v) for v in warned.values())} hunks at an offset on every platform that applies them; "

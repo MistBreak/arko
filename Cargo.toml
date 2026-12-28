@@ -84,6 +84,7 @@ match_wildcard_for_single_variants = "deny"
 arko-theme = { path = "crates/arko-theme" }
 arko-state = { path = "crates/arko-state" }
 arko-engine = { path = "crates/arko-engine" }
+arko-engine-ipc = { path = "crates/arko-engine-ipc" }
 arko-ui = { path = "crates/arko-ui" }
 arko-telemetry = { path = "crates/arko-telemetry" }
 arko-flight-recorder = { path = "crates/arko-flight-recorder" }
@@ -162,6 +163,13 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 debug = 0
+
+[profile.test]
+opt-level = 0
+debug = "line-tables-only"
+
+[profile.test.package.gpui]
+opt-level = 1
 
 [profile.test.package.arko-state]
 opt-level = 2

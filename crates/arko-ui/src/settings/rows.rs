@@ -1,5 +1,6 @@
 mod command_bar;
 mod link_options;
+mod little_arko;
 
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
@@ -21,7 +22,7 @@ pub enum Pane {
     Advanced,
 }
 
-const SECTION_ALIASES: [(&str, Pane); 19] = [
+pub(super) const SECTION_ALIASES: [(&str, Pane); 19] = [
     ("people", Pane::Profiles),
     ("manageprofile", Pane::Profiles),
     ("syncsetup", Pane::General),
@@ -85,16 +86,16 @@ impl Pane {
         crate::i18n::t(self.title())
     }
 
-    pub const fn symbol(self) -> &'static str {
+    pub(super) const fn tile_svg(self) -> &'static [u8] {
         match self {
-            Pane::General => "gearshape.fill",
-            Pane::Profiles => "person.2.fill",
-            Pane::Tabs => "square.on.square.fill",
-            Pane::Appearance => "circle.lefthalf.filled",
-            Pane::Automations => "wand.and.rays",
-            Pane::Plugins => "puzzlepiece.fill",
-            Pane::Shortcuts => "keyboard.fill",
-            Pane::Advanced => "slider.horizontal.3",
+            Pane::General => include_bytes!("../../assets/settings/general.svg"),
+            Pane::Profiles => include_bytes!("../../assets/settings/profiles.svg"),
+            Pane::Tabs => include_bytes!("../../assets/settings/tabs.svg"),
+            Pane::Appearance => include_bytes!("../../assets/settings/appearance.svg"),
+            Pane::Automations => include_bytes!("../../assets/settings/automations.svg"),
+            Pane::Plugins => include_bytes!("../../assets/settings/plugins.svg"),
+            Pane::Shortcuts => include_bytes!("../../assets/settings/shortcuts.svg"),
+            Pane::Advanced => include_bytes!("../../assets/settings/advanced.svg"),
         }
     }
 
@@ -148,7 +149,6 @@ pub enum Control {
 pub enum When {
     Always,
     Unavailable,
-    MacOnly,
     Sidebar,
     TopTabs,
     GlassAvailable,
@@ -188,6 +188,7 @@ pub enum When {
     OfficialAi,
     GlobalShortcut,
     Haptics,
+    KeepOnTop,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -204,8 +205,9 @@ pub struct System {
     pub official_cli: bool,
     pub official_cli_installed: bool,
     pub official_ai: bool,
-    pub input: InputCapabilities,
+    pub desktop: DesktopCapabilities,
     pub top_tabs: Option<bool>,
+    pub search_controlled: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -232,7 +234,8 @@ impl Row {
             self.control,
             Control::Cards(..)
                 | Control::Custom(
-                    Custom::SyncSection
+                    Custom::SecureDns
+                        | Custom::SyncSection
                         | Custom::ProfileBar
                         | Custom::ProfileColour
                         | Custom::Containers
@@ -255,7 +258,6 @@ impl Row {
     pub fn available_in(&self, system: &System) -> bool {
         match self.when {
             When::Unavailable => false,
-            When::MacOnly => arko_state::platform::Platform::current().is_mac(),
             When::GlassAvailable | When::Glass => crate::look::liquid_glass_available(),
             When::WebKitOffered | When::AutomaticEngine | When::WebKitInUse => system.webkit,
             When::NotDefaultBrowser => system.default_browser.is_some(),
@@ -270,8 +272,9 @@ impl Row {
             When::OfficialCli => system.official_cli,
             When::NoOfficialCli => !system.official_cli_installed,
             When::OfficialAi => system.official_ai,
-            When::GlobalShortcut => system.input.global_shortcut,
-            When::Haptics => system.input.haptics,
+            When::GlobalShortcut => system.desktop.global_shortcut,
+            When::Haptics => system.desktop.haptics,
+            When::KeepOnTop => system.desktop.keep_on_top,
             When::Always
             | When::Sidebar
             | When::TopTabs
@@ -317,7 +320,6 @@ impl Row {
         match self.when {
             When::Always
             | When::Unavailable
-            | When::MacOnly
             | When::GlassAvailable
             | When::WebKitOffered
             | When::LoginItems
@@ -330,7 +332,8 @@ impl Row {
             | When::NoOfficialCli
             | When::OfficialAi
             | When::GlobalShortcut
-            | When::Haptics => true,
+            | When::Haptics
+            | When::KeepOnTop => true,
             When::Sidebar => !top,
             When::TopTabs => top,
             When::Glass => settings.interface_style == InterfaceStyle::Glass,
@@ -360,10 +363,7 @@ impl Row {
             When::SharedDownloads => !settings.separate_download_folders,
             When::KeptSites => settings.memory_saver || settings.busy_tab_warnings,
             When::MemorySaver => settings.memory_saver,
-            When::ExtensionSearch => settings
-                .extension_search_engines
-                .iter()
-                .any(|e| e.is_default),
+            When::ExtensionSearch => system.search_controlled == Some(true),
             When::SeparateDownloads => settings.separate_download_folders,
             When::Calendar => system.calendar,
             When::TabHoverMenu => settings.show_tab_hover_menu,
@@ -374,10 +374,14 @@ impl Row {
     }
 }
 
-use super::platform_rows::{ADDRESS_BAR_ACTION, AUTO_UPDATE_EXPLAINS, MAC_ONLY};
-pub use super::platform_rows::{
-    APP_ICON_PLACES, AUTO_UPDATE_TITLE, InputCapabilities, keys_for, shown_keys,
+use super::platform_rows::{
+    ADDRESS_BAR_ACTION, APP_LINKS, AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK, PIP_CAPTIONS,
+    VIDEO_UPSCALING,
 };
+pub use super::platform_rows::{
+    APP_ICON_PLACES, AUTO_UPDATE_TITLE, DesktopCapabilities, keys_for, shown_keys,
+};
+use crate::platform_copy::{BATTERY_LOW_SAYS, SWITCH_TO_TAB_SAYS, SYNC_EXPLAINS, UNPLUGGED_SAYS};
 
 const fn row(
     id: &'static str,
@@ -626,16 +630,8 @@ pub const MEMORY_SAVER: &[(&str, &str, &str)] = &[
     ),
 ];
 pub const BATTERY_SAVER: &[(&str, &str, &str)] = &[
-    (
-        "lowBattery",
-        "When battery is low",
-        "Pauses busy background tabs at 20% battery or in Low Power Mode.",
-    ),
-    (
-        "unplugged",
-        "When unplugged",
-        "Pauses busy background tabs on battery or in Low Power Mode.",
-    ),
+    ("lowBattery", "When battery is low", BATTERY_LOW_SAYS),
+    ("unplugged", "When unplugged", UNPLUGGED_SAYS),
     (
         "never",
         "Never",
@@ -687,6 +683,9 @@ pub const ROWS: &[Row] = &[
     row("general.suggestWhileTyping", General, "Search", "Suggest while typing", Checklist(SUGGEST))
         .says("Searches and pages from your history.")
         .keys("autocomplete show search suggestions history visited pages browsing history command bar omnibox search suggestions history suggestions"),
+    row("general.commandBarSwitchToTab", General, "Search", "Switch to open tabs first", Toggle("commandBarSwitchToTab"))
+        .says(SWITCH_TO_TAB_SAYS)
+        .keys("switch to tab open tabs pinned tabs new tab cmd t command bar omnibox duplicate tab prioritize url address existing tab jump"),
     row("general.showSelectionSearch", General, "Search", "Search button on selected text", Toggle("showSelectionSearch"))
         .says("Shows a Search button over text you select.")
         .keys("selection selected text popover popup highlight show search button when selecting text"),
@@ -709,7 +708,7 @@ pub const ROWS: &[Row] = &[
         .says("Extra filter lists for the blocker.")
         .keys("filter lists annoyances malware regional ad block settings custom filter list allowlist exceptions hidden elements"),
     row("general.sync", General, "Sync", "Sync", Control::Custom(C::SyncSection))
-        .explains("Keep your profiles, tabs and settings the same on every Mac.")
+        .explains(SYNC_EXPLAINS)
         .keys("icloud drive recovery phrase devices turn on sync end to end encrypted sync folder dropbox what syncs unpinned tabs open tabs data types computers macs remove device"),
     row("general.syncFolder", General, "Sync", "Sync folder", Control::Custom(C::SyncSectionPart))
         .keys("icloud drive dropbox folder")
@@ -732,6 +731,8 @@ pub const ROWS: &[Row] = &[
         .when(When::Updater, ""),
     row("general.version", General, "Updates", "Version", Control::Custom(C::Version))
         .keys("version update about check for updates now engine chromium license"),
+    row("general.secureDns", General, "Privacy", "Use secure DNS", Control::Custom(C::SecureDns))
+        .keys("dns over https doh custom dns provider encrypted cloudflare google quad9 nextdns"),
     row("general.shareDiagnostics", General, "Privacy", crate::settings::data::SHARING_TOGGLE, Control::Custom(C::ShareDiagnostics))
         .keys("telemetry analytics diagnostics crash share anonymous crash reports and usage stats"),
     row("general.crashDetails", General, "Privacy", "What's sent", Link(Act::Command(crate::settings::general_subpages::OPEN_CRASH_DETAILS)))
@@ -884,25 +885,25 @@ pub const ROWS: &[Row] = &[
     row("tabs.videoUpscaling", Tabs, "Media", "Video upscaling", Toggle("videoUpscaling"))
         .says("Sharpens low-resolution video in the tab you're watching, on Apple silicon.")
         .keys("super resolution sharpen video quality")
-        .when(When::MacOnly, ""),
+        .when(VIDEO_UPSCALING, ""),
     row("tabs.pipCaptions", Tabs, "Picture in Picture captions", "Preview", Control::Custom(C::CaptionPreview))
         .keys("pip captions subtitles closed captions preview reset defaults")
-        .when(When::MacOnly, ""),
+        .when(PIP_CAPTIONS, ""),
     row("tabs.pipCaptionSize", Tabs, "Picture in Picture captions", "Text size", Control::Custom(C::CaptionSize))
         .keys("pip captions subtitles closed captions font size scale")
-        .when(When::MacOnly, ""),
+        .when(PIP_CAPTIONS, ""),
     row("tabs.pipCaptionOpacity", Tabs, "Picture in Picture captions", "Background opacity", Control::Custom(C::CaptionOpacity))
         .keys("pip captions subtitles closed captions transparency background")
-        .when(When::MacOnly, ""),
+        .when(PIP_CAPTIONS, ""),
     row("tabs.pipCaptionWeight", Tabs, "Picture in Picture captions", "Text weight", Segmented("pipCaptionWeight", &[("regular", "Regular"), ("medium", "Medium"), ("bold", "Bold")]))
         .keys("pip captions subtitles closed captions font weight bold")
-        .when(When::MacOnly, ""),
+        .when(PIP_CAPTIONS, ""),
     row("tabs.pipCaptionPosition", Tabs, "Picture in Picture captions", "Position", Segmented("pipCaptionPosition", &[("top", "Top"), ("bottom", "Bottom")]))
         .keys("pip captions subtitles closed captions placement top bottom")
-        .when(When::MacOnly, ""),
+        .when(PIP_CAPTIONS, ""),
     row("tabs.pipCaptionLines", Tabs, "Picture in Picture captions", "Maximum lines", Control::Custom(C::CaptionLines))
         .keys("pip captions subtitles closed captions line limit")
-        .when(When::MacOnly, ""),
+        .when(PIP_CAPTIONS, ""),
     command_bar::TABS_NEW_TAB_OPENS,
     command_bar::TABS_NEW_TAB_URL,
     row("tabs.newTabPosition", Tabs, "New tabs", "Add new tabs", Control::Custom(C::NewTabPosition))
@@ -929,23 +930,17 @@ pub const ROWS: &[Row] = &[
     row("tabs.afterClosingTab", Tabs, "Switching tabs", "After closing a tab", Control::Custom(C::AfterClosing))
         .says("Go back to the previously active tab, or to the tab above or below (to the left or right across the top).")
         .keys("close tab closing closing tab closing a tab tab closing tab close after closing after close close behavior close behaviour cmd w next tab previous tab tab above tab to the left tab below tab to the right neighbour neighbor adjacent adjacent tab last used previously active focus select activate mru arc chrome firefox"),
-    row("tabs.openLinksInLittleArko", Tabs, "Links", "Open links from other apps in Little Arko", Control::Custom(C::LinksInLittleArko))
-        .says("⌘O moves the page to Arko. Closing the window discards it.")
-        .keys("little arko little arc arc little window small window mini window external links links from other apps open links discord slack mail messages"),
+    little_arko::OPEN_LINKS,
     row("tabs.appLinksFirst", Tabs, "Links", "Put external links first when they open as tabs", Toggle("appLinksFirst"))
         .says("They go to the top, just below your pinned tabs.")
         .keys("external links other apps default browser top first left position"),
     row("tabs.openLinksInApps", Tabs, "Links", "Open links in installed apps", Toggle("openLinksInApps"))
         .says("Links to a site you installed as an app open in that app.")
         .keys("installed app pwa web app open links target blank new tab external links site installed")
-        .when(MAC_ONLY, ""),
-    row("tabs.littleArkoOpensNewTabLinks", Tabs, "Links", "Keep new-tab links inside a Little Arko window", Toggle("littleArkoOpensNewTabLinks"))
-        .says("New-tab links load in place. ⌘-click still opens behind.")
-        .keys("target blank new tab links inside little arko load right there behind command click"),
-    row("tabs.littleArkoShortcutFromAnyApp", Tabs, "Links", "Shortcut opens Little Arko from other apps", Toggle("littleArkoShortcutFromAnyApp"))
-        .says("Its shortcut works while another app is in front.")
-        .keys("global shortcut global hotkey hotkey shortcut any app other apps system wide option command n new little arko window in front")
-        .when(When::GlobalShortcut, ""),
+        .when(APP_LINKS, ""),
+    little_arko::OPENS_NEW_TAB_LINKS,
+    little_arko::SHORTCUT_FROM_ANY_APP,
+    little_arko::STAYS_ON_TOP,
     row("tabs.peekLinksToOtherSites", Tabs, "Links", "Links to other sites open in", Control::Custom(C::PeekOtherSites))
         .explains("From Top Apps and pinned tabs.")
         .keys("peek preview external links other sites pinned pinned tabs top apps favorites glance arc zen gmail target blank"),
@@ -1117,8 +1112,8 @@ pub const ROWS: &[Row] = &[
         .says("Recently changed documents.")
         .keys("documents docs connect"),
     row("automations.linkRules", Automations, "Link routing", "Rules", Note)
-        .explains("The first rule that matches a link decides where it opens.")
-        .keys("arc air traffic control atc links from other apps route links open links in profile default browser work profile rule add rule tab group group link rules hooks hooks.json link.opening automation link hooks from hooks.json"),
+        .explains("The first rule that matches a link decides where it opens. Drag to reorder.")
+        .keys("arc air traffic control atc links from other apps route links open links in profile default browser work profile rule add rule tab group group link rules reorder drag move rule order hooks hooks.json link.opening automation link hooks from hooks.json"),
     row("automations.linkFallback", Automations, "Link routing", "Links no rule catches", Note)
         .says("Where links open when no rule decides.")
         .keys("everything else fallback otherwise air traffic control links from other apps"),
@@ -1173,7 +1168,7 @@ pub const ROWS: &[Row] = &[
     row("shortcuts.middleClickAutoscroll", Shortcuts, "Clicks", "Middle-click autoscroll", Toggle("middleClickAutoscroll"))
         .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Arko.")
         .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
-        .when(MAC_ONLY, ""),
+        .when(MIDDLE_CLICK, ""),
     row("advanced.commandScrollZoom", Advanced, "Browsing", "Zoom pages with ⌘-scroll", Toggle("commandScrollZoom"))
         .says("Sites that use ⌘-scroll themselves, like maps, still get it.")
         .keys("scroll wheel mouse wheel command scroll cmd scroll ctrl scroll mouse zoom wheel zoom accidental zoom page zoom pinch bettermouse"),
@@ -1525,6 +1520,19 @@ mod tests {
     }
 
     #[test]
+    fn secure_dns_search_finds_the_general_privacy_control() {
+        for term in ["secure dns", "dns over https", "doh", "custom dns", "quad9"] {
+            assert_eq!(
+                top_hit(term, &Settings::default()),
+                Some("general.secureDns"),
+                "{term}"
+            );
+        }
+        let dns = row("general.secureDns");
+        assert_eq!((dns.pane, dns.section), (Pane::General, "Privacy"));
+    }
+
+    #[test]
     fn hidden_helper_text_is_still_searchable() {
         for (id, query) in [
             ("tabs.balancedTopApps", "four"),
@@ -1722,16 +1730,19 @@ mod tests {
             official_cli: true,
             official_cli_installed: false,
             official_ai: true,
-            input: InputCapabilities {
+            desktop: DesktopCapabilities {
                 global_shortcut: true,
                 haptics: true,
+                keep_on_top: true,
             },
             top_tabs: None,
+            search_controlled: None,
         }
     }
 
     fn linux_system() -> System {
         System {
+            default_browser: Some(false),
             app_icons: true,
             sync_on: true,
             updater: true,
@@ -1743,6 +1754,7 @@ mod tests {
 
     fn windows_system() -> System {
         System {
+            default_browser: Some(false),
             app_icons: true,
             sync_on: true,
             updater: true,
@@ -1878,11 +1890,46 @@ mod tests {
     }
 
     #[test]
+    fn little_arko_stays_on_top_is_offered_only_where_windows_can_float() {
+        let settings = Settings::default();
+        let r = row("tabs.littleArkoStaysOnTop");
+        for (keep_on_top, offered) in [(true, true), (false, false)] {
+            let system = System {
+                desktop: DesktopCapabilities {
+                    keep_on_top,
+                    ..DesktopCapabilities::default()
+                },
+                ..linux_system()
+            };
+            assert_eq!(r.shown_in(&settings, &system), offered);
+            assert_eq!(found_by_title(r, &settings, &system), offered);
+        }
+    }
+
+    #[test]
+    fn default_browser_is_shown_and_found_only_when_another_browser_is_default() {
+        let settings = Settings::default();
+        let browser = row("general.defaultBrowser");
+        for mut system in [mac_system(), linux_system(), windows_system()] {
+            assert!(browser.shown_in(&settings, &system));
+            assert!(found_by_title(browser, &settings, &system));
+
+            system.default_browser = Some(true);
+            assert!(!browser.shown_in(&settings, &system));
+            assert!(!found_by_title(browser, &settings, &system));
+
+            system.default_browser = None;
+            assert!(!browser.available_in(&system));
+            assert!(!browser.shown_in(&settings, &system));
+            assert!(!found_by_title(browser, &settings, &system));
+        }
+    }
+
+    #[test]
     fn rows_for_mac_only_system_features_leave_linux_and_windows() {
         let settings = Settings::default();
         let mac = mac_system();
         for id in [
-            "general.defaultBrowser",
             "general.openAtLogin",
             "tabs.littleArkoShortcutFromAnyApp",
             "tabs.tabReorderHaptics",

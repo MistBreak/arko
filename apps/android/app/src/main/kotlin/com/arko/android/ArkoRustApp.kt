@@ -14,6 +14,7 @@ import com.arko.android.browse.Browser
 import com.arko.android.browse.DownloadCenter
 import com.arko.android.browse.TabPictures
 import com.arko.android.core.CoreStore
+import com.arko.android.filtering.AndroidBlocking
 import com.arko.android.sync.AndroidSync
 import com.arko.android.sync.SyncOwner
 import com.arko.android.sync.SyncProcessWatch
@@ -23,12 +24,15 @@ import com.arko.android.telemetry.NativeTelemetry
 import com.arko.android.ui.FaviconCache
 import com.arko.android.update.AppUpdates
 import com.arko.browser.DevelopmentWebViewEngine
+import com.arko.mobile.SettingKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -53,6 +57,20 @@ class ArkoRustApp : Application(), SyncOwner {
     private val settledState = MutableStateFlow(false)
     val settled: StateFlow<Boolean> = settledState.asStateFlow()
     internal val pendingIntent = MutableStateFlow<Intent?>(null)
+    internal var launchSearchDecided = false
+
+    internal suspend fun opensSearchOnLaunch(browser: Browser, drawn: Flow<Boolean>): Boolean {
+        if (wouldOpenSearch(browser)) {
+            combine(drawn, pendingIntent) { isDrawn, _ -> isDrawn || !wouldOpenSearch(browser) }.first { it }
+        }
+        return wouldOpenSearch(browser).also { launchSearchDecided = true }
+    }
+
+    private fun wouldOpenSearch(browser: Browser): Boolean {
+        val action = pendingIntent.value?.action
+        return !launchSearchDecided && (action == null || action == Intent.ACTION_MAIN) && !browser.hasSomethingOpen &&
+            browser.store.flag(SettingKey.AUTO_OPEN_KEYBOARD) && browser.store.flag(SettingKey.FINISHED_ONBOARDING)
+    }
 
     override suspend fun awaitSync(): AndroidSync? {
         settled.first { it }
@@ -62,6 +80,8 @@ class ArkoRustApp : Application(), SyncOwner {
     override fun onCreate() {
         super.onCreate()
         com.arko.logins.NativeLogins.install(this)
+        FaviconCache.install(this)
+        com.arko.browser.SystemTrust.watch(this)
         warmUpWebViewEarly()
         open()
     }
@@ -78,15 +98,18 @@ class ArkoRustApp : Application(), SyncOwner {
         launchState.value = Launch.Opening
         scope.launch {
             val browser = try {
-                val (store, pictures) = withContext(Dispatchers.IO) {
+                val (store, pictures, blocking) = withContext(Dispatchers.IO) {
+                    this.launch { SettingsFiles.load(this@ArkoRustApp) }
                     val opened = CoreStore.open(this@ArkoRustApp, scope)
                     opened.start()
-                    opened to TabPictures(this@ArkoRustApp)
+                    Triple(opened, TabPictures(this@ArkoRustApp), AndroidBlocking(this@ArkoRustApp, opened, scope))
                 }
                 val engine = DevelopmentWebViewEngine(this@ArkoRustApp, AppLinkPreferences(store))
                 val downloads = DownloadCenter(this@ArkoRustApp, store, { engine }, scope)
-                val browser = Browser(this@ArkoRustApp, store, engine, downloads, pictures, scope)
+                val browser = Browser(this@ArkoRustApp, store, engine, downloads, pictures, blocking, scope)
+                browser.blocking.startPreparing()
                 engine.warmUp()
+                browser.clearLeftFromLastSession()
                 browser.start()
                 browser
             } catch (error: Throwable) {
@@ -123,9 +146,8 @@ class ArkoRustApp : Application(), SyncOwner {
     private suspend fun settle(browser: Browser) {
         val store = browser.store
         NativeTelemetry.start(this, store, scope)
-        com.arko.android.ui.FaviconCache.install(this)
         browser.blocking.startBackgroundWork()
-        browser.reading.warmUp(this)
+        browser.reading.warmUp(this, store)
         if (store.expoUpgrade.expoDataLeftBehind) {
             browser.notice("Arko couldn’t import your previous browser data. The original files are still on this phone.")
         }
@@ -136,13 +158,26 @@ class ArkoRustApp : Application(), SyncOwner {
         syncState.value = sync
         SyncProcessWatch(sync).attach()
         SystemEntryPoints.watch(this, store, sync, scope)
+        scope.launch(Dispatchers.Default) { dropUnlistedIcons(browser, sync) }
         scope.launch {
             sync.received.collect { notices -> browser.notice(if (notices.size == 1) "Tab from ${notices[0].device}" else "${notices.size} tabs from your devices") }
         }
-        scope.launch { store.maintain() }
-        scope.launch(Dispatchers.IO) { browser.runAutoArchive() }
+        scope.launch {
+            store.maintain()
+            browser.pictures.deleteUnowned(store.tabs)
+        }
+        browser.runAutoArchive()
         browser.engine.prepareNewWebView()
         AppUpdates.start(this, scope, browser::openSettings)
+    }
+
+    private suspend fun dropUnlistedIcons(browser: Browser, sync: AndroidSync) {
+        combine(sync.loaded, sync.state) { loaded, state -> loaded || state.view != null }.first { it }
+        FaviconCache.followDeletes(browser.store) {
+            val profiles = sync.state.value.view?.profiles.orEmpty()
+            val shownHere = profiles.flatMap { it.history }.map { it.url } + browser.sitePermissions.grants.value.map { it.origin }
+            browser.store.history.listedIcons(profiles, shownHere)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -165,6 +200,7 @@ class ArkoRustApp : Application(), SyncOwner {
         FaviconCache.trimImages(level)
         val ready = launchState.value as? Launch.Ready ?: return
         ready.browser.pictures.trimImages(level)
+        ready.browser.pictures.trimPrivate(level)
         scope.launch(Dispatchers.IO) { ready.browser.store.core.trimMemory() }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) ready.browser.engine.discardBackgroundPages()
     }

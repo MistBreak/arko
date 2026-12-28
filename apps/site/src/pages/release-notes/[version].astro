@@ -17,7 +17,7 @@ import waveBack from "../../assets/paint/wave-back.png";
 import waveFront from "../../assets/paint/wave-front.png";
 
 export const getStaticPaths = (async () => {
-  const all = await releases(2);
+  const all = await releases();
   return all.map((release) => {
     const channel = all.filter((r) => r.nightly === release.nightly);
     const i = channel.indexOf(release);
@@ -82,7 +82,6 @@ const jsonLd = [
         <p class="label meta">
           {r.nightly && <span class="nightly-tag">Nightly</span>}
           <time datetime={published}>{longDate.format(r.date)}</time>
-          {r.summary && <span class="tally">{r.summary}</span>}
         </p>
         <h1 class="headline" id="release-title">
           <span class:list={["poster", "version", { nightly: r.nightly }]}>
@@ -163,7 +162,7 @@ const jsonLd = [
             </p>
           )
         }
-        <NotesBody html={r.html} video={r.video} />
+        <NotesBody notes={r.notes} video={r.video} full level={2} />
 
         <nav class="pager" aria-label="More releases">
           {

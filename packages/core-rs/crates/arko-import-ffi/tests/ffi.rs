@@ -1,3 +1,4 @@
+mod buffers;
 #[path = "../../arko-import-core/tests/support/mod.rs"]
 mod support;
 
@@ -9,6 +10,7 @@ use arko_import::{
     arko_import_chromium_bookmarks, arko_import_status, ARKO_IMPORT_ABI_VERSION, ARKO_IMPORT_MAX_INPUT_BYTES,
 };
 use arko_import_core::{chromium_bookmarks, ProfileFile};
+use buffers::{bytes, take};
 use serde_json::{json, Value};
 
 const SIMPLE: &[u8] =
@@ -16,13 +18,6 @@ const SIMPLE: &[u8] =
 
 fn file(data: &Option<Vec<u8>>) -> ProfileFile<'_> {
     data.as_deref().map_or(ProfileFile::Missing, ProfileFile::Bytes)
-}
-
-fn bytes(data: &[u8]) -> arko_import_bytes {
-    arko_import_bytes {
-        ptr: data.as_ptr(),
-        len: data.len(),
-    }
 }
 
 fn call(
@@ -38,15 +33,6 @@ fn call(
         )
     };
     (status, unsafe { out.assume_init() })
-}
-
-fn take(mut buf: arko_import_buf) -> Vec<u8> {
-    assert!(!buf.ptr.is_null() && buf.len > 0);
-    let copy = unsafe { std::slice::from_raw_parts(buf.ptr, buf.len) }.to_vec();
-    unsafe { arko_import_buf_free(&mut buf) };
-    assert!(buf.ptr.is_null());
-    assert_eq!(buf.len, 0);
-    copy
 }
 
 fn error(status: arko_import_status, buf: arko_import_buf) -> (arko_import_status, Value) {

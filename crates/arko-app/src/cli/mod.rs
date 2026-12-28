@@ -3,10 +3,9 @@ use std::path::{Path, PathBuf};
 
 use arko_engine::LaunchOptions;
 use arko_platform::OsKind;
+use arko_state::platform::PlatformProfile;
 
-use crate::cli_args::{
-    is_cocoa_default, is_single_dash_launch_window, is_single_dash_user_data_dir,
-};
+use crate::cli_args::{is_single_dash_launch_window, is_single_dash_user_data_dir};
 use crate::platform::cli as platform;
 
 mod folders;
@@ -90,6 +89,7 @@ pub struct LaunchConfig {
     pub framework: Option<PathBuf>,
     pub named_engine_dir: Option<PathBuf>,
     pub kept_engine_dir: Option<PathBuf>,
+    pub crash_profile: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,7 +136,9 @@ pub fn is_dev_build_for(
 pub fn is_dev_build() -> bool {
     is_dev_build_for(
         cfg!(debug_assertions),
-        OsKind::current().is_mac(),
+        PlatformProfile::current()
+            .capabilities
+            .bundle_id_marks_a_release(),
         main_bundle_id().as_deref(),
         option_env!("ARKO_RELEASE_VERSION"),
     )
@@ -318,7 +320,7 @@ pub fn parse(
                 }
                 switches.push(arg)
             }
-            _ if is_cocoa_default(&arg) => {
+            _ if arko_engine::launch::is_cocoa_default(&arg) => {
                 args.next();
             }
             _ if arg.is_empty() => {}
@@ -395,6 +397,7 @@ pub fn parse(
         framework,
         named_engine_dir: named_engine,
         kept_engine_dir,
+        crash_profile: None,
     }))
 }
 
@@ -414,7 +417,11 @@ impl LaunchConfig {
     }
 
     pub fn chromium_data_dir(&self) -> PathBuf {
-        self.chromium_data_dir_for(OsKind::current().is_windows())
+        self.chromium_data_dir_for(
+            PlatformProfile::current()
+                .capabilities
+                .engine_uses_windows_profile_layout(),
+        )
     }
 
     pub fn socket_path(&self) -> PathBuf {

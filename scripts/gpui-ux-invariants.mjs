@@ -553,7 +553,7 @@ export async function main(args) {
       try {
         await runScenario(signal, async () => {
           instance = await launch(app, {
-            data, session: seed(width, fixture.url), js: "none", ready: false, onboarded: true,
+            data, session: seed(width, fixture.url), onboarded: true,
             env: { ARKO_TEST_INPUT: "1", ...(width === sidebarWidths[0] ? { ARKO_FRAME_TAP: join(dir, "frames") } : {}) }, startTimeout: 25_000,
           });
           return instance;

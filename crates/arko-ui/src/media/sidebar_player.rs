@@ -693,7 +693,7 @@ fn session_title(tab: &Tab, session: &Session) -> String {
 
 fn session_artist(tab: &Tab, session: &Session) -> String {
     if session.now.artist.is_empty() {
-        arko_state::omnibox::url::host_of(&tab.url)
+        arko_state::omnibox::readable::readable_host(&tab.url)
     } else {
         session.now.artist.clone()
     }

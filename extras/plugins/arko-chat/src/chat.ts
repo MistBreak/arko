@@ -17,6 +17,7 @@ export const cliCapableProviders = [
   "千问",
   "Kimi",
   "智谱 GLM",
+  "Pi",
   "Antigravity",
 ] as const;
 
@@ -31,6 +32,7 @@ export const providers = [
   "智谱 GLM",
   "OpenRouter",
   "SiliconFlow",
+  "Pi",
   "Antigravity",
   "Ollama",
   "LM Studio",
@@ -129,7 +131,7 @@ type ProviderMeta = {
   secretKey?: string;
   defaultBaseUrl?: string;
   anthropic?: boolean;
-  cliProgram?: "agy" | "codex" | "claude" | "dsh" | "opencode";
+  cliProgram?: "agy" | "codex" | "claude" | "dsh" | "opencode" | "pi";
   openCode?: boolean;
   tagline: string;
   keyPlaceholder?: string;
@@ -141,21 +143,21 @@ export const PROVIDER_META: Record<Provider, ProviderMeta> = {
     defaultBaseUrl: "https://api.anthropic.com",
     anthropic: true,
     cliProgram: "claude",
-    tagline: "代码、写作与深度推理旗舰",
+    tagline: "Claude 5.6 代码、写作与深度推理旗舰",
     keyPlaceholder: "粘贴 Anthropic API Key (sk-ant-...) 或中转 Key",
   },
   OpenAI: {
     secretKey: "apikey_openai",
     defaultBaseUrl: "https://api.openai.com/v1",
     cliProgram: "codex",
-    tagline: "全球最广泛使用的全能模型",
+    tagline: "GPT-6 全能推理与编程旗舰",
     keyPlaceholder: "粘贴 OpenAI API Key (sk-...)",
   },
   DeepSeek: {
     secretKey: "apikey_deepseek",
     defaultBaseUrl: "https://api.deepseek.com",
     cliProgram: "dsh",
-    tagline: "高性价比主力对话与 R1 深度推理",
+    tagline: "DeepSeek V4.1 高速对话与 V4 Pro 推理",
     keyPlaceholder: "粘贴 DeepSeek API Key (sk-...)",
   },
   千问: {
@@ -163,7 +165,7 @@ export const PROVIDER_META: Record<Provider, ProviderMeta> = {
     defaultBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
     cliProgram: "opencode",
     openCode: true,
-    tagline: "阿里通义千问 Qwen3 / QwQ 旗舰",
+    tagline: "阿里通义千问 Qwen4 Max / Qwen3.8 旗舰",
     keyPlaceholder: "粘贴阿里云百炼 DashScope API Key (sk-...)",
   },
   Kimi: {
@@ -171,7 +173,7 @@ export const PROVIDER_META: Record<Provider, ProviderMeta> = {
     defaultBaseUrl: "https://api.moonshot.cn/v1",
     cliProgram: "opencode",
     openCode: true,
-    tagline: "Moonshot 长文本与网页精读强项",
+    tagline: "Moonshot K3.1 百万上下文与深度思考",
     keyPlaceholder: "粘贴 Moonshot Kimi API Key (sk-...)",
   },
   "智谱 GLM": {
@@ -179,7 +181,7 @@ export const PROVIDER_META: Record<Provider, ProviderMeta> = {
     defaultBaseUrl: "https://open.bigmodel.cn/api/paas/v4",
     cliProgram: "opencode",
     openCode: true,
-    tagline: "智谱清言 GLM-5 / GLM-4 系列",
+    tagline: "智谱清言 GLM-5.4 / GLM-5.3 系列",
     keyPlaceholder: "粘贴智谱开放平台 API Key",
   },
   OpenRouter: {
@@ -193,6 +195,10 @@ export const PROVIDER_META: Record<Provider, ProviderMeta> = {
     defaultBaseUrl: "https://api.siliconflow.cn/v1",
     tagline: "硅基流动国内高速开源大模型聚合",
     keyPlaceholder: "粘贴硅基流动 API Key (sk-...)",
+  },
+  Pi: {
+    cliProgram: "pi",
+    tagline: "本机 Pi Coding Agent Harness",
   },
   Antigravity: {
     cliProgram: "agy",
@@ -215,61 +221,70 @@ export const PROVIDER_META: Record<Provider, ProviderMeta> = {
 
 const API_MODELS: Record<Provider, ModelOption[]> = {
   Claude: [
-    { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", detail: "均衡旗舰 · 推荐" },
-    { id: "claude-opus-4-6", label: "Claude Opus 4.6", detail: "最强深度推理" },
-    { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
-    { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", detail: "极速轻量" },
+    { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6", detail: "均衡旗舰 · 推荐" },
+    { id: "claude-opus-5-6", label: "Claude Opus 5.6", detail: "最强深度推理" },
+    { id: "claude-fable-5-2", label: "Claude Fable 5.2", detail: "长程智能体推理" },
+    { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", detail: "极速轻量" },
+    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+    { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
   ],
   OpenAI: [
-    { id: "gpt-5.4", label: "GPT-5.4", detail: "最新旗舰 · 推荐" },
-    { id: "gpt-4.1", label: "GPT-4.1", detail: "均衡主力" },
-    { id: "gpt-5.3-codex", label: "GPT-5.3 Codex", detail: "代码专精" },
-    { id: "o3", label: "o3", detail: "深度推理" },
-    { id: "o4-mini", label: "o4-mini", detail: "高速推理" },
-    { id: "gpt-4.1-mini", label: "GPT-4.1 Mini", detail: "轻量极速" },
+    { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", detail: "均衡主力旗舰 · 推荐" },
+    { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", detail: "最强推理与编程" },
+    { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", detail: "高效写作与视觉" },
+    { id: "gpt-6-luna", label: "GPT-6 Luna", detail: "轻量极速" },
+    { id: "gpt-5.6", label: "GPT-5.6", detail: "经典全能" },
   ],
   DeepSeek: [
-    { id: "deepseek-chat", label: "DeepSeek V3", detail: "高速主力对话 · 推荐" },
-    { id: "deepseek-reasoner", label: "DeepSeek R1", detail: "深度思考推理" },
+    { id: "deepseek-flash", label: "DeepSeek V4.1 Flash", detail: "1M 上下文高速主力 · 推荐" },
+    { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", detail: "深度思考与复杂推理" },
   ],
   千问: [
-    { id: "qwen3-max", label: "Qwen3 Max", detail: "旗舰全能 · 推荐" },
-    { id: "qwen-plus", label: "Qwen Plus", detail: "高性价比主力" },
-    { id: "qwen3-coder-plus", label: "Qwen3 Coder Plus", detail: "代码与工具" },
-    { id: "qwq-plus", label: "QwQ Plus", detail: "深度思考推理" },
-    { id: "qwen-max", label: "Qwen Max" },
+    { id: "qwen4-max", label: "Qwen4 Max", detail: "新一代旗舰全能 · 推荐" },
+    { id: "qwen3.8-max", label: "Qwen3.8 Max", detail: "高阶复杂推理" },
+    { id: "qwen3.7-plus", label: "Qwen3.7 Plus", detail: "高性价比均衡主力" },
+    { id: "qwen3.8-flash", label: "Qwen3.8 Flash", detail: "百万上下文极速响应" },
+    { id: "qwen4-35b-a3b", label: "Qwen4 35B-A3B", detail: "高效轻量 MoE" },
   ],
   Kimi: [
-    { id: "kimi-k2.5", label: "Kimi K2.5", detail: "最新旗舰 · 推荐" },
-    { id: "kimi-k2-thinking", label: "Kimi K2 Thinking", detail: "深度思考" },
-    { id: "kimi-k2-0905-preview", label: "Kimi K2 Preview" },
-    { id: "moonshot-v1-128k", label: "Moonshot v1 128K", detail: "超长网页阅读" },
+    { id: "kimi-k3.1-pro", label: "Kimi K3.1 Pro", detail: "1M 上下文思考旗舰 · 推荐" },
+    { id: "kimi-k3.1-pro-highspeed", label: "Kimi K3.1 Pro 高速版", detail: "同级智商 · 极速输出" },
+    { id: "kimi-k3", label: "Kimi K3", detail: "标准百万长文本旗舰" },
   ],
   "智谱 GLM": [
-    { id: "glm-5", label: "GLM-5", detail: "最新旗舰 · 推荐" },
-    { id: "glm-4-plus", label: "GLM-4 Plus", detail: "高性能主力" },
-    { id: "glm-z1-air", label: "GLM-Z1 Air", detail: "高速深度推理" },
-    { id: "glm-4-flash", label: "GLM-4 Flash", detail: "免费极速" },
+    { id: "glm-5.4", label: "GLM-5.4", detail: "1M 上下文最新旗舰 · 推荐" },
+    { id: "glm-5.3", label: "GLM-5.3", detail: "高性能均衡主力" },
+    { id: "glm-5.3-flash", label: "GLM-5.3 Flash", detail: "高性价比极速" },
+    { id: "glm-5.3-flashx", label: "GLM-5.3 FlashX", detail: "超高速低延迟" },
+    { id: "glm-4.7-flash", label: "GLM-4.7 Flash", detail: "免费普惠轻量" },
   ],
   OpenRouter: [
-    { id: "anthropic/claude-sonnet-4.6", label: "Claude Sonnet 4.6", detail: "anthropic/claude-sonnet-4.6" },
-    { id: "anthropic/claude-opus-4.6", label: "Claude Opus 4.6", detail: "anthropic/claude-opus-4.6" },
-    { id: "openai/gpt-5.4", label: "GPT-5.4", detail: "openai/gpt-5.4" },
-    { id: "deepseek/deepseek-r1", label: "DeepSeek R1", detail: "deepseek/deepseek-r1" },
-    { id: "deepseek/deepseek-chat-v3-0324", label: "DeepSeek V3", detail: "deepseek/deepseek-chat-v3-0324" },
-    { id: "qwen/qwen3-235b-a22b", label: "Qwen3 235B", detail: "qwen/qwen3-235b-a22b" },
+    { id: "anthropic/claude-sonnet-5.6", label: "Claude Sonnet 5.6", detail: "anthropic/claude-sonnet-5.6" },
+    { id: "anthropic/claude-opus-5.6", label: "Claude Opus 5.6", detail: "anthropic/claude-opus-5.6" },
+    { id: "openai/gpt-6.3-astra", label: "GPT-6.3 Astra", detail: "openai/gpt-6.3-astra" },
+    { id: "openai/gpt-6.2-sol", label: "GPT-6.2 Sol", detail: "openai/gpt-6.2-sol" },
+    { id: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", detail: "deepseek/deepseek-v4.1-flash" },
+    { id: "deepseek/deepseek-v4-pro-0813", label: "DeepSeek V4 Pro", detail: "deepseek/deepseek-v4-pro-0813" },
+    { id: "qwen/qwen4-max", label: "Qwen4 Max", detail: "qwen/qwen4-max" },
+    { id: "moonshotai/kimi-k3.1-pro", label: "Kimi K3.1 Pro", detail: "moonshotai/kimi-k3.1-pro" },
+    { id: "z-ai/glm-5.4", label: "GLM-5.4", detail: "z-ai/glm-5.4" },
   ],
   SiliconFlow: [
-    { id: "deepseek-ai/DeepSeek-V3", label: "DeepSeek V3", detail: "deepseek-ai/DeepSeek-V3" },
-    { id: "deepseek-ai/DeepSeek-R1", label: "DeepSeek R1", detail: "deepseek-ai/DeepSeek-R1" },
-    { id: "Qwen/Qwen3-235B-A22B", label: "Qwen3 235B", detail: "Qwen/Qwen3-235B-A22B" },
-    { id: "Qwen/QwQ-32B", label: "QwQ 32B", detail: "Qwen/QwQ-32B" },
-    { id: "Pro/zai-org/GLM-4.7", label: "GLM-4.7", detail: "Pro/zai-org/GLM-4.7" },
+    { id: "deepseek-ai/DeepSeek-V4.1-Flash", label: "DeepSeek V4.1 Flash", detail: "deepseek-ai/DeepSeek-V4.1-Flash" },
+    { id: "deepseek-ai/DeepSeek-V4-Pro", label: "DeepSeek V4 Pro", detail: "deepseek-ai/DeepSeek-V4-Pro" },
+    { id: "zai-org/GLM-5.3", label: "GLM-5.3", detail: "zai-org/GLM-5.3" },
+    { id: "zai-org/GLM-5.3-Flash", label: "GLM-5.3 Flash", detail: "zai-org/GLM-5.3-Flash" },
+    { id: "Qwen/Qwen3.8-27B", label: "Qwen3.8 27B", detail: "Qwen/Qwen3.8-27B" },
+    { id: "moonshotai/Kimi-K2.7-Code", label: "Kimi K2.7 Code", detail: "moonshotai/Kimi-K2.7-Code" },
   ],
+  Pi: [],
   Antigravity: [
-    { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)" },
-    { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)" },
-    { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+    { id: "claude-opus-5-5-high", label: "Claude Opus 5.5 (High)", detail: "深度推理 · 推荐" },
+    { id: "claude-sonnet-5-5-high", label: "Claude Sonnet 5.5 (High)", detail: "均衡旗舰" },
+    { id: "claude-opus-5-5-medium", label: "Claude Opus 5.5 (Medium)" },
+    { id: "claude-sonnet-5-5-medium", label: "Claude Sonnet 5.5 (Medium)" },
+    { id: "claude-opus-5-5-low", label: "Claude Opus 5.5 (Low)" },
+    { id: "claude-sonnet-5-5-low", label: "Claude Sonnet 5.5 (Low)", detail: "快速响应" },
   ],
   Ollama: [],
   "LM Studio": [],
@@ -280,41 +295,128 @@ const CLI_MODELS: Partial<Record<Provider, ModelOption[]>> = {
   Claude: [
     { id: "sonnet", label: "Claude Sonnet", detail: "CLI 默认主力" },
     { id: "opus", label: "Claude Opus", detail: "深度推理" },
+    { id: "fable", label: "Claude Fable", detail: "长程推理" },
     { id: "haiku", label: "Claude Haiku", detail: "快速响应" },
-    { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
-    { id: "claude-opus-4-6", label: "Claude Opus 4.6" },
+    { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
+    { id: "claude-opus-5-6", label: "Claude Opus 5.6" },
   ],
   OpenAI: [
-    { id: "gpt-5.4", label: "GPT-5.4" },
-    { id: "gpt-5.3-codex", label: "GPT-5.3 Codex" },
-    { id: "gpt-5.2-codex", label: "GPT-5.2 Codex" },
-    { id: "gpt-5.1-codex-mini", label: "GPT-5.1 Codex Mini" },
-    { id: "o3", label: "o3" },
-    { id: "o4-mini", label: "o4-mini" },
+    { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", detail: "Codex 默认主力" },
+    { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", detail: "最强推理与编程" },
+    { id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
+    { id: "gpt-6.1-terra", label: "GPT-6.1 Terra" },
+    { id: "gpt-6-luna", label: "GPT-6 Luna" },
   ],
   DeepSeek: [
-    { id: "deepseek-chat", label: "DeepSeek V3 (Chat)" },
-    { id: "deepseek-reasoner", label: "DeepSeek R1 (Reasoner)" },
-    { id: "deepseek-flash", label: "DeepSeek Flash" },
+    { id: "deepseek-flash", label: "DeepSeek V4.1 Flash", detail: "CLI 默认主力" },
+    { id: "deepseek-v4-pro", label: "DeepSeek V4 Pro", detail: "深度思考推理" },
   ],
   千问: [
-    { id: "alibaba/qwen3-max", label: "Qwen3 Max", detail: "alibaba/qwen3-max" },
-    { id: "alibaba/qwen3-coder-plus", label: "Qwen3 Coder Plus", detail: "alibaba/qwen3-coder-plus" },
-    { id: "dashscope/qwen-max", label: "DashScope Qwen Max", detail: "dashscope/qwen-max" },
-    { id: "dashscope/qwen-plus", label: "DashScope Qwen Plus", detail: "dashscope/qwen-plus" },
+    { id: "alibaba-cn/qwen4-max", label: "Qwen4 Max", detail: "alibaba-cn/qwen4-max" },
+    { id: "alibaba-cn/qwen3.8-max", label: "Qwen3.8 Max", detail: "alibaba-cn/qwen3.8-max" },
+    { id: "alibaba-cn/qwen3.7-plus", label: "Qwen3.7 Plus", detail: "alibaba-cn/qwen3.7-plus" },
+    { id: "alibaba-cn/qwen3.8-flash", label: "Qwen3.8 Flash", detail: "alibaba-cn/qwen3.8-flash" },
+    { id: "alibaba/qwen4-max", label: "Qwen4 Max (国际站)", detail: "alibaba/qwen4-max" },
   ],
   Kimi: [
-    { id: "moonshotai/kimi-k2.5", label: "Kimi K2.5", detail: "moonshotai/kimi-k2.5" },
-    { id: "moonshotai/kimi-k2-thinking", label: "Kimi K2 Thinking", detail: "moonshotai/kimi-k2-thinking" },
-    { id: "moonshot/kimi-k2-0905-preview", label: "Kimi K2 Preview", detail: "moonshot/kimi-k2-0905-preview" },
+    { id: "moonshotai-cn/kimi-k3.1-pro", label: "Kimi K3.1 Pro", detail: "moonshotai-cn/kimi-k3.1-pro" },
+    { id: "moonshotai-cn/kimi-k3.1-pro-highspeed", label: "Kimi K3.1 Pro 高速版", detail: "moonshotai-cn/kimi-k3.1-pro-highspeed" },
+    { id: "moonshotai-cn/kimi-k3", label: "Kimi K3", detail: "moonshotai-cn/kimi-k3" },
+    { id: "moonshotai/kimi-k3.1-pro", label: "Kimi K3.1 Pro (国际站)", detail: "moonshotai/kimi-k3.1-pro" },
   ],
   "智谱 GLM": [
-    { id: "zhipuai/glm-5", label: "GLM-5", detail: "zhipuai/glm-5" },
-    { id: "zhipuai/glm-4.7", label: "GLM-4.7", detail: "zhipuai/glm-4.7" },
-    { id: "zai/glm-5", label: "Z.ai GLM-5", detail: "zai/glm-5" },
-    { id: "zhipuai/glm-4.5-air", label: "GLM-4.5 Air", detail: "zhipuai/glm-4.5-air" },
+    { id: "zhipuai/glm-5.4", label: "GLM-5.4", detail: "zhipuai/glm-5.4" },
+    { id: "zhipuai/glm-5.3", label: "GLM-5.3", detail: "zhipuai/glm-5.3" },
+    { id: "zhipuai/glm-5.3-flash", label: "GLM-5.3 Flash", detail: "zhipuai/glm-5.3-flash" },
+    { id: "zai/glm-5.4", label: "Z.ai GLM-5.4 (国际站)", detail: "zai/glm-5.4" },
+  ],
+  Pi: [
+    { id: "anthropic/claude-sonnet-5-6", label: "Claude Sonnet 5.6", detail: "anthropic/claude-sonnet-5-6" },
+    { id: "openai/gpt-6.2-sol", label: "GPT-6.2 Sol", detail: "openai/gpt-6.2-sol" },
+    { id: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash", detail: "deepseek/deepseek-flash" },
   ],
 };
+
+const LEGACY_MODEL_UPGRADES: Partial<Record<Provider, Record<string, string>>> = {
+  Claude: {
+    "claude-sonnet-4-6": "claude-sonnet-5-6",
+    "claude-sonnet-4-5": "claude-sonnet-5-6",
+    "claude-opus-4-6": "claude-opus-5-6",
+    "claude-haiku-4-5": "claude-haiku-5-5",
+  },
+  OpenAI: {
+    "gpt-5.4": "gpt-6.2-sol",
+    "gpt-4.1": "gpt-6.2-sol",
+    "gpt-5.2-codex": "gpt-6.2-sol",
+    "gpt-5.3-codex": "gpt-6.3-astra",
+    o3: "gpt-6.3-astra",
+    "o4-mini": "gpt-6-luna",
+    "gpt-4.1-mini": "gpt-6-luna",
+    "gpt-5.1-codex-mini": "gpt-6-luna",
+  },
+  DeepSeek: {
+    "deepseek-chat": "deepseek-flash",
+    "deepseek-reasoner": "deepseek-v4-pro",
+    "deepseek-v4-flash": "deepseek-flash",
+  },
+  千问: {
+    "qwen3-max": "qwen4-max",
+    "qwen-max": "qwen4-max",
+    "qwq-plus": "qwen4-max",
+    "qwen-plus": "qwen3.7-plus",
+    "qwen3.5-plus": "qwen3.7-plus",
+    "qwen3-coder-plus": "qwen3.7-plus",
+    "alibaba/qwen3-max": "alibaba-cn/qwen4-max",
+    "dashscope/qwen-max": "alibaba-cn/qwen4-max",
+    "alibaba/qwen3-coder-plus": "alibaba-cn/qwen3.7-plus",
+    "dashscope/qwen-plus": "alibaba-cn/qwen3.7-plus",
+  },
+  Kimi: {
+    "kimi-k2.5": "kimi-k3.1-pro",
+    "kimi-k2-thinking": "kimi-k3.1-pro",
+    "kimi-k2-0905-preview": "kimi-k3.1-pro",
+    "moonshot-v1-128k": "kimi-k3.1-pro",
+    "kimi-k2.6": "kimi-k3.1-pro",
+    "kimi-k2.7-code": "kimi-k3.1-pro",
+    "moonshotai/kimi-k2.5": "moonshotai-cn/kimi-k3.1-pro",
+    "moonshotai/kimi-k2-thinking": "moonshotai-cn/kimi-k3.1-pro",
+    "moonshot/kimi-k2-0905-preview": "moonshotai-cn/kimi-k3.1-pro",
+  },
+  "智谱 GLM": {
+    "glm-5": "glm-5.4",
+    "glm-4-plus": "glm-5.3",
+    "glm-z1-air": "glm-5.3-flash",
+    "glm-4-flash": "glm-4.7-flash",
+    "zhipuai/glm-5": "zhipuai/glm-5.4",
+    "zhipuai/glm-4.7": "zhipuai/glm-5.3",
+    "zai/glm-5": "zai/glm-5.4",
+    "zhipuai/glm-4.5-air": "zhipuai/glm-5.3-flash",
+  },
+  OpenRouter: {
+    "anthropic/claude-sonnet-4.6": "anthropic/claude-sonnet-5.6",
+    "anthropic/claude-opus-4.6": "anthropic/claude-opus-5.6",
+    "openai/gpt-5.4": "openai/gpt-6.2-sol",
+    "deepseek/deepseek-chat-v3-0324": "deepseek/deepseek-v4.1-flash",
+    "deepseek/deepseek-r1": "deepseek/deepseek-v4-pro-0813",
+    "qwen/qwen3-235b-a22b": "qwen/qwen4-max",
+  },
+  SiliconFlow: {
+    "deepseek-ai/DeepSeek-V3": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "deepseek-ai/DeepSeek-R1": "deepseek-ai/DeepSeek-V4-Pro",
+    "Qwen/Qwen3-235B-A22B": "Qwen/Qwen3.8-27B",
+    "Qwen/QwQ-32B": "Qwen/Qwen3.8-27B",
+    "Pro/zai-org/GLM-4.7": "zai-org/GLM-5.3",
+  },
+  Antigravity: {
+    "claude-sonnet-4-6": "claude-sonnet-5-5-high",
+  },
+};
+
+export function migrateLegacyModel(provider: Provider, rawModel: string): string {
+  const trimmed = rawModel.trim();
+  if (!trimmed) return "";
+  return LEGACY_MODEL_UPGRADES[provider]?.[trimmed] || trimmed;
+}
 
 export function isProvider(value: unknown): value is Provider {
   return typeof value === "string" && (providers as readonly string[]).includes(value);
@@ -350,8 +452,8 @@ export function resolveTransport(
   if (!supportsApiKey(provider)) return "cli";
   if (mode === "api") return "http";
   if (mode === "cli" && status?.cliReady) return "cli";
-  if (hasApiKey || status?.apiReady) return "http";
   if (status?.cliReady) return "cli";
+  if (hasApiKey || status?.apiReady) return "http";
   return "http";
 }
 
@@ -429,14 +531,19 @@ export function normalizeHttpModel(provider: Provider, rawModel: string, baseUrl
   const picked = rawModel.trim();
   if (!picked) return "";
   if (provider === "Claude") {
-    if (picked === "sonnet") return "claude-sonnet-4-6";
-    if (picked === "opus") return "claude-opus-4-6";
-    if (picked === "haiku") return "claude-haiku-4-5";
+    if (picked === "sonnet") return "claude-sonnet-5-6";
+    if (picked === "opus") return "claude-opus-5-6";
+    if (picked === "fable") return "claude-fable-5-2";
+    if (picked === "haiku") return "claude-haiku-5-5";
+  }
+  if (provider === "DeepSeek" && /api\.deepseek\.com/i.test(baseUrl)) {
+    return migrateLegacyModel("DeepSeek", picked);
   }
   const officialHost =
-    /dashscope\.aliyuncs\.com|api\.moonshot\.cn|open\.bigmodel\.cn/i.test(baseUrl);
+    /dashscope(?:-intl)?\.aliyuncs\.com|api\.moonshot\.(?:cn|ai)|open\.bigmodel\.cn|api\.z\.ai/i.test(baseUrl);
   if (officialHost && isOpenCodeProvider(provider) && picked.includes("/")) {
-    return picked.split("/").slice(1).join("/") || picked;
+    const stripped = picked.split("/").slice(1).join("/") || picked;
+    return migrateLegacyModel(provider, stripped);
   }
   return picked;
 }
@@ -463,7 +570,7 @@ export function modelOptionsFor(
   };
   for (const item of presetModels(provider, transport)) add(item);
   for (const item of discovered || []) {
-    if (transport === "http" && isOpenCodeProvider(provider) && item.id.includes("/") && /^(alibaba|dashscope|moonshot|moonshotai|zhipuai|zai)\//i.test(item.id)) {
+    if (transport === "http" && isOpenCodeProvider(provider) && item.id.includes("/") && /^(alibaba(?:-cn)?|dashscope|moonshot(?:ai(?:-cn)?)?|zhipuai|zai)\//i.test(item.id)) {
       continue;
     }
     add(item);
@@ -491,13 +598,13 @@ export function resolveModel(
   }
   const key = transport === "cli" ? `${provider}:cli` : provider;
   if (Object.prototype.hasOwnProperty.call(savedModels, key)) {
-    const saved = (savedModels[key] ?? "").trim();
+    const saved = migrateLegacyModel(provider, savedModels[key] ?? "");
     if (saved || allowsDefaultModel(provider, transport)) return saved;
   }
   if (Object.prototype.hasOwnProperty.call(savedModels, provider)) {
-    const saved = (savedModels[provider] ?? "").trim();
+    const saved = migrateLegacyModel(provider, savedModels[provider] ?? "");
     if (transport === "http" && isOpenCodeProvider(provider) && saved.includes("/")) {
-      const stripped = saved.split("/").slice(1).join("/");
+      const stripped = migrateLegacyModel(provider, saved.split("/").slice(1).join("/"));
       if (stripped) return stripped;
     } else if (transport === "cli" && isOpenCodeProvider(provider) && saved && !saved.includes("/")) {
       const cliDefault = presetModels(provider, "cli")[0]?.id || "";
@@ -668,9 +775,14 @@ export function command(provider: CliProvider, model: string, prompt: string, ds
     case "DeepSeek":
       checkCliModel();
       return picked && dshPatchPath ? ["dsh", "headless", "--patch", dshPatchPath, prompt] : ["dsh", "headless", prompt];
+    case "Pi":
+      checkCliModel();
+      return picked
+        ? ["pi", "--print", "--no-tools", "--model", picked, prompt]
+         : ["pi", "--print", "--no-tools", prompt];
     default:
       if (!validModelId(picked, true))
-        throw Error("请填写或选择 OpenCode 服务商/模型 ID（如 moonshotai/kimi-k2.5）");
+        throw Error("请填写或选择 OpenCode 服务商/模型 ID（如 moonshotai-cn/kimi-k3.1-pro）");
       return ["opencode", "run", "--format", "json", "--model", picked, prompt];
   }
 }
@@ -769,7 +881,7 @@ export function httpChatRequest(
   if (!baseUrl) throw Error("请先填写接口地址（或选择内置服务商并填入 API Key）");
   const picked = normalizeHttpModel(provider, model || endpoint.model || "", baseUrl);
   if (!picked) {
-    if (provider === "Ollama") throw Error("请先选择或填写 Ollama 本地模型名（如 qwen2.5:7b）");
+    if (provider === "Ollama") throw Error("请先选择或填写 Ollama 本地模型名（如 qwen3.8:8b）");
     if (provider === "LM Studio") throw Error("请先在 LM Studio 加载模型并选择模型名");
     throw Error("请选择或填写模型 ID");
   }
@@ -1032,6 +1144,7 @@ export function parseImportedConfig(sources: {
   claudeSettings?: string;
   codexAuth?: string;
   openCodeConfig?: string;
+  piAuth?: string;
 }): { provider: Provider; config: EndpointConfig } | undefined {
   if (sources.claudeSettings) {
     try {
@@ -1048,7 +1161,7 @@ export function parseImportedConfig(sources: {
           config: {
             baseUrl: baseUrl || "https://api.anthropic.com",
             apiKey,
-            model: model || "claude-sonnet-4-6",
+            model: migrateLegacyModel("Claude", model) || "claude-sonnet-5-6",
             anthropic: true,
           },
         };
@@ -1065,7 +1178,7 @@ export function parseImportedConfig(sources: {
           config: {
             baseUrl: "https://api.openai.com/v1",
             apiKey,
-            model: "gpt-5.4",
+            model: "gpt-6.2-sol",
             anthropic: false,
           },
         };
@@ -1083,13 +1196,13 @@ export function parseImportedConfig(sources: {
         if (/deepseek/i.test(vendor)) {
           return {
             provider: "DeepSeek",
-            config: { baseUrl: baseUrl || "https://api.deepseek.com", apiKey: key, model: "deepseek-chat" },
+            config: { baseUrl: baseUrl || "https://api.deepseek.com", apiKey: key, model: "deepseek-flash" },
           };
         }
         if (/moonshot|kimi/i.test(vendor)) {
           return {
             provider: "Kimi",
-            config: { baseUrl: baseUrl || "https://api.moonshot.cn/v1", apiKey: key, model: "kimi-k2.5" },
+            config: { baseUrl: baseUrl || "https://api.moonshot.cn/v1", apiKey: key, model: "kimi-k3.1-pro" },
           };
         }
         if (/dashscope|qwen|alibaba/i.test(vendor)) {
@@ -1098,10 +1211,50 @@ export function parseImportedConfig(sources: {
             config: {
               baseUrl: baseUrl || "https://dashscope.aliyuncs.com/compatible-mode/v1",
               apiKey: key,
-              model: "qwen3-max",
+              model: "qwen4-max",
             },
           };
         }
+        if (/zhipu|glm|zai|bigmodel/i.test(vendor)) {
+          return {
+            provider: "智谱 GLM",
+            config: {
+              baseUrl: baseUrl || "https://open.bigmodel.cn/api/paas/v4",
+              apiKey: key,
+              model: "glm-5.4",
+            },
+          };
+        }
+      }
+    } catch {}
+  }
+  if (sources.piAuth) {
+    try {
+      const parsed = JSON.parse(sources.piAuth);
+      const extractPiKey = (entry: any): string =>
+        typeof entry === "string"
+          ? entry.trim()
+          : String(entry?.key || entry?.apiKey || entry?.token || "").trim();
+      const anthropicKey = extractPiKey(parsed?.anthropic);
+      if (anthropicKey) {
+        return {
+          provider: "Claude",
+          config: { baseUrl: "https://api.anthropic.com", apiKey: anthropicKey, model: "claude-sonnet-5-6", anthropic: true },
+        };
+      }
+      const deepseekKey = extractPiKey(parsed?.deepseek);
+      if (deepseekKey) {
+        return {
+          provider: "DeepSeek",
+          config: { baseUrl: "https://api.deepseek.com", apiKey: deepseekKey, model: "deepseek-flash" },
+        };
+      }
+      const openaiKey = extractPiKey(parsed?.openai);
+      if (openaiKey) {
+        return {
+          provider: "OpenAI",
+          config: { baseUrl: "https://api.openai.com/v1", apiKey: openaiKey, model: "gpt-6.2-sol" },
+        };
       }
     } catch {}
   }
@@ -1114,6 +1267,9 @@ export function pickDefaultProvider(
   if (saved && isProvider(saved)) {
     const state = statuses[saved]?.state;
     if (state === "ready" || state === "installed" || state === "setup") return saved;
+  }
+  for (const name of providers) {
+    if (statuses[name]?.state === "ready" && statuses[name]?.cliReady) return name;
   }
   for (const name of providers) {
     if (statuses[name]?.state === "ready") return name;

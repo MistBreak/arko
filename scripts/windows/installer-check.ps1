@@ -1,5 +1,7 @@
 ﻿param(
-  [Parameter(Mandatory = $true)][string]$Setup
+  [Parameter(Mandatory = $true)][string]$Setup,
+  [ValidateSet("all", "1", "2", "3", "4", "5", "6", "7")][string[]]$Shard = "all",
+  [ValidateRange(1000, 30000)][int]$WaitLimitMs = 30000
 )
 
 $ErrorActionPreference = "Stop"
@@ -9,14 +11,16 @@ $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{47A92F18-32
 $folder = Join-Path $env:LOCALAPPDATA "Programs\Arko"
 $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Arko.lnk"
 $appUserModelId = $GpuiLayout.AppUserModelId
-$progId = "HKCU:\Software\Classes\ArkoHTM"
+$progIds = "ArkoHTM", "ArkoPDF"
 $client = "HKCU:\Software\Clients\StartMenuInternet\Arko"
 $capabilities = "Software\Clients\StartMenuInternet\Arko\Capabilities"
 $registered = "HKCU:\Software\RegisteredApplications"
-$fileTypes = @(".htm", ".html", ".shtml", ".svg", ".webp", ".xht", ".xhtml")
+$fileTypes = [ordered]@{ ".htm" = "ArkoHTM"; ".html" = "ArkoHTM"; ".pdf" = "ArkoPDF"; ".shtml" = "ArkoHTM"; ".svg" = "ArkoHTM"; ".webp" = "ArkoHTM"; ".xht" = "ArkoHTM"; ".xhtml" = "ArkoHTM" }
 $loginItems = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $loginApprovals = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 $unrelatedLoginItem = "Arko installer-check unrelated"
+
+function Test-InShard([string]$part) { return $Shard -contains "all" -or $Shard -contains $part }
 
 function Default-Value([string]$key) {
   $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
@@ -26,12 +30,14 @@ function Default-Value([string]$key) {
 
 function Browser-Leftovers {
   $left = @()
-  if (Test-Path -LiteralPath $progId) { $left += "the ProgID ArkoHTM" }
+  foreach ($progId in $progIds) {
+    if (Test-Path -LiteralPath "HKCU:\Software\Classes\$progId") { $left += "the ProgID $progId" }
+  }
   if (Test-Path -LiteralPath $client) { $left += "StartMenuInternet\Arko" }
   if ($null -ne (Get-ItemProperty -LiteralPath $registered -ErrorAction SilentlyContinue).Arko) { $left += "RegisteredApplications\Arko" }
-  foreach ($type in $fileTypes) {
+  foreach ($type in $fileTypes.Keys) {
     $list = Get-Item -LiteralPath "HKCU:\Software\Classes\$type\OpenWithProgids" -ErrorAction SilentlyContinue
-    if ($list -and ($list.GetValueNames() -contains "ArkoHTM")) { $left += "$type OpenWithProgids ArkoHTM" }
+    if ($list -and ($list.GetValueNames() -contains $fileTypes[$type])) { $left += "$type OpenWithProgids $($fileTypes[$type])" }
   }
   return ,$left
 }
@@ -59,11 +65,115 @@ function Invoke-Quietly([string]$program, [string]$what) {
   if ($run.ExitCode -ne 0) { throw "$what exited with $($run.ExitCode)" }
 }
 
+function Stop-InstalledCopy {
+  $deadline = (Get-Date).AddSeconds(30)
+  do {
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$folder\", [StringComparison]::OrdinalIgnoreCase) })
+    foreach ($process in $running) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 300
+  } while ($running.Count -and (Get-Date) -lt $deadline)
+  if ($running.Count) { throw "the reopened Arko didn't stop: $($running.Name -join ', ')" }
+}
+
+function Get-InstalledArko([switch]$Main) {
+  $path = (Join-Path $folder "Arko.exe").Replace("\", "\\").Replace("'", "\'")
+  $query = "ExecutablePath = '$path'"
+  if ($Main) { $query += " AND NOT CommandLine LIKE '%Arko.exe`" --type=[a-z]%' AND NOT CommandLine LIKE '%Arko.exe --type=[a-z]%'" }
+  return @(Get-CimInstance -ClassName Win32_Process -Filter $query)
+}
+
+function Invoke-Update([string]$installer, [bool]$arkoRuns) {
+  $data = Join-Path ([System.IO.Path]::GetTempPath()) "arko-installer-check-$([guid]::NewGuid().ToString('N'))"
+  $saved = @{ ARKO_DATA_DIR = $env:ARKO_DATA_DIR; ARKO_BACKGROUND = $env:ARKO_BACKGROUND; ARDIA_DATA_DIR = $env:ARDIA_DATA_DIR; ARDIA_BACKGROUND = $env:ARDIA_BACKGROUND }
+  New-Item -ItemType Directory -Path $data | Out-Null
+  $log = "$data.log"
+  try {
+    $env:ARKO_DATA_DIR = $data
+    $env:ARKO_BACKGROUND = "1"
+    $env:ARDIA_DATA_DIR = $data
+    $env:ARDIA_BACKGROUND = "1"
+    if ($arkoRuns) {
+      $arko = Start-Process -FilePath (Join-Path $folder "Arko.exe") -ArgumentList "--single-argument", "https://arko.invalid/?q=--type=text" -PassThru
+      $deadline = (Get-Date).AddSeconds(60)
+      while (-not (Get-ChildItem -LiteralPath $data) -and -not $arko.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+      if ($arko.HasExited -or -not (Get-ChildItem -LiteralPath $data)) { throw "Arko didn't start for the update check" }
+      while ((Get-InstalledArko).Count -lt 2 -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+      $main = @(Get-InstalledArko -Main)
+      if ((Get-InstalledArko).Count -lt 2 -or $main.Count -ne 1 -or $main[0].ProcessId -ne $arko.Id) { throw "one main Arko and its helpers should run, but these count as main: $($main.CommandLine -join ' | ')" }
+    }
+    $arguments = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=1", "/LOG=`"$log`"")
+    if ($WaitLimitMs -ne 30000) { $arguments += "/waitlimit=$WaitLimitMs" }
+    $run = Start-Process -FilePath $installer -ArgumentList $arguments -PassThru
+    $null = $run.Handle
+    if (-not $run.WaitForExit(300000)) { $run.Kill(); throw "the update didn't end in 5 minutes" }
+    if ($arkoRuns -and $arko.HasExited) { throw "the update closed the running Arko" }
+    $said = Get-Content -LiteralPath $log -Raw
+    $waited = if ($said -match "for (\d+) ms, so the update stops") { [int]$Matches[1] } else { 0 }
+    $opened = if ($said.Contains("Arko opens again on the version it had")) { "again" } elseif ($said.Contains("Arko still runs, so it is not opened again")) { "it still runs" } else { "as installed" }
+    if ($opened -eq "again") {
+      $deadline = (Get-Date).AddSeconds(60)
+      while (((Get-InstalledArko).Count -lt 2 -or -not (Get-ChildItem -LiteralPath $data)) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+      $main = @(Get-InstalledArko -Main)
+      if ($main.Count -ne 1 -or (Get-InstalledArko).Count -lt 2 -or -not (Get-ChildItem -LiteralPath $data)) { throw "Setup said that it opened Arko again, but the installed Arko doesn't run on the test's data folder: $($main.Count) main processes" }
+      if (([regex]::Matches($said, "Arko opens again on the version it had")).Count -ne 1) { throw "Setup opened Arko more than once" }
+    }
+    return @{ Code = $run.ExitCode; Opened = $opened; Waited = $waited }
+  } finally {
+    foreach ($name in $saved.Keys) { if ($null -eq $saved[$name]) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue } else { Set-Item "Env:$name" $saved[$name] } }
+    Stop-InstalledCopy
+    Remove-Item -LiteralPath $data, $log -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Check-UpdateWhileFilesAreOpen([string]$installer) {
+  $launcher = Join-Path $folder "Arko.exe"
+  $stamp = [DateTime]::new(2001, 2, 3, 4, 5, 6, [DateTimeKind]::Utc)
+  $load = @'
+$load = Add-Type -PassThru -Name Load -Namespace InstallerCheck -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryExW(string name, IntPtr unused, uint flags);'
+if ($load::LoadLibraryExW($env:ARKO_CHECK_LAUNCHER, [IntPtr]::Zero, 1) -eq [IntPtr]::Zero) { exit 3 }
+'@
+  $cases = @(
+    @{ Shard = "2"; Who = "a program keeps Arko.exe from being replaced"; Installs = $false; Code = 7; Opened = "again"; Hold = '$held = [System.IO.File]::Open($env:ARKO_CHECK_LAUNCHER, "Open", "Read", "Read")' }
+    @{ Shard = "7"; Who = "a scanner reads Arko.exe"; Installs = $true; Code = 0; Opened = "as installed"; Hold = '$held = [System.IO.File]::Open($env:ARKO_CHECK_LAUNCHER, "Open", "Read", "Read, Delete")' }
+    @{ Shard = "3"; Who = "another program has Arko.exe loaded"; Installs = $false; Code = 7; Opened = "again"; Hold = $load }
+    @{ Shard = "4"; Who = "Arko itself still runs"; Installs = $false; Code = 7; Opened = "it still runs"; ArkoRuns = $true; Hold = "" }
+  )
+  $cases = @($cases | Where-Object { Test-InShard $_.Shard })
+  if (-not $cases.Count) { return }
+  foreach ($case in $cases) {
+    $ready = Join-Path ([System.IO.Path]::GetTempPath()) "arko-installer-check-$([guid]::NewGuid().ToString('N')).ready"
+    [System.IO.File]::SetLastWriteTimeUtc($launcher, $stamp)
+    $env:ARKO_CHECK_LAUNCHER = $launcher
+    $env:ARKO_CHECK_READY = $ready
+    $script = "`$ErrorActionPreference = 'Stop'`n$($case.Hold)`n[System.IO.File]::WriteAllText(`$env:ARKO_CHECK_READY, 'ready')`nStart-Sleep 300"
+    $holder = Start-Process pwsh -ArgumentList "-NoProfile", "-EncodedCommand", ([Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($script))) -PassThru -WindowStyle Hidden
+    try {
+      $deadline = (Get-Date).AddSeconds(60)
+      while (-not (Test-Path -LiteralPath $ready) -and -not $holder.HasExited -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }
+      if (-not (Test-Path -LiteralPath $ready)) { throw "the test couldn't set up '$($case.Who)'" }
+      $update = Invoke-Update $installer ([bool]$case.ArkoRuns)
+      $code = $update.Code
+      $replaced = [System.IO.File]::GetLastWriteTimeUtc($launcher) -ne $stamp
+      if ($code -ne $case.Code -or $replaced -ne $case.Installs) { throw "while $($case.Who), the update exited with $code and replaced Arko.exe: $replaced" }
+      if (-not $case.Installs -and $update.Waited -lt $WaitLimitMs) { throw "while $($case.Who), the update gave up after $($update.Waited) ms instead of waiting $WaitLimitMs ms" }
+      if ($update.Opened -ne $case.Opened) { throw "while $($case.Who), the update opened Arko '$($update.Opened)', expected '$($case.Opened)'" }
+      if ($holder.HasExited) { throw "while $($case.Who), the update closed that program" }
+      Write-Host "installer-check: while $($case.Who), the update exits with $code, replaced: $replaced, Arko opens: $($update.Opened), and leaves that program running, after waiting $($update.Waited) ms"
+    } finally {
+      if (-not $holder.HasExited) { $holder.Kill(); $holder.WaitForExit() }
+      Remove-Item Env:ARKO_CHECK_LAUNCHER, Env:ARKO_CHECK_READY, $ready -ErrorAction SilentlyContinue
+    }
+  }
+  if (-not $cases[-1].Installs) { Invoke-Quietly $installer "the install after the update checks" }
+}
+
 if (-not (Test-Path -LiteralPath $Setup -PathType Leaf)) { throw "'$Setup' does not exist" }
 if ((Test-Path -LiteralPath $entry) -or (Test-Path -LiteralPath $folder)) { throw "Arko is already installed for this user" }
 if (Test-Path -LiteralPath $shortcut) { throw "a Start Menu shortcut is already at $shortcut, and the uninstall would remove it" }
 $before = Browser-Leftovers
 if ($before.Count) { throw "Arko's browser registration is already here before the install: $($before -join ', ')" }
+
+if (Test-InShard "6") { & (Join-Path $PSScriptRoot "installer\blocked.test.ps1") }
 
 $seededExe = Join-Path $folder "Arko.exe"
 $loginSeed = @{ Retired = "Arko WebUI"; RetiredCommand = "`"$seededExe`" --ardia-shell=webui"; Item = "Arko" }
@@ -116,10 +226,13 @@ try {
   $exe = $installedLauncher
   $expectedDoc = "`"$exe`" --single-argument %1"
   $expectedOpen = "`"$exe`""
-  $command = Default-Value "$progId\shell\open\command"
-  if ($command -ne $expectedDoc) { throw "the ProgID's open command is '$command', not '$expectedDoc'" }
-  if ((Default-Value "$progId\DefaultIcon") -ne "$exe,0") { throw "the ProgID's icon is '$(Default-Value "$progId\DefaultIcon")'" }
-  if ((Get-ItemProperty -LiteralPath "$progId\Application").ApplicationName -ne "Arko") { throw "the ProgID's application name is not Arko" }
+  foreach ($progId in $progIds) {
+    $class = "HKCU:\Software\Classes\$progId"
+    $command = Default-Value "$class\shell\open\command"
+    if ($command -ne $expectedDoc) { throw "$progId's open command is '$command', not '$expectedDoc'" }
+    if ((Default-Value "$class\DefaultIcon") -ne "$exe,0") { throw "$progId's icon is '$(Default-Value "$class\DefaultIcon")'" }
+    if ((Get-ItemProperty -LiteralPath "$class\Application").ApplicationName -ne "Arko") { throw "$progId's application name is not Arko" }
+  }
   if ((Get-ItemProperty -LiteralPath $registered).Arko -ne $capabilities) { throw "RegisteredApplications\Arko is '$((Get-ItemProperty -LiteralPath $registered).Arko)', not $capabilities" }
   $caps = Get-ItemProperty -LiteralPath "HKCU:\$capabilities"
   if ($caps.ApplicationName -ne "Arko" -or $caps.ApplicationIcon -ne "$exe,0") { throw "the Capabilities name or icon is wrong" }
@@ -127,14 +240,15 @@ try {
     $handler = (Get-ItemProperty -LiteralPath "HKCU:\$capabilities\URLAssociations").$scheme
     if ($handler -ne "ArkoHTM") { throw "URLAssociations\$scheme is '$handler', not ArkoHTM" }
   }
-  foreach ($type in $fileTypes) {
+  foreach ($type in $fileTypes.Keys) {
+    $progId = $fileTypes[$type]
     $handler = (Get-ItemProperty -LiteralPath "HKCU:\$capabilities\FileAssociations").$type
-    if ($handler -ne "ArkoHTM") { throw "FileAssociations\$type is '$handler', not ArkoHTM" }
-    if (-not ((Get-Item -LiteralPath "HKCU:\Software\Classes\$type\OpenWithProgids").GetValueNames() -contains "ArkoHTM")) { throw "$type does not offer ArkoHTM in Open with" }
+    if ($handler -ne $progId) { throw "FileAssociations\$type is '$handler', not $progId" }
+    if (-not ((Get-Item -LiteralPath "HKCU:\Software\Classes\$type\OpenWithProgids").GetValueNames() -contains $progId)) { throw "$type does not offer $progId in Open with" }
   }
   if ((Get-ItemProperty -LiteralPath "HKCU:\$capabilities\StartMenu").StartMenuInternet -ne "Arko") { throw "Capabilities\StartMenu does not name StartMenuInternet\Arko" }
   if ((Default-Value "$client\shell\open\command") -ne $expectedOpen) { throw "StartMenuInternet\Arko's open command is '$(Default-Value "$client\shell\open\command")'" }
-  Write-Host "installer-check: Arko is registered as a browser: ArkoHTM opens $command"
+  Write-Host "installer-check: Arko is registered as a browser and a PDF app: $($progIds -join ' and ') open $command"
 
   if ($null -ne (Read-RegistryValue $loginItems $loginSeed.Retired)) { throw "the install left the $($loginSeed.Retired) login item" }
   $item = (Read-RegistryValue $loginItems $loginSeed.Item).Data
@@ -151,50 +265,56 @@ try {
   $count = @(Get-ChildItem -LiteralPath $folder -Recurse -File).Count
   Write-Host "installer-check: installed Arko $($installed.DisplayVersion), $count files in $folder"
 
-  $verifier = Join-Path (Split-Path -Parent $PSScriptRoot) "verify-packaged-features.mjs"
-  $featuresOut = Join-Path ([System.IO.Path]::GetTempPath()) "arko-installed-features"
-  $featureTime = [Diagnostics.Stopwatch]::StartNew()
-  & node $verifier --app $folder --platform windows --only updates.configured --expect-updates configured --out $featuresOut | ForEach-Object { Write-Host $_ }
-  if ($LASTEXITCODE -ne 0) { throw "the installed copy's Settings › Updates isn't set up (packaged feature check updates.configured, $featuresOut)" }
-  Write-Host "installer-check: installed launch, feature verification and shutdown took $($featureTime.ElapsedMilliseconds) ms"
-  $quitDeadline = (Get-Date).AddSeconds(30)
-  do {
-    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) })
-    if (-not $running.Count -or (Get-Date) -ge $quitDeadline) { break }
-    Start-Sleep -Milliseconds 100
-  } while ($true)
-  if ($running.Count) { throw "Arko processes from $folder still run after the feature check: $(($running | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ')" }
-  Write-Host "installer-check: the installed copy's Settings › Updates is set up"
+  if (Test-InShard "1") {
+    $verifier = Join-Path (Split-Path -Parent $PSScriptRoot) "verify-packaged-features.mjs"
+    $featuresOut = Join-Path ([System.IO.Path]::GetTempPath()) "arko-installed-features"
+    $featureTime = [Diagnostics.Stopwatch]::StartNew()
+    & node $verifier --app $folder --platform windows --only "updates.configured,adblock.settings" --expect-updates configured --out $featuresOut | ForEach-Object { Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { throw "the installed copy's Settings › Updates isn't set up or its uBlock Origin isn't loaded, ready and on (packaged feature checks updates.configured and adblock.settings, $featuresOut)" }
+    Write-Host "installer-check: installed launch, feature verification and shutdown took $($featureTime.ElapsedMilliseconds) ms"
+    $quitDeadline = (Get-Date).AddSeconds(30)
+    do {
+      $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) })
+      if (-not $running.Count -or (Get-Date) -ge $quitDeadline) { break }
+      Start-Sleep -Milliseconds 100
+    } while ($true)
+    if ($running.Count) { throw "Arko processes from $folder still run after the feature check: $(($running | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ')" }
+    Write-Host "installer-check: the installed copy's Settings › Updates is set up and its uBlock Origin is loaded, ready and on"
+  }
 
-  $manifest = Join-Path $folder $GpuiLayout.Manifest
-  $previous = [System.IO.File]::ReadAllLines($manifest)
-  if ($previous.Length -gt 1) {
-    $previous[0], $previous[-1] = $previous[-1], $previous[0]
-    [System.IO.File]::WriteAllLines($manifest, $previous, [System.Text.Encoding]::UTF8)
+  if (Test-InShard "5") {
+    $manifest = Join-Path $folder $GpuiLayout.Manifest
+    $previous = [System.IO.File]::ReadAllLines($manifest)
+    if ($previous.Length -gt 1) {
+      $previous[0], $previous[-1] = $previous[-1], $previous[0]
+      [System.IO.File]::WriteAllLines($manifest, $previous, [System.Text.Encoding]::UTF8)
+    }
+    $legacyAsset = "arko-ui\locked-asset.js"
+    $legacyPath = Join-Path $folder $legacyAsset
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $legacyPath) | Out-Null
+    [System.IO.File]::WriteAllText($legacyPath, "legacy")
+    [System.IO.File]::WriteAllText((Join-Path $folder "arko-webui-files.txt"), "$legacyAsset`r`n", (New-Object System.Text.UTF8Encoding $true))
+    $lock = [System.IO.File]::Open($legacyPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+    try {
+      Invoke-Quietly (Resolve-Path -LiteralPath $Setup).Path "the upgrade over a locked legacy asset"
+    } finally {
+      $lock.Dispose()
+    }
+    if (-not (Test-Path -LiteralPath $legacyPath -PathType Leaf)) { throw "the upgrade removed $legacyAsset while it was locked" }
+    foreach ($path in $previous) {
+      if (-not [System.IO.File]::Exists([System.IO.Path]::Combine($folder, $path))) { throw "the upgrade removed a file still in the package: $path" }
+    }
+    $owned = @(Get-Content -LiteralPath $manifest | ForEach-Object { $_.Trim() })
+    $pending = @((Get-ItemProperty -LiteralPath "HKCU:\Software\Arko\PendingOwnFiles" -ErrorAction SilentlyContinue).($folder.ToLowerInvariant()))
+    if (-not ($owned -contains $legacyAsset) -and -not ($pending -contains $legacyAsset)) { throw "the upgrade lost the retry record for the locked $legacyAsset" }
+    if (Test-Path -LiteralPath (Join-Path $folder "arko-webui-files.txt")) { throw "the upgrade recorded $legacyAsset but kept arko-webui-files.txt" }
+    Invoke-Quietly (Resolve-Path -LiteralPath $Setup).Path "the upgrade after the legacy asset unlocked"
+    if (Test-Path -LiteralPath $legacyPath) { throw "the next upgrade didn't remove $legacyAsset once it unlocked" }
+    if (Test-Path -LiteralPath (Join-Path $folder "arko-ui")) { throw "the next upgrade left the emptied arko-ui folder" }
+    Write-Host "installer-check: a locked legacy asset keeps its retry record and goes with the next upgrade"
   }
-  $legacyAsset = "arko-ui\locked-asset.js"
-  $legacyPath = Join-Path $folder $legacyAsset
-  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $legacyPath) | Out-Null
-  [System.IO.File]::WriteAllText($legacyPath, "legacy")
-  [System.IO.File]::WriteAllText((Join-Path $folder "arko-webui-files.txt"), "$legacyAsset`r`n", (New-Object System.Text.UTF8Encoding $true))
-  $lock = [System.IO.File]::Open($legacyPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
-  try {
-    Invoke-Quietly (Resolve-Path -LiteralPath $Setup).Path "the upgrade over a locked legacy asset"
-  } finally {
-    $lock.Dispose()
-  }
-  if (-not (Test-Path -LiteralPath $legacyPath -PathType Leaf)) { throw "the upgrade removed $legacyAsset while it was locked" }
-  foreach ($path in $previous) {
-    if (-not [System.IO.File]::Exists([System.IO.Path]::Combine($folder, $path))) { throw "the upgrade removed a file still in the package: $path" }
-  }
-  $owned = @(Get-Content -LiteralPath $manifest | ForEach-Object { $_.Trim() })
-  $pending = @((Get-ItemProperty -LiteralPath "HKCU:\Software\Arko\PendingOwnFiles" -ErrorAction SilentlyContinue).($folder.ToLowerInvariant()))
-  if (-not ($owned -contains $legacyAsset) -and -not ($pending -contains $legacyAsset)) { throw "the upgrade lost the retry record for the locked $legacyAsset" }
-  if (Test-Path -LiteralPath (Join-Path $folder "arko-webui-files.txt")) { throw "the upgrade recorded $legacyAsset but kept arko-webui-files.txt" }
-  Invoke-Quietly (Resolve-Path -LiteralPath $Setup).Path "the upgrade after the legacy asset unlocked"
-  if (Test-Path -LiteralPath $legacyPath) { throw "the next upgrade didn't remove $legacyAsset once it unlocked" }
-  if (Test-Path -LiteralPath (Join-Path $folder "arko-ui")) { throw "the next upgrade left the emptied arko-ui folder" }
-  Write-Host "installer-check: a locked legacy asset keeps its retry record and goes with the next upgrade"
+
+  Check-UpdateWhileFilesAreOpen (Resolve-Path -LiteralPath $Setup).Path
 
   Invoke-Quietly (Join-Path $folder "unins000.exe") "the uninstaller"
   $deadline = (Get-Date).AddSeconds(30)

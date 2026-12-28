@@ -56,13 +56,13 @@ def build(name, family, letters, *, weight=700, axis=None, mono=False, initial=F
 if __name__ == "__main__":
     cjk = "。のメーㄅ中한，Ａａ"
     arabic = "،؛؟بـ"
-    build("Primary", "Arko Test Primary", " Im", axis=700)
-    build("Fallback", "Arko Test Fallback", " lmłαก฿" + arabic + cjk, axis=900)
-    build("Static", "Arko Test Static", " Imǀα")
+    build("Primary", "Ardia Test Primary", " Im…", axis=700)
+    build("Fallback", "Ardia Test Fallback", " lmłαก฿" + arabic + cjk, axis=900)
+    build("Static", "Ardia Test Static", " Imǀα")
     build("Han", "Noto Sans CJK SC", " Imǀ" + cjk)
     build("Kana", "Noto Sans CJK JP", "。の", weight=400)
     build("Thai", "Noto Sans Thai", " ก฿")
     build("Arabic", "Noto Sans Arabic", " " + arabic + "ے")
-    build("Mono", "Arko Test Mono", " Imںεἐ\u0301", axis=700, mono=True)
+    build("Mono", "Ardia Test Mono", " Imںεἐ\u0301", axis=700, mono=True)
     build("MonoSymbols", "DejaVu Sans Mono", " Հبث→ε\u0313έ", mono=True)
     build("Common", "DejaVu Sans", " I\u034fԱՀبـں\u200c\u200d→\ufe0e\ufe0f", weight=400, initial=True)

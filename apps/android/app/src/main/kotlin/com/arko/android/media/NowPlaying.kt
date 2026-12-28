@@ -5,7 +5,10 @@ import com.arko.android.telemetry.NativeTelemetry
 import com.arko.browser.DevelopmentWebViewEngine
 import com.arko.browser.PageMediaNowPlaying
 import com.arko.browser.PageMediaPublisher
+import com.arko.browser.PageMediaSessionHub
 import com.arko.browser.PageMediaSessionItem
+import com.arko.design.FaviconPixels
+import com.arko.design.HttpFaviconFetcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +30,11 @@ class NowPlaying(
     private val dismissedState = MutableStateFlow<Map<String, Double>>(emptyMap())
     private val countedState = MutableStateFlow<Map<String, Double>>(emptyMap())
     private var serial = 0L
+    private val artwork = HttpFaviconFetcher(httpsOnly = true)
+
+    init {
+        PageMediaSessionHub.artwork = { url -> artwork.fetch(url)?.let { FaviconPixels.decode(it, CARD_ARTWORK_SIDE) } }
+    }
 
     val dismissed: StateFlow<Map<String, Double>> = dismissedState.asStateFlow()
     val shelf: StateFlow<Map<String, PageMediaSessionItem>> = shelfState.asStateFlow()
@@ -98,6 +106,7 @@ class NowPlaying(
 
     companion object {
         const val PENDING_CONFIRM_MS = 2_000L
+        private const val CARD_ARTWORK_SIDE = 512
 
         fun withPending(shelf: Map<String, PageMediaSessionItem>, pending: Map<String, PendingPlayback>): Map<String, PageMediaSessionItem> {
             if (pending.isEmpty()) return shelf

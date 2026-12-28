@@ -8,6 +8,9 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[features]
+wait-probe = []
+
 [dependencies]
 arko-browsing-core.workspace = true
 arko-omnibox.workspace = true

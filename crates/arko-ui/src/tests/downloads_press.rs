@@ -10,6 +10,7 @@ use crate::site::SitePage;
 use crate::site::model::PermissionAsk;
 use crate::tests::support::Browser;
 use crate::tests::usage_sharing::sharing_on;
+use crate::window::close_question::CloseQuestion;
 
 fn open_downloads_as_a_download_does(browser: &Browser, cx: &mut TestAppContext) {
     browser.upsert_download(
@@ -32,6 +33,7 @@ fn open_downloads_as_a_download_does(browser: &Browser, cx: &mut TestAppContext)
             staging: None,
             start_time: None,
             file: None,
+            tab: None,
             extra: Default::default(),
         },
     );
@@ -276,13 +278,13 @@ fn a_press_on_the_close_confirmation_dialog_keeps_the_downloads_panel_open(
     let _tab = browser.new_tab(cx, "https://images.example/");
     open_downloads_as_a_download_does(&browser, cx);
     browser.update(cx, |view, _, cx| {
-        view.confirm_close = true;
+        view.confirm_close = CloseQuestion::begin(Some(view.window_id.clone()));
         cx.notify();
     });
     browser.redraw(cx);
     let _ = sharing.taken();
     browser.click(cx, "close-downloads-cancel");
-    let confirming = browser.update(cx, |view, _, _| view.confirm_close);
+    let confirming = browser.update(cx, |view, _, _| view.confirm_close.is_some());
     assert!(!confirming, "Keep Window closes the confirmation dialog");
     assert_eq!(
         popover(&browser),
@@ -632,15 +634,22 @@ fn downloads_at_the_window_corner_keep_their_rounded_edge(cx: &mut TestAppContex
 
 #[gpui::test]
 fn the_header_downloads_arrow_points_at_its_button_clear_of_the_corner(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let mut visual = browser.visual(cx);
-    visual.set_composites_visual_effects(true);
-    crate::look::note_liquid_glass_available(false);
-    let _clock = SteppedClock::start();
-    open_downloads_as_a_download_does(&browser, cx);
-    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(150));
-    browser.redraw(cx);
-    assert_the_arrow_points_at_the_button_clear_of_the_corners(&browser, cx);
+    for side in ["left", "right"] {
+        let browser = Browser::open(cx);
+        browser.patch(
+            cx,
+            arko_state::settings::SettingsPatch::new().set("sidebarSide", side),
+        );
+        browser.redraw(cx);
+        let mut visual = browser.visual(cx);
+        visual.set_composites_visual_effects(true);
+        crate::look::note_liquid_glass_available(false);
+        let _clock = SteppedClock::start();
+        open_downloads_as_a_download_does(&browser, cx);
+        crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(150));
+        browser.redraw(cx);
+        assert_the_arrow_points_at_the_button_clear_of_the_corners(&browser, cx);
+    }
 }
 
 #[gpui::test]
@@ -648,7 +657,7 @@ fn the_right_sidebar_downloads_panel_preserves_the_corner_near_the_button(cx: &m
     let browser = Browser::open(cx);
     browser.patch(
         cx,
-        arko_state::settings::SettingsPatch::new().set("sidebarSide", "right"),
+        arko_state::settings::SettingsPatch::new().set("tabLayout", "top"),
     );
     browser.redraw(cx);
     let mut visual = browser.visual(cx);
@@ -786,4 +795,77 @@ fn the_downloads_arrow_stays_on_its_button_in_a_narrow_window_beside_the_corner_
         Some(gpui::size(gpui::px(520.0), gpui::px(700.0))),
         "a 520 px window at 150% with the compact toolbar",
     );
+}
+
+#[gpui::test]
+fn the_toolbar_downloads_button_sits_beside_pinned_extensions_and_stays_when_tabs_hide(
+    cx: &mut TestAppContext,
+) {
+    use crate::host_data::ExtensionItem;
+
+    let browser = Browser::open_with(cx, |host| {
+        host.set_extensions(vec![ExtensionItem {
+            id: "ext-vault".into(),
+            name: "Vault".into(),
+            enabled: true,
+            pinned: true,
+            pinned_index: Some(0),
+            has_action: true,
+            action_enabled: true,
+            ..ExtensionItem::default()
+        }]);
+    });
+    let left = browser.new_tab(cx, "https://example.com/");
+    open_downloads_as_a_download_does(&browser, cx);
+    browser.set_popover(cx, None);
+    browser.redraw(cx);
+
+    let sidebar = browser.drawn(cx, "sidebar");
+    let toolbar = browser.drawn(cx, "toolbar");
+    let trailing = browser.drawn(cx, "toolbar-trailing");
+    let extension = browser.drawn(cx, "toolbar-action:ext-vault");
+    let downloads = browser.drawn(cx, "downloads-button");
+
+    assert!(downloads.left() >= toolbar.left() && downloads.right() <= toolbar.right());
+    assert!(downloads.left() >= trailing.left() && downloads.right() <= trailing.right());
+    assert!(downloads.left() >= sidebar.right());
+    assert!(downloads.left() >= extension.right());
+    assert!((f32::from(downloads.center().y - extension.center().y)).abs() <= 0.5);
+
+    browser.keys(cx, "cmd-s");
+    browser.redraw(cx);
+    let hidden_downloads = browser.drawn(cx, "downloads-button");
+    assert!(hidden_downloads.right() <= browser.drawn(cx, "toolbar").right());
+
+    browser.act(
+        cx,
+        arko_state::Action::OpenSplitPane {
+            window: browser.window.clone(),
+            side: arko_state::splits::SplitSide::Right,
+            url: Some("https://example.org/".into()),
+        },
+    );
+    browser.redraw(cx);
+    let mid_slide_downloads = browser.drawn(cx, "downloads-button");
+    let left_menu = browser.drawn(
+        cx,
+        super::support::tab_selector("toolbar-pane-split", &left),
+    );
+    assert!(mid_slide_downloads.right() <= left_menu.left());
+
+    cx.update(|cx| cx.set_reduce_motion(true));
+    browser.redraw(cx);
+    let right = browser
+        .state()
+        .active_tab(browser.window.as_str())
+        .unwrap()
+        .id
+        .clone();
+    let split_downloads = browser.drawn(cx, "downloads-button");
+    let right_menu = browser.drawn(
+        cx,
+        super::support::tab_selector("toolbar-pane-split", &right),
+    );
+    assert!(split_downloads.right() <= right_menu.left());
+    assert!(split_downloads.left() > left_menu.right() || split_downloads.left() > gpui::px(500.0));
 }

@@ -1,5 +1,6 @@
 use arko_state::BrowserState;
 use arko_state::commands::Command;
+use arko_state::platform::PlatformCapabilities;
 use arko_state::shortcuts::Platform;
 use arko_state::windows::BrowserWindow;
 
@@ -11,7 +12,7 @@ use crate::primitives::controls::IconButton;
 use crate::primitives::icons::Icon;
 
 pub fn shown_on(platform: Platform) -> bool {
-    !platform.is_mac()
+    PlatformCapabilities::for_os(platform).app_menu_button()
 }
 
 pub fn button(

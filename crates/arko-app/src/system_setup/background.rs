@@ -2,6 +2,7 @@ use arko_ui::{OnboardingSystem, OnboardingSystemChoice};
 use parking_lot::{Condvar, Mutex};
 
 use super::PlatformSystem;
+use crate::if_it_crashes::IfItCrashes;
 
 #[derive(Default)]
 struct ProbeCache {
@@ -43,30 +44,47 @@ static PROBED: Mutex<ProbeCache> = Mutex::new(ProbeCache {
 });
 static ANSWER: Condvar = Condvar::new();
 
-fn refresh() {
+fn refresh(
+    cache: &'static Mutex<ProbeCache>,
+    answered: &'static Condvar,
+    probe: impl FnOnce() -> OnboardingSystem + Send + 'static,
+) {
     let generation = {
-        let mut cache = PROBED.lock();
+        let mut cache = cache.lock();
         if std::mem::replace(&mut cache.probing, true) {
             return;
         }
         cache.generation
     };
-    let started =
-        crate::counted::thread_under("arko-default-browser", crate::counted::token(), move || {
-            let answer = crate::system_setup::probe(&PlatformSystem);
-            PROBED.lock().refreshed(generation, answer);
-            ANSWER.notify_all();
-        });
+    let give_up = || {
+        cache.lock().probing = false;
+        answered.notify_all();
+    };
+    let started = crate::counted::thread_under(
+        "arko-default-browser",
+        crate::counted::token(),
+        move || {
+            let answer = {
+                let _claim = IfItCrashes(give_up);
+                probe()
+            };
+            cache.lock().refreshed(generation, answer);
+            answered.notify_all();
+        },
+    );
     if started.is_err() {
-        PROBED.lock().probing = false;
-        ANSWER.notify_all();
+        give_up();
     }
+}
+
+fn probe_the_system() -> OnboardingSystem {
+    crate::system_setup::probe(&PlatformSystem)
 }
 
 const FIRST_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 pub fn probed() -> OnboardingSystem {
-    refresh();
+    refresh(&PROBED, &ANSWER, probe_the_system);
     let mut cache = PROBED.lock();
     ANSWER.wait_while_for(
         &mut cache,
@@ -78,8 +96,10 @@ pub fn probed() -> OnboardingSystem {
 
 pub fn apply(choice: OnboardingSystemChoice, allowed: bool, data_dir: Option<std::path::PathBuf>) {
     let sequence = PROBED.lock().queue_apply();
-    let started =
-        crate::counted::thread_under("arko-default-browser", crate::counted::token(), move || {
+    let started = crate::counted::thread_under(
+        "arko-default-browser",
+        crate::counted::token(),
+        move || {
             let calls = PlatformSystem;
             let before = crate::system_setup::probe(&calls);
             let applied = crate::system_setup::apply(&calls, choice, before, allowed);
@@ -96,7 +116,8 @@ pub fn apply(choice: OnboardingSystemChoice, allowed: bool, data_dir: Option<std
             let answer = crate::system_setup::probe(&calls);
             PROBED.lock().applied(sequence, answer);
             ANSWER.notify_all();
-        });
+        },
+    );
     if let Err(problem) = started {
         log::warn!("[system] the default-browser choice wasn't applied: {problem}");
     }
@@ -159,4 +180,28 @@ fn the_desktop_probe_answers_without_a_dock_and_matches_system_probe_login() {
         probed.login_enabled,
         login_status_from_probe() == LoginStatus::Enabled
     );
+}
+
+#[cfg(test)]
+#[test]
+fn a_probe_that_crashed_lets_the_next_one_answer() {
+    let crashed: &'static Mutex<ProbeCache> = Box::leak(Box::default());
+    let answered: &'static Condvar = Box::leak(Box::default());
+    let ended = || {
+        let mut cache = crashed.lock();
+        let wait = std::time::Duration::from_secs(60);
+        answered.wait_while_for(&mut cache, |cache| cache.probing, wait);
+        assert!(!cache.probing, "the next probe never starts");
+        cache.answer
+    };
+    refresh(crashed, answered, || {
+        std::panic::resume_unwind(Box::new("told to crash"))
+    });
+    assert_eq!(ended(), None);
+    let is_default = OnboardingSystem {
+        is_default: true,
+        ..OnboardingSystem::default()
+    };
+    refresh(crashed, answered, move || is_default);
+    assert_eq!(ended(), Some(is_default));
 }

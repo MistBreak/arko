@@ -193,6 +193,7 @@ fn scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks() {
         visits: 1,
         last_visit: T0 + i as i64,
         visit_times: Vec::new(),
+        earlier_visit: None,
     }));
     let mut pin_world = World::new();
     let pin_win = pin_world.open();
@@ -431,6 +432,7 @@ fn pin_unload_matches_normalized_history_variants() {
             visits: 1,
             last_visit: T0,
             visit_times: Vec::new(),
+            earlier_visit: None,
         },
         HistoryEntry {
             url: "https://routed.example/#/home".into(),
@@ -439,6 +441,7 @@ fn pin_unload_matches_normalized_history_variants() {
             visits: 1,
             last_visit: T0,
             visit_times: Vec::new(),
+            earlier_visit: None,
         },
         HistoryEntry {
             url: "chrome://settings".into(),
@@ -447,6 +450,7 @@ fn pin_unload_matches_normalized_history_variants() {
             visits: 1,
             last_visit: T0,
             visit_times: Vec::new(),
+            earlier_visit: None,
         },
     ]);
     let cases = [
@@ -727,6 +731,7 @@ fn batch_pin_unload_and_park_match_about_aliases_and_hash_routes() {
             visits: 1,
             last_visit: T0 + i as i64,
             visit_times: Vec::new(),
+            earlier_visit: None,
         })
         .collect();
     entries.extend([
@@ -737,6 +742,7 @@ fn batch_pin_unload_and_park_match_about_aliases_and_hash_routes() {
             visits: 2,
             last_visit: T0 + 20_000,
             visit_times: Vec::new(),
+            earlier_visit: None,
         },
         HistoryEntry {
             url: "https://spa.example/mail/#/inbox".into(),
@@ -745,6 +751,7 @@ fn batch_pin_unload_and_park_match_about_aliases_and_hash_routes() {
             visits: 3,
             last_visit: T0 + 20_001,
             visit_times: Vec::new(),
+            earlier_visit: None,
         },
         HistoryEntry {
             url: "https://bang.example/app#!/home".into(),
@@ -753,6 +760,7 @@ fn batch_pin_unload_and_park_match_about_aliases_and_hash_routes() {
             visits: 1,
             last_visit: T0 + 20_002,
             visit_times: Vec::new(),
+            earlier_visit: None,
         },
         HistoryEntry {
             url: "chrome://history/#/recent".into(),
@@ -761,6 +769,7 @@ fn batch_pin_unload_and_park_match_about_aliases_and_hash_routes() {
             visits: 1,
             last_visit: T0 + 20_003,
             visit_times: Vec::new(),
+            earlier_visit: None,
         },
     ]);
     let engine_profile = w.state.engine_profile(&profile);

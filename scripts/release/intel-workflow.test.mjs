@@ -4,9 +4,12 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import YAML from "yaml";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { requirePackage } from "../lib/packages.cjs";
+import "../lib/scratch-git.mjs";
+
+const YAML = requirePackage("yaml");
 
 const workflow = readFileSync(fileURLToPath(new URL("../../.github/workflows/release.yml", import.meta.url)), "utf8");
 const job = (name) => {
@@ -26,12 +29,14 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
   const build = job("intel-build");
   const check = step(build, "Intel engine");
   assert.match(check, /echo "ARKOCORE_ENGINE_TABLE=\$table" >> "\$GITHUB_ENV"/);
+  assert.match(check, /echo "key=\$key" >> "\$GITHUB_OUTPUT"/);
   assert.match(check, /\$GITHUB_WORKSPACE\/packages\/arkocore\/prebuilt-engines-mac-x64\.tsv/);
   assert.match(check, /git -C "\$tree" rev-parse HEAD\)" = "\$PORT_SHA"/);
   const fetch = step(build, "Start Intel engine download");
+  assert.match(fetch, /ENGINE_KEY: \$\{\{ steps\.engine\.outputs\.key \}\}/);
   assert.ok(fetch.indexOf('git fetch') < fetch.indexOf('release_key='));
   assert.ok(fetch.indexOf('[ "$release_key" = "$key" ]') < fetch.indexOf("start_bg engine"));
-  assert.match(fetch, /key=\$\("\$GPUI_TREE\/engine\/engine-key.sh" --platform macos\)/);
+  assert.match(fetch, /key="\$\{ENGINE_KEY:-\$\("\$GPUI_TREE\/engine\/engine-key\.sh" --platform macos\)\}"/);
   assert.match(step(build, "Start Rust toolchain setup"), /start_rustup x86_64-apple-darwin/);
   const finish = step(build, "Fetch the Intel engine");
   assert.match(finish, /wait_bg engine\s+framework=\$\(cat "\$prep\/engine.out"\)/);
@@ -253,15 +258,16 @@ test("release Cargo caches scope on main, fall back to main read-only, and hash 
     if (name === "intel-build") {
       const start = steps.find((s) => s.run?.includes("start_bg engine"));
       const metal = steps.find((s) => s.id === "metal");
-      for (const s of [hashStep, rust, start, restore, metal, save]) assert.match(s.if, /steps.engine.outputs.available == 'true'/);
+      for (const s of [hashStep, rust, start, restore, metal, save, steps.find((s) => s.id === "paths")]) assert.match(s.if, /steps.engine.outputs.available == 'true'/);
+      assert.match(steps.find((s) => s.id === "gpui-cache-copy").if, /^steps\.paths\.outcome == 'success' && /, "a release without an Intel engine restores no copy");
       assert.ok(steps.indexOf(start) < steps.indexOf(rust) && steps.indexOf(rust) < steps.indexOf(restore));
       assert.match(metal.run, /metal-inputs.py cached/);
       assert.equal(jobs[name].env.METAL_PROFILE, "x86_64-apple-darwin/release");
       assert.equal(rust.with["restore-keys"], toolchainKey("host"));
       assert.equal(rustSave.with.key, "${{ steps.rustup-cache.outputs.cache-primary-key }}");
       assert.equal(rustSave.with.path, rust.with.path);
-      assert.ok(steps.findIndex((step) => step.run?.includes("wait_bg rustup")) < steps.indexOf(rustSave));
-      assert.ok(steps.indexOf(rustSave) < steps.findIndex((step) => step.name === "Fetch the Intel engine"));
+      assert.ok(steps.findIndex((step) => step.id === "enable-fast-zstd") < steps.indexOf(rustSave));
+      assert.ok(steps.indexOf(rustSave) < steps.findIndex((step) => step.id === "restore-default-zstd"));
     } else {
       assert.equal(rustSave, undefined);
     }
@@ -270,7 +276,14 @@ test("release Cargo caches scope on main, fall back to main read-only, and hash 
     const locked = "${{ steps.cargo-inputs.outputs.hash }}-";
     assert.equal(restore.with.key, scoped + locked + "${{ needs.preflight.outputs.port_sha }}");
     assert.equal(save.with.key, restore.with.key);
-    assert.deepEqual(restore.with["restore-keys"].trim().split("\n"), [scoped + locked, main + locked, scoped, main]);
+    assert.deepEqual(restore.with["restore-keys"].trim().split("\n"), [
+      scoped + locked,
+      main + locked,
+      scoped,
+      main,
+      prefix + "-${{ needs.preflight.outputs.cache_scope }}-",
+      prefix + "-true-",
+    ]);
   }
 });
 
@@ -310,9 +323,9 @@ test("failed Intel dry runs report validation without claiming publication", (t)
   assert.equal(readFileSync(summary, "utf8").trim(), "- Intel Mac validation failed. Apple Silicon validation succeeded.");
 });
 
-const repositoryShards = [1, 2, 3, 4].map((n) => `repository, vouch and stale tests (${n}/4)`);
+const repositoryShards = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `repository, vouch and stale tests (${n}/10)`);
 
-test("macOS release checks only reuse main coverage with all four repository shards and covered sync", (t) => {
+test("macOS release checks only reuse main coverage with all ten repository shards and covered sync", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "macos-coverage-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const output = join(dir, "output");
@@ -429,7 +442,8 @@ test("both Mac builds reuse only matching Swift invocations and pass Metal throu
     const build = steps.findIndex((s) => s.name === "Build");
     const verify = steps.findIndex((s) => s.run?.includes("wait_bg swift"));
     assert.match(steps[build].run, /scripts\/release.sh/);
-    assert.ok(build < verify && verify < steps.findIndex((s) => s.run?.includes("start_bg archive")));
+    const archive = steps.findIndex((s) => s.run?.includes("start_bg archive"));
+    assert.ok(build < archive && archive < verify && verify < steps.findIndex((s) => s.id === "prepare-cache"));
     assert.match(steps[verify].run, /if \[ -n "\$\{ARKO_SWIFT_SHIMS:-\}" \]; then wait_bg swift; fi/);
     const tree = join(dir, name);
     const swift = join(tree, "crates/arko-app/swift");

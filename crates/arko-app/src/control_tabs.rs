@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use arko_state::actions::Action;
 use arko_state::model::{PageKind, TabPin};
+use arko_state::pin_share::page_tab_of;
 use arko_state::{BrowserState, TabId, WindowId};
 use serde_json::{Map, Value, json};
 
@@ -332,6 +333,10 @@ fn whole_number(value: f64) -> Value {
     }
 }
 
+fn page_row(state: &BrowserState, asked: &TabId) -> Value {
+    tab_row(state, page_tab_of(state, asked).as_str())
+}
+
 pub fn tab_row(state: &BrowserState, id: &str) -> Value {
     let Some(t) = state.tab(id) else {
         return Value::Null;
@@ -471,7 +476,8 @@ pub fn commands_listing() -> Value {
         COMMANDS
             .iter()
             .filter(|spec| {
-                crate::control_methods::catalog_command(spec.command.id()).is_some()
+                spec.command.refusal().is_none()
+                    && crate::control_methods::catalog_command(spec.command.id()).is_some()
                     && crate::control_methods::decision(spec.command)
                         == crate::control_methods::Decision::Run
             })
@@ -809,7 +815,7 @@ impl AppCoordinator {
                 .map_err(|problem| {
                     ControlError::new("failed", format!("Arko didn't do that: {problem}."))
                 })?;
-                Ok(tab_row(&self.store().snapshot(), tab.as_str()))
+                Ok(page_row(&self.store().snapshot(), &tab))
             }
             "tabs.reload" | "tabs.back" | "tabs.forward" => {
                 let tab = tab_of(&state, params.get("tab"))?;
@@ -830,8 +836,7 @@ impl AppCoordinator {
                 if method == "tabs.forward" {
                     shared_link_refusal(self, &state, &tab, "going forward")?;
                 }
-                let has_page =
-                    self.engine_tab(&tab).is_some() || self.internal_page_of(&tab).is_some();
+                let has_page = self.has_loaded_page(&tab) || self.internal_page_of(&tab).is_some();
                 let can = match method {
                     "tabs.back" => t.live.can_go_back || self.internal_page_of(&tab).is_some(),
                     "tabs.forward" => t.live.can_go_forward,
@@ -917,7 +922,7 @@ impl AppCoordinator {
                 if let Err(problem) = self.dispatch_action(action) {
                     log::debug!("{method} changed nothing: {problem}");
                 }
-                Ok(tab_row(&self.store().snapshot(), tab.as_str()))
+                Ok(page_row(&self.store().snapshot(), &tab))
             }
             "closed.list" => {
                 let window = window_or_focused(&state, text("window"))?;

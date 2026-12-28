@@ -1,13 +1,11 @@
 import ArkoDesign
+import ArkoTestSupport
 import Foundation
 import Testing
 @testable import ArkoShell
 
 func freshDefaults() throws -> UserDefaults {
-  let name = "arko.tests." + UUID().uuidString
-  let defaults = try #require(UserDefaults(suiteName: name))
-  defaults.removePersistentDomain(forName: name)
-  return defaults
+  ScratchDefaults()
 }
 
 struct AirTrafficMatcherTests {

@@ -14,6 +14,7 @@ mod macos {
     use arko_state::actions::Action;
     use arko_state::ids::IdGen;
     use arko_state::persistence::session::{LoadOptions, SessionData};
+    use arko_state::settings::SettingsPatch;
     use arko_state::windows::WindowKind;
     use arko_state::{BrowserState, BrowserStore, WindowId};
     use arko_ui::host::UtilityWindowKind;
@@ -21,6 +22,8 @@ mod macos {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
+
+    use crate::common::window_server::once_stacked;
 
     const NORMAL_LEVEL: isize = 0;
     const FLOATING_LEVEL: isize = 3;
@@ -99,24 +102,6 @@ mod macos {
     fn set_level(window: &AnyObject, level: isize) {
         unsafe {
             let _: () = msg_send![window, setLevel: level];
-        }
-    }
-
-    fn front_to_back_position(window: &AnyObject) -> Option<usize> {
-        unsafe {
-            let ordered: *mut AnyObject = msg_send![native_app(), orderedWindows];
-            let count: usize = msg_send![ordered, count];
-            (0..count).find(|index| {
-                let other: *mut AnyObject = msg_send![ordered, objectAtIndex: *index];
-                std::ptr::eq(other, window)
-            })
-        }
-    }
-
-    fn in_front_of(front: &AnyObject, back: &AnyObject) -> bool {
-        match (front_to_back_position(front), front_to_back_position(back)) {
-            (Some(front), Some(back)) => front < back,
-            _ => false,
         }
     }
 
@@ -259,6 +244,15 @@ mod macos {
                 .is_ok()
         }
 
+        fn set_little_arko_stays_on_top(&self, on: bool) -> bool {
+            self.coordinator
+                .dispatch_action(Action::UpdateSettings {
+                    patch: SettingsPatch::new().set("littleArkoStaysOnTop", on),
+                    from_sync: false,
+                })
+                .is_ok()
+        }
+
         fn open_intro_stand_in(&self) -> Option<Retained<AnyObject>> {
             let before = app_windows();
             let handle = self.application.update(|cx| {
@@ -351,9 +345,13 @@ mod macos {
                 "Settings opened while Little Arko floats rises to the floating level",
                 level(settings) == FLOATING_LEVEL,
             );
+            let order = once_stacked(&[settings, little]);
+            if let Err(problem) = &order {
+                eprintln!("{problem}");
+            }
             run.check(
                 "Settings opened while Little Arko floats stands in front of it",
-                in_front_of(settings, little),
+                order.is_ok(),
             );
             run.check(
                 "Settings opened over Little Arko keeps its normal hiding behavior",
@@ -438,7 +436,25 @@ mod macos {
                 );
             }
         }
-        for window in [settings, little_again, intro, little]
+        run.check(
+            "Keep Little Arko on top of other windows turns off",
+            rig.set_little_arko_stays_on_top(false),
+        );
+        let little_normal = rig.open_little_arko();
+        run.check(
+            "with the setting off, a new Little Arko opens at the normal level",
+            little_normal
+                .as_deref()
+                .is_some_and(|little| level(little) == NORMAL_LEVEL),
+        );
+        run.check(
+            "Keep Window on Top still floats a Little Arko opened at the normal level",
+            rig.toggle_keep_on_top()
+                && little_normal
+                    .as_deref()
+                    .is_some_and(|little| rig.settle_until(|| level(little) == FLOATING_LEVEL)),
+        );
+        for window in [settings, little_again, intro, little, little_normal]
             .into_iter()
             .flatten()
         {

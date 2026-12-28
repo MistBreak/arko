@@ -1,5 +1,6 @@
 #import "ArkoPictureInPictureInternal.h"
 #include "ArkoAutoPictureInPictureHold.h"
+#import "../keyboard_holder.h"
 
 #include <os/lock.h>
 
@@ -65,6 +66,8 @@ extern "C" bool arko_pip_is_video_window(void *_Nullable window) {
 extern "C" bool arko_pip_window_is_key(void) {
   return NSApp.isActive && arko_pip_is_video_window((__bridge void *)NSApp.keyWindow);
 }
+
+extern "C" bool arko_pip_document_just_pressed(void) { return arko_pip::DocumentJustPressed(); }
 
 extern "C" bool arko_pip_consume_activation(void) { return arko_pip::ConsumeBackToTabActivation(); }
 
@@ -286,7 +289,7 @@ extern "C" void arko_bridge_set_consent_epoch(const char *epoch) {
   if (!browser.visible || browser.miniaturized || browser.attachedSheet || arko_pip::PressHeldOverPictureInPicture()) return;
   NSEvent *event = NSApp.currentEvent;
   if (event.window == pip && (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeLeftMouseUp)) return;
-  [browser makeKeyWindow];
+  arko_keyboard::Give(browser);
 }
 
 - (BOOL)seenNow {

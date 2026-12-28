@@ -113,19 +113,12 @@ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
         counts::count("engine_unsupported_ops");
     });
     arko_telemetry::consent::on_period_change(|| {
-        crate::webkit::telemetry::set_allowed(crate::counted::current_period().is_some());
         share_native_consent();
         arko_profile::notify_consent_change();
     });
     warm_off_main();
-    #[cfg(unix)]
-    let launch_props = {
-        let mut props = launch_props(recorded_engine_match().as_deref());
-        props.extend(crate::native_messaging::launch_props());
-        props
-    };
-    #[cfg(not(unix))]
-    let launch_props = launch_props(recorded_engine_match().as_deref());
+    let mut launch_props = launch_props(recorded_engine_match().as_deref());
+    launch_props.extend(crate::native_messaging_probe::launch_props());
     arko_telemetry::start_probing_launch(
         Config {
             data_dir: data_dir.to_path_buf(),
@@ -137,7 +130,10 @@ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
         },
         Box::new(crate::telemetry_events::hardware_props_after_first_window),
     );
-    crate::webkit::telemetry::set_allowed(crate::counted::current_period().is_some());
+    arko_profile::set_freeze_details(
+        crate::cli::current_app_version(),
+        crate::telemetry_events::freeze_context,
+    );
     share_native_consent();
     arko_telemetry::crash::install_panic_hook();
     if let Some(client) = arko_telemetry::client() {

@@ -6,15 +6,23 @@
   outputs =
     { nixpkgs, ... }:
     let
-      system = "x86_64-linux";
-      pkgs = nixpkgs.legacyPackages.${system};
+      eachSystem = nixpkgs.lib.genAttrs [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
       package =
-        pin:
-        pkgs.callPackage ./nix/package.nix {
-          release = builtins.fromJSON (builtins.readFile pin);
+        system: file:
+        let
+          pin = builtins.fromJSON (builtins.readFile file);
+        in
+        nixpkgs.legacyPackages.${system}.callPackage ./nix/package.nix {
+          release = if system == "aarch64-linux" then pin.arm64 else pin;
         };
-      arko = package ./nix/stable.json;
-      nightly = package ./nix/nightly.json;
+      packages = eachSystem (system: rec {
+        arko = package system ./nix/stable.json;
+        nightly = package system ./nix/nightly.json;
+        default = arko;
+      });
       app = pkg: {
         type = "app";
         program = nixpkgs.lib.getExe pkg;
@@ -22,17 +30,16 @@
       };
     in
     {
-      packages.${system} = {
-        inherit arko nightly;
-        default = arko;
-      };
+      inherit packages;
 
-      apps.${system} = {
-        default = app arko;
-        nightly = app nightly;
-      };
+      apps = eachSystem (system: {
+        default = app packages.${system}.arko;
+        nightly = app packages.${system}.nightly;
+      });
 
-      checks.${system} = { inherit arko nightly; };
-      formatter.${system} = pkgs.nixfmt;
+      checks = eachSystem (system: {
+        inherit (packages.${system}) arko nightly;
+      });
+      formatter = eachSystem (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
 }

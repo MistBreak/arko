@@ -6,7 +6,7 @@ use gpui::{AnyElement, MouseButton, SharedString, div, prelude::*};
 
 use super::{
     Bar, FIELD_TEXT_LEFT, FieldButtons, LOCK_GAP, LOCK_LEFT, LOCK_WIDTH, ToolbarInk, ToolbarPlan,
-    capture_icon, capture_tooltip, insecure, pane_owns_incognito, send_all,
+    capture_icon, capture_tooltip, insecure, pane_owns_incognito,
 };
 use crate::content::toolbar_menus::PaneMenu;
 use crate::host_data::MediaCapture;
@@ -98,26 +98,22 @@ impl PaneBadges {
             } else {
                 ink.secondary
             };
-            let focus = (!c.is_active(&tab.id)).then(|| {
-                Msg::Store(arko_state::Action::ActivateTab {
-                    tab: tab.id.clone(),
-                })
-            });
-            let site = Msg::TogglePopover(Popover::SiteControls);
-            let messages = focus.into_iter().chain([site]).collect();
             div()
                 .flex_none()
                 .ml(px(if self.incognito { 0. } else { left }))
-                .child(
+                .child(super::toolbar_popover_button(
+                    c,
+                    &tab.id,
+                    Popover::SiteControls,
+                    "url-lock",
                     IconButton::new("url-lock", Icon::LockWarning, c.p)
                         .selector("url-lock")
                         .square(LOCK_WIDTH.min(height), button_radius)
                         .glyph(height.min(crate::primitives::tokens::icon_size::L))
                         .color(color)
                         .fills(ink.hover, ink.pressed)
-                        .tooltip(title, c.p)
-                        .on_click(send_all(c.emit, messages)),
-                )
+                        .tooltip(title, c.p),
+                ))
                 .into_any_element()
         });
         incognito.into_iter().chain(warning)
@@ -189,7 +185,7 @@ impl ToolbarPlan {
         controls: usize,
     ) {
         if self.navigation_left.is_some()
-            || (self.items.actions == 0 && !self.items.overflow)
+            || (self.items.actions == 0 && !self.items.overflow && !self.items.downloads)
             || self.field_width >= minimum + controls as f32 * row.field_button
         {
             return;
@@ -230,6 +226,7 @@ pub(super) fn pane_buttons(
     width: f32,
     overflow: PaneOverflow,
     badges: PaneBadges,
+    downloads: bool,
 ) -> AnyElement {
     let row = bar.row;
     let available = width - badges.width();
@@ -242,6 +239,16 @@ pub(super) fn pane_buttons(
         .top(px(row.center - square / 2.0))
         .flex()
         .items_center()
+        .when(downloads, |this| {
+            this.child(div().mr(px(row.item_gap)).child(
+                crate::sidebar::header::downloads_button_in_toolbar(
+                    bar.c,
+                    square,
+                    row.button_radius,
+                    bar.ink,
+                ),
+            ))
+        })
         .children(pane_controls(
             bar.c,
             tab,
@@ -275,6 +282,7 @@ fn toolbar_menu(c: &Chrome, tab: &Tab, folded: bool, overflow: PaneOverflow) -> 
         window: c.window.id.clone(),
         split: c.state.split_of(tab.id.as_str()).map(|s| s.id.clone()),
         active: c.is_active(&tab.id),
+        anchor: Default::default(),
         history: folded
             .then(|| crate::content::nav_buttons::history_of(c.state, tab, c.host.as_ref())),
         loading: (folded && super::reload_enabled(tab)).then_some(tab.live.loading),
@@ -298,11 +306,19 @@ pub(super) fn navigation_button(
     let row = bar.row;
     let menu = toolbar_menu(bar.c, tab, true, overflow);
     let emit = bar.c.emit.clone();
+    let anchor =
+        crate::window::hover_hold::ToolbarPopoverTrigger::new(bar.c, &tab.id, "toolbar-navigation");
+    let measured = anchor.clone();
     div()
         .absolute()
         .left(px(left))
         .top(px(row.center - row.button / 2.0))
         .on_mouse_down(MouseButton::Right, window_menu::control_press)
+        .on_children_prepainted(move |children, window, _| {
+            if let Some(bounds) = children.first() {
+                measured.measure(*bounds, window);
+            }
+        })
         .child(
             IconButton::new("toolbar-navigation", Icon::Ellipsis, bar.c.p)
                 .selector("toolbar-navigation")
@@ -312,11 +328,11 @@ pub(super) fn navigation_button(
                 .fills(bar.ink.hover, bar.ink.pressed)
                 .tooltip("Navigation", bar.c.p)
                 .on_click(move |event, window, cx| {
-                    emit.send(
-                        Msg::Menu(Some((menu.clone(), event.position()))),
-                        window,
-                        cx,
-                    )
+                    let mut menu = menu.clone();
+                    if let MenuTarget::PaneToolbar(pane) = &mut menu {
+                        pane.anchor = anchor.anchor(event.position());
+                    }
+                    emit.send(Msg::Menu(Some((menu, event.position()))), window, cx)
                 }),
         )
         .into_any_element()
@@ -359,12 +375,17 @@ pub fn pane_controls(
     } else {
         MenuTarget::SplitPane(tab.id.clone())
     };
-    let stale = c.ui.menu.as_ref().is_some_and(|(open, _)| match open {
-        MenuTarget::PaneToolbar(PaneMenu { tab: id, .. }) | MenuTarget::SplitPane(id) => {
-            id == &tab.id && open != &menu
-        }
-        _ => false,
-    });
+    let stale =
+        c.ui.menu
+            .as_ref()
+            .is_some_and(|(open, _)| match (open, &menu) {
+                (MenuTarget::PaneToolbar(open), MenuTarget::PaneToolbar(current)) => {
+                    open.tab == tab.id && !open.same_items(current)
+                }
+                (MenuTarget::PaneToolbar(open), _) => open.tab == tab.id,
+                (MenuTarget::SplitPane(id), _) => id == &tab.id && open != &menu,
+                _ => false,
+            });
     let split_selector = tab.id.clone();
     let close_selector = tab.id.clone();
     let (hover, pressed) = (ink.hover, ink.pressed);
@@ -382,6 +403,8 @@ pub fn pane_controls(
         false,
         (hover, pressed),
     );
+    let anchor = crate::window::hover_hold::ToolbarPopoverTrigger::new(c, &tab.id, split_id);
+    let measured = anchor.clone();
     let split = button
         .debug_selector(move || format!("{split_id}:{split_selector}"))
         .tooltip(crate::primitives::controls::tooltip(title, c.p))
@@ -413,13 +436,22 @@ pub fn pane_controls(
                 return;
             }
             source.note_use();
-            split_emit.send(
-                Msg::Menu(Some((menu.clone(), event.position()))),
-                window,
-                cx,
-            )
+            let mut menu = menu.clone();
+            if let MenuTarget::PaneToolbar(pane) = &mut menu {
+                pane.anchor = anchor.anchor(event.position());
+            }
+            split_emit.send(Msg::Menu(Some((menu, event.position()))), window, cx)
         })
         .child(icon(glyph, glyph_size, color))
+        .into_any_element();
+    let split = div()
+        .flex_none()
+        .on_children_prepainted(move |children, window, _| {
+            if let Some(bounds) = children.first() {
+                measured.measure(*bounds, window);
+            }
+        })
+        .child(split)
         .into_any_element();
     let close = (!folded).then(|| {
         div()

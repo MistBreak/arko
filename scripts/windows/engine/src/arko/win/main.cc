@@ -9,16 +9,22 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "arko/core/ac_hooks.h"
 #include "arko/core/ac_launch_switches.h"
+#include "arko/desktop/ac_desktop_host_core.h"
+#include "arko/desktop/ac_desktop_launch_links.h"
+#include "arko/desktop/ac_desktop_launch_policy.h"
 #include "arko/desktop/ac_desktop_memory_policy.h"
+#include "arko/desktop/ac_desktop_quit_stall.h"
+#include "arko/linux/ac_linux_close_hooks.h"
 #include "chrome/browser/arko/ac_cli_console_ring.h"
 #include "chrome/browser/arko/ac_cli_lean_mode.h"
 #include "chrome/browser/arko/ac_cli_tab_interceptors.h"
 #include "chrome/browser/arko/ac_cli_visible_tabs.h"
+#include "chrome/browser/arko/ac_ipc_host.h"
 #include "arko/win/api.h"
-#include "arko/win/external_apps.h"
 #include "arko/win/frame_view.h"
 #include "arko/win/hooks.h"
 #include "arko/win/host.h"
@@ -26,7 +32,10 @@
 #include "arko/win/launch_features.h"
 #include "arko/win/launch_guard.h"
 #include "arko/win/page_links.h"
+#include "arko/win/profiles.h"
 #include "arko/win/renderer_efficiency.h"
+#include "arko/win/shutdown_threads.h"
+#include "arko/win/start_failure.h"
 #include "arko/win/test_gate.h"
 #include "arko/win/webui/webui_mode.h"
 #include "arko/win/webui/webui_shell.h"
@@ -36,26 +45,34 @@
 #include "base/base_switches.h"
 #include "base/callback_list.h"
 #include "base/command_line.h"
+#include "base/containers/span.h"
+#include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/logging.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/process/launch.h"
 #include "base/process/process.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/task/task_traits.h"
+#include "base/task/thread_pool.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "chrome/browser/arko/ac_cli_network_ring.h"
+#include "chrome/browser/arko/ac_profile_deletion.h"
 #include "chrome/browser/devtools/chrome_devtools_manager_delegate.h"
 #include "chrome/chrome_elf/chrome_elf_main.h"
 #include "chrome/install_static/user_data_dir.h"
 #include "chrome/browser/chrome_browser_main.h"
 #include "chrome/browser/chrome_browser_main_extra_parts.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -65,6 +82,13 @@
 #include "components/url_formatter/url_fixer.h"
 #include "content/public/common/content_switches.h"
 #include "media/base/media_switches.h"
+#include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/base/mojom/ui_base_types.mojom.h"
+#include "ui/base/ui_base_types.h"
+#include "ui/gfx/native_ui_types.h"
+#include "ui/views/controls/message_box_view.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/window/dialog_delegate.h"
 #include "url/gurl.h"
 
 extern void (*g_arko_linux_page_host_binder)(
@@ -207,6 +231,7 @@ void AddDiskCacheSizeSwitch(base::CommandLine* command_line) {
 
 constexpr const char* kSwitchesThatOpenTheProfile[] = {
     "allow-insecure-localhost",
+    "arko-out-of-process-engine",
     "auto-open-devtools-for-tabs",
     "custom-devtools-frontend",
     "devtools-flags",
@@ -333,10 +358,15 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   command_line->AppendSwitch(switches::kNoDefaultBrowserCheck);
   command_line->AppendSwitch(switches::kHideCrashRestoreBubble);
   command_line->AppendSwitch("keep-old-history");
+  if (!command_line->HasSwitch(switches::kProfileDirectory)) {
+    command_line->AppendSwitchASCII(switches::kProfileDirectory, "Default");
+  }
   AddFeatures(command_line, switches::kDisableFeatures,
               "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
   AddDefaultDisabledFeatures(command_line,
                              arko_win::launch_features::kFrozenTabMemoryPoll);
+  AddDefaultDisabledFeatures(command_line,
+                             arko_win::launch_features::kApprovalDebugging);
   AddFeatures(command_line, switches::kEnableFeatures, "WebContentsDiscard");
   AddDiskCacheSizeSwitch(command_line);
   if (!command_line->HasSwitch("energy-saver-fps-limit")) {
@@ -346,6 +376,9 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
               arko_win::launch_features::kV8HighPriorityThreads);
   AddDefaultEnabledFeatures(command_line,
                             arko_win::launch_features::kCanvas2dDeferredFlush);
+  AddDefaultEnabledFeatures(command_line,
+                            arko_win::launch_features::kRustParsers);
+  arko::desktop_launch::Apply(command_line, AddDefaultDisabledFeatures);
   arko::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   std::wstring data_dir = Environment(L"ARKO_DATA_DIR");
   while (!data_dir.empty() &&
@@ -368,9 +401,7 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   }
 }
 
-void WriteLaunchLog(const std::string& line) {
-  std::wstring path =
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueNative("log-file");
+void AppendToLaunchLog(std::wstring path, const std::string& line) {
   if (path.empty()) {
     path = LaunchLogPath();
   }
@@ -384,6 +415,15 @@ void WriteLaunchLog(const std::string& line) {
   const std::string text = "engine 0 " + line + "\n";
   fwrite(text.data(), 1, text.size(), file);
   fclose(file);
+}
+
+std::wstring AskedLogFile() {
+  return base::CommandLine::ForCurrentProcess()->GetSwitchValueNative(
+      "log-file");
+}
+
+void WriteLaunchLog(const std::string& line) {
+  AppendToLaunchLog(AskedLogFile(), line);
 }
 
 void SaveLaunchGuardFacts(const LaunchGuardFacts& facts) {
@@ -504,15 +544,18 @@ bool PreTranslate(const MSG& msg) {
   return taken;
 }
 
-void ShowStartFailureAndQuit(const std::wstring& reason) {
+static_assert(start_failure::kFileMissing == ERROR_MOD_NOT_FOUND);
+static_assert(start_failure::kInvalidImageHash == ERROR_INVALID_IMAGE_HASH);
+static_assert(start_failure::kDisabledByPolicy ==
+              ERROR_ACCESS_DISABLED_BY_POLICY);
+static_assert(start_failure::kIntegrityPolicyViolation ==
+              ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION);
+
+void ShowStartFailureAndQuit(const std::wstring& reason,
+                             const std::wstring& advice) {
   if (!IsBackgroundLaunch()) {
-    const std::wstring log = LaunchLogPath();
-    std::wstring text = L"Arko couldn't start.\n\n" + reason +
-                        L"\n\nInstalling Arko again from mistbreak.github.io/arko usually "
-                        L"fixes this.";
-    if (!log.empty()) {
-      text += L" The details are in " + log + L".";
-    }
+    const std::wstring text =
+        start_failure::DialogText(reason, advice, LaunchLogPath());
     ::MessageBoxW(nullptr, text.c_str(), L"Arko",
                   MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TASKMODAL |
                       MB_TOPMOST);
@@ -520,12 +563,29 @@ void ShowStartFailureAndQuit(const std::wstring& reason) {
   QuitApp();
 }
 
-void FailStart(const std::wstring& reason) {
-  MarkStartSettled();
+void FailStart(start_failure::Kind kind,
+               int64_t code,
+               const std::wstring& reason) {
+  MarkStartSettledBeforeQuit();
+  const std::wstring data_dir = AppDataDirectory();
+  if (!data_dir.empty()) {
+    base::File record(
+        base::FilePath(data_dir).Append(start_failure::kRecordFile),
+        base::File::FLAG_CREATE | base::File::FLAG_WRITE |
+            base::File::FLAG_WIN_EXCLUSIVE_READ);
+    if (!record.IsValid() ||
+        !record.WriteAtCurrentPosAndCheck(
+            base::as_byte_span(start_failure::Record(kind, code)))) {
+      WriteLaunchLog(
+          "this failed start isn't saved: an earlier one waits to be read, or "
+          "the file can't be written");
+    }
+  }
   LOG(ERROR) << "Arko: the app did not start: " << base::WideToUTF8(reason);
   WriteLaunchLog("app start failed: " + base::WideToUTF8(reason));
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&ShowStartFailureAndQuit, reason));
+      FROM_HERE, base::BindOnce(&ShowStartFailureAndQuit, reason,
+                                start_failure::Advice(kind, code)));
 }
 
 std::wstring AppRefusal(HMODULE module, int result) {
@@ -550,6 +610,20 @@ std::wstring AppRefusal(HMODULE module, int result) {
   return reason + L" (code " + std::to_wstring(result) + L").";
 }
 
+struct RecoveryNotice {
+  views::DialogDelegate delegate;
+  std::unique_ptr<views::Widget> widget;
+};
+
+std::unique_ptr<RecoveryNotice>& OpenRecoveryNotice() {
+  static base::NoDestructor<std::unique_ptr<RecoveryNotice>> notice;
+  return *notice;
+}
+
+void CloseRecoveryNotice(views::Widget::ClosedReason) {
+  OpenRecoveryNotice().reset();
+}
+
 void ShowRecoveryNotice(const std::wstring& folder) {
   if (IsBackgroundLaunch()) {
     return;
@@ -559,8 +633,21 @@ void ShowRecoveryNotice(const std::wstring& folder) {
       L"without your last session.\n\nYour bookmarks, history and "
       L"passwords are untouched. The session it set aside is in " +
       folder + L".";
-  ::MessageBoxW(nullptr, text.c_str(), L"Arko",
-                MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
+  auto& notice = OpenRecoveryNotice();
+  notice = std::make_unique<RecoveryNotice>();
+  views::DialogDelegate& delegate = notice->delegate;
+  delegate.SetOwnershipOfNewWidget(
+      views::Widget::InitParams::CLIENT_OWNS_WIDGET);
+  delegate.SetTitle(u"Arko");
+  delegate.SetModalType(ui::mojom::ModalType::kNone);
+  delegate.SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk));
+  delegate.SetContentsView(
+      std::make_unique<views::MessageBoxView>(base::WideToUTF16(text)));
+  notice->widget.reset(views::DialogDelegate::CreateDialogWidget(
+      &delegate, gfx::NativeWindow(), gfx::NativeView()));
+  notice->widget->MakeCloseSynchronous(base::BindOnce(&CloseRecoveryNotice));
+  notice->widget->SetZOrderLevel(ui::ZOrderLevel::kFloatingWindow);
+  notice->widget->ShowInactive();
 }
 
 void ClaimGuardUntilOwned(int attempts_left) {
@@ -585,12 +672,8 @@ bool StartApp() {
                    : ::LoadLibraryExW(path.c_str(), nullptr, load_flags);
   if (!app.module) {
     const DWORD error = path.empty() ? ERROR_MOD_NOT_FOUND : ::GetLastError();
-    FailStart(error == ERROR_MOD_NOT_FOUND
-                  ? L"A file Arko needs is missing from its folder "
-                    L"(Windows error 126)."
-                  : L"Arko's app library could not be loaded (Windows "
-                    L"error " +
-                        std::to_wstring(error) + L").");
+    FailStart(start_failure::Kind::kLibrary, error,
+              start_failure::LibraryReason(error));
     return false;
   }
   auto start = reinterpret_cast<ArkoAppStartFunction>(
@@ -602,12 +685,14 @@ bool StartApp() {
   app.stop = reinterpret_cast<ArkoAppStopFunction>(
       ::GetProcAddress(app.module, ARKO_APP_STOP_SYMBOL));
   if (!start) {
-    FailStart(L"Arko's app library doesn't match its engine.");
+    FailStart(start_failure::Kind::kMismatch, 0,
+              L"Arko's app library doesn't match its engine.");
     return false;
   }
   const uint32_t app_abi = abi_version ? abi_version() : 1u;
   if (app_abi < ARKO_ENGINE_API_MIN_VERSION) {
-    FailStart(L"Arko's app library doesn't match its engine.");
+    FailStart(start_failure::Kind::kMismatch, 0,
+              L"Arko's app library doesn't match its engine.");
     return false;
   }
   std::wstring traced = Environment(L"ARKO_INPUT_TRACE");
@@ -618,7 +703,8 @@ bool StartApp() {
   const int32_t result = start(app_abi == 1u ? EngineApiV1() : EngineApi());
   if (result != ARKO_APP_START_OK) {
     FinishApiStart(false);
-    FailStart(AppRefusal(app.module, result));
+    FailStart(start_failure::Kind::kRefused, result,
+              AppRefusal(app.module, result));
     return false;
   }
   FinishApiStart(true);
@@ -663,11 +749,15 @@ class MainParts : public ChromeBrowserMainExtraParts {
     arko::InstallCliConsoleRing();
     arko::InstallCliNetworkRing();
     WatchEngineEvents();
+    if (arko::StartIpcHost(base::BindOnce(&QuitApp))) {
+      MarkStartSettledOnWorker();
+      return;
+    }
     if (!StartApp()) {
       return;
     }
     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, base::BindOnce(&MarkStartSettled),
+        FROM_HERE, base::BindOnce(&MarkStartSettledOnWorker),
         base::Seconds(kStartSettlesAfterSeconds));
     const std::wstring recovered = GuardFacts().recovered_to;
     if (!recovered.empty()) {
@@ -677,13 +767,31 @@ class MainParts : public ChromeBrowserMainExtraParts {
   }
 
   void PostMainMessageLoopRun() override {
+    OpenRecoveryNotice().reset();
     MarkExiting();
     StopApp();
     KeepAlive().reset();
   }
 };
 
+class WindowsProfileDeletionHost : public arko::ProfileDeletionHost {
+ public:
+  std::optional<std::string> FolderOnDisk(
+      std::string_view app_folder) override {
+    return DirectoryOfAppFolder(app_folder);
+  }
+  void ReleaseProfile(Profile* profile) override {
+    Host::Get()->ForgetProfile(profile);
+  }
+};
+
+void AddProfileDeletionParts(ChromeBrowserMainParts* main_parts) {
+  main_parts->AddParts(std::make_unique<arko::ProfileDeletionParts>(
+      std::make_unique<WindowsProfileDeletionHost>()));
+}
+
 void AddMainParts(ChromeBrowserMainParts* main_parts) {
+  AddProfileDeletionParts(main_parts);
   main_parts->AddParts(std::make_unique<MainParts>());
 }
 
@@ -726,6 +834,7 @@ class WebUIMainParts : public ChromeBrowserMainExtraParts {
 };
 
 void AddWebUIMainParts(ChromeBrowserMainParts* main_parts) {
+  AddProfileDeletionParts(main_parts);
   main_parts->AddParts(std::make_unique<WebUIMainParts>());
 }
 
@@ -829,8 +938,12 @@ void RelaunchIntoWebUIProfile() {
 }
 
 void InstallWinAgentHooks() {
+  g_arko_win_raise_low_threads = &RaiseLowThreadsForShutdown;
+  g_arko_win_keep_threads_raised = &KeepThreadsRaisedWhileQuitting;
+  g_arko_win_io_thread_ends = &RaiseHelpersIfTheIoThreadIsStuck;
   arko::InstallCliTabInterceptors();
   arko::InstallCliVisibleTabs();
+  arko::desktop::SkipAutomationTabsInTabRestore();
   g_arko_will_create_subresource_url_loader_factory =
       &arko::MaybeProxyLeanURLLoaderFactory;
   static auto* previous_prompt = g_arko_create_permission_prompt;
@@ -876,6 +989,8 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
               "CalculateNativeWinOcclusion");
   AddDefaultDisabledFeatures(command_line,
                              arko_win::launch_features::kFrozenTabMemoryPoll);
+  AddDefaultDisabledFeatures(command_line,
+                             arko_win::launch_features::kApprovalDebugging);
   AddDiskCacheSizeSwitch(command_line);
   if (!command_line->HasSwitch("energy-saver-fps-limit")) {
     command_line->AppendSwitchASCII("energy-saver-fps-limit", "9001");
@@ -884,6 +999,9 @@ void BeforeWebUIChromeMain(base::CommandLine* command_line) {
               arko_win::launch_features::kV8HighPriorityThreads);
   AddDefaultEnabledFeatures(command_line,
                             arko_win::launch_features::kCanvas2dDeferredFlush);
+  AddDefaultEnabledFeatures(command_line,
+                            arko_win::launch_features::kRustParsers);
+  arko::desktop_launch::Apply(command_line, AddDefaultDisabledFeatures);
   arko::desktop_memory::Apply(command_line, AddDefaultDisabledFeatures);
   if (IsBackgroundLaunch()) {
     command_line->AppendSwitch(arkocore::kBackgroundSwitch);
@@ -902,17 +1020,24 @@ bool KeepsWindowWithoutTabs(const BrowserWindowInterface* browser) {
 bool Relaunched(const base::CommandLine& command_line,
                 const base::FilePath& cur_dir) {
   ClearExiting();
-  base::ListValue urls;
+  std::vector<std::string> arguments;
+  std::vector<std::string> read_as;
   for (const base::CommandLine::StringType& argument :
        command_line.GetArgs()) {
-    GURL url(base::WideToUTF8(argument));
+    arguments.push_back(base::WideToUTF8(argument));
+    GURL url(arguments.back());
     if (!url.is_valid()) {
       url = url_formatter::FixupRelativeFile(cur_dir,
                                              base::FilePath(argument));
     }
-    if (url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile())) {
-      urls.Append(url.spec());
-    }
+    const bool opens =
+        url.is_valid() && (url.SchemeIsHTTPOrHTTPS() || url.SchemeIsFile());
+    read_as.push_back(opens ? url.spec() : std::string());
+  }
+  base::ListValue urls;
+  for (const std::string& link :
+       arko::desktop_launch_links::InLaunchOrder(arguments, read_as)) {
+    urls.Append(link);
   }
   base::DictValue payload;
   payload.Set("urls", std::move(urls));
@@ -932,9 +1057,19 @@ bool IsBackgroundLaunch() {
 }
 
 void NoteForTest(const std::string& line) {
-  if (arkocore::TestInstance()) {
-    WriteLaunchLog(line);
+  if (!arkocore::TestInstance()) {
+    return;
   }
+  if (!base::ThreadPoolInstance::Get()) {
+    WriteLaunchLog(line);
+    return;
+  }
+  static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> writer(
+      base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+           base::TaskShutdownBehavior::BLOCK_SHUTDOWN}));
+  (*writer)->PostTask(
+      FROM_HERE, base::BindOnce(&AppendToLaunchLog, AskedLogFile(), line));
 }
 
 void BeforeChromeMain() {
@@ -954,7 +1089,8 @@ void BeforeChromeMain() {
     return;
   }
   if (command_line->HasSwitch(kHeadlessSwitch) ||
-      !install_static::ReactNativeAppLibraryBesideExe()) {
+      (!arkocore::OutOfProcessEngine() &&
+       !install_static::ReactNativeAppLibraryBesideExe())) {
     return;
   }
   std::wstring data_dir = Environment(L"ARKO_DATA_DIR");
@@ -972,7 +1108,6 @@ void BeforeChromeMain() {
   g_arko_win_add_main_parts = &AddMainParts;
   g_arko_win_relaunched = &Relaunched;
   g_arko_linux_page_host_binder = &PageLinks::RegisterHostBinder;
-  InstallExternalAppAsks();
   g_arko_keeps_window_without_tabs = &KeepsWindowWithoutTabs;
   InstallWinAgentHooks();
 }
@@ -981,6 +1116,7 @@ void AfterChromeMain(int exit_code) {
   if (!g_arko_win_add_main_parts) {
     return;
   }
+  RaiseLowThreadsUntilNoneIsLeft();
   base::Process::TerminateCurrentProcessImmediately(
       exit_code != 0 ? exit_code : RequestedExitCode());
 }
@@ -995,7 +1131,8 @@ bool KeepAliveActive() {
 
 namespace {
 
-constexpr base::TimeDelta kQuitCheckEvery = base::Milliseconds(250);
+constexpr base::TimeDelta kQuitCheckEvery =
+    base::Milliseconds(arko::desktop::kCommittedQuitStallCheckMs);
 
 base::CallbackListSubscription& ClosingAllBrowsersWatch() {
   static base::NoDestructor<base::CallbackListSubscription> watch;
@@ -1012,12 +1149,32 @@ bool& QuitPending() {
   return pending;
 }
 
+arko::desktop::CommittedQuitStall& QuitStall() {
+  static arko::desktop::CommittedQuitStall stall;
+  return stall;
+}
+
+std::unique_ptr<arko::desktop::CommittedQuitWatch>& QuitWatch() {
+  static base::NoDestructor<std::unique_ptr<arko::desktop::CommittedQuitWatch>>
+      watch;
+  return *watch;
+}
+
+base::TimeTicks& QuitStallChecked() {
+  static base::TimeTicks checked;
+  return checked;
+}
+
 void QuitWasCancelled() {
   if (!QuitPending()) {
     return;
   }
   QuitPending() = false;
+  arko::SetLinuxQuitAsksAboutDownloads(false);
   QuitStillGoingWatch().Stop();
+  QuitStall().Stop();
+  QuitWatch().reset();
+  ClearExiting();
   if (!KeepAlive()) {
     KeepAlive() = std::make_unique<ScopedKeepAlive>(
         KeepAliveOrigin::APP_CONTROLLER, KeepAliveRestartOption::DISABLED);
@@ -1036,7 +1193,22 @@ void OnClosingAllBrowsersChanged(bool closing) {
 void CheckQuitStillGoing() {
   if (!browser_shutdown::IsTryingToQuit()) {
     QuitWasCancelled();
+    return;
   }
+  const base::TimeTicks now = base::TimeTicks::Now();
+  const int64_t elapsed_ms =
+      (now - std::exchange(QuitStallChecked(), now)).InMilliseconds();
+  if (!QuitWatch() ||
+      !QuitStall().Advance(
+          elapsed_ms,
+          QuitWatch()->Read(arko::LinuxQuitAsksAboutDownloads()))) {
+    return;
+  }
+  QuitWatch().reset();
+  LOG(ERROR) << "Arko: the committed quit made no progress for "
+             << arko::desktop::kCommittedQuitStallLimitMs
+             << " ms with no dialog waiting; closing without unload handlers";
+  chrome::ExitIgnoreUnloadHandlers();
 }
 
 void WatchQuitCancelled() {
@@ -1047,6 +1219,9 @@ void WatchQuitCancelled() {
         base::BindRepeating(&OnClosingAllBrowsersChanged));
   }
   QuitPending() = true;
+  QuitStallChecked() = base::TimeTicks::Now();
+  QuitWatch() = std::make_unique<arko::desktop::CommittedQuitWatch>();
+  QuitStall().Commit(QuitWatch()->Read(arko::LinuxQuitAsksAboutDownloads()));
   QuitStillGoingWatch().Start(FROM_HERE, kQuitCheckEvery,
                               base::BindRepeating(&CheckQuitStillGoing));
 }
@@ -1055,16 +1230,26 @@ void WatchQuitCancelled() {
 
 void QuitApp() {
   MarkExiting();
-  MarkStartSettled();
+  MarkStartSettledBeforeQuit();
   WatchQuitCancelled();
   KeepAlive().reset();
   ChromeDevToolsManagerDelegate::AllowBrowserToClose();
   chrome::CloseAllBrowsersAndQuit();
 }
 
+void QuitAppAfterItAsked() {
+  arko::SetLinuxQuitAsksAboutDownloads(true);
+  QuitApp();
+}
+
 void QuitAppWithExitCode(int exit_code) {
   RequestedExitCode() = exit_code;
   QuitApp();
+}
+
+bool IsQuitting() {
+  return QuitPending() || browser_shutdown::IsTryingToQuit() ||
+         browser_shutdown::HasShutdownStarted();
 }
 
 }

@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -14,8 +15,12 @@
 #include "arko/desktop/ac_desktop_clipboard.h"
 #include "arko/desktop/ac_desktop_engine_api.h"
 #include "arko/desktop/ac_desktop_engine_ops.h"
+#include "arko/desktop/ac_desktop_extension_requests.h"
 #include "arko/desktop/ac_desktop_extension_view_policy.h"
+#include "arko/desktop/ac_desktop_extension_windows_policy.h"
+#include "arko/desktop/ac_desktop_page_keys.h"
 #include "arko/desktop/ac_desktop_ruleset_hold.h"
+#include "arko/desktop/ac_desktop_swipe_back.h"
 #include "arko/desktop/ac_desktop_tab_calls.h"
 #include "arko/linux/ac_linux_extensions.h"
 #include "arko/win/autoplay.h"
@@ -36,11 +41,14 @@
 #include "base/auto_reset.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/functional/function_ref.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/current_thread.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "base/win/current_module.h"
 #include "base/win/windows_version.h"
 #include "chrome/browser/arko/ac_container_partitions.h"
 #include "chrome/browser/browser_process.h"
@@ -48,6 +56,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser.h"
+#include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -58,12 +67,13 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/unload_controller.h"
-#include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+#include "chrome/common/pref_names.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_entry.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/performance_manager/public/decorators/page_live_state_decorator.h"
+#include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/navigation_controller.h"
@@ -76,12 +86,15 @@
 #include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/display/win/screen_win.h"
 #include "ui/events/event.h"
+#include "ui/events/event_constants.h"
 #include "ui/events/event_target.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/events/types/event_type.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/widget/desktop_aura/desktop_native_widget_aura.h"
 #include "ui/views/widget/widget.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
@@ -114,9 +127,9 @@ HWND ParentOfId(uint64_t window_handle) {
   return reinterpret_cast<HWND>(static_cast<uintptr_t>(window_handle));
 }
 
-bool InPartition(content::WebContents* contents, const std::string& container) {
+bool ClaimPage(content::WebContents* contents, const std::string& container) {
   return contents &&
-         arko::IsInRequestedPartition(
+         arko::ClaimPageForContainer(
              Profile::FromBrowserContext(contents->GetBrowserContext()),
              container, contents);
 }
@@ -267,6 +280,33 @@ void SetOwner(HWND window, HWND owner) {
                       reinterpret_cast<LONG_PTR>(owner));
 }
 
+bool IsKeptOnTop(HWND window) {
+  return (::GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+}
+
+void StackAboveOwner(HWND page,
+                     HWND owner,
+                     base::FunctionRef<bool(HWND)> is_page_of_owner) {
+  constexpr UINT kOrderOnly =
+      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+  const bool kept_on_top = IsKeptOnTop(owner);
+  if (IsKeptOnTop(page) != kept_on_top) {
+    ::SetWindowPos(page, kept_on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0,
+                   0, kOrderOnly);
+  }
+  HWND above = ::GetWindow(owner, GW_HWNDPREV);
+  for (HWND next = above; next; next = ::GetWindow(next, GW_HWNDPREV)) {
+    if (next == page) {
+      return;
+    }
+    if (::IsWindowVisible(next) && !is_page_of_owner(next)) {
+      break;
+    }
+  }
+  const bool same_band = above && IsKeptOnTop(above) == kept_on_top;
+  ::SetWindowPos(page, same_band ? above : HWND_TOP, 0, 0, 0, 0, kOrderOnly);
+}
+
 LRESULT CALLBACK ParentProcedure(HWND window,
                                  UINT message,
                                  WPARAM w_param,
@@ -314,6 +354,9 @@ LRESULT CALLBACK PageProcedure(HWND window,
   if (message == WM_WINDOWPOSCHANGED && l_param) {
     Host::Get()->PageMoved(window,
                            *reinterpret_cast<const WINDOWPOS*>(l_param));
+  }
+  if (message == WM_ACTIVATE) {
+    Host::Get()->PageActivationChanged();
   }
   if (message == WM_NCDESTROY) {
     Host::Get()->PageDestroyed(window);
@@ -539,6 +582,23 @@ void HostNotesOfferInserted() {
   Host::Get()->OfferInserted();
 }
 
+bool HostRunsExtensionShortcut(const views::FocusManager* focus,
+                               const ui::Accelerator& accelerator) {
+  return Host::Get()->RunExtensionShortcut(focus, accelerator);
+}
+
+void CALLBACK MoveLoopStarting(HWINEVENTHOOK hook,
+                               DWORD event,
+                               HWND window,
+                               LONG object,
+                               LONG child,
+                               DWORD thread,
+                               DWORD time) {
+  if (base::CurrentThread::Get()->ApplicationTasksAllowedInNativeNestedLoop()) {
+    base::CurrentThread::ScopedAllowApplicationTasksInNativeNestedLoop wake;
+  }
+}
+
 }
 
 void Host::Start() {
@@ -552,9 +612,31 @@ void Host::Start() {
         Emit("bridge", std::move(event));
       }),
       ProfileDisplayNames());
+  arko::desktop::InstallDesktopExtensionSidePanel(
+      base::BindRepeating([](base::DictValue event) {
+        Emit("bridge", std::move(event));
+      }));
+  arko::desktop::InstallDesktopExtensionRequests(
+      base::BindRepeating([](base::DictValue event) {
+        Emit("bridge", std::move(event));
+      }),
+      base::BindRepeating(&AskQuestion),
+      [](const BrowserWindowInterface* browser) {
+        for (const auto& entry : Host::Get()->hosted_) {
+          if (entry.first == browser) {
+            return ParentId(entry.second.parent);
+          }
+        }
+        return uint64_t{0};
+      });
   g_arko_win_prompt_window = &PromptWindow;
   g_arko_win_open_as_offer = &HostOpensAsOffer;
   g_arko_win_offer_inserted = &HostNotesOfferInserted;
+  g_arko_win_dispatch_reserved_shortcut = &HostRunsExtensionShortcut;
+  move_loop_hook_ = ::SetWinEventHook(
+      EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZESTART, CURRENT_MODULE(),
+      &MoveLoopStarting, ::GetCurrentProcessId(), ::GetCurrentThreadId(),
+      WINEVENT_INCONTEXT);
   g_arko_linux_unhandled_key = [](
       content::WebContents* contents,
       const input::NativeWebKeyboardEvent& event) {
@@ -590,13 +672,24 @@ void Host::Start() {
   InstallHostedPageMenus();
   InstallAutoplayPolicy();
   arko::desktop::InstallDesktopNavigationHold();
+  arko::desktop::InstallDesktopSwipeBack(base::BindRepeating(&AskQuestion));
   StartRendererEfficiency();
   browsers_observation_.Observe(GlobalBrowserCollection::GetInstance());
+  extension_windows_.Enable();
+  extension_windows_.TakeActivations();
 }
 
 void Host::Stop() {
+  if (move_loop_hook_) {
+    ::UnhookWinEvent(move_loop_hook_);
+    move_loop_hook_ = nullptr;
+  }
+  extension_windows_.StopActivations();
   g_arko_linux_unhandled_key = nullptr;
+  g_arko_win_dispatch_reserved_shortcut = nullptr;
   arko::desktop::UninstallDesktopExtensionInstallPrompt();
+  arko::desktop::UninstallDesktopExtensionSidePanel();
+  arko::desktop::UninstallDesktopExtensionRequests();
   while (!parents_.empty()) {
     UnwatchParent(*parents_.begin());
   }
@@ -605,6 +698,57 @@ void Host::Stop() {
   attached_windows_.clear();
   attach_generation_.clear();
   automation_parents_.clear();
+}
+
+bool Host::RunExtensionShortcut(const views::FocusManager* focus,
+                                const ui::Accelerator& accelerator) {
+  for (auto& [browser, hosted] : hosted_) {
+    ui::BaseWindow* window = browser->GetWindow();
+    const views::Widget* page =
+        window ? views::Widget::GetWidgetForNativeWindow(
+                     window->GetNativeWindow())
+               : nullptr;
+    if (!page || page->GetFocusManager() != focus) {
+      continue;
+    }
+    if (hosted.shown.empty() || !hosted.parent ||
+        !::IsWindowEnabled(hosted.parent)) {
+      return false;
+    }
+    if (!hosted.extension_shortcuts) {
+      hosted.extension_shortcuts =
+          std::make_unique<ExtensionActionShortcuts>(browser);
+    }
+    return hosted.extension_shortcuts->Run(accelerator, hosted.shown);
+  }
+  return false;
+}
+
+bool Host::RunExtensionShortcutFor(const base::DictValue& args, HWND parent) {
+  const std::string tab = Text(args, "tab");
+  const int modifiers = args.FindInt("modifiers").value_or(0);
+  const ui::Accelerator accelerator(
+      static_cast<ui::KeyboardCode>(args.FindInt("keyCode").value_or(0)),
+      arko::desktop::EventFlagsOfKeyModifiers(modifiers) |
+          (args.FindBool("repeat").value_or(false) ? ui::EF_IS_REPEAT : 0));
+  for (auto& [browser, hosted] : hosted_) {
+    if (tab.empty() || hosted.parent != parent || hosted.shown != tab) {
+      continue;
+    }
+    ui::BaseWindow* window = browser->GetWindow();
+    views::Widget* page = window ? views::Widget::GetWidgetForNativeWindow(
+                                       window->GetNativeWindow())
+                                 : nullptr;
+    views::FocusManager* focus = page ? page->GetFocusManager() : nullptr;
+    if (!focus || !::IsWindowEnabled(parent) ||
+        focus->shortcut_handling_suspended()) {
+      return false;
+    }
+    return RunExtensionShortcut(focus, accelerator) ||
+           (focus->HasPriorityHandler(accelerator) &&
+            focus->ProcessAccelerator(accelerator));
+  }
+  return false;
 }
 
 void Host::AttachWindow(HWND window) {
@@ -637,14 +781,20 @@ void Host::DetachWindow(HWND window) {
       SetOwner(page, nullptr);
     }
     hosted.parent = nullptr;
+    arko::desktop::EndExtensionPopupOfMovedTab(entry.first);
   }
   keyboard_wanted_.erase(window);
+  front_pages_.erase(window);
+  if (users_parent_ == window) {
+    users_parent_ = nullptr;
+  }
   for (const base::WeakPtr<content::WebContents>& contents :
        core_.OffersForParent(ParentId(window))) {
     if (contents) {
       core_.CloseOffered(contents.get());
     }
   }
+  extension_windows_.WindowDetached(ParentId(window));
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&Host::CloseSparePages, weak_factory_.GetWeakPtr()));
@@ -754,7 +904,7 @@ void Host::Call(const std::string& verb,
     result = Ok();
   } else if (verb == "app.quit") {
     std::move(reply).Run(base::Value(Ok()));
-    QuitApp();
+    QuitAppAfterItAsked();
     return;
   } else {
     result = Error("unknown verb");
@@ -804,6 +954,7 @@ void Host::CloseBrowser(Browser* browser) {
   if (auto hosted = hosted_.find(browser); hosted != hosted_.end()) {
     Hide(browser, hosted->second);
     hosted_.erase(hosted);
+    extension_windows_.MembershipChanged();
   }
   core_.ForceCloseBrowser(browser);
 }
@@ -855,7 +1006,7 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
   std::string container = Text(args, "container");
   const bool names_partition = args.Find("container") != nullptr;
   content::WebContents* existing = Find(key);
-  if (existing && names_partition && !InPartition(existing, container)) {
+  if (existing && names_partition && !ClaimPage(existing, container)) {
     std::move(reply).Run(Error("the tab belongs to another container"));
     return;
   }
@@ -865,7 +1016,7 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
       std::move(reply).Run(Error("the offered tab is gone"));
       return;
     }
-    if (names_partition && !InPartition(existing, container)) {
+    if (names_partition && !ClaimPage(existing, container)) {
       std::move(reply).Run(Error("the offered tab belongs to another container"));
       return;
     }
@@ -879,6 +1030,7 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
     }
     state->NoteNavigation();
     TabEvents::Attach(existing);
+    extension_windows_.KeyBound(key);
   }
   if (existing) {
     if (!PlaceTab(existing, parent)) {
@@ -900,6 +1052,10 @@ void Host::CreateTab(base::DictValue args, HWND parent, Reply reply) {
     return;
   }
   std::string profile_name = Text(args, "profile");
+  if (IsQuitting()) {
+    std::move(reply).Run(Error("Arko is quitting"));
+    return;
+  }
   std::optional<uint64_t> attach_generation;
   if (auto found = attach_generation_.find(parent);
       found != attach_generation_.end()) {
@@ -922,6 +1078,10 @@ void Host::CreateTabInProfile(std::string key,
                               std::optional<uint64_t> attach_generation,
                               Reply reply,
                               Profile* profile) {
+  if (IsQuitting()) {
+    std::move(reply).Run(Error("Arko is quitting"));
+    return;
+  }
   if (!profile) {
     std::move(reply).Run(Error("the profile did not load"));
     return;
@@ -940,7 +1100,7 @@ void Host::CreateTabInProfile(std::string key,
   }
   profile_names_[profile] = profile_name;
   if (content::WebContents* existing = Find(key)) {
-    if (names_partition && !InPartition(existing, container)) {
+    if (names_partition && !ClaimPage(existing, container)) {
       std::move(reply).Run(Error("the tab belongs to another container"));
       return;
     }
@@ -969,6 +1129,7 @@ void Host::CreateTabInProfile(std::string key,
     state->set_profile_name(profile_name);
   }
   TabEvents::Attach(contents);
+  extension_windows_.KeyBound(key);
   base::DictValue result;
   result.Set("tab", TabState::TabIdOf(contents));
   std::move(reply).Run(std::move(result));
@@ -1017,7 +1178,9 @@ base::DictValue Host::ShowTab(const base::DictValue& args, HWND parent) {
   if (index != TabStripModel::kNoTab && index != model->active_index()) {
     model->ActivateTabAt(index);
   }
+  const bool appears = hosted.shown != key || hosted.parent != parent;
   hosted.parent = parent;
+  arko::desktop::EndExtensionPopupOfMovedTab(browser);
   WatchParent(parent);
   SetOwner(window, parent);
   double scale = Text(args, "unit") == "px"
@@ -1047,6 +1210,14 @@ base::DictValue Host::ShowTab(const base::DictValue& args, HWND parent) {
   performance_manager::PageLiveStateDecorator::SetIsActiveTab(contents, true);
   arkocore::NoteTabInShownSlot(contents);
   arkocore::NoteTabShownByHost(contents, true);
+  if (appears) {
+    extension_windows_.TabShown(ParentId(parent), contents);
+  }
+  extension_windows_.TabPlaced(key);
+  if (auto front = front_pages_.find(parent);
+      front != front_pages_.end() && front->second == key) {
+    ActivateFrontPage(parent);
+  }
   return Ok();
 }
 
@@ -1164,6 +1335,11 @@ base::DictValue Host::Info() {
   base::DictValue result = core_.BuildHostInfo(params);
   result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
   result.Set("keepAlive", KeepAliveActive());
+  result.Set("pageInFront", true);
+  result.Set("capabilities",
+             base::ListValue().Append(
+                 arko::desktop::kExtensionWindowsCapability));
+  result.Set("crashesStayInProfile", true);
   return result;
 }
 
@@ -1193,13 +1369,23 @@ void Host::DispatchExtensionViewOp(HostedExtensionView& hosted,
     HWND hwnd = arko::desktop::WantsDesktopPageView(args)
                     ? WindowOfNative(hosted.view->native_window())
                     : nullptr;
-    std::move(reply).Run(arko::desktop::DesktopNativeViewReply(
-        hwnd && ::IsWindow(hwnd) ? ParentId(hwnd) : 0));
+    const uint64_t handle = hwnd && ::IsWindow(hwnd) ? ParentId(hwnd) : 0;
+    std::move(reply).Run(arko::desktop::DesktopNativeViewReply(handle));
+    if (handle != 0) {
+      hosted.view->TakenByApp();
+    }
     return;
   }
   if (op == "hasLiveFrame") {
     std::move(reply).Run(base::Value(
         arko::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)));
+    return;
+  }
+  if (op == "setPopupMaxHeight") {
+    const int height = args.FindInt("height").value_or(0);
+    std::move(reply).Run(base::Value(hosted.view->SetMaximumHeight(height)
+                                         ? Ok()
+                                         : Error("bad arguments")));
     return;
   }
   std::move(reply).Run(base::Value(Error("unsupported")));
@@ -1209,6 +1395,11 @@ void Host::DispatchWindowOp(const base::DictValue& args,
                             HWND window,
                             ValueReply reply) {
   const std::string op = Text(args, "op");
+  if (std::optional<base::DictValue> handled =
+          extension_windows_.HandleWindowOp(op, args, ParentId(window))) {
+    std::move(reply).Run(base::Value(std::move(*handled)));
+    return;
+  }
   if (op == "close") {
     DetachWindow(window);
     std::move(reply).Run(base::Value(Ok()));
@@ -1235,8 +1426,24 @@ void Host::DispatchWindowOp(const base::DictValue& args,
     std::move(reply).Run(base::Value(Ok()));
     return;
   }
+  if (op == "pageInFront") {
+    const std::string key = Text(args, "key");
+    if (!window || !::IsWindow(window) || !Find(key)) {
+      std::move(reply).Run(base::Value(Error("bad arguments")));
+      return;
+    }
+    WatchParent(window);
+    front_pages_[window] = key;
+    ActivateFrontPage(window);
+    std::move(reply).Run(base::Value(Ok()));
+    return;
+  }
   if (op == "openExtensionView") {
     OpenExtensionView(args, window, std::move(reply));
+    return;
+  }
+  if (op == "extensionShortcut") {
+    std::move(reply).Run(base::Value(RunExtensionShortcutFor(args, window)));
     return;
   }
   if (std::optional<base::Value> result =
@@ -1292,12 +1499,13 @@ arko::desktop::DesktopWindowOpHooks Host::WindowOpHooks() {
       });
   hooks.tab_attached = base::BindRepeating(
       [](Host* host, Browser* browser, const std::string& profile_name,
-         const std::string&) {
+         const std::string& key) {
         if (auto found = host->hosted_.find(browser);
             found != host->hosted_.end() &&
             found->second.profile_name.empty()) {
           found->second.profile_name = profile_name;
         }
+        host->extension_windows_.KeyBound(key);
       },
       base::Unretained(this));
   hooks.note_profile_name = base::BindRepeating(
@@ -1310,8 +1518,7 @@ arko::desktop::DesktopWindowOpHooks Host::WindowOpHooks() {
         return host->extension_views_.contains(key);
       },
       base::Unretained(this));
-  hooks.is_shutting_down = base::BindRepeating(
-      [] { return browser_shutdown::HasShutdownStarted(); });
+  hooks.is_shutting_down = base::BindRepeating(&IsQuitting);
   hooks.profile_directory = ProfileDirectoryMapping();
   return hooks;
 }
@@ -1343,7 +1550,7 @@ void Host::OpenExtensionView(const base::DictValue& args,
       key, Text(args, "source"), url,
       kind == "popup" ? arko::desktop::DesktopExtensionViewKind::kPopup
                       : arko::desktop::DesktopExtensionViewKind::kSidePanel,
-      parent, std::move(reply), profile);
+      args.FindInt("request").value_or(0), parent, std::move(reply), profile);
 }
 
 void Host::FinishOpenExtensionView(
@@ -1351,10 +1558,11 @@ void Host::FinishOpenExtensionView(
     std::string source,
     GURL url,
     arko::desktop::DesktopExtensionViewKind kind,
+    int popup_request,
     HWND parent,
     ValueReply reply,
     Profile* profile) {
-  if (browser_shutdown::HasShutdownStarted()) {
+  if (IsQuitting()) {
     std::move(reply).Run(base::Value(Error("Arko is quitting")));
     return;
   }
@@ -1371,17 +1579,16 @@ void Host::FinishOpenExtensionView(
       hosted_, extension_view_browsers_, parent, profile, source,
       BrowserOf(Find(source)),
       kind == arko::desktop::DesktopExtensionViewKind::kPopup);
-  if (!browser) {
-    std::move(reply).Run(base::Value(base::DictValue().Set("tab", base::Value())));
-    return;
-  }
+  arko::desktop::DesktopExtensionViewOptions options;
+  options.popup_request = popup_request;
   std::unique_ptr<arko::desktop::DesktopExtensionView> view =
       arko::desktop::DesktopExtensionView::Open(
           browser, url, kind,
           base::BindRepeating(&Host::ExtensionViewResized,
                               weak_factory_.GetWeakPtr(), key),
           base::BindOnce(&Host::ExtensionViewClosed, weak_factory_.GetWeakPtr(),
-                         key));
+                         key),
+          std::move(options));
   if (!view) {
     std::move(reply).Run(base::Value(base::DictValue().Set("tab", base::Value())));
     return;
@@ -1445,6 +1652,7 @@ void Host::ExtensionViewClosed(const std::string& key) {
 }
 
 void Host::ExtensionViewFocusChanged(HWND window, bool focused) {
+  PageActivationChanged();
   for (auto& entry : extension_views_) {
     arko::desktop::DesktopExtensionView* view = entry.second.view.get();
     if (!view || WindowOfNative(view->native_window()) != window) {
@@ -1606,6 +1814,7 @@ bool Host::Fits(const Hosted& hosted, HWND parent,
 }
 
 Browser* Host::NewPage(HWND parent, Profile* profile) {
+  profile->GetPrefs()->SetBoolean(prefs::kSplitViewDragAndDropEnabled, false);
   Browser* browser = core_.CreateHostedBrowser(profile, nullptr);
   if (!browser) {
     return nullptr;
@@ -1613,7 +1822,8 @@ Browser* Host::NewPage(HWND parent, Profile* profile) {
   Hosted hosted;
   hosted.parent = parent;
   hosted.profile = profile;
-  hosted_[browser] = hosted;
+  hosted_[browser] = std::move(hosted);
+  extension_windows_.Hosted(browser);
   WatchParent(parent);
   Adopt(browser);
   return browser;
@@ -1721,6 +1931,7 @@ void Host::Hide(Browser* browser, Hosted& hosted) {
     }
   }
   if (content::WebContents* shown = Find(hosted.shown)) {
+    extension_windows_.TabHidden(shown);
     arkocore::NoteTabShownByHost(shown, false);
     performance_manager::PageLiveStateDecorator::SetIsActiveTab(shown, false);
     NoteTabHiddenForEfficiency(shown);
@@ -1767,7 +1978,61 @@ void Host::GiveKeyboard(Browser* browser,
   contents->Focus();
 }
 
+bool Host::IsUsersParent(HWND parent) {
+  if (automation_parents_.contains(parent)) {
+    return false;
+  }
+  HWND front = ::GetForegroundWindow();
+  HWND owner = front ? ::GetAncestor(front, GA_ROOTOWNER) : nullptr;
+  if (owner && front_pages_.contains(owner) &&
+      !automation_parents_.contains(owner)) {
+    users_parent_ = owner;
+  }
+  if (!users_parent_ || !::IsWindow(users_parent_)) {
+    users_parent_ = parent;
+  }
+  return users_parent_ == parent;
+}
+
+void Host::ActivateFrontPage(HWND parent) {
+  auto front = front_pages_.find(parent);
+  if (front == front_pages_.end() || !IsUsersParent(parent)) {
+    return;
+  }
+  content::WebContents* contents = Find(front->second);
+  Browser* browser = contents ? BrowserOf(contents) : nullptr;
+  auto found = browser ? hosted_.find(browser) : hosted_.end();
+  if (found == hosted_.end() || found->second.parent != parent ||
+      found->second.shown != front->second || browser->IsDeleteScheduled() ||
+      browser->GetTabStripModel()->GetActiveWebContents() != contents) {
+    return;
+  }
+  const bool last =
+      GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser() == browser;
+  if (last && ProfileManager::GetLastUsedProfileIfLoaded() ==
+                  browser->GetProfile()) {
+    return;
+  }
+  std::vector<Browser*> others;
+  for (const auto& [other, hosted] : hosted_) {
+    if (other != browser && !other->IsDeleteScheduled()) {
+      others.push_back(other);
+    }
+  }
+  for (Browser* other : others) {
+    BrowserActiveStateManager::From(other)->DidBecomeInactive();
+  }
+  BrowserActiveStateManager* state = BrowserActiveStateManager::From(browser);
+  state->DidBecomeInactive();
+  state->DidBecomeActive();
+}
+
 void Host::ParentActivated(HWND parent) {
+  if (front_pages_.contains(parent)) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Host::ActivateFrontPage,
+                                  weak_factory_.GetWeakPtr(), parent));
+  }
   if (!keyboard_wanted_.contains(parent)) {
     return;
   }
@@ -1832,6 +2097,12 @@ void Host::Place(HWND window, const Hosted& hosted) {
   ::SetWindowPos(window, nullptr, origin.x, origin.y, hosted.place.width(),
                  hosted.place.height(),
                  SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+  StackAboveOwner(window, hosted.parent, [&](HWND other) {
+    return std::ranges::any_of(hosted_, [&](const auto& entry) {
+      return entry.second.parent == hosted.parent &&
+             WindowOf(entry.first) == other;
+    });
+  });
 }
 
 void Host::ParentMoved(HWND parent) {
@@ -1920,6 +2191,13 @@ void Host::PageMoved(HWND window, const WINDOWPOS& change) {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&Host::PutBack, weak_factory_.GetWeakPtr(), window));
+}
+
+void Host::PageActivationChanged() {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce([](Host* host) { host->extension_windows_.FocusMoved(); },
+                     base::Unretained(this)));
 }
 
 void Host::PageDestroyed(HWND window) {
@@ -2034,6 +2312,17 @@ void Host::FocusFor(ui::Event* event) {
   }
 }
 
+void Host::NoteKeyIn(ui::KeyEvent* event) {
+  content::WebContents* contents = Find(PageKeyFor(event));
+  gfx::NativeView page = contents ? contents->GetNativeView() : nullptr;
+  if (!page || !page->Contains(static_cast<aura::Window*>(event->target()))) {
+    return;
+  }
+  if (TabState* state = TabState::FromWebContents(contents)) {
+    state->Send("pagePress", base::DictValue().Set("key", true));
+  }
+}
+
 bool Host::OpenAsOffer(BrowserWindowInterface* browser,
                        WindowOpenDisposition disposition,
                        const blink::mojom::WindowFeatures& features) {
@@ -2064,6 +2353,7 @@ void Host::NoteOpened(Browser* browser,
   arko::desktop::DesktopOpenedTab opened = core_.BuildOpenedTab(
       browser, model, contents, index, foreground, ParentId(parent),
       *offered_profile);
+  extension_windows_.DescribeOffer(opened.payload, contents);
   core_.NoteOffer(
       contents, ParentId(parent),
       arkocore::TestInstance() ? kTestOfferDeadline : kOfferDeadline,
@@ -2169,11 +2459,139 @@ std::string Host::NameOf(Browser* browser,
                                        : found->second;
 }
 
+bool Host::HostsBrowser(const BrowserWindowInterface* browser) const {
+  if (!browser) {
+    return false;
+  }
+  if (core_.creating_browser() &&
+      browser->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+    return true;
+  }
+  return hosted_.contains(
+      const_cast<Browser*>(static_cast<const Browser*>(browser)));
+}
+
+uint64_t Host::ParentOfBrowser(const BrowserWindowInterface* browser) const {
+  auto found = browser ? hosted_.find(const_cast<Browser*>(
+                             static_cast<const Browser*>(browser)))
+                       : hosted_.end();
+  return found == hosted_.end() ? 0 : ParentId(found->second.parent);
+}
+
+std::string Host::KeyShownIn(const BrowserWindowInterface* browser) const {
+  auto found = hosted_.find(
+      const_cast<Browser*>(static_cast<const Browser*>(browser)));
+  return found == hosted_.end() ? std::string() : found->second.shown;
+}
+
+content::WebContents* Host::TabWithKey(const std::string& key) const {
+  return Find(key);
+}
+
+std::string Host::KeyOfTab(int tab_id) const {
+  for (const auto& [key, contents] : core_.tabs()) {
+    if (contents && TabState::TabIdOf(contents) == tab_id) {
+      return key;
+    }
+  }
+  return std::string();
+}
+
+std::optional<std::string> Host::DesktopNameOf(Profile* profile) const {
+  return PrivateSessions::Get()->NameForOffer(profile, NameOfProfile(profile));
+}
+
+gfx::Rect Host::WindowBounds(uint64_t app_window, const gfx::Size&) const {
+  HWND window = ParentOfId(app_window);
+  WINDOWPLACEMENT placement = {.length = sizeof(placement)};
+  RECT place;
+  MONITORINFO monitor = {.cbSize = sizeof(monitor)};
+  if (::IsIconic(window) && ::GetWindowPlacement(window, &placement)) {
+    place = placement.rcNormalPosition;
+    ::GetMonitorInfoW(::MonitorFromRect(&place, MONITOR_DEFAULTTONEAREST),
+                      &monitor);
+    ::OffsetRect(&place, monitor.rcWork.left - monitor.rcMonitor.left,
+                 monitor.rcWork.top - monitor.rcMonitor.top);
+  } else if (!::GetWindowRect(window, &place)) {
+    return gfx::Rect();
+  }
+  return display::win::GetScreenWin()->ScreenToDIPRect(window,
+                                                       gfx::Rect(place));
+}
+
+arko::desktop::AppPlace Host::PlaceInApp(const gfx::Rect& bounds) const {
+  const auto* screen = display::win::GetScreenWin();
+  const gfx::Rect place = screen->DIPToScreenRect(nullptr, bounds);
+  const RECT asked = place.ToRECT();
+  HMONITOR monitor = ::MonitorFromRect(&asked, MONITOR_DEFAULTTONEAREST);
+  const int padding =
+      screen->GetSystemMetricsForMonitor(monitor, SM_CXPADDEDBORDER);
+  const int side =
+      screen->GetSystemMetricsForMonitor(monitor, SM_CXSIZEFRAME) + padding;
+  const int bottom =
+      screen->GetSystemMetricsForMonitor(monitor, SM_CYSIZEFRAME) + padding;
+  const auto inside = arko::desktop_extension_windows::InsideBorder(
+      {place.x(), place.y(), place.width(), place.height()}, 2 * side, bottom);
+  const gfx::Rect frame(inside.x, inside.y, inside.width, inside.height);
+  const RECT opens = frame.ToRECT();
+  monitor = ::MonitorFromRect(&opens, MONITOR_DEFAULTTONEAREST);
+  const float scale = screen->GetScaleFactorForMonitor(monitor);
+  return {.frame = gfx::ScaleToRoundedRect(frame, 1.0f / scale),
+          .display =
+              static_cast<uint64_t>(reinterpret_cast<uintptr_t>(monitor))};
+}
+
+uint64_t Host::WindowWithFocus() const {
+  HWND front = ::GetForegroundWindow();
+  HWND owner = front ? ::GetAncestor(front, GA_ROOTOWNER) : nullptr;
+  return attached_windows_.contains(owner) ? ParentId(owner) : 0;
+}
+
+void Host::EmitToApp(std::string_view topic, base::DictValue payload) {
+  Emit(topic, std::move(payload));
+}
+
+BrowserWindowInterface* Host::OpenEmptyPage(uint64_t app_window,
+                                            Profile* profile) {
+  HWND parent = ParentOfId(app_window);
+  if (IsQuitting() || !profile || !attached_windows_.contains(parent)) {
+    return nullptr;
+  }
+  for (const auto& [browser, hosted] : hosted_) {
+    if (hosted.parent == parent && hosted.profile == profile &&
+        !browser->IsDeleteScheduled() &&
+        browser->GetTabStripModel()->empty()) {
+      return browser;
+    }
+  }
+  return NewPage(parent, profile);
+}
+
+void Host::ReleaseTabsInApp(TabStripModel* model) {
+  core_.ReleaseTabsInApp(model, base::BindRepeating(&Host::LetGoOfMovedTab,
+                                                    base::Unretained(this)));
+}
+
+void Host::LetGoOfMovedTab(content::WebContents* contents,
+                           const std::string& key) {
+  PageLinks::Refresh(contents);
+  auto left = std::ranges::find_if(hosted_, [&key](const auto& entry) {
+    return entry.second.shown == key;
+  });
+  if (left != hosted_.end()) {
+    extension_windows_.TabHidden(contents);
+    Hide(left->first, left->second);
+  }
+}
+
 void Host::OnTabStripModelChanged(TabStripModel* tab_strip_model,
                                   const TabStripModelChange& change,
                                   const TabStripSelectionChange& selection) {
   Browser* browser = OwnerOf(tab_strip_model);
   if (!browser) {
+    if (change.type() == TabStripModelChange::kInserted) {
+      ReleaseTabsInApp(tab_strip_model);
+    }
     return;
   }
   if (change.type() == TabStripModelChange::kInserted) {
@@ -2218,6 +2636,7 @@ void Host::OnTabStripModelChanged(TabStripModel* tab_strip_model,
 
 void Host::OnBrowserCreated(BrowserWindowInterface* browser) {
   if (!core_.HandleBrowserCreated(browser, this)) {
+    ReleaseTabsInApp(browser->GetTabStripModel());
     return;
   }
   Browser* foreign = static_cast<Browser*>(browser);
@@ -2236,6 +2655,17 @@ void Host::OnBrowserClosed(BrowserWindowInterface* browser) {
                 [closed](const auto& entry) { return entry.second == closed; });
   hosted_.erase(closed);
   core_.HandleBrowserClosed(browser);
+}
+
+void Host::OnKeyEvent(ui::KeyEvent* event) {
+  if (event->type() == ui::EventType::kKeyPressed &&
+      !event->stopped_propagation() &&
+      arko::desktop_keys::KeyPressesPage(
+          {.key_code = static_cast<int>(event->key_code()),
+           .repeat = event->is_repeat(),
+           .character = event->is_char()})) {
+    NoteKeyIn(event);
+  }
 }
 
 void Host::OnMouseEvent(ui::MouseEvent* event) {

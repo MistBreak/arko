@@ -117,6 +117,9 @@ for entry in "$source_root"/share/applications/arko*.desktop; do
   sed "s|^Exec=arko |Exec=$prefix/bin/arko |" "$entry" > "$launcher"
   install -m 0644 "$launcher" "$target/share/applications/${entry##*/}"
 done
+if [[ -z "$destdir" ]] && command -v update-desktop-database >/dev/null; then
+  update-desktop-database -q "$target/share/applications" || true
+fi
 
 icon=share/icons/hicolor/256x256/apps/arko.png
 if [[ -f "$source_root/$icon" ]]; then

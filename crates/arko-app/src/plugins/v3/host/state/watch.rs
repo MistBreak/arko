@@ -10,7 +10,7 @@ struct StateSnapshot {
     window_order: Arc<Vec<WindowId>>,
     profile_order: Weak<Vec<ProfileId>>,
     settings: Weak<arko_state::settings::Settings>,
-    history: Weak<arko_state::state::HistoryMap>,
+    history: Weak<arko_state::history::HistoryMap>,
     bookmarks: Weak<arko_state::state::BookmarkMap>,
     downloads: Weak<arko_state::downloads::DownloadList>,
     closed: Weak<arko_state::closed::ClosedLists>,

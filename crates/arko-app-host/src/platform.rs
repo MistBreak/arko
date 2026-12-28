@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use arko_engine::engine_api::ArkoEngineApi;
 
-use launch::{adopt_upstream_engine_dir, check_profile_folder, launch_args};
+use launch::{adopt_upstream_engine_dir, crash_profile, launch_args, shared_profile};
 
 #[cfg_attr(unix, path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
@@ -49,7 +49,12 @@ pub(crate) unsafe fn start(api: *const ArkoEngineApi) -> anyhow::Result<()> {
     ));
     let engine_dir = engine.host_user_data_dir();
     adopt_upstream_engine_dir(&mut config, engine_dir.as_deref());
-    check_profile_folder(&config, engine_dir.as_deref())?;
+    let profile = shared_profile(&config, engine_dir.as_deref())?;
+    config.crash_profile = crash_profile(
+        cfg!(windows),
+        profile,
+        engine.host_keeps_crashes_in_profile(),
+    );
     arko_app::hosted_desktop::start(engine, app, config)
 }
 

@@ -1,0 +1,6 @@
+{
+  "source": "crates/arko-app/src/platform/windows.rs",
+  "stubs": {
+    "observe_contrast": "tracked:#13149"
+  }
+}

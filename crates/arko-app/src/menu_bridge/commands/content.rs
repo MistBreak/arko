@@ -2,13 +2,14 @@ use arko_state::TabId;
 use arko_state::actions::Action;
 use arko_state::commands::Command;
 use arko_state::model::TabLayout;
+use arko_state::omnibox::copied_link::copied_links;
 use arko_state::splits::{PaneDirection, SplitSide};
 use arko_state::windows::{Popover, WindowKind};
 use arko_ui::pages::PageKind;
 use arko_ui::{HostCommand, PageCommand, UiHost};
 
 use super::CommandTarget;
-use crate::coordinator::AppCoordinator;
+use crate::coordinator::{AppCoordinator, ShellEffect};
 use crate::menu_bridge::{
     CommandOutcome, IDC_CARET_BROWSING_TOGGLE, IDC_TASK_MANAGER, REPORT_PROBLEM_URL,
 };
@@ -114,6 +115,29 @@ impl AppCoordinator {
                     arko_state::model::SidebarSide::Right => "left",
                 };
                 self.choose_setting("sidebarSide", Some(side))
+            }
+            Command::ToggleSidePanel => {
+                let window = need_window()?;
+                if let Some(browser) = state
+                    .window(window.as_str())
+                    .filter(|w| w.kind != arko_state::windows::WindowKind::LittleArko)
+                {
+                    let private = browser.kind == arko_state::windows::WindowKind::Incognito;
+                    let ops = arko_ui::window::dock_rails::toggle_ops(&browser.docks, private);
+                    if !ops.is_empty() {
+                        for op in ops {
+                            act(Action::Dock {
+                                window: window.clone(),
+                                op,
+                            })?;
+                        }
+                        return ran;
+                    }
+                    if self.side_panel_view(&window).is_some() {
+                        self.close_side_panel_on_tab(&window);
+                    }
+                }
+                ran
             }
             Command::ToggleMute => {
                 let tab = need_tab()?;
@@ -287,19 +311,14 @@ impl AppCoordinator {
                 if listed.url.is_empty() {
                     return Err("the tab has no address".into());
                 }
-                let text = match cmd {
-                    Command::CopyUrl => listed.url.clone(),
-                    _ => format!(
-                        "[{}]({})",
-                        listed.display_title().replace(['[', ']'], ""),
-                        listed.url
-                    ),
-                };
-                self.copy_text(text);
+                self.copy_text(copied_links(
+                    [(listed.display_title().as_str(), listed.url.as_str())],
+                    cmd == Command::CopyUrlAsMarkdown,
+                ));
                 ran
             }
             Command::CopyDiagnostics => {
-                self.copy_text(self.diagnostics());
+                self.effect(ShellEffect::CopyDiagnostics(self.diagnostics()));
                 ran
             }
             Command::ResetNetwork => {
@@ -308,7 +327,7 @@ impl AppCoordinator {
             }
             Command::ReleaseNotes => self.open_release_notes(window),
             Command::ReportProblem => {
-                if crate::report::hub().is_some() {
+                if window.is_some() && crate::report::hub().is_some() {
                     return self.for_ui(window, command, arg);
                 }
                 self.open_in_tab(REPORT_PROBLEM_URL)?;

@@ -1,5 +1,6 @@
 #include "arko/win/kept_pages.h"
 
+#include "arko/desktop/ac_desktop_page_in_use.h"
 #include "arko/win/host.h"
 #include "arko/win/tab_calls.h"
 #include "base/functional/function_ref.h"
@@ -95,6 +96,12 @@ std::vector<int> KeptBy(const PageNode* page) {
     });
   }
   base::WeakPtr<content::WebContents> contents = page->GetWebContents();
+  if (contents && arko::desktop::PageAnswersForm(contents.get())) {
+    codes.push_back(kAnswersForm);
+  }
+  if (contents && arko::desktop::PageRunsDownload(contents.get())) {
+    codes.push_back(kRunsDownload);
+  }
   if (contents && Host::Get()->OpensLivePage(contents.get())) {
     codes.push_back(kOpensLivePage);
   }
@@ -118,6 +125,7 @@ std::vector<int> KeptBy(const PageNode* page) {
 
 void AskBeforeDiscards() {
   performance_manager::policies::g_arko_keeps_page = &KeepsPage;
+  performance_manager::policies::g_arko_memory_saver_keeps_page = &KeepsPage;
 }
 
 }

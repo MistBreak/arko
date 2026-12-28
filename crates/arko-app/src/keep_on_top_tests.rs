@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arko_engine::{MockBrowserEngine, NewBrowserKind};
+use arko_state::settings::SettingsPatch;
 use arko_state::shortcuts::Platform;
 use arko_state::windows::WindowKind;
 use arko_state::{Action, WindowId};
@@ -62,7 +63,7 @@ fn toggle(desk: &Desk, cx: &mut TestAppContext) -> Option<bool> {
     let flipped = cx.update(|cx| {
         desk.handle
             .update(cx, |_, window, _| {
-                crate::window_roles::toggle_keep_on_top(window)
+                crate::host_window::toggle_keep_on_top(window)
             })
             .expect("the window is open")
     });
@@ -127,6 +128,21 @@ impl Desk {
         handle
     }
 
+    fn open_another(&self, cx: &mut TestAppContext) -> AnyWindowHandle {
+        let window = self
+            .app
+            .dispatch_action(Action::OpenWindow {
+                kind: WindowKind::LittleArko,
+                profile: None,
+                url: Some("https://next.example/".into()),
+                frame: None,
+            })
+            .expect("another Little Arko window")
+            .window
+            .expect("its id");
+        open_little(&self.app, &window, cx)
+    }
+
     fn engine_popup(&self, cx: &mut TestAppContext) -> WindowId {
         let before: Vec<WindowId> = self
             .app
@@ -158,6 +174,7 @@ impl Desk {
 fn little_arko_opens_at_normal_level_and_keep_window_on_top_pins_and_releases_it(
     cx: &mut TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let desk = Desk::open(cx);
     assert!(
         !kept_on_top(desk.handle, cx),
@@ -179,6 +196,7 @@ fn little_arko_opens_at_normal_level_and_keep_window_on_top_pins_and_releases_it
 fn settings_rises_with_a_kept_on_top_little_arko_and_settles_back_once_it_is_released(
     cx: &mut TestAppContext,
 ) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let desk = Desk::open(cx);
     let settings = desk.open_settings(cx);
     assert!(
@@ -203,7 +221,10 @@ fn settings_rises_with_a_kept_on_top_little_arko_and_settles_back_once_it_is_rel
 }
 
 #[gpui::test]
-fn an_extension_popup_from_little_arko_opens_as_its_dialog_in_front_of_it(cx: &mut TestAppContext) {
+fn an_extension_popup_from_little_arko_opens_as_its_dialog_in_front_of_it(
+    cx: &mut TestAppContext,
+) {
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
     let desk = Desk::open(cx);
     assert!(
         !desk.app.opens_as_child_popup(&desk.little),
@@ -248,5 +269,44 @@ fn an_extension_popup_from_little_arko_opens_as_its_dialog_in_front_of_it(cx: &m
     assert!(
         kept_on_top(pinned_popup_handle, cx),
         "when Little Arko is kept on top, the popup joins its kept-on-top layer instead of opening under it"
+    );
+}
+
+#[gpui::test]
+fn with_the_setting_off_only_an_extension_popup_joins_a_pinned_little_arko(
+    cx: &mut TestAppContext,
+) {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    let desk = Desk::open(cx);
+    desk.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("littleArkoStaysOnTop", false),
+            from_sync: false,
+        })
+        .expect("the setting turns off");
+    assert!(
+        kept_on_top(desk.handle, cx),
+        "a Little Arko that is already open keeps its level"
+    );
+    let popup = desk.engine_popup(cx);
+    let popup = open_little(&desk.app, &popup, cx);
+    assert!(
+        kept_on_top(popup, cx),
+        "an extension's popup never opens behind the pinned Little Arko it came from"
+    );
+    let next = desk.open_another(cx);
+    assert!(
+        !kept_on_top(next, cx),
+        "a new Little Arko opens as a normal window even while another is pinned"
+    );
+    cx.update(|cx| popup.update(cx, |_, window, _| window.remove_window()))
+        .expect("the popup closes");
+    assert_eq!(toggle(&desk, cx), Some(false));
+    let popup = desk.engine_popup(cx);
+    let popup = open_little(&desk.app, &popup, cx);
+    assert!(
+        !kept_on_top(popup, cx),
+        "with nothing pinned, an extension's popup is a normal window too"
     );
 }

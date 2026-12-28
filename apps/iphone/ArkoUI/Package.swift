@@ -32,7 +32,7 @@ let featureDependencies: [String: [Target.Dependency]] = [
   "ArkoWeb": ["ArkoSystem", phonon],
 ]
 
-let packageProducts: [Product] = (["ArkoDesign", "ArkoShell", "ArkoSystem", "ArkoIntegration"] + features).map { .library(name: $0, targets: [$0]) }
+let packageProducts: [Product] = (["ArkoDesign", "ArkoShell", "ArkoSystem", "ArkoIntegration", "ArkoTestSupport"] + features).map { .library(name: $0, targets: [$0]) }
 
 let coreTargets: [Target] = [
   .target(name: "ArkoDesign", swiftSettings: strict),
@@ -41,22 +41,27 @@ let coreTargets: [Target] = [
   .target(name: "ArkoIntegration", dependencies: ["ArkoDesign", "ArkoShell", "ArkoSystem"], swiftSettings: strict),
 ]
 
+let featureResources: [String: [Resource]] = [
+  "ArkoSettings": [.process("Resources")],
+]
+
 let featureTargets: [Target] = features.map {
-  .target(name: $0, dependencies: ["ArkoDesign", "ArkoShell"] + featureDependencies[$0, default: []], swiftSettings: strict)
+  .target(name: $0, dependencies: ["ArkoDesign", "ArkoShell"] + featureDependencies[$0, default: []], resources: featureResources[$0], swiftSettings: strict)
 }
 
 let testTargets: [Target] = [
-  .testTarget(name: "ArkoDesignTests", dependencies: ["ArkoDesign"], swiftSettings: strict),
-  .testTarget(name: "ArkoShellTests", dependencies: ["ArkoShell", "ArkoDesign"], swiftSettings: strict),
+  .target(name: "ArkoTestSupport", path: "Tests/ArkoTestSupport", swiftSettings: strict),
+  .testTarget(name: "ArkoDesignTests", dependencies: ["ArkoDesign", "ArkoTestSupport"], swiftSettings: strict),
+  .testTarget(name: "ArkoShellTests", dependencies: ["ArkoShell", "ArkoDesign", "ArkoTestSupport"], swiftSettings: strict),
   .testTarget(name: "ArkoDeckTests", dependencies: ["ArkoDeck", "ArkoShell", "ArkoDesign"], swiftSettings: strict),
   .testTarget(name: "ArkoLibraryTests", dependencies: ["ArkoLibrary", "ArkoShell", "ArkoDesign"], swiftSettings: strict),
   .testTarget(name: "ArkoSearchTests", dependencies: ["ArkoSearch", "ArkoShell", "ArkoDesign"], swiftSettings: strict),
   .testTarget(name: "ArkoStartTests", dependencies: ["ArkoStart", "ArkoShell", "ArkoDesign"], swiftSettings: strict),
   .testTarget(name: "ArkoPageMenuTests", dependencies: ["ArkoPageMenu", "ArkoShell"], swiftSettings: strict),
-  .testTarget(name: "ArkoSettingsTests", dependencies: ["ArkoSettings", "ArkoShell"], swiftSettings: strict),
+  .testTarget(name: "ArkoSettingsTests", dependencies: ["ArkoSettings", "ArkoShell", "ArkoTestSupport"], swiftSettings: strict),
   .testTarget(name: "ArkoOnboardingTests", dependencies: ["ArkoOnboarding", "ArkoShell"], swiftSettings: strict),
-  .testTarget(name: "ArkoSystemTests", dependencies: ["ArkoSystem", "ArkoIntegration", "ArkoShell"], swiftSettings: strict),
-  .testTarget(name: "ArkoWebTests", dependencies: ["ArkoWeb", "ArkoShell"], swiftSettings: strict),
+  .testTarget(name: "ArkoSystemTests", dependencies: ["ArkoSystem", "ArkoIntegration", "ArkoShell", "ArkoTestSupport"], swiftSettings: strict),
+  .testTarget(name: "ArkoWebTests", dependencies: ["ArkoWeb", "ArkoShell", "ArkoTestSupport"], swiftSettings: strict),
   .testTarget(name: "ArkoDuoTests", dependencies: ["ArkoDuo", "ArkoShell", "ArkoDesign"], swiftSettings: strict),
   .testTarget(name: "ArkoBrowsingTests", dependencies: ["ArkoBrowsing", "ArkoWeb", "ArkoDesign"], swiftSettings: strict),
 ]

@@ -39,7 +39,7 @@ typedef struct ArkoBridgeHost {
   void *context;
   void (*event)(void *context, const char *json);
   int32_t (*decide)(void *context, const char *json);
-  uint64_t (*new_window)(void *context, uint64_t profile, const char *kind);
+  uint64_t (*new_window)(void *context, uint64_t profile, const char *kind, bool placed);
   char *(*answer)(void *context, const char *json);
   void (*release_answer)(void *context, char *answer);
   void (*complete)(void *context, uint64_t request, int32_t status, const char *json, const uint8_t *bytes, size_t length);
@@ -94,6 +94,7 @@ bool arko_bridge_background_guard_installed(void);
 void arko_bridge_set_consent_epoch(const char *epoch);
 ArkoBridgeStatus arko_bridge_window_levels(void *window, int64_t *asked, int64_t *actual);
 ArkoBridgeStatus arko_bridge_menu_install(const char *json);
+ArkoBridgeStatus arko_bridge_menu_set_enabled(const char *json);
 ArkoBridgeStatus arko_bridge_menu_build_describe(const char *json, char **out_json);
 ArkoBridgeStatus arko_bridge_dock_menu_install(const char *json);
 ArkoBridgeStatus arko_bridge_alert(const char *json, void *window, uint64_t request);
@@ -124,6 +125,9 @@ typedef struct ArkoHostedWindowHooks {
 
 ArkoBridgeStatus arko_bridge_style_browser_window(void *window);
 void arko_bridge_prepare_little_link_window(void *window);
+void arko_bridge_bring_little_window_here(void *window);
+void arko_bridge_show_in_front_with_keyboard(void *window);
+void arko_bridge_give_keyboard(void *window);
 bool arko_bridge_close_foreign_window(void *window);
 ArkoBridgeStatus arko_bridge_hosted_hooks_install(const ArkoHostedWindowHooks *hooks);
 ArkoBridgeStatus arko_bridge_hosted_hooks_remove(uint64_t *restored);

@@ -12,6 +12,7 @@ import com.arko.android.BuildConfig
 import com.arko.android.core.CoreStore
 import com.arko.android.core.ExpoDatabase
 import com.arko.android.core.ExpoUpgradeReport
+import com.arko.browser.SystemTrust
 import com.arko.mobile.SettingKey
 import com.arko.mobile.SettingValue
 import com.arko.phone.PendingCounts
@@ -36,7 +37,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
-class HttpPoster(private val client: OkHttpClient) : Poster {
+class HttpPoster(private val timeoutSeconds: Long) : Poster {
+    private val client: OkHttpClient by lazy { SystemTrust.client().callTimeout(timeoutSeconds, TimeUnit.SECONDS).build() }
+
     override fun start(body: String): PostCall {
         val request = Request.Builder()
             .url(LOGS_URL)
@@ -104,10 +107,9 @@ object NativeTelemetry {
     fun start(app: Application, store: CoreStore, scope: CoroutineScope) {
         if (gate != null) return
         val saved = PreferencesTelemetryStore(app)
-        val client = OkHttpClient.Builder().callTimeout(POST_TIMEOUT_S, TimeUnit.SECONDS).build()
         val started = TelemetryGate(
             store = saved,
-            poster = HttpPoster(client),
+            poster = HttpPoster(POST_TIMEOUT_S),
             scheduler = ExecutorScheduler(),
             canPost = { !BuildConfig.DEBUG && BuildConfig.APPLICATION_ID == STORE_APPLICATION_ID },
             newId = { UUID.randomUUID().toString() },

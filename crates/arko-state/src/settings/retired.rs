@@ -2,6 +2,18 @@ use serde_json::Value;
 
 use super::{Fields, SettingsMeta};
 
+pub const RETIRED_SETTING_KEYS: [&str; 9] = [
+    "hideBookmarksBarImport",
+    "keepTopAppsRunning",
+    "profileSwitcherIcons",
+    "batterySaver",
+    "cleanUpInactiveTabsAfterHours",
+    "chosen",
+    "inferred",
+    "compactCliPill",
+    "cliRemoteControl",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RetiredValue {
     Bool(bool),
@@ -26,7 +38,7 @@ pub struct RetiredDefault {
     pub reset_chosen: bool,
 }
 
-pub const RETIRED_DEFAULTS: [RetiredDefault; 6] = [
+pub const RETIRED_DEFAULTS: [RetiredDefault; 7] = [
     RetiredDefault {
         key: "hideToolbarWhileScrolling",
         old: RetiredValue::Bool(true),
@@ -68,6 +80,13 @@ pub const RETIRED_DEFAULTS: [RetiredDefault; 6] = [
         applied: "commandBarPlacement:diaFieldDefault",
         waits_for_sync: false,
         reset_chosen: true,
+    },
+    RetiredDefault {
+        key: "pageScrollBars",
+        old: RetiredValue::Str("system"),
+        applied: "pageScrollBars:thinByDefault",
+        waits_for_sync: false,
+        reset_chosen: false,
     },
 ];
 

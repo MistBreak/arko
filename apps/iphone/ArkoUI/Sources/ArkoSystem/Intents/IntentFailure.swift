@@ -24,7 +24,7 @@ public nonisolated enum IntentFailure: Error, Hashable, CustomLocalizedStringRes
     case .privatePage: "Incognito pages stay out of Siri and Shortcuts."
     case .pageNotLoaded: "Open the tab in Arko, then try again."
     case .summaryUnavailable(let message): "\(message)"
-    case .needsSync: "Sync With Your Mac to add bookmarks."
+    case .needsSync: "Sync with your computer to add bookmarks."
     case .bookmarkNotSaved: "Arko couldn’t save that bookmark. Try again."
     case .spaceGone: "That Space isn’t on this iPhone anymore."
     case .historyNotCleared: "Arko couldn’t clear your history. Try again."

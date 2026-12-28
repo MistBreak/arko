@@ -24,6 +24,7 @@ impl DrawnAsLinux {
 impl Drop for DrawnAsLinux {
     fn drop(&mut self) {
         draw_as(None);
+        crate::window::client_frame::run_on_desktop("");
         crate::sidebar::motion_clock::run_freely();
     }
 }
@@ -372,6 +373,7 @@ fn add_download(browser: &Browser, cx: &mut TestAppContext) {
         staging: None,
         start_time: None,
         file: None,
+        tab: None,
         extra: Default::default(),
     });
     browser.act(cx, Action::UpsertDownload { download });
@@ -1011,11 +1013,7 @@ fn linux_profile_name_clears_the_window_buttons_over_a_peeking_right_sidebar(
                 let sidebar = row.at(cx, "peek-sidebar");
                 assert_eq!(sidebar.size.width, crate::scale::px(width), "{}", row.case);
                 let corner = row.at(cx, "caption-corner");
-                for selector in [
-                    "profile-indicator",
-                    "profile-indicator-icon",
-                    "downloads-button",
-                ] {
+                for selector in ["profile-indicator", "profile-indicator-icon"] {
                     let Some(drawn) = browser.bounds(cx, selector) else {
                         continue;
                     };
@@ -1034,9 +1032,15 @@ fn linux_profile_name_clears_the_window_buttons_over_a_peeking_right_sidebar(
                     );
                 }
                 if downloads {
-                    row.at(cx, "downloads-button");
+                    let toolbar = row.at(cx, "toolbar");
+                    let dl = row.at(cx, "downloads-button");
+                    assert!(
+                        dl.left() >= toolbar.left() && dl.right() <= toolbar.right(),
+                        "{}: downloads-button {dl:?} inside toolbar {toolbar:?}",
+                        row.case
+                    );
                 }
-                if width >= 400.0 || (width >= 240.0 && left.is_empty() && !downloads) {
+                if width >= 400.0 || (width >= 240.0 && left.is_empty()) {
                     row.at(cx, "profile-indicator");
                 } else if width >= 240.0 || (width >= 190.0 && left.is_empty()) {
                     row.at(cx, "profile-indicator-icon");
@@ -1086,23 +1090,37 @@ fn linux_narrow_sidebar_keeps_update_and_downloads_inside_beside_three_left_butt
             sidebar.contains(&maximize.center()),
             "{case}: the left buttons sit in the sidebar {maximize:?} in {sidebar:?}"
         );
-        for selector in ["update-button", "downloads-button"] {
-            let action = browser
-                .bounds(cx, selector)
-                .unwrap_or_else(|| panic!("{case}: {selector} is still offered"));
-            assert!(
-                action.left() >= sidebar.left() && action.right() <= sidebar.right(),
-                "{case}: {selector} {action:?} inside {sidebar:?}"
-            );
-            assert!(
-                action.right() <= viewport,
-                "{case}: {selector} {action:?} inside the window"
-            );
-            assert!(
-                apart(action, maximize) || action.top() >= maximize.bottom(),
-                "{case}: {selector} {action:?} clear of the left buttons {maximize:?}"
-            );
-        }
+        let toolbar = browser.drawn(cx, "toolbar");
+        let update = browser
+            .bounds(cx, "update-button")
+            .unwrap_or_else(|| panic!("{case}: update-button is still offered"));
+        assert!(
+            update.left() >= sidebar.left() && update.right() <= sidebar.right(),
+            "{case}: update-button {update:?} inside {sidebar:?}"
+        );
+        assert!(
+            update.right() <= viewport,
+            "{case}: update-button {update:?} inside the window"
+        );
+        assert!(
+            apart(update, maximize) || update.top() >= maximize.bottom(),
+            "{case}: update-button {update:?} clear of the left buttons {maximize:?}"
+        );
+        let downloads = browser
+            .bounds(cx, "downloads-button")
+            .unwrap_or_else(|| panic!("{case}: downloads-button is still offered"));
+        assert!(
+            downloads.left() >= toolbar.left() && downloads.right() <= toolbar.right(),
+            "{case}: downloads-button {downloads:?} inside {toolbar:?}"
+        );
+        assert!(
+            downloads.right() <= viewport,
+            "{case}: downloads-button {downloads:?} inside the window"
+        );
+        assert!(
+            apart(downloads, maximize),
+            "{case}: downloads-button {downloads:?} clear of the left buttons {maximize:?}"
+        );
     }
 }
 
@@ -1197,6 +1215,22 @@ fn assert_window_buttons(window: gpui::AnyWindowHandle, cx: &mut TestAppContext,
 
 fn decorations_of(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> gpui::Decorations {
     cx.update(|cx| window.with_view(cx, |_, window, _| window.window_decorations()))
+}
+
+#[gpui::test]
+fn windows_without_a_frame_never_ask_the_desktop_for_one(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let search = cx
+        .update(|cx| crate::little_search::open(browser.host.clone(), true, cx))
+        .expect("the search bar opens");
+    assert!(
+        matches!(decorations_of(search, cx), gpui::Decorations::Client { .. }),
+        "KDE draws a title bar and border around a window that asks for Server"
+    );
+    assert_eq!(
+        cx.update(|cx| crate::onboarding::intro_window::intro_options(cx).window_decorations),
+        Some(gpui::WindowDecorations::Client)
+    );
 }
 
 fn outer_corners(window: gpui::AnyWindowHandle, cx: &mut TestAppContext) -> [f32; 4] {
@@ -1303,6 +1337,16 @@ fn linux_corners_follow_tiling_maximize_and_fullscreen(cx: &mut TestAppContext) 
             VisualTestContext::from_window(window, cx).update(|window, _| toggle(window));
             assert_eq!(outer_corners(window, cx), [expected; 4]);
         }
+    }
+    for (desktop, expected) in [("Hyprland", 0.), ("ubuntu:GNOME", 16.)] {
+        crate::window::client_frame::run_on_desktop(desktop);
+        assert_eq!(outer_corners(window, cx), [expected; 4], "{desktop}");
+        assert!(
+            VisualTestContext::from_window(window, cx)
+                .debug_bounds("resize-edge-bottom-right")
+                .is_some(),
+            "{desktop}: the window still resizes from its corners"
+        );
     }
 }
 
@@ -2154,6 +2198,7 @@ fn linux_window_buttons_never_sit_on_a_side_panel_or_dock_rail(cx: &mut TestAppC
                     title: "Alpha".into(),
                     icon: None,
                     view: None,
+                    opened: 0,
                 }),
             );
         }
@@ -2262,6 +2307,7 @@ fn linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar(cx: &mut Test
                             title: "Alpha".into(),
                             icon: None,
                             view: None,
+                            opened: 0,
                         }),
                     );
                     browser.redraw(cx);

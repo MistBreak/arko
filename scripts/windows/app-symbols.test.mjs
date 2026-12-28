@@ -261,7 +261,7 @@ test("pack leaves nothing behind when the check fails", (t) => {
   assert.equal(existsSync(`${out}.partial`), false);
 });
 
-test("a real lld-link DLL and PDB round-trip", { skip: !hasTool("lld-link") && !process.env.ARKO_REQUIRE_HOST_TOOLS }, (t) => {
+test("a real lld-link DLL and PDB round-trip", { skip: !hasTool("lld-link") && !process.env.ARKO_REQUIRE_HOST_TOOLS && "needs lld-link" }, (t) => {
   const dir = scratch(t);
   const clang = ["clang", "/opt/homebrew/opt/llvm/bin/clang"].find((tool) => spawnSync(tool, ["--target=x86_64-pc-windows-msvc", "-c", "-x", "c", "-", "-o", join(dir, "probe.obj")], { input: "int x;" }).status === 0);
   if (!clang) {
@@ -337,8 +337,9 @@ test("every Windows job that runs app-symbols.mjs checks it out", () => {
   const sources = WINDOWS_WORKFLOW.match(/WINDOWS_SOURCES: \|\n((?: {12}\S[^\n]*\n)+)/);
   assert.ok(sources, "the build job's sparse source list");
   assert.ok(sources[1].split("\n").map((line) => line.trim()).includes("/scripts/windows/app-symbols.mjs"), "the build job checks the DLL against its PDB");
-  const packaged = WINDOWS_WORKFLOW.match(/with: &windows-package-checkout\n[\s\S]*?sparse-checkout: \|\n((?: {12}\S[^\n]*\n)+)/);
+  const packaged = WINDOWS_WORKFLOW.match(/PACKAGE_SOURCES: &windows-package-sources \|\n((?: {12}\S[^\n]*\n)+)/);
   assert.ok(packaged, "the package jobs' sparse checkout");
+  assert.match(WINDOWS_WORKFLOW, /with: &windows-package-checkout\n(?: {10}\S[^\n]*\n)*? {10}sparse-checkout: \*windows-package-sources\n/);
   assert.ok(packaged[1].split("\n").map((line) => line.trim()).includes("/scripts/windows/app-symbols.mjs"), "release-files.ps1 packs the symbols with it");
 });
 

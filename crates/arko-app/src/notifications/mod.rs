@@ -2,6 +2,9 @@ pub use arko_webkit::notification::*;
 
 pub use crate::platform::notifications::*;
 
+#[cfg(any(windows, test))]
+pub(crate) mod toast_wait;
+
 pub type PostFailure = PostDone;
 
 pub trait Notifier: Send + Sync {

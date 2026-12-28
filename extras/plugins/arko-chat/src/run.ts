@@ -16,6 +16,7 @@ import {
   httpChatRequest,
   isOpenCodeProvider,
   isProvider,
+  migrateLegacyModel,
   modelsUrl,
   parseAgyModels,
   parseImportedConfig,
@@ -42,6 +43,8 @@ import type {
   ProviderStatus,
   Tab,
 } from "./chat";
+import { buildPiHttpRequest, createPiSseParser, stripPiToolBlocks } from "./pi";
+import type { PiModelTurnResult, PiToolStep, PiTurnMessage } from "./pi";
 
 type ProcEvent =
   | { id: number; stream: "stdout" | "stderr"; data: string }
@@ -61,6 +64,8 @@ export type SavedSession = {
       pages?: Array<{ title: string; url: string }>;
       provider?: string;
       model?: string;
+      harness?: string;
+      steps?: PiToolStep[];
     }
   >;
 };
@@ -131,6 +136,13 @@ function candidates(program: string, home: string | null): string[] {
       "~/.local/bin/opencode",
       "/opt/homebrew/bin/opencode",
       "/usr/local/bin/opencode",
+    ],
+    pi: [
+      "~/.local/bin/pi",
+      "/opt/homebrew/bin/pi",
+      "/usr/local/bin/pi",
+      "~/.npm-global/bin/pi",
+      "~/.bun/bin/pi",
     ],
   };
   return (map[program] || [])
@@ -240,7 +252,7 @@ export function run(
         const preview = program === "opencode" ? answer("opencode", stdout) : stdout.trimStart();
         if (!preview) return;
         const split = splitThinkTags(preview);
-        onProgress({ text: split.text, reasoning: split.reasoning || undefined });
+        onProgress({ text: stripPiToolBlocks(split.text), reasoning: split.reasoning || undefined });
       } catch {}
     }
     function receive(event: ProcEvent) {
@@ -422,6 +434,135 @@ export function runHttpChat(
   return { result, stop: () => stop() };
 }
 
+export function runPiHttpTurn(
+  provider: Provider,
+  model: string,
+  conversation: PiTurnMessage[],
+  endpoint: EndpointConfig,
+  systemPrompt: string,
+  useNativeTools = true,
+  onProgress?: (partial: StreamPartial) => void,
+) {
+  let stop = () => {};
+  const result = new Promise<PiModelTurnResult>((resolve, reject) => {
+    let done = false;
+    let streamId = 0;
+    let offChunk = () => {};
+    let offEnd = () => {};
+    const earlyChunks: NetChunkEvent[] = [];
+    let earlyEnd: NetEndEvent | undefined;
+
+    function cleanup() {
+      offChunk();
+      offEnd();
+      if (streamId) {
+        try {
+          close?.(streamId);
+        } catch {}
+        streamId = 0;
+      }
+    }
+
+    function finish(error?: unknown, out?: PiModelTurnResult) {
+      if (done) return;
+      done = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve(out || { text: "", toolCalls: [] });
+    }
+
+    stop = () => finish(Error("已停止"));
+
+    void Promise.resolve()
+      .then(async () => {
+        const prepared = buildPiHttpRequest(
+          provider,
+          model,
+          conversation,
+          endpoint,
+          systemPrompt,
+          useNativeTools,
+          true,
+        );
+        const parser = createPiSseParser(prepared.anthropic);
+        let status = 200;
+
+        if (chunk?.on && end?.on) {
+          offChunk = chunk.on((ev: NetChunkEvent) => {
+            if (done) return;
+            if (!streamId) {
+              if (earlyChunks.length < 512) earlyChunks.push(ev);
+              return;
+            }
+            if (ev.id !== streamId) return;
+            const snap = parser.feed(ev.data);
+            if (status >= 200 && status < 300) onProgress?.(snap);
+          });
+          offEnd = end.on((ev: NetEndEvent) => {
+            if (done) return;
+            if (!streamId) {
+              earlyEnd = ev;
+              return;
+            }
+            if (ev.id !== streamId) return;
+            streamId = 0;
+            if (ev.error) {
+              finish(Error(ev.error));
+              return;
+            }
+            try {
+              finish(undefined, parser.finish(status));
+            } catch (err) {
+              finish(err);
+            }
+          });
+        }
+
+        const response = (await fetch(prepared.url, {
+          method: "POST",
+          headers: prepared.headers,
+          body: prepared.body,
+          timeoutMs: 180000,
+          stream: Boolean(chunk?.on && end?.on),
+        })) as { id?: number; status: number; body?: string };
+
+        if (done) {
+          if (typeof response?.id === "number") {
+            try {
+              close?.(response.id);
+            } catch {}
+          }
+          return;
+        }
+
+        status = response.status;
+        if (typeof response?.id === "number" && chunk?.on && end?.on) {
+          streamId = response.id;
+          for (const ev of earlyChunks) {
+            if (ev.id === streamId) {
+              const snap = parser.feed(ev.data);
+              if (status >= 200 && status < 300) onProgress?.(snap);
+            }
+          }
+          earlyChunks.length = 0;
+          if (earlyEnd && earlyEnd.id === streamId) {
+            streamId = 0;
+            if (earlyEnd.error) finish(Error(earlyEnd.error));
+            else finish(undefined, parser.finish(status));
+          }
+          return;
+        }
+
+        parser.feed(response.body || "");
+        const answered = parser.finish(response.status);
+        onProgress?.({ text: answered.text, reasoning: answered.reasoning });
+        finish(undefined, answered);
+      })
+      .catch(finish);
+  });
+  return { result, stop: () => stop() };
+}
+
 export function runHttp(
   provider: Provider,
   model: string,
@@ -523,6 +664,43 @@ async function readClaudeHints(home: string | null): Promise<{ defaultModel?: st
   }
 }
 
+async function readPiHints(home: string | null): Promise<{ defaultModel?: string; models: string[] }> {
+  if (!home) return { models: [] };
+  const [settingsRaw, modelsRaw] = await Promise.all([
+    safeRead(home + "/.pi/agent/settings.json"),
+    safeRead(home + "/.pi/agent/models.json"),
+  ]);
+  const models: string[] = [];
+  let defaultModel: string | undefined;
+  if (settingsRaw) {
+    try {
+      const parsed = JSON.parse(settingsRaw);
+      const prov = typeof parsed?.defaultProvider === "string" ? parsed.defaultProvider.trim() : "";
+      const mod = typeof parsed?.defaultModel === "string" ? parsed.defaultModel.trim() : "";
+      const combined = prov && mod && !mod.includes("/") ? `${prov}/${mod}` : mod;
+      if (combined && validModelId(combined)) {
+        defaultModel = combined;
+        models.push(combined);
+      }
+    } catch {}
+  }
+  if (modelsRaw) {
+    try {
+      const parsed = JSON.parse(modelsRaw);
+      const provs = parsed?.providers && typeof parsed.providers === "object" ? parsed.providers : {};
+      for (const [vendor, entry] of Object.entries<any>(provs)) {
+        const list = Array.isArray(entry?.models) ? entry.models : [];
+        for (const item of list) {
+          const id = typeof item === "string" ? item.trim() : String(item?.id || "").trim();
+          const full = id && !id.includes("/") ? `${vendor}/${id}` : id;
+          if (full && validModelId(full) && !models.includes(full)) models.push(full);
+        }
+      }
+    } catch {}
+  }
+  return { defaultModel, models };
+}
+
 async function readOpenCodeConfigModels(home: string | null): Promise<string[]> {
   if (!home) return [];
   const raw = await safeRead(home + "/.config/opencode/opencode.json");
@@ -604,14 +782,17 @@ export async function probeLocal(
     claudeBin,
     dshBin,
     opencodeBin,
+    piBin,
     agyAuth,
     codexAuth,
     claudeAuth,
     dshHome,
     opencodeAuth,
+    piAuth,
     codexHints,
     claudeHints,
     openCodeModels,
+    piHints,
   ] = await Promise.all([
     probeOllama(),
     probeLmStudio(),
@@ -620,6 +801,7 @@ export async function probeLocal(
     resolveExecutable("claude"),
     resolveExecutable("dsh"),
     resolveExecutable("opencode"),
+    resolveExecutable("pi"),
     home ? safeExists(home + "/.gemini/antigravity-cli") : Promise.resolve(false),
     home ? safeExists(home + "/.codex/auth.json") : Promise.resolve(false),
     home
@@ -630,9 +812,17 @@ export async function probeLocal(
       : Promise.resolve(false),
     home ? safeExists(home + "/.dsh") : Promise.resolve(false),
     home ? safeExists(home + "/.local/share/opencode/auth.json") : Promise.resolve(false),
+    home
+      ? Promise.all([
+          safeExists(home + "/.pi/agent/auth.json"),
+          safeExists(home + "/.pi/agent/models.json"),
+          safeExists(home + "/.pi/agent/settings.json"),
+        ]).then(([a, b, c]) => a || b || c)
+      : Promise.resolve(false),
     readCodexHints(home),
     readClaudeHints(home),
     readOpenCodeConfigModels(home),
+    readPiHints(home),
   ]);
 
   const hybrid = (
@@ -658,11 +848,11 @@ export async function probeLocal(
     if (mode === "cli" && cliReady) {
       return { state: "ready", badge: "本机 CLI", ...patch };
     }
-    if (hasKey) {
-      return { state: "ready", badge: "API 就绪", ...patch };
-    }
     if (cliReady) {
       return { state: "ready", badge: "本机就绪", ...patch };
+    }
+    if (hasKey) {
+      return { state: "ready", badge: "API 就绪", ...patch };
     }
     if (supportsApiKey(target)) {
       return {
@@ -697,6 +887,18 @@ export async function probeLocal(
     "智谱 GLM": openCodeFor("智谱 GLM"),
     OpenRouter: hybrid("OpenRouter", undefined, false),
     SiliconFlow: hybrid("SiliconFlow", undefined, false),
+    Pi: piBin
+      ? piAuth
+        ? {
+            state: "ready",
+            badge: "本机就绪",
+            bin: piBin,
+            cliReady: true,
+            ...(piHints.models.length ? { models: piHints.models } : {}),
+            ...(piHints.defaultModel ? { defaultModel: piHints.defaultModel } : {}),
+          }
+        : { state: "auth", badge: "需登录", bin: piBin, hint: "请在终端运行 pi 完成登录配置" }
+      : { state: "missing", badge: "未安装", hint: "未检测到本机 Pi CLI（录入任意 API Key 即可使用内置 Pi Harness）" },
     Antigravity: agyBin
       ? agyAuth
         ? { state: "ready", badge: "本机就绪", bin: agyBin, cliReady: true }
@@ -722,12 +924,13 @@ export async function probeLocal(
 export async function importLocalEndpoint() {
   const home = homeDir();
   if (!home) return;
-  const [claudeSettings, codexAuth, openCodeConfig] = await Promise.all([
+  const [claudeSettings, codexAuth, openCodeConfig, piAuth] = await Promise.all([
     safeRead(home + "/.claude/settings.json"),
     safeRead(home + "/.codex/auth.json"),
     safeRead(home + "/.config/opencode/opencode.json"),
+    safeRead(home + "/.pi/agent/auth.json"),
   ]);
-  return parseImportedConfig({ claudeSettings, codexAuth, openCodeConfig });
+  return parseImportedConfig({ claudeSettings, codexAuth, openCodeConfig, piAuth });
 }
 
 export async function loadApiKeys(): Promise<ApiKeyMap> {
@@ -818,12 +1021,18 @@ export async function loadPrefs(): Promise<Prefs> {
         if (m === "auto" || m === "api" || m === "cli") modes[name] = m;
       }
     }
+    let migratedModels: Record<string, string> | undefined;
+    if (raw.models && typeof raw.models === "object") {
+      migratedModels = {};
+      for (const [k, v] of Object.entries(raw.models as Record<string, unknown>)) {
+        if (typeof v !== "string") continue;
+        const baseName = k.endsWith(":cli") ? k.slice(0, -4) : k;
+        migratedModels[k] = isProvider(baseName) ? migrateLegacyModel(baseName, v) : v.trim();
+      }
+    }
     return {
       provider: migrateLegacyProvider(raw.provider),
-      models:
-        raw.models && typeof raw.models === "object"
-          ? (raw.models as Record<string, string>)
-          : undefined,
+      models: migratedModels,
       discovered: sanitizeDiscovered(raw.discovered),
       endpoints: Object.keys(endpoints).length ? endpoints : undefined,
       modes: Object.keys(modes).length ? modes : undefined,
@@ -877,6 +1086,10 @@ export async function saveSessions(sessions: SavedSession[]): Promise<void> {
         text: t.text.slice(0, 16000),
         reasoning: t.reasoning ? t.reasoning.slice(0, 6000) : undefined,
         pages: t.pages?.slice(0, 5),
+        provider: t.provider,
+        model: t.model,
+        harness: t.harness,
+        steps: t.steps?.slice(0, 16),
         provider: t.provider,
         model: t.model,
       })),

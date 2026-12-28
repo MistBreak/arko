@@ -28,6 +28,7 @@
   "extensionSearchEngines": [],
   "searchSuggestions": true,
   "commandBarHistory": true,
+  "commandBarSwitchToTab": true,
   "showSelectionSearch": true,
   "tabLayout": "sidebar",
   "sidebarSide": "left",
@@ -138,6 +139,7 @@
   "openLinksInLittleArko": true,
   "littleArkoOpensNewTabLinks": true,
   "littleArkoShortcutFromAnyApp": false,
+  "littleArkoStaysOnTop": true,
   "littleArkoSize": [
    900,
    640

@@ -136,6 +136,17 @@ nonisolated final class FakeWeb: @unchecked Sendable {
     routes.withLock { $0[hostAndPath] = Self.response("200 OK", "Content-Type: text/html; charset=utf-8", html) }
   }
 
+  func image(_ hostAndPath: String, _ body: String, type: String = "image/png", declaresLength: Bool = true) {
+    routes.withLock {
+      $0[hostAndPath] = declaresLength
+        ? Self.response("200 OK", "Content-Type: \(type)", body) : "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nConnection: close\r\n\r\n\(body)"
+    }
+  }
+
+  func reply(_ hostAndPath: String, _ response: String) {
+    routes.withLock { $0[hostAndPath] = response }
+  }
+
   func redirect(_ hostAndPath: String, to location: String) {
     routes.withLock { $0[hostAndPath] = Self.response("302 Found", "Location: \(location)", "") }
   }
@@ -314,10 +325,12 @@ nonisolated final class FakeWeb: @unchecked Sendable {
 
   private static func rawRoundTrip(to endpoint: NWEndpoint, send text: String) async throws -> String {
     let queue = DispatchQueue(label: "arko.research.test.tunnel")
-    let connection = NWConnection(to: endpoint, using: .tcp)
+    let parameters = NWParameters.tcp
+    parameters.preferNoProxies = true
+    let connection = NWConnection(to: endpoint, using: parameters)
     return try await withCheckedThrowingContinuation { continuation in
       let reader = RawRoundTripReader(connection: connection, continuation: continuation)
-      queue.asyncAfter(deadline: .now() + 3) { reader.finishWithBuffer() }
+      queue.asyncAfter(deadline: .now() + 10) { reader.finish(.failure(URLError(.timedOut))) }
       connection.stateUpdateHandler = { state in
         switch state {
         case .ready:
@@ -325,7 +338,7 @@ nonisolated final class FakeWeb: @unchecked Sendable {
             if let error { return reader.finish(.failure(error)) }
             reader.readMore()
           })
-        case .failed(let error): reader.finish(.failure(error))
+        case .waiting(let error), .failed(let error): reader.finish(.failure(error))
         default: break
         }
       }

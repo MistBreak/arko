@@ -1,3 +1,7 @@
+mod address_rows;
+mod exact_fields;
+mod menu_popup;
+
 use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use arko_state::{ProfileId, extension_rules};
@@ -12,6 +16,7 @@ use crate::msg::Msg;
 use crate::primitives::controls::{ButtonKind, IconButton, PushButton, Toggle, text_field};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::{Row, group};
+use crate::primitives::sheets::sheet_message;
 use crate::primitives::text_input::{InputEvent, TextInput, focus_input, text_field_style};
 use crate::primitives::tokens::space;
 use crate::primitives::virtual_list::virtual_list;
@@ -24,6 +29,10 @@ use crate::settings::memo::{
     DESCRIBED_ROW_ESTIMATE, Listed, ROW_ESTIMATE, Same, divided, grouped_list,
 };
 use crate::settings::panes::{self, Block};
+
+pub use crate::platform_copy::passwords_detail;
+
+pub mod search_engine;
 
 pub const COMMAND: &str = "settings:sub:";
 pub const OPEN: &str = "settings:sub:open:";
@@ -42,6 +51,7 @@ pub const DETAILS_ICON: f32 = 48.0;
 pub const EMPTY_TOP: f32 = 40.0;
 
 pub use super::navigation::{Detail, Preferences};
+use menu_popup::{MenuItem, menu_popup};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sheet {
@@ -56,6 +66,8 @@ pub enum Sheet {
     },
     Address {
         saved: Option<SavedAddress>,
+        busy: bool,
+        error: Option<String>,
     },
     Card {
         saved: Option<SavedCard>,
@@ -133,6 +145,8 @@ pub struct SubState {
     pub site_problem: Option<(String, String)>,
     pub engine_pending: Option<arko_state::settings::EngineMode>,
     pub(crate) reveal_ticket: u64,
+    editor: u64,
+    pub(crate) address_rows: gpui::ScrollHandle,
     pub(crate) list_watch: Option<Subscription>,
     pub(crate) filters_ticket: u64,
     pub(crate) filters_watch: Option<Subscription>,
@@ -144,6 +158,22 @@ pub struct SubState {
 impl SubState {
     pub fn sheet_open(&self) -> bool {
         self.sheet.is_some()
+    }
+
+    pub(crate) fn open_editor(&mut self, sheet: Sheet) {
+        self.renew_editor();
+        self.sheet = Some(sheet);
+    }
+
+    pub(crate) fn renew_editor(&mut self) -> u64 {
+        self.editor += 1;
+        self.editor
+    }
+
+    pub(crate) fn finish_reset(&mut self, editor: u64, name: String) {
+        if self.editor == editor && matches!(self.sheet, Some(Sheet::ResetId { .. })) {
+            self.sheet = Some(Sheet::ResetId { done: Some(name) });
+        }
     }
 
     pub fn set_style(
@@ -195,6 +225,7 @@ pub fn prepare_detail(
     view.sub.import_status = None;
     view.sub.export_status = None;
     view.sub.site_status = None;
+    view.recheck(detail);
     if detail == Some(&Detail::Passwords) {
         let search = view
             .sub
@@ -400,81 +431,10 @@ pub(crate) fn site_icon(
         .into_any_element()
 }
 
-pub struct MenuItem {
-    pub label: SharedString,
-    pub checked: bool,
-    pub command: String,
-}
-
-pub fn menu_popup(
-    view: &SettingsWindowView,
-    id: String,
-    label: impl Into<SharedString>,
-    min_width: f32,
-    items: Vec<MenuItem>,
-) -> AnyElement {
-    let items = items
-        .into_iter()
-        .map(|item| panes::PopupItem {
-            value: None,
-            label: item.label,
-            checked: item.checked,
-            verbatim: false,
-            msgs: vec![cmd(item.command)],
-        })
-        .collect();
-    panes::popup(view, &id, label, min_width, false, items)
-}
-
 fn unlocked(view: &SettingsWindowView, profile: &ProfileId) -> bool {
     value(view, SettingsQuery::PasswordsUnlocked(profile.clone()))
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
-}
-
-pub fn password_manager_apps_note(
-    platform: crate::platform_copy::Platform,
-    in_applications: bool,
-) -> &'static str {
-    use crate::platform_copy::Platform;
-    match platform {
-        Platform::Linux => {
-            "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their desktop apps. For 1Password, add arko on its own line to /etc/1password/custom_allowed_browsers (owned by root, writable only by root), then quit and reopen 1Password."
-        }
-        Platform::Windows => {
-            "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their desktop apps."
-        }
-        Platform::Mac if in_applications => {
-            "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their Mac apps. For 1Password, add Arko once: in the 1Password app, open Settings › Browser › Add Browser and choose Arko."
-        }
-        Platform::Mac => {
-            "1Password, Bitwarden, KeePassXC and Proton Pass extensions connect to their Mac apps. For 1Password, move Arko to your Applications folder and reopen it (1Password only connects to browsers there), then in the 1Password app open Settings › Browser › Add Browser and choose it."
-        }
-    }
-}
-
-pub const fn passwords_detail(platform: crate::platform_copy::Platform) -> &'static str {
-    use crate::platform_copy::Platform;
-    match platform {
-        Platform::Mac => {
-            "Saved on this Mac, separately for each profile, and encrypted with a key in your Keychain."
-        }
-        Platform::Windows => {
-            "Saved on this PC, separately for each profile, and encrypted with a key in Windows protected storage."
-        }
-        Platform::Linux => {
-            "Saved on this computer, separately for each profile, and encrypted with a key in your keyring."
-        }
-    }
-}
-
-pub const fn passwords_locked_detail(platform: crate::platform_copy::Platform) -> &'static str {
-    use crate::platform_copy::Platform;
-    match platform {
-        Platform::Mac => "Unlock with Touch ID or your login password to see them.",
-        Platform::Windows => "Unlock with Windows Hello or your Windows password to see them.",
-        Platform::Linux => "Unlock with your login password to see them.",
-    }
 }
 
 fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement {
@@ -482,9 +442,9 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
     let mut out: Vec<AnyElement> = vec![first_header(
         &p,
         "Passwords",
-        Some(SharedString::new_static(passwords_detail(
-            crate::platform_copy::PLATFORM,
-        ))),
+        Some(SharedString::new_static(
+            crate::platform_copy::PASSWORDS_DETAIL,
+        )),
         None,
     )];
     out.push(
@@ -528,8 +488,7 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                             .child(icon(Icon::QuestionCircle, 15., p.icon)),
                     )
                     .title("Password manager apps")
-                    .description(password_manager_apps_note(
-                        crate::platform_copy::PLATFORM,
+                    .description(crate::platform_copy::current_password_manager_apps_note(
                         crate::settings::extras::in_applications_folder(),
                     ))
                     .into_any_element(),
@@ -547,10 +506,7 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
                     crate::primitives::list::empty_state(
                         Icon::LockFill,
                         crate::i18n::t("Passwords are locked"),
-                        Some(
-                            crate::i18n::t(passwords_locked_detail(crate::platform_copy::PLATFORM))
-                                .into(),
-                        ),
+                        Some(crate::i18n::t(crate::platform_copy::PASSWORDS_LOCKED_DETAIL).into()),
                         &p,
                     )
                     .child(tagged(
@@ -999,8 +955,7 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
             .iter()
             .find(|(v, _)| *v == current)
             .map_or(current, |(_, label)| label);
-        let items = data::SITE_VALUES
-            .iter()
+        let items = crate::site::choices::site_values_for(setting.kind)
             .map(|(v, title)| MenuItem {
                 label: SharedString::new_static(title),
                 checked: *v == current,
@@ -1020,7 +975,7 @@ fn site_page(view: &SettingsWindowView, profile: &ProfileId, origin: &str) -> An
         rows.push(
             line.child(menu_popup(
                 view,
-                format!("siteSetting:{}", setting.kind),
+                (&format!("siteSetting:{}", setting.kind), setting.label),
                 label.to_owned(),
                 100.,
                 items,
@@ -1160,13 +1115,15 @@ fn site_search_row(
 fn other_engines_page(view: &SettingsWindowView) -> AnyElement {
     let p = view.look.p;
     let settings = &view.state.settings;
+    let profile = search_engine::search_profile(view);
     let engines = arko_state::omnibox::engines::all_engines(
         &settings.custom_search_engines,
-        &settings.extension_search_engines,
+        &view.state.extension_search_engines(&profile),
         "",
     );
-    let selected = default_engine_id(view);
-    let locked = controlling_extension(view).is_some();
+    let controlling = view.state.controlling_search_extension(&profile);
+    let selected = view.state.default_search_engine(&profile).id;
+    let locked = controlling.is_some();
     let custom: Vec<_> = engines.iter().filter(|e| e.custom).collect();
     let from_extensions: Vec<_> = engines.iter().filter(|e| e.extension.is_some()).collect();
     let mut out = vec![collection_card(
@@ -1195,23 +1152,6 @@ fn other_engines_page(view: &SettingsWindowView) -> AnyElement {
         );
     }
     div().children(out).into_any_element()
-}
-
-pub fn controlling_extension(
-    view: &SettingsWindowView,
-) -> Option<&arko_state::omnibox::engines::ExtensionSearchEngine> {
-    view.state
-        .settings
-        .extension_search_engines
-        .iter()
-        .find(|engine| engine.is_default)
-}
-
-fn default_engine_id(view: &SettingsWindowView) -> String {
-    match controlling_extension(view) {
-        Some(engine) => arko_state::omnibox::engines::extension_engine_id(&engine.extension_id),
-        None => view.state.settings.search_engine.clone(),
-    }
 }
 
 pub fn engine_description(engine: &arko_state::omnibox::engines::SearchEngine) -> String {
@@ -1498,7 +1438,13 @@ fn extension_page(view: &SettingsWindowView, profile: &ProfileId, id: &str) -> A
             row("ext-site-access", &p)
                 .title("Site access")
                 .description("Which sites the extension can read and change.")
-                .child(menu_popup(view, "extSiteAccess".into(), label, 120., items))
+                .child(menu_popup(
+                    view,
+                    ("extSiteAccess", "Site access"),
+                    label,
+                    120.,
+                    items,
+                ))
                 .into_any_element(),
         );
         if choice == "specificSites" {
@@ -1729,6 +1675,24 @@ fn call(
     .detach();
 }
 
+fn call_from_editor(
+    view: &mut SettingsWindowView,
+    settings_call: SettingsCall,
+    cx: &mut Context<SettingsWindowView>,
+    then: impl FnOnce(&mut SettingsWindowView, Result<Value, String>, &mut Context<SettingsWindowView>)
+    + 'static,
+) {
+    let editor = view.sub.editor;
+    call(view, settings_call, cx, move |view, result, cx| {
+        if view.sub.editor == editor {
+            then(view, result, cx);
+        }
+    });
+}
+
+const NOT_CONFIRMED: &str =
+    "Couldn't confirm that the change was saved. It may still appear in the list in a moment.";
+
 fn fire(
     view: &mut SettingsWindowView,
     settings_call: SettingsCall,
@@ -1760,7 +1724,8 @@ fn new_field(
             InputEvent::Cancel => view.dismiss_top(window, cx),
             InputEvent::Changed { .. } => {
                 match view.sub.sheet.as_mut() {
-                    Some(Sheet::Card { error, .. })
+                    Some(Sheet::Address { error, .. })
+                    | Some(Sheet::Card { error, .. })
                     | Some(Sheet::Engine { error, .. })
                     | Some(Sheet::SiteSearch { error, .. }) => *error = None,
                     Some(Sheet::AddSite {
@@ -1790,12 +1755,24 @@ pub(crate) fn open_sheet(
     window: &mut Window,
     cx: &mut Context<SettingsWindowView>,
 ) {
+    view.sub.open_editor(sheet.clone());
+    change_fields(view, sheet, fields, window, cx);
+}
+
+fn change_fields(
+    view: &mut SettingsWindowView,
+    sheet: Sheet,
+    fields: &[(&str, String)],
+    window: &mut Window,
+    cx: &mut Context<SettingsWindowView>,
+) {
     view.sub.fields.clear();
     view.sub.subscriptions.clear();
     let made: Vec<Entity<TextInput>> = fields
         .iter()
         .map(|(placeholder, text)| new_field(view, placeholder, text, window, cx))
         .collect();
+    exact_fields::keep_words(&sheet, &made, cx);
     view.sub.fields = made;
     view.sub.sheet = Some(sheet);
     if let Some(first) = view.sub.fields.first().cloned() {
@@ -1862,7 +1839,7 @@ fn save_sheet(
             if let Some(Sheet::ExtensionInstall { busy, .. }) = view.sub.sheet.as_mut() {
                 *busy = true;
             }
-            call(
+            call_from_editor(
                 view,
                 SettingsCall::InstallUnpackedExtension { profile, path },
                 cx,
@@ -2003,7 +1980,7 @@ fn save_sheet(
                 *error = None;
             }
             let new_username = (username != saved.username).then_some(username);
-            call(
+            call_from_editor(
                 view,
                 SettingsCall::UpdatePassword {
                     profile,
@@ -2022,22 +1999,56 @@ fn save_sheet(
                     Err(_) => {
                         if let Some(Sheet::Password { busy, error, .. }) = view.sub.sheet.as_mut() {
                             *busy = false;
-                            *error = Some("Couldn't confirm that the change was saved. It may still appear in the list in a moment.".to_owned());
+                            *error = Some(crate::i18n::t(NOT_CONFIRMED).to_owned());
                         }
                     }
                 },
             );
         }
-        Some(Sheet::Address { saved }) => {
-            let values: Vec<String> = (0..data::ADDRESS_FIELDS.len())
-                .map(|index| field_text(view, index, cx))
-                .collect();
+        Some(Sheet::Address {
+            saved, busy: false, ..
+        }) => {
+            let values = address_rows::typed(view, cx);
             if values.iter().all(|v| v.trim().is_empty()) {
                 return;
             }
             let address = data::address_input(saved.as_ref().map(|s| s.id.as_str()), &values);
-            fire(view, SettingsCall::SaveAddress { profile, address }, cx);
-            close_sheet(view, window, cx);
+            if let Some(Sheet::Address { busy, error, .. }) = view.sub.sheet.as_mut() {
+                *busy = true;
+                *error = None;
+            }
+            let editor = view.sub.editor;
+            let reply = view
+                .host
+                .settings_call(SettingsCall::SaveAddress { profile, address });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = reply.await;
+                let _ = this.update_in(cx, |view, window, cx| {
+                    if view.sub.editor != editor
+                        || !matches!(view.sub.sheet, Some(Sheet::Address { .. }))
+                    {
+                        return;
+                    }
+                    let unchanged = address_rows::typed(view, cx) == values;
+                    let answer = result.ok().and_then(Result::ok);
+                    if answer.is_some() && unchanged {
+                        return close_sheet(view, window, cx);
+                    }
+                    let Some(Sheet::Address { saved, busy, error }) = view.sub.sheet.as_mut()
+                    else {
+                        return;
+                    };
+                    *busy = false;
+                    match answer.as_ref().and_then(|answer| answer["id"].as_str()) {
+                        Some(id) => saved.get_or_insert_default().id = id.to_owned(),
+                        None => *error = Some(crate::i18n::t(NOT_CONFIRMED).to_owned()),
+                    }
+                    address_rows::show_the_focused_one(view, window, cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.notify();
         }
         Some(Sheet::Card {
             saved,
@@ -2058,16 +2069,19 @@ fn save_sheet(
             if number_field && digits.len() < 12 {
                 return;
             }
-            let name_index = if number_field { 1 } else { 0 };
-            let name = field_text(view, name_index, cx);
+            let name = field_text(view, usize::from(number_field), cx);
+            let holds_a_card_number = name.chars().filter(char::is_ascii_digit).count() >= 12;
+            if let Some(Sheet::Card { error, .. }) = view.sub.sheet.as_mut() {
+                *error = holds_a_card_number
+                    .then(|| crate::i18n::t("The name can't contain a card number.").to_owned());
+            }
+            cx.notify();
+            if holds_a_card_number {
+                return;
+            }
             let card = data::card_input(saved.as_ref().map(|s| s.id.as_str()), &name, month, year);
             let number = number_field.then_some(Secret(digits));
-            let problem = if number_field {
-                "That isn't a valid card number."
-            } else {
-                "Couldn't save this card. Try again."
-            };
-            call(
+            call_from_editor(
                 view,
                 SettingsCall::SaveCard {
                     profile,
@@ -2076,6 +2090,12 @@ fn save_sheet(
                 },
                 cx,
                 move |view, result, cx| {
+                    let problem = match &result {
+                        Err(refusal) if refusal == "invalid number" => {
+                            "That isn't a valid card number."
+                        }
+                        _ => NOT_CONFIRMED,
+                    };
                     let saved = result
                         .ok()
                         .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned))
@@ -2314,22 +2334,23 @@ pub fn remove_engine_patch(
 
 pub(crate) struct PasswordRow {
     saved: SavedPassword,
-    origin_lower: String,
+    site_lower: String,
     username_lower: String,
 }
 
 impl PasswordRow {
-    fn new(saved: SavedPassword) -> Self {
+    pub(crate) fn new(saved: SavedPassword) -> Self {
         PasswordRow {
-            origin_lower: saved.origin.to_lowercase(),
+            site_lower: format!("{}\n{}", saved.origin, data::host_label(&saved.origin))
+                .to_lowercase(),
             username_lower: saved.username.to_lowercase(),
             saved,
         }
     }
 
-    fn matches(&self, wanted: &str) -> bool {
+    pub(crate) fn matches(&self, wanted: &str) -> bool {
         wanted.is_empty()
-            || self.origin_lower.contains(wanted)
+            || self.site_lower.contains(wanted)
             || self.username_lower.contains(wanted)
     }
 }
@@ -2387,7 +2408,7 @@ pub fn run(
         return;
     };
     if let Some(action) = rest.strip_prefix("searchController:") {
-        let Some(engine) = controlling_extension(view) else {
+        let Some(engine) = search_engine::controlling_extension(view) else {
             return;
         };
         let profile = ProfileId::new(engine.profile.clone());
@@ -2540,7 +2561,7 @@ pub fn run(
                     ("", saved.username.clone()),
                     ("", revealed.clone().unwrap_or_default()),
                 ];
-                open_sheet(
+                change_fields(
                     view,
                     Sheet::Password {
                         profile: opener,
@@ -2562,10 +2583,17 @@ pub fn run(
             }
         }
         "pwCancelEdit" => {
-            if let Some(Sheet::Password { editing, error, .. }) = view.sub.sheet.as_mut() {
-                *editing = false;
-                *error = None;
-            }
+            let Some(Sheet::Password {
+                editing,
+                error,
+                busy: false,
+                ..
+            }) = view.sub.sheet.as_mut()
+            else {
+                return;
+            };
+            *editing = false;
+            *error = None;
             view.sub.fields.clear();
             cx.notify();
         }
@@ -2595,7 +2623,9 @@ pub fn run(
             );
         }
         "autofillDelete" => match view.sub.sheet.clone() {
-            Some(Sheet::Address { saved: Some(saved) }) => ask_delete(
+            Some(Sheet::Address {
+                saved: Some(saved), ..
+            }) => ask_delete(
                 view,
                 "Delete this address?".to_owned(),
                 "It won't be offered in forms any more.",
@@ -2705,7 +2735,7 @@ fn run_parameterised(
             return;
         };
         view.sub.fields.clear();
-        view.sub.sheet = Some(Sheet::Password {
+        view.sub.open_editor(Sheet::Password {
             profile,
             saved,
             revealed: None,
@@ -2736,8 +2766,14 @@ fn run_parameterised(
             .flatten();
         let values = saved.clone().unwrap_or_default().field_values();
         let fields: Vec<(&str, String)> = values.into_iter().map(|text| ("", text)).collect();
-        open_sheet(view, Sheet::Address { saved }, &fields, window, cx);
+        let sheet = Sheet::Address {
+            saved,
+            busy: false,
+            error: None,
+        };
+        open_sheet(view, sheet, &fields, window, cx);
         name_fields(view, data::ADDRESS_FIELDS.map(|(_, title)| title), cx);
+        address_rows::keep_the_focused_one_in_view(view, window, cx);
     } else if let Some(id) = rest.strip_prefix("card:") {
         let saved = (id != "new")
             .then(|| {
@@ -2908,7 +2944,7 @@ fn run_parameterised(
     } else if rest == "ext:allowSubdomains" {
         allow_subdomains(view, cx);
     } else if rest == "ext:more" {
-        open_more_menu(view, profile, window, cx);
+        super::add_extension::open_more_menu(view, profile, window, cx);
     }
 }
 
@@ -3027,111 +3063,6 @@ pub fn extensions_header(view: &SettingsWindowView, title: &'static str) -> AnyE
         ))
         .into_any_element();
     header(&view.look.p, title, None, Some(more))
-}
-
-pub fn more_menu_items() -> Vec<crate::host::NativeMenuItem> {
-    vec![
-        crate::host::NativeMenuItem::new("link", "Add from a Link…", "link"),
-        crate::host::NativeMenuItem::new("unpacked", "Load Unpacked Extension…", "folder"),
-    ]
-}
-
-fn open_more_menu(
-    view: &mut SettingsWindowView,
-    profile: ProfileId,
-    window: &mut Window,
-    cx: &mut Context<SettingsWindowView>,
-) {
-    let trigger = view
-        .menu_anchors
-        .borrow()
-        .get("extensions-more")
-        .copied()
-        .unwrap_or_default();
-    let choice = super::fitted_menu::Popup::show(
-        &view.popup,
-        view.host.as_ref(),
-        more_menu_items(),
-        trigger,
-        view.look.p,
-        window,
-        cx,
-    );
-    cx.spawn_in(window, async move |this, cx| {
-        let Ok(Some(choice)) = choice.await else {
-            return;
-        };
-        let _ = this.update_in(cx, |view, window, cx| {
-            pick_more(view, profile, &choice, window, cx);
-        });
-    })
-    .detach();
-}
-
-pub fn pick_more(
-    view: &mut SettingsWindowView,
-    profile: ProfileId,
-    choice: &str,
-    window: &mut Window,
-    cx: &mut Context<SettingsWindowView>,
-) {
-    let settings_call = match choice {
-        "link" => SettingsCall::AddExtensionFromLink(profile),
-        "unpacked" => SettingsCall::ChooseUnpackedExtension(profile),
-        _ => return,
-    };
-    let reply = view.host.settings_call(settings_call);
-    cx.spawn_in(window, async move |this, cx| {
-        let result = reply
-            .await
-            .unwrap_or_else(|_| Err("the browser didn't answer".to_owned()));
-        let _ = this.update_in(cx, |view, window, cx| {
-            if let Some(sheet) = install_sheet_for(&result) {
-                open_sheet(view, sheet, &[], window, cx);
-            }
-        });
-    })
-    .detach();
-}
-
-pub fn install_sheet_for(result: &Result<Value, String>) -> Option<Sheet> {
-    let failed = |error: String| Sheet::ExtensionInstall {
-        name: String::new(),
-        icon: None,
-        warnings: Vec::new(),
-        path: String::new(),
-        error: Some(error),
-        busy: false,
-    };
-    match result {
-        Err(problem) => Some(failed(problem.clone())),
-        Ok(info) => {
-            if let Some(error) = info.get("error").and_then(Value::as_str) {
-                return Some(failed(error.to_owned()));
-            }
-            let path = info.get("path").and_then(Value::as_str)?.to_owned();
-            let text = |key: &str| info.get(key).and_then(Value::as_str).map(str::to_owned);
-            Some(Sheet::ExtensionInstall {
-                name: text("name")
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| "Extension".into()),
-                icon: text("icon"),
-                warnings: info
-                    .get("warnings")
-                    .and_then(Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                path,
-                error: None,
-                busy: false,
-            })
-        }
-    }
 }
 
 const SEARCH_FIELD_NAMES: [&str; 4] = [
@@ -3290,8 +3221,9 @@ fn reveal_card(
     };
     let reply = view.host.settings_call(SettingsCall::CardNumber {
         profile,
-        id: saved.id.clone(),
+        id: saved.id,
     });
+    let editor = view.sub.editor;
     let window_handle = window.window_handle();
     cx.spawn(async move |this, cx| {
         let number = reply
@@ -3302,18 +3234,19 @@ fn reveal_card(
             .filter(|n| !n.is_empty());
         let _ = cx.update_window(window_handle, |_, window, cx| {
             let _ = this.update(cx, |view, cx| {
+                if view.sub.editor != editor {
+                    return;
+                }
                 let Some(Sheet::Card {
                     saved: Some(open),
+                    number_shown: false,
                     month,
                     year,
-                    ..
+                    error,
                 }) = view.sub.sheet.clone()
                 else {
                     return;
                 };
-                if open.id != saved.id {
-                    return;
-                }
                 let Some(number) = number else {
                     if let Some(Sheet::Card { error, .. }) = view.sub.sheet.as_mut() {
                         *error = Some(
@@ -3324,14 +3257,14 @@ fn reveal_card(
                     return;
                 };
                 let name = field_text(view, 0, cx);
-                open_sheet(
+                change_fields(
                     view,
                     Sheet::Card {
                         saved: Some(open),
                         number_shown: true,
                         month,
                         year,
-                        error: None,
+                        error,
                     },
                     &[
                         ("1234 5678 9012 3456", data::format_card_number(&number)),
@@ -3373,6 +3306,7 @@ fn confirm_then(
 ) {
     let answer = view.host.confirm_attached(window, cx, question);
     let host = view.host.clone();
+    let editor = view.sub.editor;
     cx.spawn(async move |this, cx| {
         if !answer.await.unwrap_or(false) {
             return;
@@ -3381,8 +3315,10 @@ fn confirm_then(
         let reply = host.settings_call(settings_call);
         let _ = reply.await;
         let _ = this.update(cx, |view, cx| {
-            view.sub.sheet = None;
-            view.sub.fields.clear();
+            if view.sub.editor == editor {
+                view.sub.sheet = None;
+                view.sub.fields.clear();
+            }
             if deleted {
                 view.leave_detail(cx);
             }
@@ -3490,15 +3426,11 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                         .debug_selector(|| "add-site-field".into()),
                 )
                 .when_some(error, |this, error| {
-                    this.child(
-                        crate::primitives::sheets::sheet_note(if offered {
-                            p.text
-                        } else {
-                            p.destructive
-                        })
-                        .debug_selector(|| "add-site-error".into())
-                        .child(error),
-                    )
+                    this.child(sheet_message(
+                        if offered { p.text } else { p.destructive },
+                        "add-site-error",
+                        error,
+                    ))
                 })
                 .child(dialog_actions(
                     offered.then(|| {
@@ -3647,12 +3579,12 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                     )),
                 )
                 .when_some(error, |this, error| {
-                    this.child(crate::primitives::sheets::sheet_note(p.destructive).child(error))
+                    this.child(sheet_message(p.destructive, "password-error", error))
                 })
                 .child(dialog_actions(Some(delete), None, buttons, &p))
                 .into_any_element()
         }
-        Sheet::Address { saved } => {
+        Sheet::Address { saved, busy, error } => {
             let empty = fields.iter().all(|f| f.read(cx).text().trim().is_empty());
             let rows: Vec<AnyElement> = data::ADDRESS_FIELDS
                 .iter()
@@ -3672,6 +3604,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                     .into_any_element()
             });
             Dialog::sheet("address-sheet", SheetSize::L, &p)
+                .selector("address-sheet")
                 .on_dismiss(dismiss)
                 .child(dialog_title(
                     if saved.is_some() {
@@ -3683,11 +3616,14 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                     None,
                     &p,
                 ))
-                .child(div().mt(px(space::XXL)).child(group(&p, rows)))
+                .child(address_rows::draw(view, &p, rows))
+                .when_some(error, |this, error| {
+                    this.child(sheet_message(p.destructive, "address-error", error))
+                })
                 .child(dialog_actions(
                     delete,
                     None,
-                    [cancel, save("Save", empty)],
+                    [cancel, save("Save", empty || busy)],
                     &p,
                 ))
                 .into_any_element()
@@ -3789,14 +3725,14 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                 .gap(px(space::M))
                 .child(menu_popup(
                     view,
-                    "cardMonth".into(),
+                    ("cardMonth", "Month"),
                     month.map_or("Month".to_owned(), |m| format!("{m:02}")),
                     90.,
                     month_items,
                 ))
                 .child(menu_popup(
                     view,
-                    "cardYear".into(),
+                    ("cardYear", "Year"),
                     year.map_or("Year".to_owned(), |y| y.to_string()),
                     90.,
                     year_items,
@@ -3834,7 +3770,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                     ],
                 )))
                 .when_some(error, |this, error| {
-                    this.child(crate::primitives::sheets::sheet_note(p.destructive).child(error))
+                    this.child(sheet_message(p.destructive, "card-error", error))
                 })
                 .child(dialog_actions(
                     delete,
@@ -3903,11 +3839,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                 .child(label(SEARCH_FIELD_NAMES[3]))
                 .child(color_field)
                 .when_some(error, |this, error| {
-                    this.child(
-                        crate::primitives::sheets::sheet_note(p.destructive)
-                            .debug_selector(move || error_id.into())
-                            .child(error),
-                    )
+                    this.child(sheet_message(p.destructive, error_id, error))
                 })
                 .child(dialog_actions(
                     delete,

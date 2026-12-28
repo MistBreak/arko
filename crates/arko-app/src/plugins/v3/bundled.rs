@@ -12,7 +12,7 @@ use crate::plugins::official::{Limits, sha256_file};
 use crate::plugins::os_fs::{is_real_folder, is_reparse};
 
 const ID: &str = "arko-chat";
-const PAYLOAD: &str = "67c8b24e3e3993f96a2b51759afc9954315a80af9849d9850f3a52d4bfdb970d";
+const PAYLOAD: &str = "1a3d87bebce1e8ce712a46ff1eab0386768c1ef4aa0c3e8eaf125213bd60d3a4";
 
 struct BundledPin {
     payload: String,
@@ -173,14 +173,20 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join(ID);
         std::fs::create_dir_all(dir.join("src")).unwrap();
-        for file in ["plugin.json", "src/chat.ts", "src/panel.tsx", "src/run.ts"] {
+        for file in [
+            "plugin.json",
+            "src/chat.ts",
+            "src/panel.tsx",
+            "src/pi.ts",
+            "src/run.ts",
+        ] {
             std::fs::copy(source.join(file), dir.join(file)).unwrap();
         }
         std::fs::write(dir.join("._plugin.json"), b"appledouble").unwrap();
         std::fs::write(dir.join(".DS_Store"), b"finder").unwrap();
         std::fs::write(dir.join("src/._panel.tsx"), b"appledouble").unwrap();
         let bundled = Bundled::load(&dir).unwrap();
-        for file in ["src/chat.ts", "src/panel.tsx", "src/run.ts"] {
+        for file in ["src/chat.ts", "src/panel.tsx", "src/pi.ts", "src/run.ts"] {
             arko_shell::transpile::transpile(file, &bundled.modules.read(file).unwrap()).unwrap();
         }
         let mut old = bundled.found.clone();

@@ -613,6 +613,7 @@ mod tests {
         let engine_tab = app.engine_tab(&tab).expect("engine tab");
         mock.set_pending_page(engine_tab, url, true)
             .expect("pending");
+        mock.stall_tab_loads(engine_tab, true);
         mock.emit(EngineEvent::LoadingChanged {
             tab: engine_tab,
             loading: true,

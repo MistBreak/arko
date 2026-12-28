@@ -38,14 +38,22 @@ use crate::engine_api::{
 
 #[cfg(windows)]
 use crate::windows as hidden_windows;
+mod clipboard;
 mod extension_requests;
 #[cfg(not(windows))]
 mod hidden_windows;
 mod host_info;
+mod host_questions;
 #[path = "desktop_ops.rs"]
 mod ops;
+mod page_chrome;
+#[path = "desktop_peek.rs"]
+mod peek;
+mod profile_folder;
 #[path = "desktop_window_flags.rs"]
 mod window_flags;
+
+pub use profile_folder::profile_folder_on_disk;
 
 pub type Done = Box<dyn FnOnce(EngineResult<Value>) + Send>;
 
@@ -59,6 +67,7 @@ pub type Sink = Arc<dyn Fn(&str, HostPayload<'_>) + Send + Sync>;
 pub type Questions = Arc<dyn Fn(&Value) -> Option<Value> + Send + Sync>;
 
 pub const MAX_HOST_EVENT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_DEVTOOLS_EVENT_BYTES: usize = 16 * 1024 * 1024 + 64 * 1024;
 pub const MAX_PROMPT_EVENT_BYTES: usize = 64 * 1024;
 pub const MAX_OFFER_EVENT_BYTES: usize = 2 * 1024 * 1024 + 64 * 1024;
 
@@ -89,13 +98,16 @@ fn length_within(text: *const c_char, limit: usize) -> Option<usize> {
     (0..=limit).find(|&at| unsafe { *bytes.add(at) } == 0)
 }
 
+fn limit_for(topic: &str) -> usize {
+    match topic {
+        "tab.opened" => MAX_OFFER_EVENT_BYTES,
+        "engine" | "cliDevTools" => MAX_DEVTOOLS_EVENT_BYTES,
+        _ => MAX_HOST_EVENT_BYTES,
+    }
+}
+
 fn admits(topic: &str, json: &[u8]) -> bool {
-    let limit = if topic == "tab.opened" {
-        MAX_OFFER_EVENT_BYTES
-    } else {
-        MAX_HOST_EVENT_BYTES
-    };
-    json.len() <= limit
+    json.len() <= limit_for(topic)
 }
 
 pub trait DesktopTransport: Send + Sync + 'static {
@@ -207,6 +219,13 @@ pub fn wire_profile_name(folder: &str) -> &str {
     }
 }
 
+pub fn private_original(name: &str) -> Option<&str> {
+    name.strip_prefix("private-")?
+        .split_once('@')
+        .filter(|(number, _)| !number.is_empty() && number.bytes().all(|c| c.is_ascii_digit()))
+        .map(|(_, original)| original)
+}
+
 fn service_profile(profile_dir: &str) -> &str {
     let folder = profile_dir
         .rsplit(['/', '\\'])
@@ -255,13 +274,10 @@ unsafe extern "C" fn desktop_event(
         if json.is_null() {
             return sink(&topic, HostPayload::Json("{}"));
         }
-        let Some(length) = length_within(json, MAX_HOST_EVENT_BYTES) else {
+        let Some(length) = length_within(json, limit_for(&topic)) else {
             return sink(&topic, HostPayload::TooLarge);
         };
         let bytes = unsafe { std::slice::from_raw_parts(json.cast::<u8>(), length) };
-        if !admits(&topic, bytes) {
-            return sink(&topic, HostPayload::TooLarge);
-        }
         sink(&topic, HostPayload::Json(&String::from_utf8_lossy(bytes)));
     }));
 }
@@ -735,7 +751,7 @@ struct DesktopTab {
     key: String,
     window: Option<EngineWindowId>,
     info: TabInfo,
-    discarded: bool,
+    reannounce_url: bool,
     phase: Phase,
     frame: Option<Rect>,
     frame_request: u64,
@@ -897,6 +913,7 @@ impl DesktopState {
                     profile: Some(profile),
                     zoom_factor: 1.0,
                     pinch_scale: 1.0,
+                    fullscreen: Some(false),
                     ..TabInfo::default()
                 },
                 phase: Phase::Opening {
@@ -1059,50 +1076,16 @@ impl DesktopShared {
         }
     }
 
-    fn answer(&self, question: &Value) -> Option<Value> {
-        let Value::Object(question) = question else {
-            return None;
-        };
-        if question.get("question").and_then(Value::as_str) == Some("holdsTerminate") {
-            return None;
-        }
-        let mut question = question.clone();
-        {
-            let state = self.state.try_lock()?;
-            let tab = match question.remove("tab") {
-                None | Some(Value::Null) => None,
-                Some(key) => Some(*state.keys.get(key.as_str()?)?),
-            };
-            let window = match question.remove("window") {
-                None | Some(Value::Null) => None,
-                Some(handle) => {
-                    let native = handle.as_str()?.parse::<u64>().ok()?;
-                    let (id, _) = state
-                        .windows
-                        .iter()
-                        .find(|(_, window)| window.native == native)?;
-                    Some(*id)
-                }
-            };
-            if let Some(tab) = tab {
-                question.insert("tab".into(), json!(tab.get()));
-            }
-            if let Some(window) = window {
-                question.insert("window".into(), json!(window.get()));
-            }
-        }
-        let policy = self.policy.read().clone();
-        crate::policy::answer(
-            &*policy,
-            &|| self.bus.has_subscribers(),
-            &Value::Object(question),
-        )
-    }
-
     fn deliver(&self, topic: &str, payload: HostPayload<'_>) {
         let json = match payload {
             HostPayload::Json(json) if admits(topic, json.as_bytes()) => json,
-            _ => return self.reject("an event over its wire size limit"),
+            _ => {
+                self.reject("an event over its wire size limit");
+                if matches!(topic, "engine" | "cliDevTools") {
+                    self.bus.record_loss(1, false);
+                }
+                return;
+            }
         };
         match topic {
             "tab" => self.deliver_tab(json),
@@ -1114,15 +1097,21 @@ impl DesktopShared {
             "bridge" => self.deliver_bridge(json),
             "relaunch" => self.deliver_relaunch(json),
             "engine" => {
-                let payload: Value = serde_json::from_str(json).unwrap_or(Value::Null);
-                let inner = payload
+                let mut envelope: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+                let inner = envelope
                     .get("topic")
                     .and_then(Value::as_str)
-                    .unwrap_or_default();
+                    .unwrap_or_default()
+                    .to_owned();
+                if inner != "cliDevTools" && json.len() > MAX_HOST_EVENT_BYTES {
+                    return self.reject("an event over its wire size limit");
+                }
                 if !inner.is_empty() {
-                    let body = payload.get("payload").cloned().unwrap_or_else(|| json!({}));
-                    self.bus
-                        .publish(abi::decode_service_event(inner, &body.to_string()));
+                    let body = envelope
+                        .get_mut("payload")
+                        .map(Value::take)
+                        .unwrap_or_else(|| json!({}));
+                    self.bus.publish(abi::decode_service_value(&inner, body));
                 }
             }
             _ => self.bus.publish(abi::decode_service_event(topic, json)),
@@ -1259,14 +1248,14 @@ impl DesktopShared {
         }
         match decode_bridge_value(&Value::Object(event)) {
             Some(mut decoded) => {
-                self.remember_prompt(&mut decoded);
+                self.remember(&mut decoded);
                 self.bus.publish(decoded);
             }
             None => self.reject("a bridge event its decoder refused"),
         }
     }
 
-    fn remember_prompt(&self, event: &mut EngineEvent) {
+    fn remember(&self, event: &mut EngineEvent) {
         let mut state = self.state.lock();
         match event {
             EngineEvent::PasswordPrompt { tab, prompt, .. } => {
@@ -1280,6 +1269,7 @@ impl DesktopShared {
                         matches!(prompt.state.as_str(), "save" | "update").then(|| prompt.clone());
                 }
             }
+            EngineEvent::DevToolsChanged { tab, open, .. } => state.note_dev_tools(*tab, *open),
             EngineEvent::AutofillPrompt { tab, prompt, .. } => {
                 if let Some(entry) = state.tabs.get_mut(tab) {
                     if !prompt.closed {
@@ -1375,7 +1365,8 @@ impl DesktopShared {
             window,
             wants_window: flag("window"),
             popup: rect_of(payload.get("popup")),
-            from_click: flag("fromClick"),
+            click: OfferClick::told(flag("fromClick"), flag("mouseClick")),
+            user_gesture: flag("userGesture"),
             target_window,
             before,
         };
@@ -1433,7 +1424,7 @@ impl DesktopShared {
                     if loading && !entry.info.loading {
                         events.push(EngineEvent::LoadingChanged { tab, loading: true });
                     }
-                    if url != entry.info.url {
+                    if std::mem::take(&mut entry.reannounce_url) || url != entry.info.url {
                         entry.info.url = url.clone();
                         events.push(EngineEvent::UrlChanged { tab, url });
                     }
@@ -1454,6 +1445,9 @@ impl DesktopShared {
                         None => origin.is_some() && origin != entry.info.committed_origin,
                     };
                     if documents.is_some() || !committed.is_empty() {
+                        if origin != entry.info.committed_origin {
+                            entry.info.favicon_url = None;
+                        }
                         entry.info.committed_origin = origin.clone();
                         entry.info.document_origin = origin;
                     }
@@ -1502,10 +1496,7 @@ impl DesktopShared {
                         progress: entry.info.progress,
                     });
                 }
-                "favicon" => events.push(EngineEvent::FaviconChanged {
-                    tab,
-                    url: Some(text("url")).filter(|u| !u.is_empty()),
-                }),
+                "favicon" => events.push(entry.favicon_changed(tab, text("url"))),
                 "status" => events.push(EngineEvent::StatusText {
                     tab,
                     text: text("text"),
@@ -1545,16 +1536,18 @@ impl DesktopShared {
                     description: text("text"),
                 }),
                 "fullscreen" => {
+                    let fullscreen = flag("fullscreen");
+                    entry.info.fullscreen = Some(fullscreen);
                     if let Some(window) = window {
                         events.push(EngineEvent::FullscreenChanged {
                             window,
                             tab,
-                            fullscreen: flag("fullscreen"),
+                            fullscreen,
                         });
                     }
                 }
                 "discarded" => {
-                    entry.discarded = true;
+                    entry.reannounce_url = false;
                     entry.info.discarded = true;
                     events.push(EngineEvent::DiscardedChanged {
                         tab,
@@ -1563,8 +1556,8 @@ impl DesktopShared {
                     });
                 }
                 "ready" => {
-                    if std::mem::take(&mut entry.discarded) {
-                        entry.info.discarded = false;
+                    if std::mem::take(&mut entry.info.discarded) {
+                        entry.reannounce_url = true;
                         events.push(EngineEvent::DiscardedChanged {
                             tab,
                             discarded: false,
@@ -1601,6 +1594,7 @@ impl DesktopShared {
                 }
                 "unresponsive" => events.push(EngineEvent::Unresponsive { tab }),
                 "responsive" => events.push(EngineEvent::Responsive { tab }),
+                "questionShown" => events.push(EngineEvent::PageQuestionShown { tab }),
                 "focus" => events.push(EngineEvent::FocusGained { tab }),
                 other => events.push(EngineEvent::Service(ServiceEvent {
                     topic: format!("tab.{other}"),
@@ -1755,6 +1749,8 @@ pub struct DesktopEngine<T: DesktopTransport> {
     transport: Arc<T>,
     tab_containers: host_info::CapabilityCache,
     extension_windows: host_info::CapabilityCache,
+    private_clipboard: host_info::CapabilityCache,
+    page_in_front: host_info::CapabilityCache,
     owner: ThreadId,
     _stays_on_its_thread: PhantomData<MutexGuard<'static, ()>>,
 }
@@ -1861,6 +1857,8 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             transport: Arc::new(transport),
             tab_containers: host_info::CapabilityCache::new(),
             extension_windows: host_info::CapabilityCache::new(),
+            private_clipboard: host_info::CapabilityCache::new(),
+            page_in_front: host_info::CapabilityCache::new(),
             owner: std::thread::current().id(),
             _stays_on_its_thread: PhantomData,
         })
@@ -1905,6 +1903,11 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             .map(str::to_owned)
     }
 
+    pub fn host_keeps_crashes_in_profile(&self) -> bool {
+        self.host_info()
+            .is_ok_and(|info| info.get("crashesStayInProfile") == Some(&Value::Bool(true)))
+    }
+
     pub fn stop(&self) {
         if self.on_owner().is_err() {
             return;
@@ -1924,6 +1927,7 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         self.transport.abandon_host_calls();
         self.tab_containers.set(None);
         self.extension_windows.set(None);
+        self.private_clipboard.set(None);
         self.transport.stop();
         self.shared.bus.close();
     }
@@ -2724,6 +2728,13 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.transport.backend()
     }
 
+    fn reopens_profiles_unasked(&self) -> bool {
+        matches!(
+            self.transport.backend(),
+            EngineBackend::Linux | EngineBackend::Windows
+        )
+    }
+
     fn events(&self) -> &EventBus {
         &self.shared.bus
     }
@@ -2787,14 +2798,12 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         }
     }
 
+    fn set_pages_peeking_other_sites(&self, pages: &[EngineTabId]) -> EngineResult<()> {
+        self.send_pages_peeking_other_sites(pages)
+    }
+
     fn set_link_keys(&self, peek: &str, split: &str) -> EngineResult<()> {
-        if self.backend() != EngineBackend::Windows {
-            self.shared.note_unsupported_op();
-            return Err(EngineError::Unsupported("set the link peek keys"));
-        }
-        self.require_host("set the link peek keys")?;
-        self.sync("peek.config", json!({ "peek": peek, "split": split }), 0)
-            .map(|_| ())
+        self.send_link_keys(peek, split)
     }
 
     fn global(&self, command: GlobalCommand) -> EngineResult<()> {
@@ -2807,53 +2816,9 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
                 request,
                 close_anyway,
             } => self.resolve_open_confirmation(request, close_anyway),
-            GlobalCommand::AskBeforeTerminating => {
-                self.shared.note_unsupported_op();
-                Err(EngineError::Unsupported(
-                    "resolve engine prompts outside the desktop host",
-                ))
-            }
+            GlobalCommand::AskBeforeTerminating => self.ask_before_quits_it_starts(),
             command => self.global_op(command),
         }
-    }
-
-    fn read_clipboard_text(&self) -> Reply<String> {
-        if self.backend() != EngineBackend::Linux {
-            self.shared.note_unsupported_op();
-            return Reply::err(EngineError::Unsupported("read the clipboard"));
-        }
-        if let Err(error) = self
-            .on_owner()
-            .and_then(|_| self.require_host("read the clipboard"))
-        {
-            return Reply::err(error);
-        }
-        let (responder, reply) = Reply::channel();
-        let shared = Arc::downgrade(&self.shared);
-        self.transport.host_call(
-            "engine.op",
-            &json!({ "op": "readClipboardText" }),
-            0,
-            Box::new(move |result| {
-                if matches!(&result, Err(EngineError::Unsupported(_)))
-                    && let Some(shared) = shared.upgrade()
-                {
-                    shared.note_unsupported_op();
-                }
-                responder.send(result.and_then(|answer| {
-                    answer
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .ok_or_else(|| {
-                            EngineError::BadReply(format!(
-                                "readClipboardText answered {answer} without text"
-                            ))
-                        })
-                }))
-            }),
-        );
-        reply
     }
 
     fn hold_tabs_for_cli(&self, holds: &[CliHold]) -> EngineResult<CliHoldsKept> {
@@ -2958,6 +2923,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         )))
     }
 
+    fn offer_page(&self, _: EngineWindowId, _: Option<(&str, &str)>) -> EngineResult<()> {
+        Err(EngineError::Unsupported("offer a page to other devices"))
+    }
+
     fn window_host_view(&self, window: EngineWindowId) -> EngineResult<NativeView> {
         let native = self.shared.state.lock().window(window)?.native;
         Ok(NativeView::borrowed(NativeViewHandle(
@@ -3005,11 +2974,15 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
                     let request = state.request_visibility(tab, true).expect("checked above");
                     (key, native, frame, request)
                 };
+                let tells_front = self.host_takes_page_in_front();
                 if let Some(frame) = frame {
                     let shown = self.sync("tab.show", show_args(&key, Some(frame)), native)?;
                     acknowledged("tab.show", &shown)?;
                 }
                 self.shared.note_shown(tab, request, true);
+                if tells_front && let Err(problem) = self.note_page_in_front(window, &key) {
+                    log::debug!("{window} didn't note its page in front: {problem}");
+                }
                 Ok(())
             }
             WindowCommand::PlaceTab { tab, .. } => {
@@ -3189,6 +3162,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.answer_tab_prompt(tab, &command, Some(shown))
     }
 
+    fn close_agreed(&self, tab: EngineTabId, _: i32) -> EngineResult<()> {
+        self.close_now(tab)
+    }
+
     fn tab_command(&self, tab: EngineTabId, command: TabCommand) -> EngineResult<()> {
         command.validate()?;
         self.on_owner()?;
@@ -3331,6 +3308,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.extension_tab_query(tab, "sidePanelUrl", json!({ "extensionId": extension_id }))
     }
 
+    fn run_extension_shortcut(&self, tab: EngineTabId, key: PressedKey) -> EngineResult<bool> {
+        self.extension_shortcut_op(tab, key)
+    }
+
     fn resolve_password_prompt(
         &self,
         tab: EngineTabId,
@@ -3424,6 +3405,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
 
     fn detach_app_window(&self, window: EngineWindowId) {
         self.detach_app_window_now(window)
+    }
+
+    fn app_window_closed(&self, native: u64) {
+        self.app_window_closed_now(native)
     }
 
     fn evaluate_js(&self, tab: EngineTabId, code: &str) -> Reply<Option<Value>> {
@@ -3525,6 +3510,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ClipboardText;
     use crate::abi::{AcEngineEvent, AcEngineReply};
     use futures::executor::block_on;
     use std::ffi::CString;
@@ -3759,6 +3745,108 @@ mod tests {
         (engine, host, window, profile)
     }
 
+    struct FrontWindow(Option<u64>);
+
+    impl HostPolicy for FrontWindow {
+        fn dialog_parent(&self) -> Option<u64> {
+            self.0
+        }
+    }
+
+    #[test]
+    fn an_engine_dialog_belongs_to_the_front_window_and_opens_alone_when_none_is_known() {
+        let (engine, _host, _window, _profile) = desktop();
+        let ask = |question: Value| engine.shared.answer(&question);
+        let front = || ask(json!({ "question": "dialogParent" }));
+        assert_eq!(front(), None);
+        engine.set_policy(Arc::new(FrontWindow(None)));
+        assert_eq!(front(), None);
+        engine.set_policy(Arc::new(FrontWindow(Some(0x7000))));
+        assert_eq!(
+            front(),
+            Some(json!({ "window": "28672", "toplevel": null }))
+        );
+        assert_eq!(
+            ask(json!({ "question": "dialogParent", "window": "42" })),
+            Some(json!({ "window": "42", "toplevel": null })),
+            "asking again after a wrong password keeps the window that asked first"
+        );
+        for broken in [json!("x"), json!(42), Value::Null] {
+            assert_eq!(
+                ask(json!({ "question": "dialogParent", "window": broken })),
+                None
+            );
+        }
+    }
+
+    struct RefusesPopups;
+
+    impl HostPolicy for RefusesPopups {
+        fn takes_extension_popup(&self, _: Option<EngineTabId>, _: &Value) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn an_extension_popup_opens_only_for_a_known_tab_of_an_app_that_listens_and_takes_it() {
+        let (engine, _host, window, profile) = desktop();
+        let key = key_of(&engine, open(&engine, window, profile, true));
+        let ask = |tab: &str| {
+            engine.shared.answer(&json!({
+                "question": "extensionActionPopup",
+                "tab": tab,
+                "payload": { "extensionId": "alpha" },
+            }))
+        };
+        assert_eq!(ask(&key), Some(json!(false)), "nobody listens");
+        let _listener = engine.subscribe();
+        assert_eq!(ask(&key), Some(json!(true)));
+        assert_eq!(ask("not a tab"), None);
+        assert_eq!(ask(""), None);
+        engine.set_policy(Arc::new(RefusesPopups));
+        assert_eq!(ask(&key), Some(json!(false)), "the app refuses");
+    }
+
+    #[test]
+    fn the_engine_hears_whether_the_app_still_holds_a_quit_even_while_the_app_is_busy() {
+        struct Holds(bool);
+        impl HostPolicy for Holds {
+            fn holds_terminate(&self) -> bool {
+                self.0
+            }
+        }
+        let (engine, _host, _window, _profile) = desktop();
+        for held in [true, false] {
+            engine.set_policy(Arc::new(Holds(held)));
+            let _busy = engine.shared.state.lock();
+            assert_eq!(
+                engine
+                    .shared
+                    .answer(&json!({ "question": "holdsTerminate" })),
+                Some(json!(held))
+            );
+        }
+    }
+
+    #[test]
+    fn the_engine_hears_that_a_window_without_pages_closed_and_a_page_window_detaches_once() {
+        let (engine, host, _window, _profile) = desktop();
+        engine.app_window_closed(0x7000);
+        assert!(
+            host.detached.lock().is_empty(),
+            "only Linux asks from app windows"
+        );
+        *host.linux.lock() = true;
+        let pages = engine
+            .attach_app_window(NativeWindowHandle(0x6000 as *mut c_void), None)
+            .unwrap();
+        engine.app_window_closed(0x6000);
+        assert!(host.detached.lock().is_empty());
+        engine.detach_app_window(pages);
+        engine.app_window_closed(0x7000);
+        assert_eq!(*host.detached.lock(), vec![0x6000, 0x7000]);
+    }
+
     fn send(host: &FakeHost, topic: &str, payload: Value) {
         let sink = host.sink.lock().clone().unwrap();
         sink(topic, HostPayload::Json(&payload.to_string()));
@@ -3796,7 +3884,7 @@ mod tests {
     }
 
     #[test]
-    fn the_windows_host_takes_the_link_peek_keys_and_other_hosts_refuse_them() {
+    fn windows_and_linux_hosts_take_the_link_peek_keys() {
         let (engine, host, _, _) = desktop();
         engine.set_link_keys("alt", "altShift").unwrap();
         let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
@@ -3804,16 +3892,35 @@ mod tests {
         assert_eq!(args, json!({ "peek": "alt", "split": "altShift" }));
         assert_eq!(native, 0);
         *host.linux.lock() = true;
-        let before = host.calls.lock().len();
-        assert!(matches!(
-            engine.set_link_keys("shift", "altShift"),
-            Err(EngineError::Unsupported(_))
-        ));
-        assert_eq!(
-            host.calls.lock().len(),
-            before,
-            "Linux takes no peek.config"
-        );
+        engine.set_link_keys("shift", "altShift").unwrap();
+        let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(verb, "peek.config");
+        assert_eq!(args, json!({ "peek": "shift", "split": "altShift" }));
+        assert_eq!(native, 0);
+    }
+
+    #[test]
+    fn windows_and_linux_hosts_learn_which_pages_peek_other_sites_by_their_keys() {
+        let (engine, host, window, profile) = desktop();
+        let pinned = open(&engine, window, profile, true);
+        let key = key_of(&engine, pinned);
+        let gone = EngineTabId::from_raw(9_999).expect("an id no tab has");
+        engine
+            .set_pages_peeking_other_sites(&[pinned, gone])
+            .unwrap();
+        let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(verb, "peek.config");
+        assert_eq!(args, json!({ "otherSitePages": [key] }));
+        assert_eq!(native, 0);
+        engine.set_pages_peeking_other_sites(&[]).unwrap();
+        let (_, args, _) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(args, json!({ "otherSitePages": [] }));
+        *host.linux.lock() = true;
+        engine.set_pages_peeking_other_sites(&[pinned]).unwrap();
+        let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(verb, "peek.config");
+        assert_eq!(args, json!({ "otherSitePages": [key] }));
+        assert_eq!(native, 0);
     }
 
     #[test]
@@ -3962,6 +4069,60 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_woken_discarded_tab_reports_its_url_again() {
+        let (engine, host, window, profile) = desktop();
+        let events = engine.subscribe();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        let page = json!({ "url": "https://a.test/", "title": "A", "canGoBack": false, "canGoForward": false, "isLoading": false, "committedUrl": "https://a.test/" });
+        navigate(&host, &key, page.clone());
+        send(
+            &host,
+            "tab",
+            json!({ "key": key, "name": "discarded", "data": {} }),
+        );
+        assert!(engine.tab_info(tab).unwrap().discarded);
+        events.drain();
+        send(
+            &host,
+            "tab",
+            json!({ "key": key, "name": "ready", "data": {} }),
+        );
+        assert!(!engine.tab_info(tab).unwrap().discarded);
+        let urls = || {
+            events
+                .drain()
+                .into_iter()
+                .filter(|e| matches!(e, EngineEvent::UrlChanged { .. }))
+                .collect::<Vec<_>>()
+        };
+        assert!(urls().is_empty());
+        send(
+            &host,
+            "tab",
+            json!({ "key": key, "name": "discarded", "data": {} }),
+        );
+        navigate(&host, &key, page.clone());
+        assert!(urls().is_empty());
+        send(
+            &host,
+            "tab",
+            json!({ "key": key, "name": "ready", "data": {} }),
+        );
+        assert!(urls().is_empty());
+        navigate(&host, &key, page.clone());
+        assert_eq!(
+            urls(),
+            vec![EngineEvent::UrlChanged {
+                tab,
+                url: "https://a.test/".into()
+            }]
+        );
+        navigate(&host, &key, page);
+        assert!(urls().is_empty());
+    }
+
     fn container_tab(
         engine: &DesktopEngine<FakeTransport>,
         window: EngineWindowId,
@@ -4061,6 +4222,70 @@ mod tests {
     }
 
     #[test]
+    fn a_host_that_asks_for_it_hears_which_page_is_in_front_after_it_shows() {
+        for asks in [true, false] {
+            let (engine, host, window, profile) = desktop();
+            *host.v2.lock() = true;
+            host.replies
+                .lock()
+                .insert("host.info:".into(), json!({ "pageInFront": asks }));
+            let page = open(&engine, window, profile, true);
+            let peek = open(&engine, window, profile, false);
+            let slot = Rect::new(10.0, 10.0, 400.0, 300.0);
+            for tab in [page, peek] {
+                engine.set_tab_slot(window, tab, Some(slot), &[]).unwrap();
+            }
+            host.calls.lock().clear();
+            for tab in [page, peek, page] {
+                engine
+                    .window_command(window, WindowCommand::ActivateTab { tab })
+                    .unwrap();
+            }
+            let expected: Vec<(Value, u64)> = [page, peek, page]
+                .into_iter()
+                .filter(|_| asks)
+                .map(|tab| {
+                    (
+                        json!({ "op": "pageInFront", "key": key_of(&engine, tab) }),
+                        0x5000,
+                    )
+                })
+                .collect();
+            assert_eq!(window_ops(&host), expected, "asks {asks}");
+            assert_eq!(
+                host.calls
+                    .lock()
+                    .iter()
+                    .filter(|(verb, _, _)| verb == "host.info")
+                    .count(),
+                1,
+                "the host is asked once"
+            );
+
+            engine
+                .attach_app_window(NativeWindowHandle(0x5000 as *mut c_void), Some(slot))
+                .unwrap();
+            let unplaced = open(&engine, window, profile, false);
+            host.calls.lock().clear();
+            engine
+                .window_command(window, WindowCommand::ActivateTab { tab: unplaced })
+                .unwrap();
+            let verbs: Vec<String> = host
+                .calls
+                .lock()
+                .iter()
+                .map(|(verb, _, _)| verb.clone())
+                .collect();
+            let wanted: &[&str] = if asks {
+                &["tab.show", "window.op"]
+            } else {
+                &["tab.show"]
+            };
+            assert_eq!(verbs, wanted, "the page shows before it is in front");
+        }
+    }
+
+    #[test]
     fn extension_windows_reach_a_host_that_lists_them_as_tab_keys_in_order() {
         let (engine, host, window, profile) = desktop();
         *host.v2.lock() = true;
@@ -4081,6 +4306,7 @@ mod tests {
                     done: Vec::new(),
                     active: Some(second),
                     pinned: 1,
+                    size: Some((1504, 816)),
                 },
             )
             .unwrap();
@@ -4094,6 +4320,7 @@ mod tests {
                     done: vec!["r1".into(), "r2".into()],
                     active: None,
                     pinned: 0,
+                    size: None,
                 },
             )
             .unwrap();
@@ -4113,7 +4340,7 @@ mod tests {
             window_ops(&host),
             vec![
                 (
-                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1 }),
+                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1, "widthDip": 1504, "heightDip": 816 }),
                     0x5000
                 ),
                 (
@@ -4166,12 +4393,12 @@ mod tests {
         send(
             &host,
             "extensionCreateWindow",
-            json!({ "request": "c1", "tabs": [], "urls": ["https://x.test/"], "focused": false, "state": "maximized", "type": "popup", "profile": "", "incognito": false }),
+            json!({ "request": "c1", "tabs": [], "urls": ["https://x.test/"], "focused": false, "state": "normal", "type": "popup", "bounds": { "x": -20, "y": 200, "width": 420, "height": 360 }, "display": "65537", "profile": "", "incognito": false }),
         );
         send(
             &host,
             "extensionCreateWindow",
-            json!({ "request": "c2", "tabs": [], "urls": [], "focused": true, "profile": "@", "incognito": true }),
+            json!({ "request": "c2", "tabs": [], "urls": [], "focused": true, "state": "maximized", "bounds": { "x": 5, "width": 900 }, "profile": "@", "incognito": true }),
         );
         send(
             &host,
@@ -4217,8 +4444,12 @@ mod tests {
                     tabs: Vec::new(),
                     urls: vec!["https://x.test/".into()],
                     focused: false,
-                    state: crate::commands::ExtensionWindowState::Maximized,
+                    state: crate::commands::ExtensionWindowState::Normal,
                     popup: true,
+                    place: Some(crate::commands::WindowPlace {
+                        bounds: Rect::new(-20.0, 200.0, 420.0, 360.0),
+                        display: Some(65537),
+                    }),
                     profile: Some(profile),
                     incognito: false,
                 },
@@ -4227,8 +4458,9 @@ mod tests {
                     tabs: Vec::new(),
                     urls: Vec::new(),
                     focused: true,
-                    state: crate::commands::ExtensionWindowState::Normal,
+                    state: crate::commands::ExtensionWindowState::Maximized,
                     popup: false,
+                    place: None,
                     profile: Some(profile),
                     incognito: true,
                 },
@@ -4305,6 +4537,7 @@ mod tests {
                     done: Vec::new(),
                     active: Some(tab),
                     pinned: 0,
+                    size: None,
                 },
             )
             .unwrap();
@@ -4511,6 +4744,15 @@ mod tests {
                 hidden + 1,
                 "showing it again after a hide always asks the engine"
             );
+        }
+    }
+
+    #[test]
+    fn windows_and_linux_reopen_a_closed_profile_unasked() {
+        let (engine, host, _, _) = desktop();
+        for linux in [false, true] {
+            *host.linux.lock() = linux;
+            assert!(engine.reopens_profiles_unasked(), "linux: {linux}");
         }
     }
 
@@ -5161,6 +5403,7 @@ mod tests {
                     "file:///C:/Users/a/page.html".to_owned()
                 ],
                 sender: None,
+                pointer: None,
             }]
         );
     }
@@ -5187,6 +5430,7 @@ mod tests {
                     activation: Default::default(),
                     urls: vec!["https://mistbreak.github.io/arko/".to_owned()],
                     sender: None,
+                    pointer: None,
                 },
             ]
         );
@@ -5234,6 +5478,7 @@ mod tests {
                     activation: Default::default(),
                     urls: vec!["https://c.test/".to_owned()],
                     sender: None,
+                    pointer: None,
                 },
             ]
         );
@@ -5358,6 +5603,68 @@ mod tests {
         );
         send(&host, "bridge", Value::String("not an object".into()));
         assert!(events.drain().is_empty());
+    }
+
+    #[test]
+    fn an_offered_tab_counts_as_opened_by_a_person_only_when_the_engine_says_so() {
+        let (engine, host, _, _) = desktop();
+        let events = engine.subscribe();
+        for (told, opened) in [
+            (json!(true), true),
+            (json!(false), false),
+            (json!(null), false),
+        ] {
+            events.drain();
+            let offer = json!({
+                "adopt": "offered:32", "url": "", "foreground": true, "window": false,
+                "profile": "", "opener": "", "parent": "0", "userGesture": told
+            });
+            send(&host, "tab.opened", offer);
+            let gestures: Vec<bool> = (events.drain().into_iter())
+                .filter_map(|event| match event {
+                    EngineEvent::TabOffered { offer } => Some(offer.user_gesture),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(gestures, [opened], "{told}");
+        }
+    }
+
+    #[test]
+    fn an_offered_tab_says_whether_a_plain_mouse_click_opened_it() {
+        let (engine, host, window, profile) = desktop();
+        let events = engine.subscribe();
+        let source = open(&engine, window, profile, true);
+        for (told, click) in [
+            (
+                json!({ "fromClick": true, "mouseClick": true }),
+                OfferClick::PlainMouse,
+            ),
+            (
+                json!({ "fromClick": true, "mouseClick": false }),
+                OfferClick::Link,
+            ),
+            (json!({ "fromClick": true }), OfferClick::Link),
+            (
+                json!({ "fromClick": false, "mouseClick": true }),
+                OfferClick::None,
+            ),
+            (json!({}), OfferClick::None),
+        ] {
+            events.drain();
+            let mut offer = json!({
+                "adopt": "offered:31", "url": "https://clicked.test/", "foreground": true,
+                "window": false, "profile": "", "opener": key_of(&engine, source), "parent": "0"
+            });
+            for (key, value) in told.as_object().unwrap() {
+                offer[key] = value.clone();
+            }
+            send(&host, "tab.opened", offer);
+            match events.drain().pop() {
+                Some(EngineEvent::TabOffered { offer }) => assert_eq!(offer.click, click, "{told}"),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
     }
 
     #[test]
@@ -5995,6 +6302,48 @@ mod tests {
     }
 
     #[test]
+    fn tab_info_keeps_the_icon_devtools_and_full_screen_the_host_last_reported() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        let report = |name: &str, data: Value| {
+            send(
+                &host,
+                "tab",
+                json!({ "key": key, "name": name, "data": data }),
+            );
+        };
+        let devtools = |open: bool| {
+            send(
+                &host,
+                "bridge",
+                json!({ "event": "devToolsChanged", "key": key, "open": open }),
+            );
+        };
+        let shown = || {
+            let info = engine.tab_info(tab).unwrap();
+            (info.favicon_url, info.has_dev_tools, info.fullscreen)
+        };
+        assert_eq!(shown(), (None, false, Some(false)));
+        let icon = "https://a.example/icon.svg".to_owned();
+        let page = |site: &str, count: u32| {
+            json!({ "url": format!("https://{site}/"), "committedUrl": format!("https://{site}/"),
+                    "committedOrigin": format!("https://{site}"), "documentCount": count })
+        };
+        report("navigation", page("a.example", 1));
+        report("favicon", json!({ "url": icon }));
+        report("fullscreen", json!({ "fullscreen": true }));
+        devtools(true);
+        assert_eq!(shown(), (Some(icon.clone()), true, Some(true)));
+        report("navigation", page("a.example", 2));
+        assert_eq!(shown().0, Some(icon), "a page of the same site keeps it");
+        report("fullscreen", json!({ "fullscreen": false }));
+        devtools(false);
+        report("navigation", page("b.example", 3));
+        assert_eq!(shown(), (None, false, Some(false)));
+    }
+
+    #[test]
     fn bridge_events_naming_a_tab_with_another_window_or_profile_are_dropped() {
         let (engine, host, window, profile) = desktop();
         let other = engine
@@ -6074,7 +6423,7 @@ mod tests {
         let (engine, host, _, _) = desktop();
         let before = host.calls.lock().len();
         assert!(matches!(
-            engine.read_clipboard_text().block(),
+            engine.read_clipboard_text(false).block(),
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(host.calls.lock().len(), before);
@@ -6086,7 +6435,7 @@ mod tests {
             json!({ "text": "https://mistbreak.github.io/arko/" }),
         );
         assert_eq!(
-            engine.read_clipboard_text().block().unwrap(),
+            engine.read_clipboard_text(false).block().unwrap(),
             "https://mistbreak.github.io/arko/"
         );
         let (verb, args, _) = host.calls.lock().last().cloned().unwrap();
@@ -6094,9 +6443,49 @@ mod tests {
         assert_eq!(args, json!({ "op": "readClipboardText" }));
         script(&host, "engine.op", "", json!({}));
         assert!(matches!(
-            engine.read_clipboard_text().block(),
+            engine.read_clipboard_text(false).block(),
             Err(EngineError::BadReply(_))
         ));
+    }
+
+    #[test]
+    fn a_hidden_instance_shares_text_only_with_a_private_engine_clipboard() {
+        for (linux, capabilities, private) in [
+            (true, json!([]), false),
+            (true, json!(["ArkoShell.extensionWindows"]), false),
+            (true, json!(["ArkoShell.privateClipboard"]), true),
+            (false, json!(["ArkoShell.privateClipboard"]), false),
+        ] {
+            let (engine, host, _, _) = desktop();
+            *host.linux.lock() = linux;
+            host.replies
+                .lock()
+                .insert("host.info:".into(), json!({ "capabilities": capabilities }));
+            script(
+                &host,
+                "engine.op",
+                "",
+                json!({ "ok": true, "text": "a page's words" }),
+            );
+            engine.write_private_clipboard_text("a link");
+            assert_eq!(
+                engine.read_clipboard_text(true).block().is_ok(),
+                private,
+                "{capabilities}"
+            );
+            let sent: Vec<Value> = host
+                .calls
+                .lock()
+                .iter()
+                .filter(|(verb, _, _)| verb == "engine.op")
+                .map(|(_, args, _)| args.clone())
+                .collect();
+            let shared = [
+                json!({ "op": "writeClipboardText", "text": "a link" }),
+                json!({ "op": "readClipboardText" }),
+            ];
+            assert_eq!(sent, if private { &shared[..] } else { &[] });
+        }
     }
 
     #[test]
@@ -7024,6 +7413,71 @@ mod tests {
         assert_eq!(length_within(bounded.as_ptr().cast(), 15), None);
     }
 
+    fn engine_with_table_sink() -> DesktopEngine<ApiTransport> {
+        let good = table(
+            ARKO_ENGINE_API_VERSION,
+            std::mem::size_of::<ArkoEngineApi>() as u32,
+            Some(table_host),
+        );
+        let transport = unsafe { ApiTransport::new(good, EngineBackend::Linux) }.unwrap();
+        DesktopEngine::new(transport).unwrap()
+    }
+
+    #[test]
+    fn large_devtools_events_arrive_intact_wrapped_and_direct() {
+        let payload = json!({
+            "session": 7,
+            "method": "Tracing.dataCollected",
+            "params": { "blob": "x".repeat(5 * 1024 * 1024) }
+        });
+        let direct = payload.to_string();
+        let wrapped = format!(r#"{{"topic":"cliDevTools","payload":{direct}}}"#);
+        let _attached = ATTACHING.lock();
+        let engine = engine_with_table_sink();
+        let events = engine.subscribe();
+        for (topic, wire) in [("engine", wrapped), ("cliDevTools", direct)] {
+            table_emit(topic, &wire, None);
+            assert!(matches!(
+                events.drain().as_slice(),
+                [EngineEvent::Service(service)]
+                    if service.topic_kind() == ServiceTopic::CliDevTools && service.payload == payload
+            ));
+        }
+        assert_eq!(engine.rejected_host_input(), 0);
+    }
+
+    #[test]
+    fn other_engine_services_keep_the_host_event_limit() {
+        let wrapped = json!({
+            "topic": "history.changed",
+            "payload": { "blob": "x".repeat(5 * 1024 * 1024) }
+        });
+        let _attached = ATTACHING.lock();
+        let engine = engine_with_table_sink();
+        let events = engine.subscribe();
+        table_emit("engine", &wrapped.to_string(), None);
+        assert_eq!(engine.rejected_host_input(), 1);
+        assert!(events.drain().is_empty());
+    }
+
+    #[test]
+    fn oversized_devtools_events_report_transport_loss() {
+        let oversized = "x".repeat(MAX_DEVTOOLS_EVENT_BYTES + 1);
+        let _attached = ATTACHING.lock();
+        let engine = engine_with_table_sink();
+        let events = engine.subscribe();
+        let loss = EngineEvent::EventsDropped {
+            count: 1,
+            resync: false,
+        };
+        table_emit("engine", &oversized, None);
+        assert_eq!(engine.rejected_host_input(), 1);
+        assert_eq!(events.drain(), std::slice::from_ref(&loss));
+        engine.deliver("cliDevTools", &oversized);
+        assert_eq!(engine.rejected_host_input(), 2);
+        assert_eq!(events.drain(), [loss]);
+    }
+
     #[test]
     fn oversized_prompts_and_offers_from_the_engine_are_dropped() {
         let prompt = format!(
@@ -7031,13 +7485,7 @@ mod tests {
             "x".repeat(MAX_PROMPT_EVENT_BYTES)
         );
         let _attached = ATTACHING.lock();
-        let good = table(
-            ARKO_ENGINE_API_VERSION,
-            std::mem::size_of::<ArkoEngineApi>() as u32,
-            Some(table_host),
-        );
-        let transport = unsafe { ApiTransport::new(good, EngineBackend::Linux) }.unwrap();
-        let engine = DesktopEngine::new(transport).unwrap();
+        let engine = engine_with_table_sink();
         let events = engine.subscribe();
         table_emit("bridge", &prompt, None);
         table_emit(

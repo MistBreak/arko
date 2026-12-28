@@ -8,8 +8,6 @@
 	<string>https://github.com/MistBreak/arko/issues/new?body=%s</string>
 	<key>ACReleaseNotesURL</key>
 	<string>https://mistbreak.github.io/arko/release-notes</string>
-	<key>ACVideoTourURL</key>
-	<string></string>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>af</string>

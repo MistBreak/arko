@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arko_state::omnibox::local_file::is_local_file_url;
+use arko_state::omnibox::readable::readable_url;
 use arko_state::omnibox::url::{to_app_url, url_for_display};
 use arko_state::{Action, BrowserState, TabId, WindowId};
 use arko_theme::layout::panel;
@@ -12,7 +13,7 @@ use gpui::{
     ScrollEvent, SharedString, Styled, TouchPhase, Window, div, prelude::*,
 };
 
-use crate::content::load_fill::{LoadFill, LoadFrame};
+use crate::content::load_fill::{LoadFill, LoadFrame, Pace};
 use crate::host::{HostCommand, UiHost};
 use crate::icon_picker::symbols::SymbolWeight;
 use crate::msg::{Emit, Msg};
@@ -77,6 +78,7 @@ pub struct ProgramControl {
     pub runs: u64,
     pub caller: Option<ControlCaller>,
     pub hidden: bool,
+    pub off: bool,
 }
 
 pub fn control_line(caller: Option<&ControlCaller>) -> (String, String, String) {
@@ -401,18 +403,8 @@ pub fn fit_left(want: f32, room: f32, width: f32) -> f32 {
     want.min(room - width - space::M).max(space::M)
 }
 
-pub const MAX_DROPPED_TABS: usize = 50;
-
 pub fn file_url(path: &std::path::Path) -> Option<String> {
     arko_state::omnibox::local_file::local_file_url_of_path(path.to_str()?)
-}
-
-pub fn dropped_urls(paths: &[std::path::PathBuf]) -> Vec<String> {
-    paths
-        .iter()
-        .filter_map(|path| file_url(path))
-        .take(MAX_DROPPED_TABS)
-        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -497,7 +489,7 @@ fn read_small_regular_file(path: &std::path::Path, cap: u64) -> Option<Vec<u8>> 
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, NON_BLOCKING_OPEN);
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
     let file = options.open(path).ok()?;
     let opened = file.metadata().ok()?;
     if !opened.is_file() || opened.len() > cap {
@@ -508,11 +500,6 @@ fn read_small_regular_file(path: &std::path::Path, cap: u64) -> Option<Vec<u8>> 
     (bytes.len() as u64 <= cap).then_some(bytes)
 }
 
-#[cfg(target_os = "macos")]
-const NON_BLOCKING_OPEN: i32 = 0x0004;
-#[cfg(all(unix, not(target_os = "macos")))]
-const NON_BLOCKING_OPEN: i32 = 0o4000;
-
 fn read_link_file(path: &std::path::Path) -> Option<String> {
     let bytes = read_small_regular_file(path, MAX_LINK_FILE_SIZE)?;
     link_file_bytes_target(path.file_name()?.to_str()?, &bytes)
@@ -521,7 +508,7 @@ fn read_link_file(path: &std::path::Path) -> Option<String> {
 pub fn dropped_file_entries(paths: &[std::path::PathBuf]) -> Vec<DroppedEntry> {
     paths
         .iter()
-        .take(MAX_DROPPED_TABS)
+        .take(crate::sidebar::drag::MAX_DROPPED_TABS)
         .filter_map(|path| {
             let url = file_url(path)?;
             if is_link_file(path) {
@@ -542,7 +529,7 @@ pub fn dropped_entries(items: &gpui::ExternalItems, any_text: bool) -> Vec<Dropp
         .urls()
         .iter()
         .filter_map(|url| web_url(url))
-        .take(MAX_DROPPED_TABS)
+        .take(crate::sidebar::drag::MAX_DROPPED_TABS)
         .map(DroppedEntry::Url)
         .collect();
     if !links.is_empty() {
@@ -739,6 +726,9 @@ impl LoadingPresence {
         let fill = self
             .fill
             .get_or_insert_with(|| LoadFill::counting(now, "loading_pill_shows"));
+        fill.follow(Pace::Page {
+            navigation: load.navigation,
+        });
         fill.sync(
             load.loading,
             load.progress,
@@ -761,6 +751,7 @@ impl LoadingPresence {
 pub struct LoadingInput {
     pub loading: bool,
     pub progress: f32,
+    pub navigation: u64,
     pub page_width: f32,
     pub reduce_motion: bool,
 }
@@ -782,7 +773,10 @@ impl ControlPresence {
         let appear = self.appear.get_or_insert(Motion::rest(0.0));
         let ran = self.seen_runs.is_some_and(|seen| seen != control.runs);
         self.seen_runs = Some(control.runs);
-        if control.connected || ran {
+        if control.off {
+            self.live = false;
+            self.hide_at = None;
+        } else if control.connected || ran {
             self.hide_at = (!control.connected).then_some(now + CONTROL_HOLD_TIMEOUT);
             self.live = true;
             let keep_caller = self
@@ -1228,7 +1222,8 @@ fn status_bubble(
 }
 
 fn pane_corners(div: gpui::Div, c: &Chrome) -> gpui::Div {
-    let corner = px(c.layout.frame.radius);
+    let corner = px(c.layout.page_corner_radius());
+    let div = div.continuous_corners();
     if c.layout.toolbar > 0.0 {
         div.rounded_bl(corner).rounded_br(corner)
     } else {
@@ -1727,10 +1722,7 @@ fn loading_glow(c: &Chrome, page: Rect, frame: LoadFrame) -> AnyElement {
         .h(px(height))
         .child(edge_layers(
             frame,
-            crate::content::load_color::legible_on_known(
-                crate::content::toolbar::field_load_color(c),
-                page_ground,
-            ),
+            crate::content::toolbar::field_load_colors(c).on(page_ground),
             width,
             height,
             &centred_fade(LOADING_GLOW_EDGE_SHARE),
@@ -1911,7 +1903,7 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
             &p,
         )
         .icon_element(render_favicon(&favicon, 16.0, &p))
-        .tooltip((!item.url.is_empty()).then(|| SharedString::from(item.url.clone())))
+        .tooltip((!item.url.is_empty()).then(|| SharedString::from(readable_url(&item.url))))
         .on_click(move |event, window, cx| {
             cx.stop_propagation();
             emit.send(
@@ -2259,6 +2251,7 @@ mod tests {
         LoadingInput {
             loading,
             progress,
+            navigation: 0,
             page_width: 1200.0,
             reduce_motion: false,
         }
@@ -2276,7 +2269,6 @@ mod tests {
 
     #[test]
     fn the_glow_light_follows_the_pages_progress() {
-        use crate::content::load_fill::PROGRESS;
         fn on(overlays: &mut PaneOverlays, tab: &str, load: LoadingInput, at: Instant) -> bool {
             overlays.sync(
                 OverlayInput {
@@ -2288,37 +2280,44 @@ mod tests {
                 at,
             )
         }
+        let frame = Duration::from_secs(1) / 120;
+        let filled = |overlays: &PaneOverlays, at: Instant| {
+            overlays
+                .loading
+                .frame(at)
+                .expect("a lasting load shows")
+                .filled
+        };
         let start = Instant::now();
         let mut overlays = PaneOverlays::default();
         on(&mut overlays, "a", load(true, 0.2), start);
-        let shown = start + LOADING_SHOW_AFTER;
-        on(&mut overlays, "a", load(true, 0.2), shown);
-        let glow = &overlays.loading;
-        let early = glow.frame(shown + PROGRESS).expect("a lasting load shows");
-        assert!((early.filled - 0.2).abs() < 1e-3, "filled {}", early.filled);
-        let later = shown + Duration::from_millis(400);
-        on(&mut overlays, "a", load(true, 0.5), later);
-        let glow = &overlays.loading;
-        let mid = glow.frame(later + PROGRESS / 2).expect("still loading");
-        assert!(mid.filled > early.filled && mid.filled < 0.5);
-        let moved = glow.frame(later + PROGRESS).expect("still loading");
-        assert!((moved.filled - 0.5).abs() < 1e-3, "filled {}", moved.filled);
-        assert_eq!(moved.comet, 0.0);
+        let mut at = start + LOADING_SHOW_AFTER;
+        for _ in 0..60 {
+            on(&mut overlays, "a", load(true, 0.2), at);
+            at += frame;
+        }
+        let early = filled(&overlays, at);
+        assert!((0.2..0.3).contains(&early), "filled {early}");
+        for _ in 0..60 {
+            on(&mut overlays, "a", load(true, 0.6), at);
+            at += frame;
+        }
+        let moved = filled(&overlays, at);
+        assert!((0.55..0.7).contains(&moved), "filled {moved}");
+        assert_eq!(overlays.loading.frame(at).map(|f| f.comet), Some(0.0));
 
-        let switched = later + PROGRESS;
-        on(&mut overlays, "b", load(true, 0.15), switched);
+        on(&mut overlays, "b", load(true, 0.15), at);
         assert!(
-            overlays.loading.frame(switched).is_none(),
+            overlays.loading.frame(at).is_none(),
             "a's glow carried to b"
         );
-        let b_shown = switched + LOADING_SHOW_AFTER;
+        let b_shown = at + LOADING_SHOW_AFTER;
         on(&mut overlays, "b", load(true, 0.15), b_shown);
-        let b = overlays
-            .loading
-            .frame(b_shown + PROGRESS)
-            .expect("b's lasting load shows");
-        assert!((b.filled - 0.15).abs() < 1e-3, "filled {}", b.filled);
-        let loaded = b_shown + PROGRESS;
+        assert!(
+            filled(&overlays, b_shown) < early,
+            "b's fill started from a's"
+        );
+        let loaded = b_shown + frame;
         assert!(!on(&mut overlays, "c", load(false, 1.0), loaded));
         assert!(
             overlays.loading.frame(loaded).is_none(),
@@ -2387,6 +2386,7 @@ mod tests {
                 title: Some("Settings QA".into()),
             }),
             hidden: false,
+            off: false,
         };
         assert_eq!(
             control_line(on.caller.as_ref()),
@@ -2454,6 +2454,46 @@ mod tests {
         pill.sync(&on, false, start + Duration::from_secs(1));
         assert!(pill.interactive());
         assert_eq!(pill.appear.map(|a| a.target()), Some(1.0));
+    }
+
+    #[test]
+    fn turning_control_off_takes_the_pill_away_in_every_order() {
+        const STEPS: [&str; 5] = ["connects", "leaves", "runs", "turns off", "turns on"];
+        let at_once = Duration::from_millis(1);
+        for order in 0..STEPS.len().pow(5) {
+            let mut now = Instant::now();
+            let mut pill = ControlPresence::default();
+            let mut control = ProgramControl::default();
+            pill.sync(&control, false, now);
+            let mut left = order;
+            let mut path = Vec::new();
+            let mut unused_since_off = false;
+            for _ in 0..5 {
+                let step = STEPS[left % STEPS.len()];
+                left /= STEPS.len();
+                path.push(step);
+                match step {
+                    "connects" => control.connected = true,
+                    "leaves" => control.connected = false,
+                    "runs" => control.runs += 1,
+                    "turns off" => control.off = true,
+                    _ => control.off = false,
+                }
+                let used = !control.off && (control.connected || step == "runs");
+                unused_since_off = control.off || (unused_since_off && !used);
+                now += at_once;
+                pill.sync(&control, false, now);
+                let goes = pill.appear.is_some_and(|appear| appear.target() > 0.0);
+                if control.off {
+                    assert!(!pill.interactive() && !goes, "{path:?}: still there");
+                    assert!(pill.hide_at.is_none(), "{path:?}: waits to come back");
+                } else if used {
+                    assert!(pill.interactive() && goes, "{path:?}: not shown");
+                } else if unused_since_off {
+                    assert!(!pill.interactive(), "{path:?}: shown for an old run");
+                }
+            }
+        }
     }
 
     #[test]
@@ -2577,12 +2617,12 @@ mod tests {
     fn a_link_file_that_is_a_pipe_or_a_folder_is_refused_without_waiting() {
         let dir = scratch_dir("pipe-drop");
         let pipe = dir.join("Pipe.webloc");
-        assert!(
-            std::process::Command::new("mkfifo")
-                .arg(&pipe)
-                .status()
-                .unwrap()
-                .success()
+        let name = std::ffi::CString::new(pipe.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(
+            unsafe { libc::mkfifo(name.as_ptr(), 0o600) },
+            0,
+            "{}",
+            std::io::Error::last_os_error()
         );
         let folder = dir.join("Folder.url");
         std::fs::create_dir(&folder).unwrap();
@@ -2722,22 +2762,6 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn dropped_files_become_file_urls() {
-        let paths = vec![
-            std::path::PathBuf::from("/Users/me/My File#1.html"),
-            std::path::PathBuf::from("relative.txt"),
-        ];
-        assert_eq!(
-            dropped_urls(&paths),
-            vec!["file:///Users/me/My%20File%231.html".to_owned()]
-        );
-        let many: Vec<_> = (0..60)
-            .map(|i| std::path::PathBuf::from(format!("/f{i}")))
-            .collect();
-        assert_eq!(dropped_urls(&many).len(), MAX_DROPPED_TABS);
     }
 
     #[test]

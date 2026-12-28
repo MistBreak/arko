@@ -297,12 +297,12 @@ mod tests {
 
     #[test]
     fn only_the_mac_reports_icloud_copy_because_only_the_mac_renders_it() {
-        use arko_ui::platform_copy::Platform;
+        use arko_ui::platform::{Platform, PlatformProfile};
         use arko_ui::settings::sync_sheets::platform_copy_on;
-        let mac = platform_copy_on(Platform::Mac);
+        let mac = platform_copy_on(PlatformProfile::for_os(Platform::Mac));
         assert!(mac.iter().any(|line| line.contains("iCloud")));
         for platform in [Platform::Windows, Platform::Linux] {
-            let copy = platform_copy_on(platform);
+            let copy = platform_copy_on(PlatformProfile::for_os(platform));
             assert!(!copy.is_empty());
             for line in &copy {
                 for word in ["iCloud Drive", "this Mac", "Open iCloud Settings"] {
