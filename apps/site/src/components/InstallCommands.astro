@@ -9,8 +9,8 @@ interface Props {
 const { platform, inset } = Astro.props;
 const commands = {
   mac: [
-    { label: "Homebrew", command: "brew install arko-browser/tap/arko" },
-    { label: "Nightly", command: "brew install arko-browser/tap/arko@nightly" },
+    { label: "Homebrew", command: "brew install --cask MistBreak/tap/arko" },
+    { label: "Nightly", command: "brew install --cask MistBreak/tap/arko@nightly" },
   ],
   linux: [{ label: "Unpack & run", command: "sudo arko/install.sh" }],
 };

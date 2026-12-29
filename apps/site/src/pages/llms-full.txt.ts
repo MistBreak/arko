@@ -48,6 +48,7 @@ export const GET: APIRoute = async ({ site }) => {
     "",
     "## Platforms & Installation",
     `- **macOS (${MIN_MACOS}+, ${MAC_ARCH_LABEL}, notarized by Apple):**`,
+    "  - Homebrew Cask: `brew install --cask MistBreak/tap/arko` (Nightly: `brew install --cask MistBreak/tap/arko@nightly`)",
     `  - Apple Silicon DMG (${DMG_SIZE}): ${DMG}`,
     ...(INTEL_DMG && INTEL_VERSION ? [`  - Intel Mac DMG (v${INTEL_VERSION}): ${INTEL_DMG}`] : []),
     `- **Windows (${WINDOWS_ARCH_LABEL}, per-user self-updating installer):**`,

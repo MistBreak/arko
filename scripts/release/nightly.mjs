@@ -314,7 +314,7 @@ async function survey(io, wanted, issue, checked) {
     const story = await page(`https://mistbreak.github.io/arko/release-notes/${version}/`);
     if (story.status !== 200) return end("live feeds", "waiting", `https://mistbreak.github.io/arko/release-notes/${version}/ answers ${story.status}: check the Deploy workflow`);
     done("live feeds", "both Mac feeds and the Windows feed offer it, and its notes page is up");
-    const [cask] = await github("repos/arko-browser/homebrew-tap/contents/Casks/arko@nightly.rb", "{content}");
+    const [cask] = await github("repos/MistBreak/homebrew-tap/contents/Casks/arko@nightly.rb", "{content}");
     const run = [`${SKILL}/update-tap.sh`, version];
     if (!Buffer.from(cask.content, "base64").toString().includes(`\n  version "${version}"\n`)) return end("Homebrew tap", "next", "CI has no token for the tap, so it is updated from here", { run, act: () => change(run) });
     done("Homebrew tap", `arko@nightly is ${version}`);

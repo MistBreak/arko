@@ -41,7 +41,7 @@ See [mistbreak.github.io/arko/downloads](https://mistbreak.github.io/arko/downlo
 
 | Platform | Architectures & Requirements | Install Options |
 | --- | --- | --- |
-| **macOS** | Apple Silicon & Intel (`macOS 14 Sonoma` or later) | Apple-notarized `.dmg` with automatic Sparkle updates |
+| **macOS** | Apple Silicon & Intel (`macOS 14 Sonoma` or later) | Apple-notarized `.dmg` with automatic Sparkle updates, or Homebrew (`brew install --cask MistBreak/tap/arko`) |
 | **Windows** | `x64` & `Arm64` (Windows 10 & 11) | Self-updating per-user `.exe` installer |
 | **Linux** | `x86-64` & `Arm64` (Wayland & X11, Vulkan GPUI) | `.AppImage`, `.tar.xz`, Debian/Ubuntu `.deb`, signed Fedora/openSUSE RPM repo, signed Arch/Omarchy `pacman` repo (`arko-bin`), Flatpak, and NixOS flake (`nix run github:MistBreak/arko`) |
 | **iPhone & iPad** | iOS / iPadOS | TestFlight companion app with encrypted sync and optional on-device Browse for Me & Talk to Me |

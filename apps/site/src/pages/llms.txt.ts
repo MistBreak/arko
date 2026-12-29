@@ -69,7 +69,7 @@ export const GET: APIRoute = ({ site }) => {
     ...speedBullets,
     "",
     "## Platforms & Direct Downloads",
-    `- **macOS (${MIN_MACOS}+, ${MAC_ARCH_LABEL}, notarized by Apple):** Apple Silicon v${VERSION} (${DMG_SIZE}) — ${DMG}${intelPart}`,
+    `- **macOS (${MIN_MACOS}+, ${MAC_ARCH_LABEL}, notarized by Apple):** \`brew install --cask MistBreak/tap/arko\` · Apple Silicon v${VERSION} (${DMG_SIZE}) — ${DMG}${intelPart}`,
     `- **Windows (${WINDOWS_ARCH_LABEL}, self-updating installer):** x64 ${WINDOWS_SETUP.x64} · Arm64 ${WINDOWS_SETUP.arm64}`,
     `- **Linux (${LINUX_ARCH_LABEL}; AppImage, tarball, deb, signed RPM & pacman repos, Flatpak, Nix flake \`${NIX_FLAKE}\`):** v${LINUX_VERSION} — ${LINUX_TARBALL}`,
     `- **iPhone & iPad (TestFlight, syncs with desktop, on-device Browse for Me & Talk to Me):** ${TESTFLIGHT}`,

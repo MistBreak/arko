@@ -110,7 +110,7 @@ const hermeticGit = (work) => ({
   GIT_CONFIG_NOSYSTEM: "1",
   GIT_CONFIG_COUNT: "1",
   GIT_CONFIG_KEY_0: `url.file://${join(work, "tap.git")}.insteadOf`,
-  GIT_CONFIG_VALUE_0: "https://github.com/arko-browser/homebrew-tap.git",
+  GIT_CONFIG_VALUE_0: "https://github.com/MistBreak/homebrew-tap.git",
 });
 
 function git(cwd, ...args) {

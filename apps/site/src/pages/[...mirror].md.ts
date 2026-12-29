@@ -155,7 +155,7 @@ function renderMirror(mirror: MirrorSlug, home: string): string {
         "",
         `Canonical URL: ${url("downloads/")}`,
         "",
-        `- macOS (${MIN_MACOS}+, ${MAC_ARCH_LABEL}): Apple Silicon v${VERSION} (${DMG_SIZE}) ${DMG}${INTEL_DMG && INTEL_VERSION ? ` · Intel v${INTEL_VERSION} ${INTEL_DMG}` : ""}`,
+        `- macOS (${MIN_MACOS}+, ${MAC_ARCH_LABEL}): \`brew install --cask MistBreak/tap/arko\` · Apple Silicon v${VERSION} (${DMG_SIZE}) ${DMG}${INTEL_DMG && INTEL_VERSION ? ` · Intel v${INTEL_VERSION} ${INTEL_DMG}` : ""}`,
         `- Windows (${WINDOWS_ARCH_LABEL}): x64 ${WINDOWS_SETUP.x64} · Arm64 ${WINDOWS_SETUP.arm64}`,
         `- Linux (${LINUX_ARCH_LABEL}): v${LINUX_VERSION} ${LINUX_TARBALL} · Nix flake \`nix run ${NIX_FLAKE}\``,
         `- iPhone & iPad (TestFlight): ${TESTFLIGHT}`,
