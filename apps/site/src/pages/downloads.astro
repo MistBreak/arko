@@ -1,7 +1,7 @@
 ---
 import { getEntry } from "astro:content";
 import { linuxTarball, windowsInstaller } from "../data/desktopAssets";
-import { base, homeUrl, pagePath } from "../data/site";
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../data/site";
 import Base from "../layouts/Base.astro";
 import DesktopIcon from "../components/DesktopIcon.astro";
 import Header from "../components/Header.astro";
@@ -68,7 +68,7 @@ const linuxIsAppImage = LINUX_TARBALL.endsWith(".AppImage");
 const linuxInstallCommand = linuxIsAppImage ? `chmod +x ${linuxTarball(LINUX_VERSION)} && ./${linuxTarball(LINUX_VERSION)}` : "sudo arko/install.sh";
 ---
 
-<Base title={title} description={description} jsonLd={jsonLd}>
+<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("downloads", Astro.site)}>
   <link slot="head" rel="expect" blocking="render" href="#platforms-end" />
   <Header home={`${base}/`} current="downloads" />
   <main id="main">

@@ -1,0 +1,190 @@
+---
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../data/site";
+import "../styles/guides.css";
+import Base from "../layouts/Base.astro";
+import Header from "../components/Header.astro";
+import CopyCommand from "../components/CopyCommand.astro";
+import DownloadButton from "../components/DownloadButton.astro";
+import Closing from "../components/Closing.astro";
+import Footer from "../components/Footer.astro";
+import { LINUX_ARCH_LABEL, LINUX_TARBALL, LINUX_VERSION, NIX_FLAKE, REPO } from "../data/release";
+import { aboutArkoPage, breadcrumbs, faqPageJsonLd, howToJsonLd } from "../data/jsonLd";
+
+const home = homeUrl(Astro.site);
+const url = new URL("linux/", home).href;
+const title = "Arko for Linux & NixOS · Native Wayland/X11 Chromium sidebar browser";
+const description =
+  "Install Arko on Arch Linux, Omarchy, NixOS, Fedora, openSUSE, Debian, Ubuntu or Flatpak. Native Rust + Vulkan GPUI sidebar browser on Chromium with uBlock Origin built in.";
+
+const installRows = [
+  {
+    distro: "NixOS & Nix Flakes (x86-64 & Arm64)",
+    cmd: `nix run ${NIX_FLAKE}`,
+    detail: "Runs Stable directly without compiling Chromium, or add github:MistBreak/arko to your flake inputs (#nightly available).",
+    docHref: `${base}/docs/linux#nixos`,
+  },
+  {
+    distro: "Arch Linux & Omarchy (signed pacman repo)",
+    cmd: "sudo pacman -Syu --needed arko-bin",
+    detail: "Signed repository at mistbreak.github.io/arko/arch/stable/$arch so Arko updates alongside pacman -Syu without an AUR helper.",
+    docHref: `${base}/docs/linux#arch-linux`,
+  },
+  {
+    distro: "Fedora & RHEL 9+ (signed RPM repo)",
+    cmd: "sudo dnf config-manager addrepo --from-repofile=https://mistbreak.github.io/arko/rpm/arko.repo && sudo dnf install arko",
+    detail: "Signed RPM repository with automatic DNF updates; openSUSE zypper repo also provided.",
+    docHref: `${base}/docs/linux#fedora-and-opensuse`,
+  },
+  {
+    distro: "Debian 13+ & Ubuntu 24.04+",
+    cmd: `sudo apt install ./Arko-${LINUX_VERSION}-linux-x64.deb`,
+    detail: "Native .deb package on GitHub Releases with unprivileged user-namespace sandbox.",
+    docHref: `${base}/docs/linux#debian-and-ubuntu`,
+  },
+  {
+    distro: "AppImage / Portable Tarball / Flatpak",
+    cmd: LINUX_TARBALL.endsWith(".AppImage") ? `chmod +x Arko-${LINUX_VERSION}-x86_64.AppImage && ./Arko-${LINUX_VERSION}-x86_64.AppImage` : "sudo arko/install.sh",
+    detail: `Direct v${LINUX_VERSION} portable download plus .flatpak bundle on GitHub Releases.`,
+    docHref: `${base}/docs/linux#flatpak`,
+  },
+];
+
+const steps = [
+  {
+    name: "Pick your distro package or Nix flake",
+    text: `Run nix run ${NIX_FLAKE} on NixOS, add the signed pacman or RPM repository on Arch/Fedora, or grab the .deb / AppImage from Downloads.`,
+  },
+  {
+    name: "Launch on Wayland or X11",
+    text: "Run arko. The launcher automatically selects native Wayland inside a Wayland session (pass --ozone-platform=x11 to force X11/XWayland) and renders the shell with Vulkan GPUI.",
+  },
+  {
+    name: "Enable encrypted folder sync & CLI",
+    text: "Point encrypted Sync at any Syncthing, Nextcloud or local folder to sync tabs with Mac, Windows, iPhone and Android, and use arko-cli / arko browse for terminal automation.",
+  },
+];
+
+const faq = [
+  {
+    question: "Does Arko run natively on Wayland and tiling compositors like Hyprland, Sway, Niri, and GNOME?",
+    answer:
+      "Yes. Arko renders its desktop shell with Rust and Vulkan-backed GPUI and selects Wayland automatically in Wayland sessions, with X11/XWayland support via --ozone-platform=x11.",
+  },
+  {
+    question: "Is there an official NixOS flake or Arch Linux repository for Arko?",
+    answer:
+      `Yes. Nix users on x86_64 and aarch64 can run nix run ${NIX_FLAKE} (both default stable and #nightly outputs include the browser, uBlock Origin, and CLI). Arch Linux and Omarchy users can use Arko’s signed [arko] pacman repository for arko-bin.`,
+  },
+  {
+    question: "Which Linux architectures are supported?",
+    answer:
+      `Arko supports Linux (${LINUX_ARCH_LABEL}) with unprivileged user-namespace sandboxing (no setuid binary), GNOME Keyring / Secret Service integration, and VA-API hardware video decoding where supported by your Vulkan/GPU driver.`,
+  },
+  {
+    question: "Can I sync Linux tabs with macOS, iPhone, or Android without an account?",
+    answer:
+      "Yes. Arko’s sync is end-to-end encrypted on-device and writes files to any local directory—pair it with Syncthing, rclone, or Nextcloud on Linux to sync seamlessly with desktop and mobile devices.",
+  },
+];
+
+const jsonLd = [
+  aboutArkoPage({ home, url, title, description }),
+  howToJsonLd({
+    name: "How to install Arko Browser on Linux and NixOS",
+    description,
+    url,
+    steps,
+  }),
+  faqPageJsonLd(faq),
+  breadcrumbs(home, ["Downloads", new URL("downloads/", home).href], ["Linux & NixOS", url]),
+];
+---
+
+<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("linux", Astro.site)}>
+  <Header home={`${base}/`} current="downloads" />
+  <main id="main">
+    <section class="guide-intro" aria-labelledby="linux-title">
+      <div class="wrap">
+        <h1 class="poster" id="linux-title">Arko on Linux &amp; NixOS.</h1>
+        <p class="lede">
+          An Arc-style collapsible sidebar browser built with Rust, Vulkan GPUI and de-Googled Chromium—running natively on Wayland and X11 with uBlock Origin built in, an official Nix flake, and signed Arch &amp; Fedora repositories.
+        </p>
+        <div class="cta">
+          <DownloadButton location="linux_page" platform="linux" />
+          <a class="link" href={`${base}/docs/linux`}>Full Linux setup manual →</a>
+          <a class="link" href={`${REPO}/blob/main/nix/README.md`} rel="noopener" data-track="github_clicked" data-track-link="nix_readme" data-track-location="linux_page">NixOS flake README →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="packages-title">
+      <div class="wrap">
+        <h2 class="poster" id="packages-title">Install for your distribution</h2>
+        <div class="table-wrap">
+          <table class="cmp">
+            <thead>
+              <tr>
+                <th scope="col">Distribution</th>
+                <th scope="col" class="us">Command</th>
+                <th scope="col">Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                installRows.map((row) => (
+                  <tr>
+                    <th scope="row"><a class="link" href={row.docHref}>{row.distro}</a></th>
+                    <td class="us"><code>{row.cmd}</code></td>
+                    <td>{row.detail}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+        <div class="related-links">
+          <CopyCommand command={`nix run ${NIX_FLAKE}`} label="Copy Nix flake command" />
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="runtime-title">
+      <div class="wrap">
+        <h2 class="poster" id="runtime-title">Built for Linux desktops &amp; tiling WMs</h2>
+        <div class="guide-columns">
+          <div>
+            <h3>Wayland-first Vulkan GPUI</h3>
+            <p>Native Rust + GPUI chrome over Vulkan for crisp, zero-bounce tab and sidebar input on GNOME, KDE Plasma, Hyprland, Sway, and Niri.</p>
+          </div>
+          <div>
+            <h3>Folder-based E2EE Sync</h3>
+            <p>Sync spaces and pinned tabs through any local folder backed by Syncthing, Nextcloud, or NAS—no cloud account required.</p>
+          </div>
+          <div>
+            <h3>Terminal &amp; agent ready</h3>
+            <p>Drive live logged-in tabs from bash scripts, Claude Code, or Codex using <code>arko-cli</code> and <code>arko browse</code> over a local UNIX socket.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="faq-title">
+      <div class="wrap">
+        <h2 class="poster" id="faq-title">Linux &amp; NixOS questions</h2>
+        <dl class="rows">
+          {
+            faq.map((item) => (
+              <div class="row">
+                <dt>{item.question}</dt>
+                <dd>{item.answer}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <Closing />
+  </main>
+  <Footer />
+</Base>

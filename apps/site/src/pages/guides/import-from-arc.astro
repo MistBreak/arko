@@ -1,5 +1,5 @@
 ---
-import { base, homeUrl, pagePath } from "../../data/site";
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../../data/site";
 import "../../styles/guides.css";
 import Base from "../../layouts/Base.astro";
 import Header from "../../components/Header.astro";
@@ -93,7 +93,7 @@ const jsonLd = [
 ];
 ---
 
-<Base title={title} description={description} jsonLd={jsonLd}>
+<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("importFromArc", Astro.site)}>
   <Header home={`${base}/`} current="arc" />
   <main id="main">
     <section class="guide-intro" aria-labelledby="guide-title">

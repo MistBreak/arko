@@ -1,5 +1,5 @@
 ---
-import { base, homeUrl, pagePath } from "../../data/site";
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../../data/site";
 import Base from "../../layouts/Base.astro";
 import Header from "../../components/Header.astro";
 import DownloadButton from "../../components/DownloadButton.astro";
@@ -7,6 +7,7 @@ import Closing from "../../components/Closing.astro";
 import Footer from "../../components/Footer.astro";
 import { BENCH_METHOD } from "../../data/bench";
 import { compareAgainst } from "../../data/benchCompare";
+import { highlight, including, result } from "../../data/highlights";
 import { aboutArkoPage, breadcrumbs, faqPageJsonLd } from "../../data/jsonLd";
 
 const home = homeUrl(Astro.site);
@@ -15,19 +16,24 @@ const cmp = compareAgainst("helium");
 const pick = (id: string) => cmp.rows.find((r) => r.id === id);
 
 const launchWin = pick("launch-window");
-const mem1 = pick("memory-1");
+const newTab = pick("newtab");
 const powerScroll = pick("power-scroll");
 const powerSwitch = pick("power-switch");
 
 const title = "Arko vs Helium · Features and Mac benchmarks";
 const description =
-  "Compare Arko and Helium on tabs, privacy, extensions and sync. See measured startup time, memory use and power consumption on the same Mac.";
+  "Compare Arko and Helium on tabs, privacy, extensions and sync. See measured startup time, responsiveness and power consumption on the same Mac.";
 
 const highlights = [
-  { figure: launchWin?.deltaText ?? "1.6× faster", label: `Cold launch to window (${launchWin?.arkoText} vs ${launchWin?.rivalText})` },
-  { figure: mem1?.deltaText ?? "27% less memory", label: `1 tab open (${mem1?.arkoText} vs ${mem1?.rivalText})` },
-  { figure: powerScroll?.deltaText ?? "46% less power", label: `Active scrolling (${powerScroll?.arkoText} vs ${powerScroll?.rivalText})` },
-  { figure: powerSwitch?.deltaText ?? "21% less power", label: `Tab switching (${powerSwitch?.arkoText} vs ${powerSwitch?.rivalText})` },
+  ...highlight(launchWin, "Cold launch to window"),
+  ...highlight(newTab, "New tab to first paint"),
+  ...highlight(powerScroll, "Active scrolling"),
+  ...highlight(powerSwitch, "Tab switching"),
+];
+const results = [
+  ...result(launchWin, "cold launch"),
+  ...result(newTab, "new tab paint"),
+  ...result(powerScroll, "while scrolling"),
 ];
 
 const featureRows = [
@@ -49,7 +55,7 @@ const faq = [
   },
   {
     question: "How does Arko perform against Helium?",
-    answer: `On ${cmp.machine} (${cmp.date}), Arko beat Helium in ${cmp.wins} of ${cmp.total} interleaved tests — including ${launchWin?.deltaText} cold launch (${launchWin?.arkoText} vs ${launchWin?.rivalText}), ${mem1?.deltaText} at 1 tab (${mem1?.arkoText} vs ${mem1?.rivalText}) and ${powerScroll?.deltaText} while scrolling.`,
+    answer: `On ${cmp.machine} (${cmp.date}), Arko beat Helium in ${cmp.wins} of ${cmp.total} interleaved tests${including(results, "en-US")}.`,
   },
   {
     question: "What does Arko add to Helium’s foundation?",
@@ -65,7 +71,7 @@ const jsonLd = [
 ];
 ---
 
-<Base title={title} description={description} jsonLd={jsonLd}>
+<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("vsHelium", Astro.site)}>
   <Header home={`${base}/`} current="benchmarks" />
   <main id="main">
     <section class="intro" aria-labelledby="vs-helium-title">

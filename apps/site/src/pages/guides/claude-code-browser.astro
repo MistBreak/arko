@@ -1,0 +1,190 @@
+---
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../../data/site";
+import "../../styles/guides.css";
+import Base from "../../layouts/Base.astro";
+import Header from "../../components/Header.astro";
+import CopyCommand from "../../components/CopyCommand.astro";
+import DownloadButton from "../../components/DownloadButton.astro";
+import Closing from "../../components/Closing.astro";
+import Footer from "../../components/Footer.astro";
+import { agentBenchSummary } from "../../data/benchCompare";
+import { computerUse } from "../../data/computerUse";
+import { aboutArkoPage, breadcrumbs, faqPageJsonLd, howToJsonLd } from "../../data/jsonLd";
+
+const home = homeUrl(Astro.site);
+const url = new URL("guides/claude-code-browser/", home).href;
+const agent = agentBenchSummary();
+const claudeBench = agent.find((a) => a.agent.toLowerCase().includes("claude"));
+const codexBench = agent.find((a) => a.agent.toLowerCase().includes("codex"));
+
+const title = "Browser automation for Claude Code & Codex (vs Playwright MCP) · Arko CLI";
+const description =
+  "Drive your real logged-in Chromium profiles from Claude Code and Codex with arko browse. 100% pass rate across 144 runs using significantly fewer tokens than MCP browser tools.";
+
+const steps = [
+  {
+    name: "Enable Command Line in Arko",
+    text: "Open Arko › Settings › Plugins › Command Line. Arko links ~/.local/bin/arko on your PATH and auto-installs skills for Claude Code, Codex, and detected coding agents.",
+  },
+  {
+    name: "Verify installed agent skills",
+    text: "Run arko skills status in your terminal (or arko skills install --auto after installing a new coding agent).",
+  },
+  {
+    name: "Automate live logged-in profiles",
+    text: "Ask Claude Code or Codex to inspect localhost, verify PR UI, or automate an authenticated dashboard using arko browse script --close in an off-screen background tab.",
+  },
+];
+
+const comparisonRows = [
+  {
+    aspect: "Existing logins, cookies & SSO",
+    arko: "Runs directly in your chosen Arko profile with real sessions & Passkeys",
+    playwright: "Starts an isolated headless/fresh profile or requires manual storageState export",
+  },
+  {
+    aspect: "Token cost (Claude Code, 8 web apps)",
+    arko: `${claudeBench?.arko ?? "5.00M"} total tokens (100% pass rate)`,
+    playwright: `Full-DOM MCP snapshots burn far more context (Aside ${claudeBench?.aside ?? "6.01M"}, OpenCode ${claudeBench?.opencode ?? "8.47M"})`,
+  },
+  {
+    aspect: "Token cost (Codex, 8 web apps)",
+    arko: `${codexBench?.arko ?? "3.66M"} total tokens (100% pass rate)`,
+    playwright: `Aside ${codexBench?.aside ?? "4.93M"} · OpenCode Browse ${codexBench?.opencode ?? "7.59M"}`,
+  },
+  {
+    aspect: "Background execution without stealing focus",
+    arko: "Off-screen background tabs via withTab / --close while you keep working",
+    playwright: "Visible browser windows steal focus unless run detached without real session state",
+  },
+  {
+    aspect: "Native macOS app handoff",
+    arko: "Includes arko computer to drive Finder, Terminal, Mail, or native dialogs alongside web tabs",
+    playwright: "Browser viewport only",
+  },
+  {
+    aspect: "Security boundary",
+    arko: "Mode 0600 local UNIX socket, code-signature check, interactive approval prompt & live Stop pill",
+    playwright: "Unauthenticated CDP debugging port or child browser process",
+  },
+];
+
+const faq = [
+  {
+    question: "Why use arko browse with Claude Code or Codex instead of Playwright MCP or Chrome DevTools MCP?",
+    answer:
+      "Playwright MCP typically launches an unauthenticated browser and streams large accessibility snapshots on every turn. arko browse connects to your real logged-in Arko profile over a local UNIX socket and lets agents batch multi-step interactions in a single arko browse script --close call, returning only targeted fields and cutting token usage by 1.7× to 3.7×.",
+  },
+  {
+    question: "Can Claude Code test my local dev server and check console or network errors?",
+    answer:
+      "Yes. Agents get full Chrome DevTools Protocol capabilities through arko browse—reading console deltas, network failures, DOM metrics, screenshots, and responsive viewports in off-screen tabs without interrupting your active window.",
+  },
+  {
+    question: "How does Arko protect my logged-in sessions from unauthorized programs?",
+    answer:
+      "All commands travel locally over a mode 0600 UNIX socket (ArkoControl.sock) with zero cloud proxy. Arko verifies macOS code signatures, prompts you before granting a third-party process access, and shows a live Stop button whenever automation is active.",
+  },
+  {
+    question: "How do I install the Arko skill for Claude Code and Codex?",
+    answer:
+      "Enable Settings › Plugins › Command Line inside Arko, then run arko skills install --auto in your terminal to wire the skill into your coding agents.",
+  },
+];
+
+const jsonLd = [
+  aboutArkoPage({ home, url, title, description }),
+  howToJsonLd({
+    name: "How to connect Claude Code and Codex to Arko Browser",
+    description,
+    url,
+    steps,
+  }),
+  faqPageJsonLd(faq),
+  breadcrumbs(home, ["CLI", new URL("cli/", home).href], ["Claude Code & Codex Browser Guide", url]),
+];
+---
+
+<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("claudeBrowser", Astro.site)}>
+  <Header home={`${base}/`} current="cli" />
+  <main id="main">
+    <section class="guide-intro" aria-labelledby="agent-guide-title">
+      <div class="wrap">
+        <h1 class="poster" id="agent-guide-title">Claude Code &amp; Codex in your real browser.</h1>
+        <p class="lede">
+          Stop re-logging into headless Playwright sessions or burning context windows on full-page MCP dumps. <code>arko browse</code> gives Claude Code and Codex deterministic, off-screen access to your real Chromium profiles—passing 100% of {computerUse.runs} benchmark runs at a fraction of the tokens.
+        </p>
+        <div class="cta">
+          <DownloadButton location="claude_browser_guide" />
+          <a class="link" href={pagePath("agentBench")}>144-run agent token benchmarks →</a>
+          <a class="link" href={pagePath("cli")}>CLI overview →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="compare-mcp-title">
+      <div class="wrap">
+        <h2 class="poster" id="compare-mcp-title">Arko CLI vs Playwright / Browser MCPs</h2>
+        <div class="table-wrap">
+          <table class="cmp">
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col" class="us">Arko CLI (<code>arko browse</code>)</th>
+                <th scope="col">Playwright MCP / Snapshot MCPs</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                comparisonRows.map((row) => (
+                  <tr>
+                    <th scope="row">{row.aspect}</th>
+                    <td class="us">{row.arko}</td>
+                    <td>{row.playwright}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="setup-title">
+      <div class="wrap">
+        <h2 class="poster" id="setup-title">Set up in under a minute</h2>
+        <ol class="steps">
+          {
+            steps.map((s) => (
+              <li>
+                <strong>{s.name}.</strong> {s.text}
+              </li>
+            ))
+          }
+        </ol>
+        <div class="related-links">
+          <CopyCommand command="arko skills install --auto" label="Copy skill install command" />
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="faq-title">
+      <div class="wrap">
+        <h2 class="poster" id="faq-title">Agent automation questions</h2>
+        <dl class="rows">
+          {
+            faq.map((item) => (
+              <div class="row">
+                <dt>{item.question}</dt>
+                <dd>{item.answer}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <Closing />
+  </main>
+  <Footer />
+</Base>

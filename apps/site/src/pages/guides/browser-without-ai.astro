@@ -1,0 +1,149 @@
+---
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../../data/site";
+import "../../styles/guides.css";
+import Base from "../../layouts/Base.astro";
+import Header from "../../components/Header.astro";
+import DownloadButton from "../../components/DownloadButton.astro";
+import Closing from "../../components/Closing.astro";
+import Footer from "../../components/Footer.astro";
+import { compareAgainst } from "../../data/benchCompare";
+import { aboutArkoPage, breadcrumbs, faqPageJsonLd } from "../../data/jsonLd";
+
+const home = homeUrl(Astro.site);
+const url = new URL("guides/browser-without-ai/", home).href;
+const vsDia = compareAgainst("dia");
+const launchDia = vsDia.rows.find((r) => r.id === "launch-window");
+const powerDia = vsDia.rows.find((r) => r.id === "power-idle-visible");
+
+const title = "A fast Chromium browser without built-in AI · Arko";
+const description =
+  "Arko contains and runs zero AI code in the desktop browser—no AI sidebar popups, page scraping, crypto wallets, or account sign-in. Optional local CLI when you want your own agents.";
+
+const matrix = [
+  { browser: "Arko", engine: "Chromium (de-Googled)", builtinAi: "Zero built-in desktop AI", adblock: "Full uBlock Origin built in", extraBloat: "None" },
+  { browser: "Google Chrome", engine: "Chromium", builtinAi: "Gemini built in", adblock: "Manifest V3 limits", extraBloat: "Google account & telemetry" },
+  { browser: "Dia", engine: "Chromium", builtinAi: "AI-first chat browser", adblock: "Extension required", extraBloat: "Account required" },
+  { browser: "Brave", engine: "Chromium", builtinAi: "Leo AI sidebar & omnibox", adblock: "Brave Shields", extraBloat: "Crypto wallet, Rewards, VPN upsells" },
+  { browser: "Microsoft Edge", engine: "Chromium", builtinAi: "Copilot sidebar & rewrite popups", adblock: "Extension required", extraBloat: "Shopping coupons, MSN feed, telemetry" },
+  { browser: "Zen Browser", engine: "Gecko (Firefox)", builtinAi: "No built-in AI", adblock: "Extension required", extraBloat: "None (Firefox engine)" },
+  { browser: "Helium", engine: "Chromium (de-Googled)", builtinAi: "No built-in AI", adblock: "Full uBlock Origin built in", extraBloat: "None (classic horizontal tabs only)" },
+];
+
+const faq = [
+  {
+    question: "Does Arko include any built-in AI chatbot, summarizer, or background LLM?",
+    answer:
+      "No. The base desktop browser contains and runs zero AI code—there are no chat buttons in the toolbar, no automatic page reading, no text-selection rewrite popups, and no background AI processes.",
+  },
+  {
+    question: "Why does omitting built-in AI matter for speed, battery, and privacy?",
+    answer: `Keeping AI runtimes and cloud telemetry out of the browser keeps cold startup and idle power minimal—on ${vsDia.machine}, Arko cold-launches in ${launchDia?.arkoText ?? "313 ms"} and draws ${powerDia?.arkoText ?? "3.5 mW"} idle with 11 visible tabs (vs Dia’s ${powerDia?.rivalText ?? "848 mW"}), and your pages are never sent to a browser vendor’s model server.`,
+  },
+  {
+    question: "What if I want to use my own coding agent like Claude Code or Codex?",
+    answer:
+      "Instead of baking a proprietary subscription chatbot into the browser, Arko offers an optional Command Line plugin (Settings › Plugins › Command Line) that exposes a local UNIX socket so tools you already trust—such as Claude Code, Codex, or your own scripts—can automate tabs on demand, with a one-click Stop button.",
+  },
+  {
+    question: "Are there any crypto wallets, sponsored new-tab ads, or account walls in Arko?",
+    answer:
+      "None. Arko is GPL-3.0 open source, requires no account even for end-to-end encrypted sync, and ships with Helium’s de-Googled Chromium patches plus full uBlock Origin.",
+  },
+];
+
+const jsonLd = [
+  aboutArkoPage({ home, url, title, description }),
+  faqPageJsonLd(faq),
+  breadcrumbs(home, ["Browser without built-in AI", url]),
+];
+---
+
+<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("noAi", Astro.site)}>
+  <Header home={`${base}/`} />
+  <main id="main">
+    <section class="guide-intro" aria-labelledby="no-ai-title">
+      <div class="wrap">
+        <h1 class="poster" id="no-ai-title">A browser without built-in AI.</h1>
+        <p class="lede">
+          Modern browsers keep stuffing chatbots, rewrite popups, and cloud page readers into every tab. Arko’s desktop browser runs zero AI code—giving you an Arc-style sidebar, 3-pane Split View, and uBlock Origin on fast, quiet Chromium.
+        </p>
+        <div class="cta">
+          <DownloadButton location="no_ai_guide" />
+          <a class="link" href={pagePath("benchmarks")}>See Mac power &amp; speed benchmarks →</a>
+          <a class="link" href={pagePath("cli")}>Optional CLI for your own tools →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="principles-title">
+      <div class="wrap">
+        <h2 class="poster" id="principles-title">Three rules we build by</h2>
+        <div class="guide-columns">
+          <div>
+            <h3>Zero AI in the base browser</h3>
+            <p>No LLM sidebar, no omnibox prompt hijacking, no selection popovers, and zero pages sent to an AI backend.</p>
+          </div>
+          <div>
+            <h3>Zero crypto, ads, or accounts</h3>
+            <p>Helium’s privacy patches strip Google background services. Full uBlock Origin blocks ads from first launch. Sync uses your own encrypted folder.</p>
+          </div>
+          <div>
+            <h3>Bring your own agent via CLI</h3>
+            <p>Developers who automate the web enable the optional Command Line plugin to connect their own terminal scripts, Claude Code, or Codex locally.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="matrix-title">
+      <div class="wrap">
+        <h2 class="poster" id="matrix-title">Desktop browsers compared on bloat</h2>
+        <div class="table-wrap">
+          <table class="cmp">
+            <thead>
+              <tr>
+                <th scope="col">Browser</th>
+                <th scope="col">Engine</th>
+                <th scope="col" class="us">Built-in AI</th>
+                <th scope="col">Ad Blocking</th>
+                <th scope="col">Other Bundled Extras</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                matrix.map((row) => (
+                  <tr>
+                    <th scope="row">{row.browser}</th>
+                    <td>{row.engine}</td>
+                    <td class="us">{row.builtinAi}</td>
+                    <td>{row.adblock}</td>
+                    <td>{row.extraBloat}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="faq-title">
+      <div class="wrap">
+        <h2 class="poster" id="faq-title">Common questions</h2>
+        <dl class="rows">
+          {
+            faq.map((item) => (
+              <div class="row">
+                <dt>{item.question}</dt>
+                <dd>{item.answer}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <Closing />
+  </main>
+  <Footer />
+</Base>

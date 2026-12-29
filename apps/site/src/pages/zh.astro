@@ -1,0 +1,193 @@
+---
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../data/site";
+import "../styles/guides.css";
+import Base from "../layouts/Base.astro";
+import Header from "../components/Header.astro";
+import DownloadButton from "../components/DownloadButton.astro";
+import Closing from "../components/Closing.astro";
+import Footer from "../components/Footer.astro";
+import { agentBenchSummary, compareAgainst } from "../data/benchCompare";
+import { LINUX_ARCH_LABEL, MAC_ARCH_LABEL, MIN_MACOS, NIX_FLAKE, VERSION, WINDOWS_ARCH_LABEL } from "../data/release";
+import { aboutArkoPage, breadcrumbs, faqPageJsonLd } from "../data/jsonLd";
+
+const home = homeUrl(Astro.site);
+const url = new URL("zh/", home).href;
+const vsChrome = compareAgainst("chrome");
+const vsDia = compareAgainst("dia");
+const agent = agentBenchSummary();
+const launchDia = vsDia.rows.find((r) => r.id === "launch-window");
+const launchChrome = vsChrome.rows.find((r) => r.id === "launch-window");
+const newTabChrome = vsChrome.rows.find((r) => r.id === "newtab");
+const powerDia = vsDia.rows.find((r) => r.id === "power-idle-visible");
+const claudeBench = agent.find((a) => a.agent.toLowerCase().includes("claude"));
+
+const title = "Arko 浏览器 · 免费开源的 Chromium 侧边栏浏览器与 Arc 替代方案";
+const description =
+  "Arko 是一款基于 Rust + GPUI 与 Chromium 的免费开源侧边栏浏览器：内置完整 uBlock Origin 与去 Google 后台隐私补丁，支持一键导入 Arc Spaces 与分流规则、三栏分屏、免账号加密同步，以及 Claude Code / Codex 终端自动化。";
+
+const highlights = [
+  { figure: launchDia?.arkoText ?? "313 ms", label: `Mac 冷启动至窗口显示（Chrome ${launchChrome?.rivalText ?? "409 ms"}，Dia ${launchDia?.rivalText ?? "1,811 ms"}）` },
+  { figure: newTabChrome?.arkoText ?? "47.9 ms", label: `新建标签页首帧渲染（Chrome ${newTabChrome?.rivalText ?? "65.9 ms"}）` },
+  { figure: powerDia?.arkoText ?? "3.5 mW", label: `11 个标签页前台静置功耗（Dia ${powerDia?.rivalText ?? "848 mW"}）` },
+  { figure: claudeBench?.arko ?? "5.00M", label: "Claude Code 8 应用真实自动化总 Token（100% 通过率）" },
+];
+
+const compareRows = [
+  { area: "浏览器内核与扩展生态", arko: "Chromium（兼容全部 Chrome 扩展与 DevTools）", zen: "Firefox / Gecko", dia: "Chromium", chrome: "Chromium" },
+  { area: "垂直侧边栏与三栏分屏", arko: "可折叠侧边栏 / 顶部标签切换、无限嵌套文件夹、3 栏分屏、Shift 预览 Peek", zen: "垂直侧边栏与分屏", dia: "仅顶部水平标签", chrome: "水平标签与基础侧栏" },
+  { area: "一键迁移 Arc 数据", arko: "Spaces、固定标签、嵌套文件夹、主题、密码、Cookie 及 Air Traffic Control 分流规则", zen: "仅手动导入书签", dia: "部分基础导入", chrome: "仅书签与密码" },
+  { area: "广告拦截与隐私净化", arko: "内置完整 uBlock Origin + Helium 去 Google 后台服务补丁", zen: "需自行装扩展", dia: "需自行装扩展", chrome: "Manifest V3 限制完整 uBO" },
+  { area: "桌面端内置 AI 与臃肿功能", arko: "桌面端 0 内置 AI 代码、0 加密货币钱包；按需启用本地 CLI", zen: "无内置 AI", dia: "强制内置 AI 助手", chrome: "内置 Gemini" },
+  { area: "Claude Code / Codex 自动化", arko: "官方 arko browse 直接驱动已登录日常 Profile（本地 0600 Socket）", zen: "无", dia: "无", chrome: "DevTools MCP" },
+  { area: "多端同步与账号要求", arko: "免注册账号 · 通过自有 iCloud Drive 或任意本地同步目录端到端加密", zen: "需 Mozilla 账号", dia: "需云端账号", chrome: "需 Google 账号" },
+  { area: "支持平台与开源协议", arko: "macOS、Windows、Linux (含 NixOS)、iPhone/iPad、Android · GPL-3.0 开源", zen: "桌面三端 · MPL-2.0", dia: "仅 macOS · 闭源", chrome: "全平台 · 闭源" },
+];
+
+const faq = [
+  {
+    question: "Arc 停服后，为什么推荐用 Arko 作为替代浏览器？",
+    answer:
+      "Arko 保留了与 Arc 相同的 Chromium 内核（所有 Chrome Web Store 插件、开发者工具与网页兼容性无缝衔接），同时原生支持可折叠垂直侧边栏、多 Profile 空间、无限层级嵌套文件夹、最多 3 栏并排分屏、Shift 点击悬浮预览（Peek）以及 Little Arko 快捷小窗。在 Mac 上可通过「Arko › Import from Another Browser… › Arc」一键迁移 Spaces、主题配色、密码、登录态 Cookie 和 Air Traffic Control 链接自动分流规则。",
+  },
+  {
+    question: "Arko 和 Zen Browser、Brave、Dia 有什么核心区别？",
+    answer:
+      "相比基于 Firefox 内核的 Zen Browser，Arko 运行在 Chromium 上并提供 iOS/Android 移动端加密同步与一键 Arc 导入；相比 Brave 与 Dia，Arko 桌面端坚持零内置 AI 弹窗、零加密货币/积分广告，同时内置完整 uBlock Origin 和 Helium 隐私补丁，用 Rust + GPUI 实现极快冷启动与超低静置功耗。",
+  },
+  {
+    question: "如何用 Claude Code 或 Codex 控制我已经登录的浏览器页面？",
+    answer:
+      "在 Arko 的「Settings › Plugins › Command Line」中开启命令行插件后，终端即可使用 arko browse 与（macOS 上的）arko computer，并自动为 Claude Code 和 Codex 安装 Agent Skill。Agent 可在后台标签页直接复用你已登录的账号会话完成测试、填表与控制台排错，无需在 Playwright 无头浏览器里反复扫码登录，Token 消耗降低约一半以上。",
+  },
+  {
+    question: "Arko 支持哪些操作系统？需要注册账号才能同步吗？",
+    answer:
+      `当前稳定版 v${VERSION} 支持 ${MIN_MACOS}+（${MAC_ARCH_LABEL}）、${WINDOWS_ARCH_LABEL}、Linux（${LINUX_ARCH_LABEL}，提供 AppImage、deb、签名 RPM/pacman 源、Flatpak 与 Nix Flake ${NIX_FLAKE}），以及 iPhone/iPad（TestFlight）和 Android（签名 APK）。全程无需注册任何账号，数据在本地端到端加密后通过你自己的 iCloud Drive 或任意同步文件夹跨设备同步。`,
+  },
+];
+
+const jsonLd = [
+  aboutArkoPage({ home, url, title, description }),
+  faqPageJsonLd(faq),
+  breadcrumbs(home, ["中文介绍", url]),
+];
+---
+
+<Base
+  title={title}
+  description={description}
+  jsonLd={jsonLd}
+  lang="zh-CN"
+  markdownHref={mdMirrorUrl("zh", Astro.site)}
+  alternates={[
+    { hreflang: "zh-CN", href: url },
+    { hreflang: "en", href: home },
+    { hreflang: "x-default", href: home },
+  ]}
+>
+  <Header home={`${base}/`} />
+  <main id="main">
+    <section class="guide-intro" aria-labelledby="zh-title">
+      <div class="wrap">
+        <h1 class="poster" id="zh-title">留出空间，纯粹浏览。</h1>
+        <p class="lede">
+          Arko 是一款免费开源（GPL-3.0）的 Chromium 侧边栏浏览器，采用 Rust + GPUI 原生界面：内置完整 uBlock Origin 与去 Google 后台隐私补丁，桌面端零内置 AI 打扰；支持一键无损迁移 Arc 空间与分流规则、三栏分屏、免账号加密同步，以及为 Claude Code 和 Codex 打造的 <code>arko browse</code> 终端自动化。
+        </p>
+        <div class="cta">
+          <DownloadButton location="zh_home" />
+          <a class="link" href={pagePath("downloads")}>全平台下载（Mac / Win / Linux / iOS / Android）→</a>
+          <a class="link" href={pagePath("try")}>在线体验交互式侧边栏 Demo →</a>
+        </div>
+        <ul class="highlights" role="list">
+          {
+            highlights.map((h) => (
+              <li>
+                <span class="poster fig">{h.figure}</span>
+                <span class="sub">{h.label}</span>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="zh-scenarios-title">
+      <div class="wrap">
+        <h2 class="poster" id="zh-scenarios-title">为什么开发者与重度标签用户转向 Arko</h2>
+        <div class="guide-columns">
+          <div>
+            <h3>一键接管 Arc 工作流</h3>
+            <p>把 Arc 的 Spaces 映射为独立配色 Profile，完整保留固定标签、多层嵌套文件夹、三栏分屏、密码 Cookie 与 Air Traffic Control 链接路由规则，并继续使用所有 Chrome 扩展。</p>
+          </div>
+          <div>
+            <h3>零内置 AI · 内置 uBlock Origin</h3>
+            <p>桌面端不含一行内置 AI 代码，没有侧栏聊天弹窗与后台扫描；集成 Helium 隐私补丁剥离 Google 后台通讯，开箱自带完整版 uBlock Origin，切标签看视频自动弹出画中画。</p>
+          </div>
+          <div>
+            <h3>Claude Code / Codex 原生驱动</h3>
+            <p>开启可选 Command Line 插件即可通过本地 <code>0600</code> UNIX Socket 在后台标签页驱动已登录 Profile，免除 Playwright MCP 重复登录与海量 DOM Token 浪费。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="zh-compare-title">
+      <div class="wrap">
+        <h2 class="poster" id="zh-compare-title">主流浏览器横向对比</h2>
+        <div class="table-wrap">
+          <table class="cmp">
+            <thead>
+              <tr>
+                <th scope="col">维度</th>
+                <th scope="col" class="us">Arko</th>
+                <th scope="col">Zen Browser</th>
+                <th scope="col">Dia</th>
+                <th scope="col">Chrome</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                compareRows.map((row) => (
+                  <tr>
+                    <th scope="row">{row.area}</th>
+                    <td class="us">{row.arko}</td>
+                    <td>{row.zen}</td>
+                    <td>{row.dia}</td>
+                    <td>{row.chrome}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+        <div class="related-links">
+          <a class="link" href={pagePath("arc")}>Arc 迁移详情 →</a>
+          <a class="link" href={pagePath("vsZen")}>Arko vs Zen →</a>
+          <a class="link" href={pagePath("vsChrome")}>Arko vs Chrome →</a>
+          <a class="link" href={pagePath("vsBrave")}>Arko vs Brave →</a>
+          <a class="link" href={pagePath("claudeBrowser")}>Claude Code 浏览器自动化指南 →</a>
+          <a class="link" href={pagePath("linux")}>Linux &amp; NixOS 安装指南 →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="zh-faq-title">
+      <div class="wrap">
+        <h2 class="poster" id="zh-faq-title">常见问题 (FAQ)</h2>
+        <dl class="rows">
+          {
+            faq.map((item) => (
+              <div class="row">
+                <dt>{item.question}</dt>
+                <dd>{item.answer}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <Closing />
+  </main>
+  <Footer />
+</Base>

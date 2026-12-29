@@ -1,5 +1,5 @@
 ---
-import { base, homeUrl, pagePath } from "../data/site";
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../data/site";
 import Base from "../layouts/Base.astro";
 import Header from "../components/Header.astro";
 import Bench from "../components/Bench.astro";
@@ -67,7 +67,7 @@ const jsonLd = [
 ];
 ---
 
-<Base title={`Mac browser & agent benchmarks · ${versus}`} description={description} jsonLd={jsonLd}>
+<Base title={`Mac browser & agent benchmarks · ${versus}`} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("benchmarks", Astro.site)}>
   <Header home={`${base}/`} current="benchmarks" />
   <main id="main">
     <section class="bench-bar" aria-label="Quick actions">

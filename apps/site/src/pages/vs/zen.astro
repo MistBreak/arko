@@ -1,0 +1,145 @@
+---
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../../data/site";
+import "../../styles/guides.css";
+import Base from "../../layouts/Base.astro";
+import Header from "../../components/Header.astro";
+import DownloadButton from "../../components/DownloadButton.astro";
+import Closing from "../../components/Closing.astro";
+import Footer from "../../components/Footer.astro";
+import { aboutArkoPage, breadcrumbs, faqPageJsonLd } from "../../data/jsonLd";
+
+const home = homeUrl(Astro.site);
+const url = new URL("vs/zen/", home).href;
+const title = "Arko vs Zen Browser · Chromium vs Firefox vertical-tab browsers";
+const description =
+  "Compare Arko and Zen Browser for Arc switchers and vertical-tab workflows: Chromium vs Gecko extensions, one-click Arc import, 3-pane Split View, mobile sync, and CLI automation.";
+
+const featureRows = [
+  { label: "Browser engine", arko: "Chromium (with Helium privacy patches)", zen: "Gecko (Firefox fork)" },
+  { label: "Extensions & web compatibility", arko: "Chrome Web Store, Chrome DevTools & full uBlock Origin built in", zen: "Firefox Add-ons" },
+  { label: "Desktop UI architecture", arko: "Native Rust + GPU-accelerated GPUI", zen: "Firefox XUL / CSS chrome" },
+  { label: "Vertical sidebar & nested folders", arko: "Collapsible sidebar or horizontal tabs, nested pinned groups, favorites", zen: "Vertical sidebar, workspaces & pinned tabs" },
+  { label: "One-click Arc migration", arko: "Automatic import of Arc spaces, nested folders, splits, themes, passwords, cookies & Air Traffic Control rules", zen: "Manual bookmark export/import" },
+  { label: "Split view & quick previews", arko: "Up to 3 panes side by side, ⇧-click Peek, ⌥⌘N Little Arko", zen: "Split views & Glance preview" },
+  { label: "Sync & mobile companion apps", arko: "Accountless E2EE sync via iCloud Drive or folder + native iPhone/iPad & Android apps", zen: "Mozilla Account (Firefox Sync); desktop only" },
+  { label: "Desktop AI & agent automation", arko: "Zero built-in AI · optional arko CLI for Claude Code & Codex", zen: "No built-in AI · no official agent CLI" },
+  { label: "Linux & NixOS support", arko: "Wayland & X11 · AppImage, deb, signed RPM & pacman repos, Flatpak, official Nix flake", zen: "Flatpak, AppImage, tarball & community AUR/Nix" },
+  { label: "Price & license", arko: "Free · Open source (GPL-3.0)", zen: "Free · Open source (MPL-2.0)" },
+];
+
+const faq = [
+  {
+    question: "Should I choose Arko or Zen Browser as an Arc alternative?",
+    answer:
+      "Both Arko and Zen are free, open-source vertical-tab browsers with no built-in desktop AI. Choose Arko if you rely on Chromium web compatibility, Chrome Web Store extensions, Chrome DevTools, one-click Arc space and Air Traffic Control migration, or synced iPhone and Android companion apps. Choose Zen if you specifically want a Firefox/Gecko engine.",
+  },
+  {
+    question: "How does Arko keep privacy on Chromium compared with Zen on Firefox?",
+    answer:
+      "Arko applies Helium’s Chromium privacy patches to strip Google background services, ships full uBlock Origin built in, and syncs end to end through your own iCloud Drive or local folder without any browser account.",
+  },
+  {
+    question: "Can Arko import my spaces and pinned folders from Arc automatically?",
+    answer:
+      "Yes. Open Arko › Import from Another Browser… › Arc to bring over spaces as profiles (with colors, icons, and gradient themes), nested pinned folders, favorites, split views, saved passwords, cookies, and Air Traffic Control link-routing rules.",
+  },
+  {
+    question: "Does Arko have mobile apps for iPhone and Android?",
+    answer:
+      "Yes. Arko offers native iPhone & iPad (TestFlight) and Android (signed APK) apps that sync privately with your desktop profiles, whereas Zen Browser is desktop-only.",
+  },
+];
+
+const jsonLd = [
+  aboutArkoPage({ home, url, title, description }),
+  faqPageJsonLd(faq),
+  breadcrumbs(home, ["Moving from Arc", new URL("arc/", home).href], ["Arko vs Zen Browser", url]),
+];
+---
+
+<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("vsZen", Astro.site)}>
+  <Header home={`${base}/`} current="arc" />
+  <main id="main">
+    <section class="guide-intro" aria-labelledby="vs-zen-title">
+      <div class="wrap">
+        <h1 class="poster" id="vs-zen-title">Arko vs Zen.</h1>
+        <p class="lede">
+          Zen builds an Arc-inspired sidebar on Firefox. Arko builds a native Rust + GPUI sidebar on de-Googled Chromium—keeping your Chrome extensions, DevTools, one-click Arc import, built-in uBlock Origin and encrypted phone sync.
+        </p>
+        <div class="cta">
+          <DownloadButton location="vs_zen" />
+          <a class="link" href={pagePath("arc")}>Moving from Arc →</a>
+          <a class="link" href={pagePath("vsChrome")}>Arko vs Chrome →</a>
+          <a class="link" href={pagePath("vsDia")}>Arko vs Dia →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="features-title">
+      <div class="wrap">
+        <h2 class="poster" id="features-title">Side-by-side comparison</h2>
+        <div class="table-wrap">
+          <table class="cmp feature-table">
+            <thead>
+              <tr>
+                <th scope="col">Area</th>
+                <th scope="col" class="us">Arko</th>
+                <th scope="col">Zen Browser</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                featureRows.map((row) => (
+                  <tr>
+                    <th scope="row">{row.label}</th>
+                    <td class="us">{row.arko}</td>
+                    <td>{row.zen}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="when-title">
+      <div class="wrap">
+        <h2 class="poster" id="when-title">Why Chromium switchers pick Arko</h2>
+        <div class="guide-columns">
+          <div>
+            <h3>Every Chrome site &amp; extension works</h3>
+            <p>Keep your workplace web apps, Chrome DevTools workflow, WebUSB/WebSerial tools, and Chrome Web Store extensions without Gecko rendering workarounds.</p>
+          </div>
+          <div>
+            <h3>Real one-click Arc migration</h3>
+            <p>Bring over spaces, nested pinned folders, gradient themes, saved passwords, cookies, and Air Traffic Control link rules in minutes.</p>
+          </div>
+          <div>
+            <h3>Desktop + phone + CLI</h3>
+            <p>Sync encrypted tabs through iCloud Drive or a local folder to iPhone and Android, and automate logged-in tabs locally with <code>arko browse</code>.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="faq-title">
+      <div class="wrap">
+        <h2 class="poster" id="faq-title">Common questions</h2>
+        <dl class="rows">
+          {
+            faq.map((item) => (
+              <div class="row">
+                <dt>{item.question}</dt>
+                <dd>{item.answer}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <Closing />
+  </main>
+  <Footer />
+</Base>

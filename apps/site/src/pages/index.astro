@@ -1,5 +1,5 @@
 ---
-import { homeUrl, TAGLINE } from "../data/site";
+import { homeUrl, mdMirrorUrl, TAGLINE } from "../data/site";
 import Base from "../layouts/Base.astro";
 import Header from "../components/Header.astro";
 import Hero from "../components/Hero.astro";
@@ -31,6 +31,12 @@ const jsonLd = [
   title={`Arko · ${TAGLINE}`}
   description={description}
   jsonLd={jsonLd}
+  markdownHref={mdMirrorUrl("home", Astro.site)}
+  alternates={[
+    { hreflang: "en", href: home },
+    { hreflang: "zh-CN", href: new URL("zh/", home).href },
+    { hreflang: "x-default", href: home },
+  ]}
 >
   {
     HERO_POSTERS.filter((poster) => poster.media.includes("prefers-reduced-motion: reduce")).map((poster) => (

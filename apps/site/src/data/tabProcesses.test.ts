@@ -35,7 +35,18 @@ test("every page takes these figures through the rule, never from bench.json its
   const card = read("../components/speed/Speed.astro");
   assert.match(card, /memory\.holds && \(\s*<article class="memory">/);
   assert.match(card, /cpu\.holds && \(\s*<article class="cpu">/);
-  for (const page of ["../pages/vs/dia.astro", "../pages/vs/helium.astro", "../pages/arc.astro", "../pages/llms.txt.ts", "../pages/llms-full.txt.ts"]) {
+  for (const page of [
+    "../pages/vs/dia.astro",
+    "../pages/vs/helium.astro",
+    "../pages/vs/chrome.astro",
+    "../pages/vs/zen.astro",
+    "../pages/vs/brave.astro",
+    "../pages/arc.astro",
+    "../pages/zh.astro",
+    "../pages/llms.txt.ts",
+    "../pages/llms-full.txt.ts",
+    "../pages/[...mirror].md.ts",
+  ]) {
     const text = read(page);
     assert.doesNotMatch(text, /from "[^"]*bench\.json"|less memory|\d+ MB"/, page);
   }

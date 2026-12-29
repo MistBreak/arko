@@ -184,6 +184,10 @@ SELECT
     lower(referring_domain) LIKE '%perplexity%' OR position(lower(properties['$current_url']), 'utm_source=perplexity') > 0, 'Perplexity',
     lower(referring_domain) LIKE '%claude%', 'Claude',
     lower(referring_domain) LIKE '%gemini%', 'Gemini',
+    lower(referring_domain) LIKE '%deepseek%', 'DeepSeek',
+    lower(referring_domain) LIKE '%kimi%' OR lower(referring_domain) LIKE '%moonshot%', 'Kimi',
+    lower(referring_domain) LIKE '%doubao%', 'Doubao',
+    lower(referring_domain) LIKE '%metaso%', 'Metaso',
     lower(referring_domain) LIKE '%google%', 'Google',
     lower(referring_domain) LIKE '%duckduckgo%', 'DuckDuckGo',
     lower(referring_domain) LIKE '%brave%', 'Brave Search',
@@ -205,12 +209,12 @@ SELECT
   pathname,
   uniqExactIf(distinct_id, event = '$pageview') AS visitors,
   uniqExactIf(distinct_id, event = '$pageview' AND (lower(referring_domain) LIKE '%google%' OR lower(referring_domain) LIKE '%duckduckgo%' OR lower(referring_domain) LIKE '%bing%' OR lower(referring_domain) LIKE '%brave%' OR lower(referring_domain) LIKE '%kagi%')) AS from_search,
-  uniqExactIf(distinct_id, event = '$pageview' AND (position(lower(properties['$current_url']), 'utm_source=chatgpt') > 0 OR lower(referring_domain) LIKE '%chatgpt%' OR lower(referring_domain) LIKE '%perplexity%' OR lower(referring_domain) LIKE '%claude%' OR lower(referring_domain) LIKE '%gemini%')) AS from_ai,
+  uniqExactIf(distinct_id, event = '$pageview' AND (position(lower(properties['$current_url']), 'utm_source=chatgpt') > 0 OR lower(referring_domain) LIKE '%chatgpt%' OR lower(referring_domain) LIKE '%perplexity%' OR lower(referring_domain) LIKE '%claude%' OR lower(referring_domain) LIKE '%gemini%' OR lower(referring_domain) LIKE '%deepseek%' OR lower(referring_domain) LIKE '%kimi%' OR lower(referring_domain) LIKE '%doubao%' OR lower(referring_domain) LIKE '%metaso%')) AS from_ai,
   uniqExactIf(distinct_id, event = 'download_clicked') AS downloads,
   round(100.0 * downloads / greatest(visitors, 1), 1) AS conv_pct
 FROM telemetry.events
 WHERE event IN ('$pageview', 'download_clicked') AND SITE AND timestamp > now() - INTERVAL 30 DAY
-  AND pathname IN ('/', '/arc/', '/cli/', '/benchmarks/', '/downloads/', '/vs/dia/', '/vs/helium/', '/guides/import-from-arc/', '/try/', '/press/')
+  AND pathname IN ('/', '/arc/', '/cli/', '/linux/', '/zh/', '/benchmarks/', '/downloads/', '/vs/chrome/', '/vs/zen/', '/vs/brave/', '/vs/dia/', '/vs/helium/', '/guides/import-from-arc/', '/guides/browser-without-ai/', '/guides/claude-code-browser/', '/try/', '/press/')
 GROUP BY pathname
 ORDER BY visitors DESC;
 

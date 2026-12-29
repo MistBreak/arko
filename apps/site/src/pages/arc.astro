@@ -1,12 +1,12 @@
 ---
-import { base, homeUrl, pagePath } from "../data/site";
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../data/site";
 import Base from "../layouts/Base.astro";
 import Header from "../components/Header.astro";
 import DownloadButton from "../components/DownloadButton.astro";
 import Closing from "../components/Closing.astro";
 import Footer from "../components/Footer.astro";
 import { compareAgainst } from "../data/benchCompare";
-import { ANDROID_APK, ANDROID_VERSION, MIN_MACOS, TESTFLIGHT } from "../data/release";
+import { ANDROID_APK, ANDROID_VERSION, MAC_ARCH_LABEL, MIN_MACOS, TESTFLIGHT } from "../data/release";
 import { aboutArkoPage, breadcrumbs, faqPageJsonLd, howToJsonLd } from "../data/jsonLd";
 
 const home = homeUrl(Astro.site);
@@ -19,8 +19,8 @@ const vsDia = compareAgainst("dia");
 const vsHelium = compareAgainst("helium");
 const launchDia = vsDia.rows.find((r) => r.id === "launch-window");
 const launchHelium = vsHelium.rows.find((r) => r.id === "launch-window");
-const mem10Dia = vsDia.rows.find((r) => r.id === "memory-10");
-const mem10Helium = vsHelium.rows.find((r) => r.id === "memory-10");
+const newTabDia = vsDia.rows.find((r) => r.id === "newtab");
+const newTabHelium = vsHelium.rows.find((r) => r.id === "newtab");
 const powerIdleDia = vsDia.rows.find((r) => r.id === "power-idle-visible");
 const powerIdleHelium = vsHelium.rows.find((r) => r.id === "power-idle-visible");
 
@@ -62,8 +62,8 @@ const comparison = [
   { feature: "Browser engine", arko: "Chromium", arc: "Chromium", dia: "Chromium", helium: "Chromium", zen: "Gecko (Firefox)" },
   { feature: "Built-in ad & tracker blocking", arko: "Full uBlock Origin built in", arc: "Extension", dia: "Extension", helium: "uBlock Origin", zen: "Extension" },
   { feature: "AI approach", arko: "No built-in AI · bring your own agent CLI", arc: "Arc Max", dia: "Built-in AI first", helium: "No AI", zen: "No AI" },
-  { feature: `Cold launch (${vsDia.date})`, arko: launchDia?.arkoText ?? "278 ms", arc: "—", dia: launchDia?.rivalText ?? "1,811 ms", helium: launchHelium?.rivalText ?? "450 ms", zen: "—" },
-  { feature: `10-tab memory (${vsDia.date})`, arko: mem10Dia?.arkoText ?? "504 MB", arc: "—", dia: mem10Dia?.rivalText ?? "709 MB", helium: mem10Helium?.rivalText ?? "569 MB", zen: "—" },
+  { feature: `Cold launch (${vsDia.date})`, arko: launchDia?.arkoText ?? "313 ms", arc: "—", dia: launchDia?.rivalText ?? "1,811 ms", helium: launchHelium?.rivalText ?? "450 ms", zen: "—" },
+  { feature: `New tab first paint (${vsDia.date})`, arko: newTabDia?.arkoText ?? "47.9 ms", arc: "—", dia: newTabDia?.rivalText ?? "89.7 ms", helium: newTabHelium?.rivalText ?? "69.5 ms", zen: "—" },
   { feature: `Idle power, 11 tabs (${vsDia.date})`, arko: powerIdleDia?.arkoText ?? "3.5 mW", arc: "—", dia: powerIdleDia?.rivalText ?? "848 mW", helium: powerIdleHelium?.rivalText ?? "4 mW", zen: "—" },
   { feature: "Platforms", arko: "Mac, Windows, Linux, iOS, Android", arc: "Mac, Windows, iOS", dia: "Mac", helium: "Mac, Windows, Linux", zen: "Mac, Windows, Linux" },
   { feature: "License & price", arko: "Free · Open source (GPL-3.0)", arc: "Closed source", dia: "Closed source", helium: "Open source", zen: "Open source" },
@@ -111,7 +111,7 @@ const jsonLd = [
 ];
 ---
 
-<Base title={title} description={description} jsonLd={jsonLd}>
+<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("arc", Astro.site)}>
   <Header home={`${base}/`} current="arc" />
   <main id="main">
     <section class="intro" aria-labelledby="arc-title">
@@ -126,7 +126,7 @@ const jsonLd = [
           <a class="link" href={pagePath("try")}>Try the sidebar live</a>
         </div>
         <p class="label fine bits not-phone">
-          <span>{MIN_MACOS}+ (Apple Silicon)</span><span>Windows &amp; Linux</span><span>iPhone &amp; Android</span><span>GPL-3.0 open source</span>
+          <span>{MIN_MACOS}+ ({MAC_ARCH_LABEL})</span><span>Windows &amp; Linux</span><span>iPhone &amp; Android</span><span>GPL-3.0 open source</span>
         </p>
       </div>
     </section>
@@ -151,8 +151,11 @@ const jsonLd = [
       <div class="wrap">
         <h2 class="poster" id="compare-title">Compare browsers</h2>
         <p class="note">
-          Same Chromium engine and Chrome extensions as Arc, measured {launchDia?.deltaText} at cold launch and {mem10Dia?.deltaText} at 10 tabs than Dia.{" "}
-          <a class="link" href={pagePath("vsDia")}>Full Arko vs Dia breakdown →</a>{" "}
+          Same Chromium engine and Chrome extensions as Arc{launchDia ? `, measured ${launchDia.deltaText} at cold launch` : ""}{newTabDia ? ` and ${newTabDia.deltaText} opening a new tab` : ""} than Dia.{" "}
+          <a class="link" href={pagePath("vsZen")}>Arko vs Zen →</a>{" "}
+          <a class="link" href={pagePath("vsDia")}>Arko vs Dia →</a>{" "}
+          <a class="link" href={pagePath("vsChrome")}>Arko vs Chrome →</a>{" "}
+          <a class="link" href={pagePath("vsBrave")}>Arko vs Brave →</a>{" "}
           <a class="link" href={pagePath("vsHelium")}>Arko vs Helium →</a>
         </p>
         <div class="table-wrap">

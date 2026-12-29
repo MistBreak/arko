@@ -18,16 +18,20 @@ interface Props {
   jsonLd?: object[];
   noindex?: boolean;
   article?: { published: string };
+  lang?: string;
+  markdownHref?: string;
+  alternates?: { hreflang: string; href: string }[];
 }
-const { title, description, jsonLd = [], noindex = false, article } = Astro.props;
+const { title, description, jsonLd = [], noindex = false, article, lang = "en", markdownHref, alternates = [] } = Astro.props;
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const ogVersion = createHash("sha256").update(readFileSync(`${process.cwd()}/public/og.png`)).digest("hex").slice(0, 10);
 const og = new URL(`${base}/og.png?v=${ogVersion}`, Astro.site);
 const OG_ALT = `Arko. ${TAGLINE} Billowing warm sails over layered coastal waves.`;
+const ogLocale = lang.toLowerCase().startsWith("zh") ? "zh_CN" : "en_US";
 ---
 
 <!doctype html>
-<html lang="en" data-look="ink">
+<html lang={lang} data-look="ink">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -38,6 +42,9 @@ const OG_ALT = `Arko. ${TAGLINE} Billowing warm sails over layered coastal waves
     <meta name="description" content={description} />
     {!noindex && <link rel="canonical" href={canonical} />}
     <link rel="alternate" type="text/plain" title="LLMs" href={new URL(`${base}/llms.txt`, Astro.site)} />
+    <link rel="alternate" type="text/plain" title="LLMs Full Reference" href={new URL(`${base}/llms-full.txt`, Astro.site)} />
+    {markdownHref && <link rel="alternate" type="text/markdown" title="Markdown" href={markdownHref} />}
+    {alternates.map((alt) => <link rel="alternate" hreflang={alt.hreflang} href={alt.href} />)}
     <meta name="theme-color" content={colour("Paper").toLowerCase()} />
     <meta name="color-scheme" content="light" />
     <link rel="icon" href={`${base}/favicon.ico`} sizes="48x48" />
@@ -47,7 +54,7 @@ const OG_ALT = `Arko. ${TAGLINE} Billowing warm sails over layered coastal waves
     <meta property="og:type" content={article ? "article" : "website"} />
     {article && <meta property="article:published_time" content={article.published} />}
     <meta property="og:site_name" content="Arko" />
-    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale" content={ogLocale} />
     <meta property="og:url" content={canonical} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />

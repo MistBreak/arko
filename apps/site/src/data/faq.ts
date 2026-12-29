@@ -1,3 +1,5 @@
+import { LINUX_ARCH_LABEL, MAC_ARCH_LABEL, MIN_MACOS, WINDOWS_ARCH_LABEL } from "./release.ts";
+
 export type Question = { id?: string; question: string; answer: string; more?: { path: string; label: string } };
 
 export const FAQ: Question[] = [
@@ -18,13 +20,13 @@ export const FAQ: Question[] = [
   {
     question: "Which platforms does Arko run on?",
     answer:
-      "Arko runs on macOS (Apple Silicon and Intel, macOS 14 Sonoma+), Windows 10 and 11 (x64 and Arm64), Linux (x86-64 and Arm64, on Wayland and X11), iPhone and iPad (TestFlight), and Android (signed APK).",
+      `Arko runs on ${MIN_MACOS}+ (${MAC_ARCH_LABEL}), ${WINDOWS_ARCH_LABEL}, Linux (${LINUX_ARCH_LABEL}, including Debian/Ubuntu, Fedora/openSUSE, Arch/Omarchy, Flatpak, and NixOS), iPhone and iPad (TestFlight), and Android (signed APK).`,
     more: { path: "downloads/", label: "Download for your platform." },
   },
   {
-    question: "How does Arko compare with Dia and Helium?",
-    answer: "Arko shares Helium’s Chromium privacy patches and includes uBlock Origin. You can put tabs at the top or in a sidebar, group them in folders and open up to three pages together. Our Mac benchmarks compare all three browsers.",
-    more: { path: "vs/dia/", label: "Compare Arko and Dia." },
+    question: "How does Arko compare with Chrome, Zen, Brave, Dia and Helium?",
+    answer: "Arko runs on Chromium with Chrome Web Store extensions, Helium’s privacy patches and built-in uBlock Origin—unlike Zen (Gecko/Firefox) or browsers with built-in AI and crypto features. You can put tabs at the top or in an Arc-style sidebar, group them in nested folders and open up to three pages side by side.",
+    more: { path: "benchmarks/", label: "See Mac browser benchmarks." },
   },
   {
     id: "install",

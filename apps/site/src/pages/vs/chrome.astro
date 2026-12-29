@@ -1,0 +1,194 @@
+---
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../../data/site";
+import "../../styles/guides.css";
+import Base from "../../layouts/Base.astro";
+import Header from "../../components/Header.astro";
+import DownloadButton from "../../components/DownloadButton.astro";
+import Closing from "../../components/Closing.astro";
+import Footer from "../../components/Footer.astro";
+import { BENCH_METHOD } from "../../data/bench";
+import { compareAgainst } from "../../data/benchCompare";
+import { highlight, including, result } from "../../data/highlights";
+import { aboutArkoPage, breadcrumbs, faqPageJsonLd } from "../../data/jsonLd";
+
+const home = homeUrl(Astro.site);
+const url = new URL("vs/chrome/", home).href;
+const cmp = compareAgainst("chrome");
+const pick = (id: string) => cmp.rows.find((r) => r.id === id);
+
+const launchWin = pick("launch-window");
+const newTab = pick("newtab");
+const newWin = pick("newwindow");
+const idleCpu = pick("idle-cpu-1-steady");
+
+const title = "Arko vs Google Chrome · Mac benchmarks, privacy and sidebar";
+const description =
+  "Compare Arko and Google Chrome on Mac startup speed, idle CPU, ad blocking, privacy and vertical tabs. Same Chromium rendering and extensions without Google background services.";
+
+const highlights = [
+  ...highlight(launchWin, "Cold launch to window"),
+  ...highlight(newTab, "New tab to first paint"),
+  ...highlight(newWin, "New window to first paint"),
+  ...highlight(idleCpu, "Settled 1-tab idle CPU"),
+];
+const results = [
+  ...result(launchWin, "cold launch"),
+  ...result(newTab, "new tab paint"),
+  ...result(idleCpu, "settled idle CPU"),
+];
+
+const featureRows = [
+  { label: "Browser engine & extensions", arko: "Chromium · Full Chrome Web Store & DevTools", chrome: "Chromium · Chrome Web Store & DevTools" },
+  { label: "Ad & tracker blocking", arko: "Full uBlock Origin built in out of the box", chrome: "Manifest V3 limits full uBlock Origin" },
+  { label: "Google background services", arko: "Removed via Helium privacy patches", chrome: "Always active (Safe Browsing telemetry, updater, sync)" },
+  { label: "Tabs & workspace layout", arko: "Collapsible vertical sidebar or horizontal tabs, nested folders, 3-pane Split View, Peek", chrome: "Horizontal tabs & basic side panel" },
+  { label: "Built-in AI in browser", arko: "None in desktop browser · optional arko CLI for your own agents", chrome: "Gemini built into browser chrome" },
+  { label: "Import from Arc", arko: "Spaces, pinned tabs, nested folders, splits, themes, passwords, cookies, ATC rules", chrome: "Bookmarks & passwords only" },
+  { label: "Sync & account requirement", arko: "No account · end-to-end encrypted via iCloud Drive or chosen folder", chrome: "Requires Google Account" },
+  { label: "Desktop UI stack", arko: "Native Rust + GPU-accelerated GPUI", chrome: "Views / Aura" },
+  { label: "License", arko: "Free · Open source (GPL-3.0)", chrome: "Free · Proprietary" },
+];
+
+const faq = [
+  {
+    question: "Is Arko faster than Google Chrome on Mac?",
+    answer: `In interleaved cold benchmarks on ${cmp.machine} (${cmp.date}), Arko led Google Chrome in ${cmp.wins} of ${cmp.total} tests${including(results, "en-US")}.`,
+  },
+  {
+    question: "Do my Chrome extensions, DevTools, and Passkeys work in Arko?",
+    answer:
+      "Yes. Arko runs on Chromium and installs extensions directly from the Chrome Web Store, while keeping full uBlock Origin built in.",
+  },
+  {
+    question: "What Google services does Arko remove compared with Chrome?",
+    answer:
+      "Arko applies Helium’s privacy patch series to strip Google background network requests, account sign-in prompts, metrics reporting, and built-in Gemini AI features.",
+  },
+  {
+    question: "How do I sync tabs across devices without a Google account?",
+    answer:
+      "Turn on Sync in Settings to encrypt your tabs and spaces end to end through your own iCloud Drive or any synced folder across Mac, Windows, Linux, iPhone, and Android.",
+  },
+];
+
+const jsonLd = [
+  aboutArkoPage({ home, url, title, description }),
+  faqPageJsonLd(faq),
+  breadcrumbs(home, ["Benchmarks", new URL("benchmarks/", home).href], ["Arko vs Google Chrome", url]),
+];
+---
+
+<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("vsChrome", Astro.site)}>
+  <Header home={`${base}/`} current="benchmarks" />
+  <main id="main">
+    <section class="guide-intro" aria-labelledby="vs-chrome-title">
+      <div class="wrap">
+        <h1 class="poster" id="vs-chrome-title">Arko vs Chrome.</h1>
+        <p class="lede">
+          Same Chromium engine and Chrome extensions—with Google background services removed, full uBlock Origin built in, an Arc-style collapsible sidebar and zero built-in AI. Arko led Chrome in {cmp.wins} of {cmp.total} tests on the same Mac.
+        </p>
+        <div class="cta">
+          <DownloadButton location="vs_chrome" />
+          <a class="link" href={pagePath("benchmarks")}>All Mac benchmarks →</a>
+          <a class="link" href={pagePath("vsZen")}>Arko vs Zen →</a>
+          <a class="link" href={pagePath("vsBrave")}>Arko vs Brave →</a>
+        </div>
+        <ul class="highlights" role="list">
+          {
+            highlights.map((h) => (
+              <li>
+                <span class="poster fig">{h.figure}</span>
+                <span class="sub">{h.label}</span>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="features-title">
+      <div class="wrap">
+        <h2 class="poster" id="features-title">How the browsers differ</h2>
+        <div class="table-wrap">
+          <table class="cmp feature-table">
+            <thead>
+              <tr>
+                <th scope="col">Area</th>
+                <th scope="col" class="us">Arko</th>
+                <th scope="col">Google Chrome</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                featureRows.map((row) => (
+                  <tr>
+                    <th scope="row">{row.label}</th>
+                    <td class="us">{row.arko}</td>
+                    <td>{row.chrome}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="bench-title">
+      <div class="wrap">
+        <h2 class="poster" id="bench-title">Results from {cmp.total} tests</h2>
+        <p class="note">
+          Measured on {cmp.machine} ({cmp.date}). {cmp.arkoVersion} vs {cmp.rivalVersion}. Interleaved cold runs, medians of
+          repeated runs.{" "}
+          <a class="link" href={BENCH_METHOD} rel="noopener" data-track="github_clicked" data-track-link="bench_method" data-track-location="vs_chrome"
+            >Read the harness →</a
+          >{" "}
+          <a class="link" href={pagePath("benchmarks")}>Interactive scorecard →</a>
+        </p>
+        <div class="table-wrap">
+          <table class="cmp num-table">
+            <thead>
+              <tr>
+                <th scope="col">Benchmark</th>
+                <th scope="col" class="us">Arko</th>
+                <th scope="col">Chrome</th>
+                <th scope="col">Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                cmp.rows.map((r) => (
+                  <tr>
+                    <th scope="row">{r.label}</th>
+                    <td class="us">{r.arkoText}</td>
+                    <td>{r.rivalText}</td>
+                    <td class:list={{ win: r.arkoWins }}>{r.deltaText}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="faq-title">
+      <div class="wrap">
+        <h2 class="poster" id="faq-title">Common questions</h2>
+        <dl class="rows">
+          {
+            faq.map((item) => (
+              <div class="row">
+                <dt>{item.question}</dt>
+                <dd>{item.answer}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <Closing />
+  </main>
+  <Footer />
+</Base>

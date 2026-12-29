@@ -1,0 +1,125 @@
+---
+import { base, homeUrl, mdMirrorUrl, pagePath } from "../../data/site";
+import "../../styles/guides.css";
+import Base from "../../layouts/Base.astro";
+import Header from "../../components/Header.astro";
+import DownloadButton from "../../components/DownloadButton.astro";
+import Closing from "../../components/Closing.astro";
+import Footer from "../../components/Footer.astro";
+import { aboutArkoPage, breadcrumbs, faqPageJsonLd } from "../../data/jsonLd";
+
+const home = homeUrl(Astro.site);
+const url = new URL("vs/brave/", home).href;
+const title = "Arko vs Brave · Private Chromium without crypto or AI bloat";
+const description =
+  "Compare Arko and Brave on ad blocking, crypto and AI bloat, vertical sidebar tabs, Split View, Arc migration, and encrypted folder sync.";
+
+const featureRows = [
+  { label: "Ad & tracker blocking", arko: "Full uBlock Origin built in + Helium de-Googled patches", brave: "Brave Shields built in" },
+  { label: "Crypto, wallets & rewards", arko: "None — zero crypto wallet, BAT rewards, VPN upsells or sponsored new-tab ads", brave: "Brave Wallet, Brave Rewards (BAT), VPN & Leo upsells" },
+  { label: "Built-in browser AI", arko: "Zero built-in desktop AI · optional local CLI for your own agents", brave: "Leo AI built into browser sidebar & omnibox" },
+  { label: "Vertical sidebar & workspaces", arko: "Arc-style sidebar, per-space profiles, nested folders, favorites, gradient themes", brave: "Basic vertical tabs list" },
+  { label: "Split view & link preview", arko: "Up to 3 panes side by side, ⇧-click Peek, ⌥⌘N Little Arko, auto PiP", brave: "2-pane Split View" },
+  { label: "One-click Arc import", arko: "Spaces, pinned folders, splits, themes, passwords, cookies & Air Traffic Control rules", brave: "Standard bookmarks & passwords only" },
+  { label: "Sync model", arko: "End-to-end encrypted files in your own iCloud Drive or chosen folder", brave: "Brave Sync chain over Brave servers" },
+  { label: "Agent CLI automation", arko: "arko browse & arko computer for Claude Code and Codex", brave: "None" },
+  { label: "Desktop UI stack", arko: "Native Rust + GPU-accelerated GPUI", brave: "Chromium Views" },
+  { label: "License", arko: "Free · Open source (GPL-3.0)", brave: "Free · Open source (MPL-2.0)" },
+];
+
+const faq = [
+  {
+    question: "How is Arko different from Brave for privacy-focused users?",
+    answer:
+      "Both block ads and trackers on Chromium out of the box, but Arko ships full uBlock Origin with Helium’s de-Googled patches and zero crypto wallets, BAT rewards, sponsored wallpaper ads, VPN upsells, or built-in AI assistants—no post-install debloating checklist needed.",
+  },
+  {
+    question: "Does Arko block YouTube ads and trackers out of the box?",
+    answer:
+      "Yes. Arko includes the full uBlock Origin extension preinstalled and enabled on Chromium, alongside Helium’s patches that strip Google background services.",
+  },
+  {
+    question: "Which browser has better vertical tabs and workspace management?",
+    answer:
+      "Arko is designed sidebar-first like Arc: each project gets its own profile with custom gradient themes, top favorite tiles, infinitely nested pinned folders, 3-pane Split View, Shift-click Peek link previews, and Air Traffic Control link routing.",
+  },
+  {
+    question: "How does Arko sync across desktop and mobile without servers?",
+    answer:
+      "Arko encrypts your sync data end to end on-device and writes the encrypted files to your own iCloud Drive or any folder you sync yourself across Mac, Windows, Linux, iPhone, and Android.",
+  },
+];
+
+const jsonLd = [
+  aboutArkoPage({ home, url, title, description }),
+  faqPageJsonLd(faq),
+  breadcrumbs(home, ["Benchmarks", new URL("benchmarks/", home).href], ["Arko vs Brave", url]),
+];
+---
+
+<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("vsBrave", Astro.site)}>
+  <Header home={`${base}/`} current="benchmarks" />
+  <main id="main">
+    <section class="guide-intro" aria-labelledby="vs-brave-title">
+      <div class="wrap">
+        <h1 class="poster" id="vs-brave-title">Arko vs Brave.</h1>
+        <p class="lede">
+          Get de-Googled Chromium and full uBlock Origin out of the box—without disabling crypto wallets, rewards banners, sponsored tabs or built-in AI chatbots first. Plus a real Arc-style sidebar and 3-pane Split View.
+        </p>
+        <div class="cta">
+          <DownloadButton location="vs_brave" />
+          <a class="link" href={pagePath("noAi")}>Why Arko has zero built-in AI →</a>
+          <a class="link" href={pagePath("vsChrome")}>Arko vs Chrome →</a>
+          <a class="link" href={pagePath("vsHelium")}>Arko vs Helium →</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="features-title">
+      <div class="wrap">
+        <h2 class="poster" id="features-title">How the browsers differ</h2>
+        <div class="table-wrap">
+          <table class="cmp feature-table">
+            <thead>
+              <tr>
+                <th scope="col">Area</th>
+                <th scope="col" class="us">Arko</th>
+                <th scope="col">Brave</th>
+              </tr>
+            </thead>
+            <tbody>
+              {
+                featureRows.map((row) => (
+                  <tr>
+                    <th scope="row">{row.label}</th>
+                    <td class="us">{row.arko}</td>
+                    <td>{row.brave}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="guide-block" aria-labelledby="faq-title">
+      <div class="wrap">
+        <h2 class="poster" id="faq-title">Common questions</h2>
+        <dl class="rows">
+          {
+            faq.map((item) => (
+              <div class="row">
+                <dt>{item.question}</dt>
+                <dd>{item.answer}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <Closing />
+  </main>
+  <Footer />
+</Base>

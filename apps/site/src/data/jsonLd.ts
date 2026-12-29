@@ -1,9 +1,9 @@
-import { DMG, DMG_SIZE, MIN_MACOS, REPO, VERSION } from "./release";
+import { DMG, DMG_SIZE, LINUX_ARCH_LABEL, MAC_ARCH_LABEL, MIN_MACOS, REPO, VERSION, WINDOWS_ARCH_LABEL } from "./release.ts";
 
 export const OPERATING_SYSTEMS = [
-  `${MIN_MACOS} or later (Apple Silicon)`,
-  "Windows 10 and 11 (x64 and Arm64)",
-  "Linux (x86-64 and Arm64, Wayland and X11)",
+  `${MIN_MACOS} or later (${MAC_ARCH_LABEL})`,
+  WINDOWS_ARCH_LABEL,
+  `Linux (${LINUX_ARCH_LABEL})`,
   "iOS (TestFlight)",
   "Android (APK)",
 ].join(", ");
