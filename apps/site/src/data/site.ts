@@ -11,6 +11,7 @@ export const PAGES = {
   arc: "arc/",
   linux: "linux/",
   zh: "zh/",
+  zhDownloads: "zh/downloads/",
   benchmarks: "benchmarks/",
   agentBench: "benchmarks/agents/",
   downloads: "downloads/",

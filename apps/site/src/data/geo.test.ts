@@ -37,7 +37,7 @@ test("built llms.txt, llms-full.txt, sitemap.xml and Markdown mirrors cover all 
   }
 
   const sitemap = readDist("sitemap.xml");
-  for (const key of ["vsChrome", "vsZen", "vsBrave", "linux", "zh", "noAi", "claudeBrowser"] as const) {
+  for (const key of ["vsChrome", "vsZen", "vsBrave", "linux", "zh", "zhDownloads", "noAi", "claudeBrowser"] as const) {
     assert.match(sitemap, new RegExp(`/arko/${PAGES[key]}</loc>`), key);
   }
 
@@ -47,6 +47,7 @@ test("built llms.txt, llms-full.txt, sitemap.xml and Markdown mirrors cover all 
     "cli.md",
     "linux.md",
     "zh.md",
+    "zh/downloads.md",
     "benchmarks.md",
     "downloads.md",
     "vs/chrome.md",

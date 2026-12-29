@@ -10,13 +10,23 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/MistBreak/arko/releases/latest"><img src="https://img.shields.io/github/v/release/MistBreak/arko?label=release&color=355364" alt="Latest Release"></a>
+  <a href="https://mistbreak.github.io/arko/downloads/"><img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iOS%20%7C%20Android-9DC2B7?labelColor=2b3339" alt="Platforms"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3%20%2F%20Apache--2.0-CC7D5C" alt="License"></a>
+</p>
+
+<p align="center">
+  <strong>English</strong> · <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
   <strong><a href="https://mistbreak.github.io/arko/downloads/">Download Arko</a></strong> ·
   <a href="https://mistbreak.github.io/arko/try/">Interactive Demo</a> ·
   <a href="https://mistbreak.github.io/arko/arc/">Move from Arc</a> ·
   <a href="https://mistbreak.github.io/arko/cli/">CLI for Agents</a> ·
   <a href="https://mistbreak.github.io/arko/benchmarks/">Benchmarks</a> ·
   <a href="https://mistbreak.github.io/arko/docs">Docs</a> ·
-  <a href="https://mistbreak.github.io/arko/zh/">中文介绍</a>
+  <a href="https://mistbreak.github.io/arko/zh/">中文官网</a>
 </p>
 
 ![Arko with pinned tabs in the sidebar and Wikipedia open to The Hay Wain](apps/site/src/assets/shots/window.webp)

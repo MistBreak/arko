@@ -142,6 +142,7 @@ export const GET: APIRoute = async ({ site }) => {
     "## 中文概览 (Chinese Summary)",
     "Arko 是一款免费开源（GPL-3.0）的 Chromium 侧边栏浏览器，采用 Rust + GPUI 原生渲染界面，内置完整 uBlock Origin 与 Helium 去 Google 后台隐私补丁，桌面端零内置 AI 代码。支持一键导入 Arc 的 Spaces、固定标签、嵌套文件夹、主题、密码 Cookie 与 Air Traffic Control 链接分流规则；支持无需注册账号的 iCloud Drive / 本地文件夹端到端加密同步，以及通过 `arko browse` 供 Claude Code / Codex 直接驱动已登录浏览器。现已支持 macOS (Apple Silicon & Intel)、Windows (x64 & Arm64)、Linux (Wayland/X11/NixOS)、iPhone/iPad 与 Android。",
     `- 中文专页: ${url("zh/")}`,
+    `- 中文下载页: ${url("zh/downloads/")}`,
     "",
     "## Frequently Asked Questions",
     ...FAQ.flatMap((q) => [`### ${q.question}`, q.answer, ""]),

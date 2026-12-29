@@ -66,11 +66,22 @@ const jsonLd = [
 const whatsNew = (await getEntry("releaseNotes", VERSION)) ? `${base}/release-notes/${VERSION}/` : pagePath("notes");
 const linuxIsAppImage = LINUX_TARBALL.endsWith(".AppImage");
 const linuxInstallCommand = linuxIsAppImage ? `chmod +x ${linuxTarball(LINUX_VERSION)} && ./${linuxTarball(LINUX_VERSION)}` : "sudo arko/install.sh";
+const zhDownloadsUrl = new URL("zh/downloads/", home).href;
 ---
 
-<Base title={title} description={description} jsonLd={jsonLd} markdownHref={mdMirrorUrl("downloads", Astro.site)}>
+<Base
+  title={title}
+  description={description}
+  jsonLd={jsonLd}
+  markdownHref={mdMirrorUrl("downloads", Astro.site)}
+  alternates={[
+    { hreflang: "en", href: url },
+    { hreflang: "zh-CN", href: zhDownloadsUrl },
+    { hreflang: "x-default", href: url },
+  ]}
+>
   <link slot="head" rel="expect" blocking="render" href="#platforms-end" />
-  <Header home={`${base}/`} current="downloads" />
+  <Header home={`${base}/`} current="downloads" switchHref={pagePath("zhDownloads")} />
   <main id="main">
     <section class="downloads paint dark" data-paint="night" aria-labelledby="downloads-title">
       <div class="wrap">

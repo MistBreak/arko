@@ -91,6 +91,7 @@ export const GET: APIRoute = ({ site }) => {
     `- [Arko vs Helium](${url("vs/helium/")}) ([Markdown](${url("vs/helium.md")})): Compare performance, power, sidebar tabs, Arc import, sync and automation.`,
     `- [Downloads](${url("downloads/")}) ([Markdown](${url("downloads.md")})): Latest builds and install commands for macOS, Windows, Linux, iPhone and Android.`,
     `- [中文介绍 (Chinese Overview)](${url("zh/")}) ([Markdown](${url("zh.md")})): 开源 Chromium 侧边栏浏览器、Arc 一键迁移、分屏与 Claude Code / Codex 自动化指南。`,
+    `- [中文下载页 (Chinese Downloads)](${url("zh/downloads/")}) ([Markdown](${url("zh/downloads.md")})): macOS、Windows、Linux、iPhone 与 Android 中文安装包与首次启动指引。`,
     `- [Live Interactive Demo](${url("try/")}): Click through Arko's real sidebar, split view, command bar and profiles in your browser.`,
     `- [Documentation](${url("docs")}): Full user manual and CLI reference.`,
     `- [Release Notes](${url("release-notes/")}): Stable releases and nightly changes.`,

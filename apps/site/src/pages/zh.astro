@@ -85,17 +85,17 @@ const jsonLd = [
     { hreflang: "x-default", href: home },
   ]}
 >
-  <Header home={`${base}/`} />
+  <Header home={`${base}/`} locale="zh" switchHref={`${base}/`} />
   <main id="main">
     <section class="guide-intro" aria-labelledby="zh-title">
       <div class="wrap">
         <h1 class="poster" id="zh-title">留出空间，纯粹浏览。</h1>
         <p class="lede">
-          Arko 是一款免费开源（GPL-3.0）的 Chromium 侧边栏浏览器，采用 Rust + GPUI 原生界面：内置完整 uBlock Origin 与去 Google 后台隐私补丁，桌面端零内置 AI 打扰；支持一键无损迁移 Arc 空间与分流规则、三栏分屏、免账号加密同步，以及为 Claude Code 和 Codex 打造的 <code>arko browse</code> 终端自动化。
+          Arko 是一款免费开源（GPL-3.0）的 Chromium 侧边栏浏览器，采用 Rust + GPUI 原生界面：内置完整 uBlock Origin 与去 Google 后台隐私补丁，核心底座零强制 AI 打扰；支持一键无损迁移 Arc 空间与分流规则、三栏分屏、免账号加密同步，以及按需启用的 <code>Arko Chat</code> 与 <code>arko browse</code> 终端自动化。
         </p>
         <div class="cta">
           <DownloadButton location="zh_home" />
-          <a class="link" href={pagePath("downloads")}>全平台下载（Mac / Win / Linux / iOS / Android）→</a>
+          <a class="link" href={pagePath("zhDownloads")}>全平台中文下载页（Mac / Win / Linux / iOS / Android）→</a>
           <a class="link" href={pagePath("try")}>在线体验交互式侧边栏 Demo →</a>
         </div>
         <ul class="highlights" role="list">

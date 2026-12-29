@@ -15,31 +15,44 @@ export type Page = "try" | "cli" | "arc" | "benchmarks" | "downloads" | "notes";
 interface Props {
   home?: string;
   current?: Page;
+  locale?: "en" | "zh";
+  switchHref?: string;
 }
-const { home = "", current } = Astro.props;
-const pages: { page?: Page; href: string; section?: string; label: string; menuLabel: string }[] = [
-  { page: "try", href: pagePath("try"), section: "demo", label: "Demo", menuLabel: "Demo" },
-  { page: "cli", href: pagePath("cli"), section: "cli", label: "CLI", menuLabel: "CLI" },
-  { page: "benchmarks", href: pagePath("benchmarks"), section: "speed", label: "Benchmarks", menuLabel: "Benchmarks" },
-  { page: "arc", href: `${base}/arc/`, label: "From Arc", menuLabel: "From Arc" },
-  { page: "notes", href: pagePath("notes"), label: "Changelog", menuLabel: "Changelog" },
-];
+const { home = "", current, locale = "en", switchHref } = Astro.props;
+const isZh = locale === "zh";
+const langSwitchHref = switchHref ?? (isZh ? `${base}/` : pagePath("zh"));
+const downloadHref = isZh ? pagePath("zhDownloads") : pagePath("downloads");
+const pages: { page?: Page; href: string; section?: string; label: string; menuLabel: string }[] = isZh
+  ? [
+      { page: "try", href: pagePath("try"), section: "demo", label: "在线体验", menuLabel: "在线体验" },
+      { page: "cli", href: pagePath("cli"), section: "cli", label: "Agent CLI", menuLabel: "Agent CLI" },
+      { page: "benchmarks", href: pagePath("benchmarks"), section: "speed", label: "性能基准", menuLabel: "性能基准" },
+      { page: "arc", href: `${base}/arc/`, label: "从 Arc 迁移", menuLabel: "从 Arc 迁移" },
+      { page: "notes", href: pagePath("notes"), label: "更新日志", menuLabel: "更新日志" },
+    ]
+  : [
+      { page: "try", href: pagePath("try"), section: "demo", label: "Demo", menuLabel: "Demo" },
+      { page: "cli", href: pagePath("cli"), section: "cli", label: "CLI", menuLabel: "CLI" },
+      { page: "benchmarks", href: pagePath("benchmarks"), section: "speed", label: "Benchmarks", menuLabel: "Benchmarks" },
+      { page: "arc", href: `${base}/arc/`, label: "From Arc", menuLabel: "From Arc" },
+      { page: "notes", href: pagePath("notes"), label: "Changelog", menuLabel: "Changelog" },
+    ];
 ---
 
-<a class="skip-link" href="#main">Skip to content</a>
+<a class="skip-link" href="#main">{isZh ? "跳至正文" : "Skip to content"}</a>
 <header class="bar" data-bar>
   <div class="wrap bar-inner">
     <a
       class="mark"
-      href={`${home}#top`}
-      aria-label={home ? "Arko home" : "Arko, back to top"}
+      href={isZh ? pagePath("zh") : `${home}#top`}
+      aria-label={isZh ? "Arko 中文首页" : home ? "Arko home" : "Arko, back to top"}
       title="Right-click for the press kit"
       data-press={`${base}/press`}
     >
       <Image src={icon} alt="" width={30} height={30} densities={[1, 2]} loading="eager" decoding="sync" fetchpriority="high" />
       <span>Arko</span>
     </a>
-    <nav class="links" aria-label="Primary">
+    <nav class="links" aria-label={isZh ? "主导航" : "Primary"}>
       {
         pages.map((p) => (
           <a href={p.href} data-section={p.section} aria-current={p.page && p.page === current ? "page" : undefined}>
@@ -49,6 +62,15 @@ const pages: { page?: Page; href: string; section?: string; label: string; menuL
       }
     </nav>
     <div class="actions">
+      <a
+        class="icon-link social lang-switch"
+        href={langSwitchHref}
+        hreflang={isZh ? "en" : "zh-CN"}
+        lang={isZh ? "en" : "zh-CN"}
+        aria-label={isZh ? "Switch to English" : "切换至简体中文"}
+      >
+        <span>{isZh ? "EN" : "中文"}</span>
+      </a>
       <a
         class="icon-link social"
         href={REPO}
@@ -68,11 +90,19 @@ const pages: { page?: Page; href: string; section?: string; label: string; menuL
           )
         }</a
       >
-      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu" data-menu-btn>
+      <button
+        class="menu-btn"
+        type="button"
+        aria-expanded="false"
+        aria-controls="menu"
+        data-menu-btn
+        data-open-label={isZh ? "菜单" : "Menu"}
+        data-close-label={isZh ? "关闭" : "Close"}
+      >
         <span class="menu-glyph" aria-hidden="true"><i /><i /></span>
-        <span data-menu-label>Menu</span>
+        <span data-menu-label>{isZh ? "菜单" : "Menu"}</span>
       </button>
-      <a class="bar-cta" href={pagePath("downloads")} aria-current={current === "downloads" ? "page" : undefined}>Download</a>
+      <a class="bar-cta" href={downloadHref} aria-current={current === "downloads" ? "page" : undefined}>{isZh ? "下载" : "Download"}</a>
     </div>
   </div>
   <span id="site-bar-end" aria-hidden="true"></span>
@@ -89,6 +119,14 @@ const pages: { page?: Page; href: string; section?: string; label: string; menuL
         }
       </div>
       <div class="menu-social">
+        <a
+          class="icon-link social-link"
+          href={langSwitchHref}
+          hreflang={isZh ? "en" : "zh-CN"}
+          lang={isZh ? "en" : "zh-CN"}
+        >
+          <span>{isZh ? "English" : "简体中文"}</span>
+        </a>
         <a
           class="icon-link social-link"
         href={REPO}
@@ -704,7 +742,7 @@ const pages: { page?: Page; href: string; section?: string; label: string; menuL
     backdrop.hidden = !open;
     bar.toggleAttribute("data-menu-open", open);
     btn.setAttribute("aria-expanded", String(open));
-    btnLabel.textContent = open ? "Close" : "Menu";
+    btnLabel.textContent = open ? (btn.dataset.closeLabel ?? "Close") : (btn.dataset.openLabel ?? "Menu");
     document.documentElement.style.overflow = open ? "hidden" : "";
     for (const el of document.querySelectorAll<HTMLElement>("main, footer")) el.inert = open;
   };

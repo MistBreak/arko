@@ -20,6 +20,7 @@ export const GET: APIRoute = async ({ site }) => {
     [PAGES.cli, newest],
     [PAGES.linux, newest],
     [PAGES.zh, newest],
+    [PAGES.zhDownloads, newest],
     [PAGES.benchmarks, benchDate],
     [PAGES.agentBench, newest],
     [PAGES.vsChrome, benchDate],

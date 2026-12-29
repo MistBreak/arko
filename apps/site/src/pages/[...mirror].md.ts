@@ -29,6 +29,7 @@ const MIRRORS = [
   "cli",
   "linux",
   "zh",
+  "zh/downloads",
   "benchmarks",
   "downloads",
   "vs/chrome",
@@ -128,11 +129,24 @@ function renderMirror(mirror: MirrorSlug, home: string): string {
         "",
         `Canonical URL: ${url("zh/")}`,
         "",
-        "Arko 采用 Rust + GPUI 原生渲染界面与去 Google 后台服务的 Chromium 内核（Helium 隐私补丁），开箱内置完整版 uBlock Origin，桌面端零内置 AI 代码、零加密货币与广告推广。",
+        "Arko 采用 Rust + GPUI 原生渲染界面与去 Google 后台服务的 Chromium 内核（Helium 隐私补丁），开箱内置完整版 uBlock Origin，桌面核心底座零强制 AI 代码、零加密货币与广告推广。",
         "",
         "- **一键导入 Arc：** 迁移 Spaces（保留图标与渐变主题）、固定标签、多层嵌套文件夹、三栏分屏、密码 Cookie 与 Air Traffic Control 链接分流规则。",
         "- **免账号端到端加密同步：** 通过你自己的 iCloud Drive 或任意本地同步目录（如 Syncthing / Nextcloud）在 macOS、Windows、Linux (含 NixOS)、iPhone/iPad 与 Android 间加密同步。",
         "- **Claude Code / Codex 浏览器自动化：** 开启可选 Command Line 插件后，使用 `arko browse` 直接在后台驱动已登录 Profile，144 次基准测试 100% 通过且 Token 消耗显著低于 Playwright MCP。",
+      ].join("\n");
+    case "zh/downloads":
+      return [
+        "# 下载 Arko 浏览器",
+        "",
+        `Canonical URL: ${url("zh/downloads/")}`,
+        "",
+        `- macOS (${MIN_MACOS}+, ${MAC_ARCH_LABEL}): \`brew install --cask MistBreak/tap/arko\` · Apple Silicon v${VERSION} (${DMG_SIZE}) ${DMG}${INTEL_DMG && INTEL_VERSION ? ` · Intel v${INTEL_VERSION} ${INTEL_DMG}` : ""}`,
+        `- Windows (${WINDOWS_ARCH_LABEL}): x64 ${WINDOWS_SETUP.x64} · Arm64 ${WINDOWS_SETUP.arm64}`,
+        `- Linux (${LINUX_ARCH_LABEL}): v${LINUX_VERSION} ${LINUX_TARBALL} · Nix flake \`nix run ${NIX_FLAKE}\``,
+        `- iPhone & iPad (TestFlight): ${TESTFLIGHT}`,
+        `- Android (签名 APK v${ANDROID_VERSION}): ${ANDROID_APK}`,
+        `- 源码仓库 (GPL-3.0): ${REPO}`,
       ].join("\n");
     case "benchmarks":
       return [
