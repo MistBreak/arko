@@ -223,10 +223,12 @@ NSString *CornerName(int corner) {
                                               object:window
                                                queue:nil
                                           usingBlock:^(NSNotification *) { [weakSelf stopMotion]; [weakSelf resizeStarted]; }]];
-    [_observers addObject:[center addObserverForName:@"ArkoPictureInPictureWillHide"
-                                              object:window
-                                               queue:nil
-                                          usingBlock:^(NSNotification *) { [weakSelf cancelInput]; }]];
+    for (NSString *hideName in @[ @"ArkoPictureInPictureWillHide", @"ArdiaPictureInPictureWillHide" ]) {
+      [_observers addObject:[center addObserverForName:hideName
+                                                object:window
+                                                 queue:nil
+                                            usingBlock:^(NSNotification *) { [weakSelf cancelInput]; }]];
+    }
     [_observers addObject:[center addObserverForName:NSWindowWillCloseNotification
                                               object:window
                                                queue:nil

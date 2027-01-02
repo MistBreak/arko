@@ -12,7 +12,9 @@ use futures::channel::oneshot::Receiver;
 use futures::future::{LocalBoxFuture, join_all};
 use futures::{FutureExt as _, StreamExt as _};
 
-use super::folders::{container_folder, data_folder, is_linked_folder, same_folder_in};
+#[cfg(test)]
+use super::folders::container_folder;
+use super::folders::{container_folders, data_folder, is_linked_folder, same_folder_in};
 use crate::coordinator::{AppCoordinator, ContainerData};
 use crate::reconcile::{canonical_profile_folder, chromium_profile_folder};
 
@@ -418,15 +420,17 @@ impl AppCoordinator {
                 &container.folder,
                 engine.backend() == arko_engine::EngineBackend::Windows,
             );
-            Some(
-                data.join(folder)
-                    .join(container_folder(container.container.as_str())),
-            )
+            let base = data.join(folder);
+            Some(container_folders(container.container.as_str()).map(|rel| base.join(rel)))
         });
         let deleted = self.delete_container_data(container);
         async move {
             let answer = deleted.await.unwrap_or(Err(EngineError::Cancelled));
-            let gone = on_disk.map(|folder| matches!(folder.try_exists(), Ok(false)));
+            let gone = on_disk.map(|folders| {
+                folders
+                    .iter()
+                    .all(|folder| matches!(folder.try_exists(), Ok(false)))
+            });
             match (answer, gone) {
                 (Err(EngineError::Unsupported(_)), None) | (_, Some(true)) => DataLeft::Nothing,
                 (Ok(()), _) => DataLeft::StillOnDisk,

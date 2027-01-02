@@ -189,7 +189,11 @@ pub fn note_status(status: &Value, consent: Option<&Consent>) {
         let fresh = !seen.stale[group];
         seen.stale[group] = false;
         for &(name, field) in fields.iter() {
-            let total = whole(totals.get(name));
+            let total = if name == "arko" {
+                whole(totals.get("arko")).max(whole(totals.get("ardia")))
+            } else {
+                whole(totals.get(name))
+            };
             let before = seen.totals.entry(field).or_default();
             let delta = if fresh {
                 total.saturating_sub(*before)

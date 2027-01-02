@@ -45,7 +45,9 @@ pub(crate) fn data_folder(engine: &dyn arko_engine::BrowserEngine) -> Option<std
         .map(std::path::Path::to_path_buf)
 }
 
-pub(super) fn container_folder(container: &str) -> std::path::PathBuf {
+pub(super) const UPSTREAM_CONTAINER_PREFIX: &str = "ardia-container-";
+
+pub(super) fn container_folder_with_prefix(container: &str, prefix: &str) -> std::path::PathBuf {
     let hash: String = Sha256::digest(container.as_bytes())
         .iter()
         .take(16)
@@ -53,7 +55,18 @@ pub(super) fn container_folder(container: &str) -> std::path::PathBuf {
         .collect();
     std::path::Path::new("Storage")
         .join("ext")
-        .join(format!("arko-container-{hash}"))
+        .join(format!("{prefix}{hash}"))
+}
+
+pub(super) fn container_folder(container: &str) -> std::path::PathBuf {
+    container_folder_with_prefix(container, "arko-container-")
+}
+
+pub(super) fn container_folders(container: &str) -> [std::path::PathBuf; 2] {
+    [
+        container_folder(container),
+        container_folder_with_prefix(container, UPSTREAM_CONTAINER_PREFIX),
+    ]
 }
 
 pub(crate) fn same_folder_in(data: Option<&std::path::Path>, a: &str, b: &str) -> bool {
