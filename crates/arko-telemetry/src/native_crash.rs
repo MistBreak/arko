@@ -138,7 +138,7 @@ pattern!(engine_version, r"^[0-9]+(?:\.[0-9]+){1,3}$");
 pattern!(exact_image_name, r"^[A-Za-z0-9][A-Za-z0-9_ .+%-]{0,63}$");
 pattern!(
     posted_from_line,
-    r"^arko-posted-from (\S{1,160}) (\S+)(?:\s+(.*))?$"
+    r"^(?:arko|ardia)-posted-from (\S{1,160}) (\S+)(?:\s+(.*))?$"
 );
 pattern!(
     posted_frame,
@@ -146,7 +146,9 @@ pattern!(
 );
 
 const FATAL_PREFIX: &str = "arko-fatal ";
+const UPSTREAM_FATAL_PREFIX: &str = "ardia-fatal ";
 const TASK_TRACE_PREFIX: &str = "arko-task-trace";
+const UPSTREAM_TASK_TRACE_PREFIX: &str = "ardia-task-trace";
 
 fn percent_decoded(encoded: &str) -> Option<String> {
     let bytes = encoded.as_bytes();
@@ -205,6 +207,7 @@ pub fn engine_fatal_note(body: &Value) -> EngineFatalNote {
     for line in lines {
         if let Some(place) = line
             .strip_prefix(FATAL_PREFIX)
+            .or_else(|| line.strip_prefix(UPSTREAM_FATAL_PREFIX))
             .filter(|place| crate::sanitize::is_source_place(place))
         {
             note.fatal_at = Some(place.to_owned());
@@ -217,7 +220,10 @@ pub fn engine_fatal_note(body: &Value) -> EngineFatalNote {
                 note.posted_from = Some(place.to_owned());
             }
             note.posted_frames = parsed_posted_frames(caps.get(3).map_or("", |m| m.as_str()));
-        } else if let Some(rest) = line.strip_prefix(TASK_TRACE_PREFIX) {
+        } else if let Some(rest) = line
+            .strip_prefix(TASK_TRACE_PREFIX)
+            .or_else(|| line.strip_prefix(UPSTREAM_TASK_TRACE_PREFIX))
+        {
             note.posted_frames.extend(parsed_posted_frames(rest));
         }
     }
@@ -1268,6 +1274,17 @@ mod tests {
                 .len(),
             MAX_POSTED_FRAMES
         );
+        let upstream = note_of(json!({
+            "Chromium Framework": [
+                "ardia-fatal ac_cli_control.cc:91\nardia-posted-from Start ac_cli_control.cc:420 Chromium%20Framework+0x1234\nardia-task-trace Chromium%20Framework+0x5678\n"
+            ]
+        }));
+        assert_eq!(upstream.fatal_at.as_deref(), Some("ac_cli_control.cc:91"));
+        assert_eq!(
+            upstream.posted_from.as_deref(),
+            Some("ac_cli_control.cc:420")
+        );
+        assert_eq!(upstream.posted_frames.len(), 2);
     }
 
     #[test]

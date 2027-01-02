@@ -35,6 +35,7 @@ pub struct ProgramControlBook {
     drags_ended: DragsEnded,
     statuses_applied: u64,
     last_status: Option<StatusShown>,
+    mirror: Arc<mirror::ControlFileMirror>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -646,6 +647,7 @@ impl AppCoordinator {
 
     pub(crate) fn control_server_changed(&self, service: &ServiceEvent) {
         self.apply_control_status(|book| book.server_changed(&service.payload));
+        self.mirror_control_file(&service.payload);
         crate::control_ops::offscreen::note_connections(self, &service.payload);
     }
 
@@ -681,6 +683,7 @@ impl AppCoordinator {
                     arko_telemetry::counts::count("cli_control_status_reconciled")
                 }
             }
+            coordinator.mirror_control_file(&status);
             crate::control_ops::offscreen::connections_reconciled(&coordinator, &status);
         });
     }
@@ -786,6 +789,7 @@ impl AppCoordinator {
             arko_telemetry::counts::counting_under(consent, || {
                 coordinator.apply_control_status(|book| book.settle(request, &status))
             });
+            coordinator.mirror_control_file(&status);
         });
     }
 
@@ -804,6 +808,8 @@ impl AppCoordinator {
     }
 }
 
+#[path = "program_control_mirror.rs"]
+pub(crate) mod mirror;
 #[path = "program_control_restore.rs"]
 mod restore;
 #[path = "program_control_stops.rs"]

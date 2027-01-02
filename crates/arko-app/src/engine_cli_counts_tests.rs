@@ -54,7 +54,7 @@ fn engine_status(clicks: u64, dom: u64, hit_tests: u64, missed: u64) -> Value {
         "connections": 0,
         "generation": 1,
         "windowlessPages": { "given": 1, "missed": missed },
-        "tokenCommands": { "dom": dom, "other": dom / 2 },
+        "tokenCommands": { "ardia": dom, "dom": dom, "other": dom / 2 },
         "pageSignals": {
             "hitTests": hit_tests,
             "occluded": hit_tests / 2,
@@ -99,6 +99,7 @@ fn engine_cli_totals_count_their_growth_between_reads_and_restart_from_the_next_
     let grown = read(&app);
     assert_eq!(count(&grown, "cli_engine_clicks"), 5);
     assert_eq!(count(&grown, "cli_engine_settle_ms"), 200);
+    assert_eq!(count(&grown, "cli_cdp_commands_arko"), 7);
     assert_eq!(count(&grown, "cli_cdp_commands_dom"), 7);
     assert_eq!(count(&grown, "cli_cdp_commands_other"), 4);
     assert_eq!(count(&grown, "cli_page_signal_hit_tests"), 4);

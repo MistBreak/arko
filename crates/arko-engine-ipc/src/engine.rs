@@ -3,7 +3,7 @@ use std::io::{self, Read, Write};
 use crate::epoch::EngineEpoch;
 use crate::frame::{FrameReader, ReadError};
 use crate::message::{Command, EngineMessage, ShellMessage};
-use crate::process::{EPOCH_ENV, EngineChannel, engine_side_channel};
+use crate::process::{EPOCH_ENV, EngineChannel, UPSTREAM_EPOCH_ENV, engine_side_channel};
 
 mod platform;
 
@@ -72,6 +72,7 @@ impl std::error::Error for ReferenceEngineError {}
 
 pub fn assigned_epoch() -> Option<EngineEpoch> {
     std::env::var(EPOCH_ENV)
+        .or_else(|_| std::env::var(UPSTREAM_EPOCH_ENV))
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|&value| value > 0)

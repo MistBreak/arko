@@ -550,7 +550,11 @@ pub fn parse(bytes: &[u8], file_time: f64) -> Option<Report> {
             .filter(|(_, build)| seen.insert(build.clone()))
             .take(MAX_IMAGES)
             .collect(),
-        app_version: notes.get("arko-ver").filter(|_| browser).cloned(),
+        app_version: notes
+            .get("arko-ver")
+            .or_else(|| notes.get("ardia-ver"))
+            .filter(|_| browser)
+            .cloned(),
         engine_version: notes.get("ver").filter(|_| !browser).cloned(),
         crashed_thread: reader
             .u32(thrown)

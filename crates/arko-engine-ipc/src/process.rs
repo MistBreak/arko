@@ -19,6 +19,7 @@ mod platform;
 pub use platform::{engine_side_channel, handles};
 
 pub const EPOCH_ENV: &str = "ARKO_ENGINE_EPOCH";
+pub const UPSTREAM_EPOCH_ENV: &str = "ARDIA_ENGINE_EPOCH";
 pub const COMMAND_BUFFER_BYTES: usize = 16 * 1024;
 const EXIT_POLL: Duration = Duration::from_millis(2);
 
@@ -73,10 +74,12 @@ impl EngineProcess {
         epoch: EngineEpoch,
     ) -> io::Result<(EngineProcess, EngineChannel)> {
         let mut command = Command::new(&launch.program);
+        let epoch_str = epoch.get().to_string();
         command
             .args(&launch.args)
             .envs(launch.envs.iter().map(|(key, value)| (key, value)))
-            .env(EPOCH_ENV, epoch.get().to_string())
+            .env(EPOCH_ENV, &epoch_str)
+            .env(UPSTREAM_EPOCH_ENV, &epoch_str)
             .stderr(Stdio::inherit());
         let (child, tree, channel) = platform::spawn(command)?;
         let exited = Arc::new(AtomicBool::new(false));

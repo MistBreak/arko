@@ -52,7 +52,8 @@ impl AppCoordinator {
                 let plugins_ended = self.retire_plugins_v3_by(deadline);
                 self.plugin_ui.disconnect();
                 let socket_ended = self.stop_control_socket_by(deadline);
-                plugins_ended && socket_ended && stops.ended_by(deadline)
+                let mirror_ended = self.stop_control_file_mirror_by(deadline);
+                plugins_ended && socket_ended && mirror_ended && stops.ended_by(deadline)
             })
         })
     }

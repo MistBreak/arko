@@ -18,6 +18,7 @@ pub mod handles;
 mod pipes;
 
 const PIPE_ENV: &str = "ARKO_ENGINE_PIPE";
+const UPSTREAM_PIPE_ENV: &str = "ARDIA_ENGINE_PIPE";
 
 pub(super) struct Tree {
     job: Job,
@@ -28,6 +29,7 @@ pub(super) fn spawn(mut command: Command) -> io::Result<(Child, Tree, EngineChan
     let pipes = pipes::ShellPipes::create()?;
     command
         .env(PIPE_ENV, pipes.name.as_str())
+        .env(UPSTREAM_PIPE_ENV, pipes.name.as_str())
         .stdin(Stdio::null())
         .stdout(Stdio::inherit());
     let job = Job::new()?;
@@ -43,6 +45,7 @@ pub(super) fn spawn(mut command: Command) -> io::Result<(Child, Tree, EngineChan
 
 pub fn engine_side_channel() -> io::Result<EngineChannel> {
     let name = std::env::var(PIPE_ENV)
+        .or_else(|_| std::env::var(UPSTREAM_PIPE_ENV))
         .map_err(|_| io::Error::other(format!("{PIPE_ENV} must name the shell's pipe")))?;
     pipes::PipeName::given(name).engine_end()
 }
