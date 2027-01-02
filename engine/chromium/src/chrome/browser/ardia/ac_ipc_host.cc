@@ -45,7 +45,7 @@ constexpr base::TaskTraits kChannelTraits = {
 #if BUILDFLAG(IS_WIN)
 base::File ShellChannel(bool output) {
   std::unique_ptr<base::Environment> env = base::Environment::Create();
-  const std::optional<std::string> name = env->GetVar("ARDIA_ENGINE_PIPE");
+  const std::optional<std::string> name = env->GetVar("ARKO_ENGINE_PIPE");
   return base::File(name ? ipc::OpenShellPipe(base::UTF8ToWide(*name), output)
                          : INVALID_HANDLE_VALUE);
 }
@@ -237,7 +237,7 @@ bool StartIpcHost(base::OnceClosure quit) {
   uint64_t epoch = 0;
   base::File input = ShellChannel(false);
   base::File output = ShellChannel(true);
-  const std::string named = env->GetVar("ARDIA_ENGINE_EPOCH").value_or("");
+  const std::string named = env->GetVar("ARKO_ENGINE_EPOCH").value_or("");
   if (!base::StringToUint64(named, &epoch) || epoch == 0 ||
       !input.IsValid() || !output.IsValid()) {
     LOG(ERROR) << "engine ipc: the shell gave no epoch or no channel";

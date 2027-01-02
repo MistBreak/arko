@@ -159,7 +159,7 @@ std::string ValidateInterceptorPathsOnPool(
   return std::string();
 }
 
-const char kAgentDownloadDelegateKey[] = "ardia_agent_download_delegate";
+const char kAgentDownloadDelegateKey[] = "arko_agent_download_delegate";
 
 class AgentDownloadManagerDelegate : public base::SupportsUserData::Data,
                                      public content::DownloadManagerDelegate,

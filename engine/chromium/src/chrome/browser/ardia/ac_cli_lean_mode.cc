@@ -206,24 +206,24 @@ base::expected<LeanModeOutcome, std::string> RunSetLeanMode(
     const base::DictValue& params,
     content::WebContents* contents) {
   if (!contents || contents->IsBeingDestroyed()) {
-    return base::unexpected("ardia: that target isn't a tab");
+    return base::unexpected("arko: that target isn't a tab");
   }
   for (auto [key, value] : params) {
     if (key != "enabled") {
       std::string shown;
       base::TruncateUTF8ToByteSize(key, 64, &shown);
-      return base::unexpected(base::StrCat({"ardia: unknown parameter ", shown}));
+      return base::unexpected(base::StrCat({"arko: unknown parameter ", shown}));
     }
   }
   const base::Value* raw_enabled = params.Find("enabled");
   if (!raw_enabled || !raw_enabled->is_bool()) {
-    return base::unexpected("ardia: enabled must be a boolean");
+    return base::unexpected("arko: enabled must be a boolean");
   }
   if (!raw_enabled->GetBool()) {
     return LeanModeOutcome(false, base::ScopedClosureRunner());
   }
   if (CliTabRefusal(contents)) {
-    return base::unexpected("ardia: DevTools can't inspect this tab");
+    return base::unexpected("arko: DevTools can't inspect this tab");
   }
   LeanModeState::CreateForWebContents(contents);
   return LeanModeOutcome(true,

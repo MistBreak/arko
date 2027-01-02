@@ -451,7 +451,7 @@ bool TokenClient::FilterResponse(int id,
       }
       for (base::Value& info : *infos) {
         if (IsOffscreenTarget(info.GetDict().FindString("targetId"))) {
-          info.GetDict().Set("ardiaOffscreen", true);
+          info.GetDict().Set("arkoOffscreen", true);
           annotated = true;
         }
       }
@@ -463,12 +463,12 @@ bool TokenClient::FilterResponse(int id,
       ++RefusedTotal();
       const std::string* session = response->FindString("sessionId");
       message = ErrorReply(id, session ? *session : std::string(), kRefused,
-                           "ardia: Target.getTargetInfo on that target isn't "
-                           "allowed for the ardia command");
+                           "arko: Target.getTargetInfo on that target isn't "
+                           "allowed for the arko command");
       return true;
     }
     if (IsOffscreenTarget(target_id)) {
-      info->Set("ardiaOffscreen", true);
+      info->Set("arkoOffscreen", true);
       annotated = true;
     }
   }

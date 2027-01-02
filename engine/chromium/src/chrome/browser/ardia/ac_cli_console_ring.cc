@@ -365,13 +365,13 @@ base::expected<base::DictValue, std::string> ConsoleDelta(
     bool allow_file_pages) {
   if (std::optional<std::string> refused =
           CliReadRefusal(contents, allow_file_pages)) {
-    return base::unexpected("ardia: " + *refused);
+    return base::unexpected("arko: " + *refused);
   }
   ++Counts().reads;
   WatchConsoleOf(contents);
   ConsoleRing* ring = ConsoleRing::FromWebContents(contents);
   if (!ring) {
-    return base::unexpected("ardia: this tab keeps no console ring");
+    return base::unexpected("arko: this tab keeps no console ring");
   }
   ring->NoteLeftOut();
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());

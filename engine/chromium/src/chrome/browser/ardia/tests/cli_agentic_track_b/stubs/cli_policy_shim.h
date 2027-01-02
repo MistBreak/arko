@@ -168,7 +168,7 @@ std::optional<std::string> CliTabRefusal(content::WebContents* contents) {
   }
   if (contents->GetWebUI() || CliRefusedUrl(contents->GetLastCommittedURL()) ||
       CliRefusedUrl(contents->GetVisibleURL())) {
-    return "Ardia's own and chrome:// pages can't be read";
+    return "Arko's own and chrome:// pages can't be read";
   }
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
   if (!CliRemoteDebuggingAllowed() ||

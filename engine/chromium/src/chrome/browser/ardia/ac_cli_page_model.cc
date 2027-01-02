@@ -326,7 +326,7 @@ std::optional<PageModel> BuildPageModel(const std::vector<FrameRead>& frames,
       continue;
     }
     if (f == 0 && ax_known && dom_known && !same) {
-      *error = "the page changed while Ardia read it";
+      *error = "the page changed while Arko read it";
       return std::nullopt;
     }
     if (same && doc->classified) {

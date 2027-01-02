@@ -13,7 +13,7 @@
 namespace ardia {
 
 inline constexpr char kPageScriptDocumentChanged[] =
-    "ardia: the page's document changed since documentId was read";
+    "arko: the page's document changed since documentId was read";
 
 inline base::expected<base::DictValue, std::string> PageScriptIdReply(
     const std::optional<std::string>& document_id,

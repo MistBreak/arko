@@ -2797,14 +2797,14 @@ void TestPageReaderCapsRetainedNodes() {
   auto main_heavy = read(0, 1);
   g_tree_pad_main = 0;
   CHECK(!main_heavy.has_value());
-  CHECK(main_heavy.error().find("more elements than Ardia reads at once") != std::string::npos);
+  CHECK(main_heavy.error().find("more elements than Arko reads at once") != std::string::npos);
   g_tree_pad_main = 512 * 1024;
   auto main_fits = read(0, 1);
   g_tree_pad_main = 0;
   CHECK(main_fits.has_value() && !main_fits->frames_truncated);
   auto main_over = read(ardia::kMaxRetainedDomNodes, 0);
   CHECK(!main_over.has_value());
-  CHECK(main_over.error() == "the page has more elements than Ardia reads at once");
+  CHECK(main_over.error() == "the page has more elements than Arko reads at once");
   probe.reset();
   ardia::g_rfh_by_token_main = nullptr;
   ardia::g_rfh_by_token_child = nullptr;
@@ -2873,18 +2873,18 @@ void TestPageReaderRetriesTransientFailures() {
   g_tree_pad_main = 1024 * 1024;
   auto tree_oversized = read(Fault::kNone, 0);
   g_tree_pad_main = 0;
-  CHECK(tree_oversized.first.find("the page has more elements than Ardia reads at once") != std::string::npos);
+  CHECK(tree_oversized.first.find("the page has more elements than Arko reads at once") != std::string::npos);
   CHECK(tree_oversized.second);
   auto dom_oversized = read(Fault::kNone, ardia::kMaxRetainedDomNodes);
-  CHECK(dom_oversized.first == "the page has more elements than Ardia reads at once");
+  CHECK(dom_oversized.first == "the page has more elements than Arko reads at once");
   CHECK(dom_oversized.second);
   auto dom_oversized_no_layout = read(Fault::kMetricsError, ardia::kMaxRetainedDomNodes);
-  CHECK(dom_oversized_no_layout.first == "the page has more elements than Ardia reads at once");
+  CHECK(dom_oversized_no_layout.first == "the page has more elements than Arko reads at once");
   CHECK(dom_oversized_no_layout.second);
   g_tree_pad_main = 1024 * 1024;
   auto tree_oversized_no_layout = read(Fault::kMetricsError, 0);
   g_tree_pad_main = 0;
-  CHECK(tree_oversized_no_layout.first.find("the page has more elements than Ardia reads at once") != std::string::npos);
+  CHECK(tree_oversized_no_layout.first.find("the page has more elements than Arko reads at once") != std::string::npos);
   CHECK(tree_oversized_no_layout.second);
   auto tree_over_cap = read(Fault::kTreeError, 0, over_cap);
   CHECK(tree_over_cap.first.find(ardia::kCdpReplyOverCap) != std::string::npos);
@@ -2893,10 +2893,10 @@ void TestPageReaderRetriesTransientFailures() {
   CHECK(tree_queue_pressure.first.find("already waiting to be read") != std::string::npos);
   CHECK(!tree_queue_pressure.second);
   auto snapshot_over_cap = read(Fault::kSnapshotError, 0, over_cap);
-  CHECK(snapshot_over_cap.first == "the page has more elements than Ardia reads at once");
+  CHECK(snapshot_over_cap.first == "the page has more elements than Arko reads at once");
   CHECK(snapshot_over_cap.second);
   auto snapshot_queue_pressure = read(Fault::kSnapshotError, 0, queue_pressure);
-  CHECK(snapshot_queue_pressure.first != "the page has more elements than Ardia reads at once");
+  CHECK(snapshot_queue_pressure.first != "the page has more elements than Arko reads at once");
   CHECK(!snapshot_queue_pressure.second);
   ardia::g_refused_frame = &main_rfh;
   auto refused = read(Fault::kNone, 0);
@@ -2961,7 +2961,7 @@ void TestPageReaderStopsOnPermanentOversize() {
     wc.NotifyDidFinishNavigation(&main_nav);
     answer(pending, main_snapshot, base::unexpected(over_cap));
     CHECK(completions == 1);
-    CHECK(error == "the page navigated while Ardia read it");
+    CHECK(error == "the page navigated while Arko read it");
     CHECK(!reader.failed_permanently());
   }
   enum class Order { kDomThenTreeLost, kTreeLostThenDom, kDomOverCapRestPending, kTreeOverCapRestPending };
@@ -2997,7 +2997,7 @@ void TestPageReaderStopsOnPermanentOversize() {
     if (order == Order::kTreeOverCapRestPending) {
       CHECK(error.find(ardia::kCdpReplyOverCap) != std::string::npos);
     } else {
-      CHECK(error == "the page has more elements than Ardia reads at once");
+      CHECK(error == "the page has more elements than Arko reads at once");
     }
     CHECK(cdp_state.sent.empty());
     for (auto& step : pending) {
@@ -3056,7 +3056,7 @@ void TestPageReaderOversizeStopsCleanly() {
     for (auto& step : pending) {
       if (main_snapshot(step)) std::move(step.done).Run(base::unexpected(over_cap));
     }
-    CHECK(error == "the page has more elements than Ardia reads at once");
+    CHECK(error == "the page has more elements than Arko reads at once");
     CHECK(reader.failed_permanently());
     CHECK(cdp_state.sent.empty());
     for (auto& step : pending) {
@@ -3083,7 +3083,7 @@ void TestPageReaderOversizeStopsCleanly() {
       if (main_snapshot(step)) std::move(step.done).Run(base::unexpected(over_cap));
     }
     wc.main_frame = &main_rfh;
-    CHECK(error == "the page navigated while Ardia read it");
+    CHECK(error == "the page navigated while Arko read it");
     CHECK(!reader.failed_permanently());
     probe.reset();
     ardia::g_cdp = nullptr;
@@ -3113,7 +3113,7 @@ void TestPageReaderOversizeStopsCleanly() {
     });
     CHECK(!reader);
     CHECK(completions == 1);
-    CHECK(error == "the page has more elements than Ardia reads at once");
+    CHECK(error == "the page has more elements than Arko reads at once");
     probe.reset();
     ardia::g_cdp = nullptr;
   }
@@ -3160,7 +3160,7 @@ void TestTabOpStopsOnPermanentOversize() {
     }
     CHECK(snapshots == 1);
     CHECK(completions == 1);
-    CHECK(error == "the page has more elements than Ardia reads at once");
+    CHECK(error == "the page has more elements than Arko reads at once");
     for (auto& step : pending) {
       if (step.done) std::move(step.done).Run(base::unexpected(std::string("No target with given id")));
     }
@@ -3276,7 +3276,7 @@ void TestHitProbeFailsClosedWithoutScroll() {
       base::SequencedTaskRunner::GetCurrentDefault()->Drain();
     }
     CHECK(outcome.has_value() && !outcome->has_value());
-    CHECK(outcome->error() == "ardia: the page's scroll position couldn't be read");
+    CHECK(outcome->error() == "arko: the page's scroll position couldn't be read");
     base::OneShotTimer::ClearAll();
   }
   content::DevToolsAgentHost::g_instance = nullptr;
@@ -3476,7 +3476,7 @@ void TestSnapshotRetakesWhenAModelFrameChanges() {
   CHECK(blind.first->FindInt("occluded") == 0);
   auto oversized = run(0, false, false, false, ardia::kMaxRetainedDomNodes);
   CHECK(!oversized.first.has_value() && oversized.second == 1);
-  CHECK(oversized.first.error() == "the page has more elements than Ardia reads at once");
+  CHECK(oversized.first.error() == "the page has more elements than Arko reads at once");
   g_fail_metrics = 1;
   auto recovered = run(0, false);
   CHECK(g_fail_metrics == 0);
@@ -3490,7 +3490,7 @@ void TestSnapshotRetakesWhenAModelFrameChanges() {
   auto oversized_no_layout = run(0, false, false, false, ardia::kMaxRetainedDomNodes);
   g_fail_metrics = 0;
   CHECK(!oversized_no_layout.first.has_value() && oversized_no_layout.second == 1);
-  CHECK(oversized_no_layout.first.error() == "the page has more elements than Ardia reads at once");
+  CHECK(oversized_no_layout.first.error() == "the page has more elements than Arko reads at once");
   auto navigated = run(1, false);
   CHECK(navigated.first.has_value() && navigated.second == 2);
   auto detached = run(1, true);
@@ -3499,7 +3499,7 @@ void TestSnapshotRetakesWhenAModelFrameChanges() {
   CHECK(first_read.first.has_value() && first_read.second == 2);
   auto churning = run(100, false);
   CHECK(!churning.first.has_value());
-  CHECK(churning.first.error() == "the page's frames kept changing while Ardia read them");
+  CHECK(churning.first.error() == "the page's frames kept changing while Arko read them");
   CHECK(churning.second == 4);
 
   ardia::ReleaseAllPooledTabProbes();

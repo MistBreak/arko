@@ -66,7 +66,7 @@ void NoteCliOwnedTarget(const std::string&) {}
 void ForgetCliOwnedTarget(const std::string&) {}
 
 bool IsPageSignalMethod(std::string_view method) {
-  return method.starts_with("Ardia.");
+  return method.starts_with("Arko.");
 }
 
 base::ScopedClosureRunner RunPageSignal(std::string_view,
@@ -229,8 +229,8 @@ void TestDetachStopsWhatTheSessionsWereRunning() {
   g_signals_cancelled = 0;
   g_leases_released = 0;
   for (const char* session : {"s1", "s2", "other"}) {
-    CHECK(!connection.Send(1, session, "Ardia.waitForSettled"));
-    CHECK(!connection.Send(2, session, "Ardia.setLeanMode"));
+    CHECK(!connection.Send(1, session, "Arko.waitForSettled"));
+    CHECK(!connection.Send(2, session, "Arko.setLeanMode"));
   }
   CHECK(connection.Send(3, "s2", "Tracing.start"));
   CHECK(connection.policy().tracing_active());

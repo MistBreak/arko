@@ -58,7 +58,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
                                          PageSignalReply reply) {
     if (ProbeCounts().in_flight >= kMaxProbesInFlight) {
       Answer(std::move(reply),
-             base::unexpected("ardia: too many hit tests are running"));
+             base::unexpected("arko: too many hit tests are running"));
       return base::ScopedClosureRunner();
     }
     ++ProbeCounts().hit_tests;
@@ -76,7 +76,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
     }
     if (message.size() > kMaxProbeReplyBytes) {
       if (base::as_string_view(message).starts_with("{\"id\":")) {
-        Fail("ardia: a hit-test reply was too big to read");
+        Fail("arko: a hit-test reply was too big to read");
       }
       return;
     }
@@ -96,7 +96,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
 
   void AgentHostClosed(content::DevToolsAgentHost* agent_host) override {
     host_ = nullptr;
-    Fail("ardia: the tab's target closed");
+    Fail("arko: the tab's target closed");
   }
 
   bool MayAttachToURL(const GURL& url, bool is_webui) override {
@@ -106,7 +106,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
   bool MayReadLocalFiles() override { return false; }
   bool MayWriteLocalFiles() override { return false; }
 
-  void WebContentsDestroyed() override { Fail("ardia: the tab closed"); }
+  void WebContentsDestroyed() override { Fail("arko: the tab closed"); }
 
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
     if (!navigation->HasCommitted() || navigation->IsSameDocument()) {
@@ -116,13 +116,13 @@ class HitProbe : public content::DevToolsAgentHostClient,
     if (navigation->IsInPrimaryMainFrame() ||
         (frame && !frame_id_.empty() &&
          frame->GetDevToolsFrameToken().ToString() == frame_id_)) {
-      Fail("ardia: the page navigated during the hit test");
+      Fail("arko: the page navigated during the hit test");
     }
   }
 
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override {
-    Fail("ardia: the page's process went away");
+    Fail("arko: the page's process went away");
   }
 
   ~HitProbe() override {
@@ -179,16 +179,16 @@ class HitProbe : public content::DevToolsAgentHostClient,
   void Begin() {
     content::WebContents* contents = web_contents();
     if (!contents || contents->IsBeingDestroyed()) {
-      return Fail("ardia: the tab closed");
+      return Fail("arko: the tab closed");
     }
     host_ = content::DevToolsAgentHost::GetOrCreateFor(contents);
     if (!host_ || !host_->AttachClient(this)) {
       host_ = nullptr;
-      return Fail("ardia: can't inspect this tab");
+      return Fail("arko: can't inspect this tab");
     }
     deadline_.Start(FROM_HERE, kProbeDeadline,
                     base::BindOnce(&HitProbe::Fail, base::Unretained(this),
-                                   std::string("ardia: the page didn't answer "
+                                   std::string("arko: the page didn't answer "
                                                "in time")));
     Send("Page.getLayoutMetrics", base::DictValue(),
          base::BindOnce(&HitProbe::GotMetrics, weak_factory_.GetWeakPtr()));
@@ -211,7 +211,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
     std::optional<std::string> json =
         base::WriteJson(CdpCommandEnvelope(id, method, std::move(params)));
     if (!json) {
-      return Fail("ardia: couldn't write a command");
+      return Fail("arko: couldn't write a command");
     }
     steps_[id] = Step{std::move(next), std::move(failed)};
     scoped_refptr<content::DevToolsAgentHost> host = host_;
@@ -225,14 +225,14 @@ class HitProbe : public content::DevToolsAgentHostClient,
   void GotMetrics(base::DictValue result) {
     const std::optional<std::pair<double, double>> scroll = ScrollOf(result);
     if (!scroll) {
-      return Fail("ardia: the page's scroll position couldn't be read");
+      return Fail("arko: the page's scroll position couldn't be read");
     }
     scroll_ = *scroll;
     const auto [page_x, page_y] = *scroll;
     const double doc_x = std::round(page_x + x_);
     const double doc_y = std::round(page_y + y_);
     if (!HitCoordinateValid(doc_x, doc_y, kMaxHitCoordinate)) {
-      return Fail("ardia: that point is outside the page");
+      return Fail("arko: that point is outside the page");
     }
     Send("DOM.getNodeForLocation",
          LocationParams(static_cast<int>(doc_x), static_cast<int>(doc_y)),
@@ -243,7 +243,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
     std::optional<int> hit = result.FindInt("backendNodeId");
     const std::string* frame = result.FindString("frameId");
     if (!hit || !frame) {
-      return Fail("ardia: nothing is drawn at that point");
+      return Fail("arko: nothing is drawn at that point");
     }
     hit_ = *hit;
     frame_id_ = *frame;
@@ -254,17 +254,17 @@ class HitProbe : public content::DevToolsAgentHostClient,
   void CheckedScroll(base::DictValue result) {
     const std::optional<std::pair<double, double>> scroll = ScrollOf(result);
     if (!scroll) {
-      return Fail("ardia: the page's scroll position couldn't be read");
+      return Fail("arko: the page's scroll position couldn't be read");
     }
     if (*scroll != scroll_) {
       if (++rescrolls_ > kMaxRescrolls) {
-        return Fail("ardia: the page kept scrolling during the hit test");
+        return Fail("arko: the page kept scrolling during the hit test");
       }
       return GotMetrics(std::move(result));
     }
     content::RenderFrameHost* frame = FrameWithId(web_contents(), frame_id_);
     if (!frame || !cli_hit_probe_internal::FrameInspectable(frame)) {
-      return Fail("ardia: DevTools can't inspect the frame at that point");
+      return Fail("arko: DevTools can't inspect the frame at that point");
     }
     out_.Set(
         "hit",
@@ -289,7 +289,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
   void GotWorld(base::DictValue result) {
     std::optional<int> context = result.FindInt("executionContextId");
     if (!context) {
-      return Fail("ardia: couldn't reach the frame at that point");
+      return Fail("arko: couldn't reach the frame at that point");
     }
     world_ = *context;
     Send("DOM.resolveNode", ResolveBackendParams(hit_, world_),
@@ -299,7 +299,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
   void GotHitObject(base::DictValue result) {
     const std::string* object = ObjectId(result);
     if (!object) {
-      return Fail("ardia: the node at that point is gone");
+      return Fail("arko: the node at that point is gone");
     }
     hit_object_ = *object;
     if (!target_) {
@@ -311,7 +311,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
     }
     if (!cli_hit_probe_internal::ReachableFramesInspectable(web_contents())) {
       return Fail(
-          "ardia: DevTools can't inspect every frame that node may be in");
+          "arko: DevTools can't inspect every frame that node may be in");
     }
     Send("DOM.getDocument", base::DictValue().Set("depth", 0),
          base::BindOnce(&HitProbe::PushTarget, weak_factory_.GetWeakPtr()));
@@ -328,7 +328,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
     const base::ListValue* ids = result.FindList("nodeIds");
     if (!ids || ids->size() != 1 || !(*ids)[0].is_int() ||
         (*ids)[0].GetInt() <= 0) {
-      return Fail("ardia: that backendNodeId isn't a node of this tab");
+      return Fail("arko: that backendNodeId isn't a node of this tab");
     }
     target_node_ = (*ids)[0].GetInt();
     Send("DOM.resolveNode", ResolveNodeParams(target_node_, world_),
@@ -353,7 +353,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
   }
 
   void TargetGone(const std::string& error) {
-    Fail("ardia: there's no node with that backendNodeId");
+    Fail("arko: there's no node with that backendNodeId");
   }
 
   void GotTargetObject(base::DictValue result) {
@@ -368,7 +368,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
   void GotInside(base::DictValue result) {
     if (!ApplyInsideResult(result, out_)) {
       return Fail(
-          "ardia: couldn't compare the node with the one at that point");
+          "arko: couldn't compare the node with the one at that point");
     }
     WalkPath();
   }
@@ -385,7 +385,7 @@ class HitProbe : public content::DevToolsAgentHostClient,
   void GotPath(base::DictValue result) {
     const std::string* array = ObjectId(result);
     if (!array || result.FindDict("exceptionDetails")) {
-      return Fail("ardia: couldn't read the nodes at that point");
+      return Fail("arko: couldn't read the nodes at that point");
     }
     Send("Runtime.getProperties",
          base::DictValue().Set("objectId", *array).Set("ownProperties", true),

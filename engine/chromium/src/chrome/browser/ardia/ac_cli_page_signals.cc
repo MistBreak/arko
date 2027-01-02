@@ -42,13 +42,13 @@ namespace {
 
 using Outcome = base::expected<base::DictValue, std::string>;
 
-constexpr std::string_view kConsoleDelta = "Ardia.consoleDelta";
-constexpr std::string_view kNetworkDelta = "Ardia.networkDelta";
-constexpr std::string_view kPageDelta = "Ardia.pageDelta";
-constexpr std::string_view kFocusedFrameOrigin = "Ardia.focusedFrameOrigin";
-constexpr std::string_view kHitTest = "Ardia.hitTest";
-constexpr std::string_view kPageScriptId = "Ardia.pageScriptId";
-constexpr std::string_view kSetLeanMode = "Ardia.setLeanMode";
+constexpr std::string_view kConsoleDelta = "Arko.consoleDelta";
+constexpr std::string_view kNetworkDelta = "Arko.networkDelta";
+constexpr std::string_view kPageDelta = "Arko.pageDelta";
+constexpr std::string_view kFocusedFrameOrigin = "Arko.focusedFrameOrigin";
+constexpr std::string_view kHitTest = "Arko.hitTest";
+constexpr std::string_view kPageScriptId = "Arko.pageScriptId";
+constexpr std::string_view kSetLeanMode = "Arko.setLeanMode";
 constexpr double kMaxSeq = 9007199254740991.0;
 constexpr size_t kMaxOriginParam = 2048;
 
@@ -148,7 +148,7 @@ std::optional<std::string> UnknownParam(
     if (std::find(known.begin(), known.end(), key) == known.end()) {
       std::string shown;
       base::TruncateUTF8ToByteSize(key, 64, &shown);
-      return base::StrCat({"ardia: unknown parameter ", shown});
+      return base::StrCat({"arko: unknown parameter ", shown});
     }
   }
   return std::nullopt;
@@ -189,7 +189,7 @@ Outcome ReadConsole(const base::DictValue& params,
     std::optional<double> number = WholeNumber(value, kMaxSeq);
     if (!number) {
       return base::unexpected(
-          "ardia: after must be a whole number from a previous next");
+          "arko: after must be a whole number from a previous next");
     }
     after = static_cast<uint64_t>(*number);
   }
@@ -198,7 +198,7 @@ Outcome ReadConsole(const base::DictValue& params,
     generation = WholeNumber(value, kMaxSeq);
     if (!generation) {
       return base::unexpected(
-          "ardia: generation must be the generation of a previous reply");
+          "arko: generation must be the generation of a previous reply");
     }
   }
   size_t limit = kConsoleDeltaMax;
@@ -207,7 +207,7 @@ Outcome ReadConsole(const base::DictValue& params,
         WholeNumber(value, static_cast<double>(kConsoleDeltaMax));
     if (!number || *number < 1) {
       return base::unexpected(
-          base::StrCat({"ardia: limit must be a whole number from 1 to ",
+          base::StrCat({"arko: limit must be a whole number from 1 to ",
                         base::NumberToString(kConsoleDeltaMax)}));
     }
     limit = static_cast<size_t>(*number);
@@ -228,7 +228,7 @@ Outcome ReadNetwork(const base::DictValue& params,
     std::optional<double> number = WholeNumber(value, kMaxSeq);
     if (!number) {
       return base::unexpected(
-          "ardia: after must be a whole number from a previous next");
+          "arko: after must be a whole number from a previous next");
     }
     after = static_cast<uint64_t>(*number);
   }
@@ -237,7 +237,7 @@ Outcome ReadNetwork(const base::DictValue& params,
     generation = WholeNumber(value, kMaxSeq);
     if (!generation) {
       return base::unexpected(
-          "ardia: generation must be the generation of a previous reply");
+          "arko: generation must be the generation of a previous reply");
     }
   }
   size_t limit = kNetworkDeltaMax;
@@ -246,7 +246,7 @@ Outcome ReadNetwork(const base::DictValue& params,
         WholeNumber(value, static_cast<double>(kNetworkDeltaMax));
     if (!number || *number < 1) {
       return base::unexpected(
-          base::StrCat({"ardia: limit must be a whole number from 1 to ",
+          base::StrCat({"arko: limit must be a whole number from 1 to ",
                         base::NumberToString(kNetworkDeltaMax)}));
     }
     limit = static_cast<size_t>(*number);
@@ -281,7 +281,7 @@ base::ScopedClosureRunner StartPageDeltaSignal(const base::DictValue& params,
                                                PageSignalReply reply) {
   if (InFlightPageDeltas() >= kMaxConcurrentPageDeltas) {
     Answer(std::move(reply),
-           base::unexpected("ardia: too many pageDelta reads running at once"));
+           base::unexpected("arko: too many pageDelta reads running at once"));
     return base::ScopedClosureRunner();
   }
   if (std::optional<std::string> unknown = UnknownParam(
@@ -298,7 +298,7 @@ base::ScopedClosureRunner StartPageDeltaSignal(const base::DictValue& params,
     if (!number) {
       Answer(std::move(reply),
              base::unexpected(
-                 "ardia: sinceGen must be a non-negative whole number"));
+                 "arko: sinceGen must be a non-negative whole number"));
       return base::ScopedClosureRunner();
     }
     args.since_gen = static_cast<uint64_t>(*number);
@@ -307,7 +307,7 @@ base::ScopedClosureRunner StartPageDeltaSignal(const base::DictValue& params,
     std::optional<double> number = WholeNumber(value, 2000.0);
     if (!number || *number < 1) {
       Answer(std::move(reply),
-             base::unexpected("ardia: maxRefs must be 1 to 2000"));
+             base::unexpected("arko: maxRefs must be 1 to 2000"));
       return base::ScopedClosureRunner();
     }
     args.max_refs = static_cast<size_t>(*number);
@@ -316,7 +316,7 @@ base::ScopedClosureRunner StartPageDeltaSignal(const base::DictValue& params,
     std::optional<double> number = WholeNumber(value, 524288.0);
     if (!number || *number < 1024) {
       Answer(std::move(reply),
-             base::unexpected("ardia: maxTextBytes must be 1024 to 524288"));
+             base::unexpected("arko: maxTextBytes must be 1024 to 524288"));
       return base::ScopedClosureRunner();
     }
     args.max_text = static_cast<size_t>(*number);
@@ -326,7 +326,7 @@ base::ScopedClosureRunner StartPageDeltaSignal(const base::DictValue& params,
         WholeNumber(value, static_cast<double>(kMaxPageDeltaBytes));
     if (!number || *number < 4096) {
       Answer(std::move(reply),
-             base::unexpected("ardia: maxDeltaBytes must be 4096 to 262144"));
+             base::unexpected("arko: maxDeltaBytes must be 4096 to 262144"));
       return base::ScopedClosureRunner();
     }
     args.max_delta_bytes = static_cast<size_t>(*number);
@@ -334,7 +334,7 @@ base::ScopedClosureRunner StartPageDeltaSignal(const base::DictValue& params,
   if (const base::Value* value = params.Find("interactiveOnly")) {
     if (!value->is_bool()) {
       Answer(std::move(reply),
-             base::unexpected("ardia: interactiveOnly must be true or false"));
+             base::unexpected("arko: interactiveOnly must be true or false"));
       return base::ScopedClosureRunner();
     }
     args.interactive_only = value->GetBool();
@@ -342,7 +342,7 @@ base::ScopedClosureRunner StartPageDeltaSignal(const base::DictValue& params,
   if (const base::Value* value = params.Find("wholePage")) {
     if (!value->is_bool()) {
       Answer(std::move(reply),
-             base::unexpected("ardia: wholePage must be true or false"));
+             base::unexpected("arko: wholePage must be true or false"));
       return base::ScopedClosureRunner();
     }
     args.whole_page = value->GetBool();
@@ -350,7 +350,7 @@ base::ScopedClosureRunner StartPageDeltaSignal(const base::DictValue& params,
   if (const base::Value* value = params.Find("occlusion")) {
     if (!value->is_bool()) {
       Answer(std::move(reply),
-             base::unexpected("ardia: occlusion must be true or false"));
+             base::unexpected("arko: occlusion must be true or false"));
       return base::ScopedClosureRunner();
     }
     args.occlusion = value->GetBool();
@@ -385,7 +385,7 @@ Outcome ReadFocusedFrameOrigin(const base::DictValue& params,
   std::optional<url::Origin> expected;
   if (const base::Value* value = params.Find("expectedOrigin")) {
     constexpr char kBadOrigin[] =
-        "ardia: expectedOrigin must be an http or https origin such as "
+        "arko: expectedOrigin must be an http or https origin such as "
         "https://example.com";
     if (!value->is_string() || value->GetString().empty() ||
         value->GetString().size() > kMaxOriginParam) {
@@ -411,7 +411,7 @@ Outcome ReadFocusedFrameOrigin(const base::DictValue& params,
     return out;
   }
   if (!FrameInspectable(frame)) {
-    return base::unexpected("ardia: DevTools can't inspect the focused frame");
+    return base::unexpected("arko: DevTools can't inspect the focused frame");
   }
   const url::Origin& origin = frame->GetLastCommittedOrigin();
   out.Set("focused", true);
@@ -445,7 +445,7 @@ Outcome ReadPageScriptId(const base::DictValue& params,
   }
   const base::Value* raw_expected = params.Find("documentId");
   if (raw_expected && !raw_expected->is_string()) {
-    return base::unexpected("ardia: documentId must be a string");
+    return base::unexpected("arko: documentId must be a string");
   }
   const std::string* expected = params.FindString("documentId");
   content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
@@ -453,7 +453,7 @@ Outcome ReadPageScriptId(const base::DictValue& params,
     return PageScriptIdReply(std::nullopt, std::nullopt, expected);
   }
   if (!FrameInspectable(frame)) {
-    return base::unexpected("ardia: DevTools can't inspect the main frame");
+    return base::unexpected("arko: DevTools can't inspect the main frame");
   }
   DocumentIdentity* doc = DocumentIdentity::GetOrCreateForCurrentDocument(frame);
   return PageScriptIdReply(doc->token().ToString(), doc->page_script_id(),
@@ -512,12 +512,12 @@ base::ScopedClosureRunner RunPageSignal(std::string_view method,
                                         bool allow_file_pages) {
   if (!contents || contents->IsBeingDestroyed()) {
     Answer(std::move(reply),
-           base::unexpected("ardia: that target isn't a tab"));
+           base::unexpected("arko: that target isn't a tab"));
     return base::ScopedClosureRunner();
   }
   if (!ContentsInspectable(contents)) {
     Answer(std::move(reply),
-           base::unexpected("ardia: DevTools can't inspect this tab"));
+           base::unexpected("arko: DevTools can't inspect this tab"));
     return base::ScopedClosureRunner();
   }
   if (method == kConsoleDelta) {
@@ -541,7 +541,7 @@ base::ScopedClosureRunner RunPageSignal(std::string_view method,
     return base::ScopedClosureRunner();
   }
   if (method != kHitTest) {
-    Answer(std::move(reply), base::unexpected("ardia: unknown Ardia method"));
+    Answer(std::move(reply), base::unexpected("arko: unknown Arko method"));
     return base::ScopedClosureRunner();
   }
   if (std::optional<std::string> unknown =
@@ -553,7 +553,7 @@ base::ScopedClosureRunner RunPageSignal(std::string_view method,
   std::optional<double> y = Coordinate(params.Find("y"));
   if (!x || !y) {
     Answer(std::move(reply),
-           base::unexpected("ardia: x and y must be numbers in CSS pixels "
+           base::unexpected("arko: x and y must be numbers in CSS pixels "
                             "from the viewport's top left"));
     return base::ScopedClosureRunner();
   }
@@ -562,7 +562,7 @@ base::ScopedClosureRunner RunPageSignal(std::string_view method,
     if (!value->is_int() || value->GetInt() <= 0) {
       Answer(
           std::move(reply),
-          base::unexpected("ardia: backendNodeId must be a positive integer"));
+          base::unexpected("arko: backendNodeId must be a positive integer"));
       return base::ScopedClosureRunner();
     }
     target = value->GetInt();

@@ -253,7 +253,7 @@ std::string WriteControlFile(const base::FilePath& path,
                              const std::string& contents,
                              uint64_t generation) {
   if (path.empty()) {
-    return "Ardia has no data folder.";
+    return "Arko has no data folder.";
   }
   const base::FilePath dir_path = path.DirName();
   base::ScopedFD dir(HANDLE_EINTR(
@@ -308,7 +308,7 @@ std::string WriteControlFile(const base::FilePath& path,
 void DeleteStaleControlFile(const base::FilePath& path) {
   if (!path.empty() && unlink(path.value().c_str()) != 0 && errno != ENOENT &&
       errno != EISDIR && errno != EPERM) {
-    PLOG(ERROR) << "[ardia] can't delete " << path;
+    PLOG(ERROR) << "[arko] can't delete " << path;
   }
 }
 
@@ -319,7 +319,7 @@ void DeleteControlFile(const base::FilePath& path) {
   }
   if (unlinkat(published.get(), path.BaseName().value().c_str(), 0) != 0 &&
       errno != ENOENT && errno != EISDIR && errno != EPERM) {
-    PLOG(ERROR) << "[ardia] can't delete " << path;
+    PLOG(ERROR) << "[arko] can't delete " << path;
   }
 }
 

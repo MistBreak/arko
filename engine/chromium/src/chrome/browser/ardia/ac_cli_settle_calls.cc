@@ -144,7 +144,7 @@ base::DictValue SettleAutoAttachParams() {
 base::DictValue SettleWorldParams(const std::string& frame_token) {
   return base::DictValue()
       .Set("frameId", frame_token)
-      .Set("worldName", "ardia-settle")
+      .Set("worldName", "arko-settle")
       .Set("grantUniveralAccess", false);
 }
 

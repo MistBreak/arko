@@ -22,8 +22,8 @@ class WebContents;
 namespace ardia {
 namespace cli_hit_probe_internal {
 
-inline constexpr char kWorld[] = "ardia-signals";
-inline constexpr char kGroup[] = "ardia-signals";
+inline constexpr char kWorld[] = "arko-signals";
+inline constexpr char kGroup[] = "arko-signals";
 inline constexpr char kInside[] =
     "function(n){if((this.nodeType===9?this:this.ownerDocument)!==document)"
     "return \"other-frame\";"
@@ -268,7 +268,7 @@ inline void FinalizeHitProbeDict(base::DictValue& out,
 
 inline std::string FormatProbeStepError(const std::string& method,
                                         const std::string& error) {
-  return "ardia: " + method + " failed: " + Clipped(error, 256);
+  return "arko: " + method + " failed: " + Clipped(error, 256);
 }
 
 inline bool ApplyInsideResult(const base::DictValue& result,

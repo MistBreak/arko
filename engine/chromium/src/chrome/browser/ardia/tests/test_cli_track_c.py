@@ -197,8 +197,8 @@ int main() {
         policy = (ROOT / "ac_cli_token_policy.cc").read_text()
         self.assertNotIn("BUILDFLAG(IS_MAC)", signals)
         self.assertNotIn("BUILDFLAG(IS_MAC)", policy)
-        self.assertIn('"Ardia.setLeanMode"', signals)
-        self.assertIn('"Ardia.pageScriptId"', signals)
+        self.assertIn('"Arko.setLeanMode"', signals)
+        self.assertIn('"Arko.pageScriptId"', signals)
 
         linux_host = (
             ROOT.parents[4] / "ardiacore-linux" / "src" / "ardia" / "linux" / "ac_linux_host.cc"

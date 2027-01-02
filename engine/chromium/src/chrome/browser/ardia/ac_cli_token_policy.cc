@@ -50,7 +50,7 @@ struct CountedDomain {
 
 constexpr std::array<CountedDomain, 12> kCountedDomains = {{
     {"Accessibility", "accessibility"},
-    {"Ardia", "ardia"},
+    {"Arko", "arko"},
     {"Browser", "browser"},
     {"DOM", "dom"},
     {"Emulation", "emulation"},
@@ -72,7 +72,7 @@ std::array<uint64_t, kCountedDomains.size() + 1>& CommandTotals() {
 
 std::string Refused(const std::string& method, std::string_view reason) {
   return base::StrCat(
-      {"ardia: ", method, " ", reason, " isn't allowed for the ardia command"});
+      {"arko: ", method, " ", reason, " isn't allowed for the arko command"});
 }
 
 }
@@ -254,13 +254,13 @@ TokenClient::~TokenClient() {
 bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
   if (!CheckLive()) {
     *reply = ErrorReply(0, std::string(), kRefused,
-                        "ardia: this connection's approval ended");
+                        "arko: this connection's approval ended");
     return false;
   }
   std::optional<base::DictValue> parsed = ReadTokenCommand(message);
   if (!parsed) {
     *reply = ErrorReply(0, std::string(), kParseError,
-                        "ardia: a command must be a JSON object");
+                        "arko: a command must be a JSON object");
     return false;
   }
   const base::DictValue& command = *parsed;
@@ -270,37 +270,37 @@ bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
   const std::string* method = command.FindString("method");
   if (!id || !method || (command.Find("sessionId") && !session_id)) {
     *reply = ErrorReply(id.value_or(0), session, kInvalidRequest,
-                        "ardia: a command needs an id and a method");
+                        "arko: a command needs an id and a method");
     return false;
   }
   for (auto [key, value] : command) {
     if (key != "id" && key != "method" && key != "params" &&
         key != "sessionId") {
       *reply = ErrorReply(*id, session, kInvalidRequest,
-                          base::StrCat({"ardia: a command can't carry ", key}));
+                          base::StrCat({"arko: a command can't carry ", key}));
       return false;
     }
   }
   if (session_id && !targets_.contains(session)) {
     *reply = ErrorReply(*id, std::string(), kInvalidRequest,
-                        "ardia: no attached session has that sessionId");
+                        "arko: no attached session has that sessionId");
     return false;
   }
   if (command.Find("params") && !command.FindDict("params")) {
     *reply = ErrorReply(*id, session, kInvalidRequest,
-                        "ardia: params must be an object");
+                        "arko: params must be an object");
     return false;
   }
   const std::pair<std::string, int> key(session, *id);
   if (outstanding_.contains(key)) {
     *reply = ErrorReply(*id, session, kInvalidRequest,
-                        "ardia: a command with that id is still waiting for "
+                        "arko: a command with that id is still waiting for "
                         "its reply");
     return false;
   }
   if (outstanding_.size() >= kMaxPending) {
     *reply = ErrorReply(*id, session, kRefused,
-                        "ardia: too many commands are waiting for replies; "
+                        "arko: too many commands are waiting for replies; "
                         "closing the connection");
     wedged_ = true;
     return false;
@@ -347,13 +347,13 @@ bool TokenClient::StartPageSignal(int id,
   if (!contents || (type != content::DevToolsAgentHost::kTypePage &&
                     type != content::DevToolsAgentHost::kTypeTab)) {
     *reply = ErrorReply(id, session, kInvalidParams,
-                        "ardia: send this on a session attached to a tab");
+                        "arko: send this on a session attached to a tab");
     return false;
   }
   const base::DictValue empty;
   const std::pair<std::string, int> key(session, id);
   outstanding_[key] = std::string();
-  if (method == "Ardia.setLeanMode") {
+  if (method == "Arko.setLeanMode") {
     auto outcome = RunSetLeanMode(params ? *params : empty, contents);
     if (!outcome.has_value()) {
       PageSignalAnswered(id, session,
@@ -403,7 +403,7 @@ void TokenClient::PageSignalAnswered(
   }
   if (message.empty()) {
     message = ErrorReply(id, session, kRefused,
-                         outcome.has_value() ? "ardia: the answer isn't JSON"
+                         outcome.has_value() ? "arko: the answer isn't JSON"
                                              : outcome.error());
   }
   client_->DispatchProtocolMessage(host_.get(), base::as_byte_span(message));

@@ -216,7 +216,7 @@ void TestAPolicyChangeMidLeaseEndsEveryLease() {
 
   auto refused = ardia::RunSetLeanMode(Enabled(true), &tab.contents);
   CHECK(!refused.has_value());
-  CHECK(refused.error() == "ardia: DevTools can't inspect this tab");
+  CHECK(refused.error() == "arko: DevTools can't inspect this tab");
 
   ardia::g_tab_refusal.reset();
   CHECK(!Blocked(loader, "https://cdn.example/z.png", Destination::kImage));
@@ -257,16 +257,16 @@ void TestParametersAreChecked() {
   unknown.Set("enabled", true).Set("everything", true);
   auto refused = ardia::RunSetLeanMode(unknown, &tab.contents);
   CHECK(!refused.has_value());
-  CHECK(refused.error() == "ardia: unknown parameter everything");
+  CHECK(refused.error() == "arko: unknown parameter everything");
 
   base::DictValue not_bool;
   not_bool.Set("enabled", 1);
   CHECK(ardia::RunSetLeanMode(not_bool, &tab.contents).error() ==
-        "ardia: enabled must be a boolean");
+        "arko: enabled must be a boolean");
   CHECK(ardia::RunSetLeanMode(base::DictValue(), &tab.contents).error() ==
-        "ardia: enabled must be a boolean");
+        "arko: enabled must be a boolean");
   CHECK(ardia::RunSetLeanMode(Enabled(true), nullptr).error() ==
-        "ardia: that target isn't a tab");
+        "arko: that target isn't a tab");
   CHECK(!ardia::IsLeanModeEnabled(&tab.contents));
   CHECK(!ardia::LeanModeBlocksRequestsFrom(nullptr));
 }

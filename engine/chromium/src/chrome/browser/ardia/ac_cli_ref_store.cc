@@ -95,7 +95,7 @@ RefStore::Resolved RefStore::Resolve(const std::string& raw_ref,
   const int frame = model.FrameWithToken(entry.frame);
   if (frame < 0) {
     out.error = base::StrCat({"ref ", ref,
-                              " is stale: its frame is gone or Ardia can't "
+                              " is stale: its frame is gone or Arko can't "
                               "reach it; take a new snapshot"});
     return out;
   }

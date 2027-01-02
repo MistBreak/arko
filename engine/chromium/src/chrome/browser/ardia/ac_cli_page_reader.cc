@@ -24,7 +24,7 @@ constexpr base::TimeDelta kSessionPoll = base::Milliseconds(25);
 constexpr int kMaxSessionPolls = 40;
 constexpr size_t kMaxOwnersPerSession = 48;
 constexpr char kTooManyElements[] =
-    "the page has more elements than Ardia reads at once";
+    "the page has more elements than Arko reads at once";
 
 std::string TokenOf(content::RenderFrameHost* frame) {
   return frame->GetDevToolsFrameToken().ToString();
@@ -541,7 +541,7 @@ void PageReader::Finish() {
     frames_[i].parent = planned_[i].parent;
     if (stale_tokens_.contains(planned_[i].token)) {
       if (i == 0) {
-        return Fail("the page navigated while Ardia read it");
+        return Fail("the page navigated while Arko read it");
       }
       frames_[i].ax_nodes.clear();
       truncated_ = true;
@@ -584,7 +584,7 @@ void PageReader::FailOversized(const std::string& why) {
   large_reads_.clear();
   poll_.Stop();
   weak_factory_.InvalidateWeakPtrs();
-  Fail(stale ? "the page navigated while Ardia read it" : why);
+  Fail(stale ? "the page navigated while Arko read it" : why);
 }
 
 void PageReader::Fail(const std::string& why) {

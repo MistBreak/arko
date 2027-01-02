@@ -41,7 +41,7 @@ constexpr char kReplyTooLarge[] = "reply_too_large";
 constexpr char kLocalFileTab[] =
     "this tab shows a file on this computer, which this session can't read";
 constexpr char kPrivilegedPageTab[] =
-    "DevTools can't open on a browser or internal Ardia page";
+    "DevTools can't open on a browser or internal Arko page";
 
 constexpr std::array<std::string_view, 18> kInspectionMethods = {
     "Tracing.start",

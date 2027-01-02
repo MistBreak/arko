@@ -388,13 +388,13 @@ base::expected<base::DictValue, std::string> NetworkDelta(
     bool allow_file_pages) {
   if (std::optional<std::string> refused =
           CliReadRefusal(contents, allow_file_pages)) {
-    return base::unexpected("ardia: " + *refused);
+    return base::unexpected("arko: " + *refused);
   }
   ++Counts().reads;
   WatchNetworkOf(contents);
   const NetworkRing* ring = NetworkRing::FromWebContents(contents);
   if (!ring) {
-    return base::unexpected("ardia: this tab keeps no network ring");
+    return base::unexpected("arko: this tab keeps no network ring");
   }
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
   base::DictValue out = ring->Delta(

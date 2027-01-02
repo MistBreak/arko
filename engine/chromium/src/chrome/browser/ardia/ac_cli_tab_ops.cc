@@ -67,7 +67,7 @@ void TabOp::DidFinishNavigation(content::NavigationHandle* navigation) {
       model_document_changed_ = true;
     }
     if (!pressing_ && navigation->IsInPrimaryMainFrame()) {
-      Fail("the page navigated before Ardia finished reading it");
+      Fail("the page navigated before Arko finished reading it");
     }
   }
 }
@@ -294,7 +294,7 @@ bool TabOp::RetakeIfStale() {
     return false;
   }
   if (++stale_retakes_ > kMaxStaleRetakes) {
-    Fail("the page's frames kept changing while Ardia read them");
+    Fail("the page's frames kept changing while Arko read them");
     return true;
   }
   checks_.clear();

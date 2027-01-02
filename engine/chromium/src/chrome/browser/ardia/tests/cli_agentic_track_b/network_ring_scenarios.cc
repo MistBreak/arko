@@ -288,7 +288,7 @@ void TestNetworkRingCaptureWithholdingEvictionAndOtr() {
 
   bool sig_net_ok = false;
   auto c_sig_net = ardia::RunPageSignal(
-      "Ardia.networkDelta", base::DictValue().Set("after", 0).Set("limit", 20),
+      "Arko.networkDelta", base::DictValue().Set("after", 0).Set("limit", 20),
       &hist_wc,
       base::BindOnce([](bool* ok, base::expected<base::DictValue, std::string> res) {
         CHECK(res.has_value());
@@ -398,9 +398,9 @@ void TestNetworkRingCaptureWithholdingEvictionAndOtr() {
 }
 
 void TestPageSignalsDispatch() {
-  CHECK(ardia::IsPageSignalMethod("Ardia.networkDelta"));
-  CHECK(ardia::IsPageSignalMethod("Ardia.pageDelta"));
-  CHECK(!ardia::IsPageSignalMethod("Ardia.unknownMethod"));
+  CHECK(ardia::IsPageSignalMethod("Arko.networkDelta"));
+  CHECK(ardia::IsPageSignalMethod("Arko.pageDelta"));
+  CHECK(!ardia::IsPageSignalMethod("Arko.unknownMethod"));
 
   content::RenderFrameHost main_rfh;
   main_rfh.token = "MAIN-1";
@@ -413,7 +413,7 @@ void TestPageSignalsDispatch() {
 
   bool got_net = false;
   auto c1 = ardia::RunPageSignal(
-      "Ardia.networkDelta", base::DictValue().Set("after", 0).Set("limit", 10),
+      "Arko.networkDelta", base::DictValue().Set("after", 0).Set("limit", 10),
       &wc,
       base::BindOnce([](bool* flag, base::expected<base::DictValue, std::string> res) {
         CHECK(res.has_value());
@@ -425,7 +425,7 @@ void TestPageSignalsDispatch() {
 
   bool got_bad = false;
   auto c2 = ardia::RunPageSignal(
-      "Ardia.networkDelta", base::DictValue().Set("bogus", 1), &wc,
+      "Arko.networkDelta", base::DictValue().Set("bogus", 1), &wc,
       base::BindOnce([](bool* flag, base::expected<base::DictValue, std::string> res) {
         CHECK(!res.has_value());
         *flag = true;
@@ -435,7 +435,7 @@ void TestPageSignalsDispatch() {
 
   bool got_page_delta = false;
   auto c3 = ardia::RunPageSignal(
-      "Ardia.pageDelta",
+      "Arko.pageDelta",
       base::DictValue().Set("sinceGen", 3).Set("maxDeltaBytes", 16384), &wc,
       base::BindOnce([](bool* flag, base::expected<base::DictValue, std::string> res) {
         CHECK(res.has_value());
@@ -457,12 +457,12 @@ void TestPageSignalsDispatch() {
   std::vector<base::ScopedClosureRunner> held_cancels;
   for (int i = 0; i < 4; ++i) {
     held_cancels.push_back(ardia::RunPageSignal(
-        "Ardia.pageDelta", base::DictValue().Set("sinceGen", 1), &wc,
+        "Arko.pageDelta", base::DictValue().Set("sinceGen", 1), &wc,
         base::BindOnce([](base::expected<base::DictValue, std::string>) {})));
   }
   bool cap_rejected = false;
   auto c_over = ardia::RunPageSignal(
-      "Ardia.pageDelta", base::DictValue().Set("sinceGen", 1), &wc,
+      "Arko.pageDelta", base::DictValue().Set("sinceGen", 1), &wc,
       base::BindOnce([](bool* flag, base::expected<base::DictValue, std::string> res) {
         CHECK(!res.has_value());
         *flag = true;
@@ -474,7 +474,7 @@ void TestPageSignalsDispatch() {
   ardia::g_hold_page_delta = false;
   bool after_cancel_ok = false;
   auto c_after = ardia::RunPageSignal(
-      "Ardia.pageDelta", base::DictValue().Set("sinceGen", 1), &wc,
+      "Arko.pageDelta", base::DictValue().Set("sinceGen", 1), &wc,
       base::BindOnce([](bool* flag, base::expected<base::DictValue, std::string> res) {
         CHECK(res.has_value());
         *flag = true;

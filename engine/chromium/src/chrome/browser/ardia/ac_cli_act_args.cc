@@ -462,7 +462,7 @@ std::optional<ActArgs> ActArgsFromDict(const base::DictValue& args,
     if (mods) out.modifiers = *mods;
     if (IsContextMenuKey(out.key, out.code, out.modifiers)) {
       *error =
-          "the context menu key opens Ardia's own menu, so tabs.act doesn't "
+          "the context menu key opens Arko's own menu, so tabs.act doesn't "
           "send it";
       return std::nullopt;
     }

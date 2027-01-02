@@ -34,7 +34,7 @@ namespace ardia {
 namespace {
 
 constexpr char kTooManyElements[] =
-    "the page has more elements than Ardia reads at once";
+    "the page has more elements than Arko reads at once";
 constexpr base::TimeDelta kMojoSnapshotDeadline = base::Milliseconds(1500);
 constexpr size_t kMaxTokenBytes = 128;
 constexpr size_t kMaxRoleBytes = 128;
@@ -394,7 +394,7 @@ class MojoSnapshotRunner : public content::WebContentsObserver {
     for (size_t i = 0; i < planned_.size(); ++i) {
       if (stale_tokens_.contains(planned_[i].token)) {
         if (i == 0) {
-          return CompleteError("the page navigated while Ardia read it");
+          return CompleteError("the page navigated while Arko read it");
         }
         state_.frames[i].ax_nodes.clear();
         state_.truncated = true;

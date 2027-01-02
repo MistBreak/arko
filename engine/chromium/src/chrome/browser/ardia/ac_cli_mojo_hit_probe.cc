@@ -100,7 +100,7 @@ class MojoHitProbeRunner : public content::WebContentsObserver {
   void Start() {
     content::WebContents* contents = web_contents();
     if (!contents || contents->IsBeingDestroyed()) {
-      return End(base::unexpected("ardia: the tab closed"));
+      return End(base::unexpected("arko: the tab closed"));
     }
     content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
     content::RenderWidgetHost* rwh = main ? main->GetRenderWidgetHost() : nullptr;
@@ -133,14 +133,14 @@ class MojoHitProbeRunner : public content::WebContentsObserver {
     base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, this);
   }
 
-  void WebContentsDestroyed() override { Fail("ardia: the tab closed"); }
+  void WebContentsDestroyed() override { Fail("arko: the tab closed"); }
 
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
     if (!navigation->HasCommitted() || navigation->IsSameDocument()) {
       return;
     }
     if (navigation->IsInPrimaryMainFrame()) {
-      Fail("ardia: the page navigated during the hit test");
+      Fail("arko: the page navigated during the hit test");
     }
   }
 
@@ -167,11 +167,11 @@ class MojoHitProbeRunner : public content::WebContentsObserver {
     }
     if (!data.ok) {
       if (target_ &&
-          data.error == "ardia: there's no node with that backendNodeId") {
+          data.error == "arko: there's no node with that backendNodeId") {
         return TriggerFallback();
       }
       return Fail(data.error.empty()
-                      ? std::string("ardia: nothing is drawn at that point")
+                      ? std::string("arko: nothing is drawn at that point")
                       : data.error);
     }
     content::WebContents* contents = web_contents();
@@ -180,12 +180,12 @@ class MojoHitProbeRunner : public content::WebContentsObserver {
     const bool inspectable =
         frame && cli_hit_probe_internal::FrameInspectable(frame);
     if (!inspectable) {
-      return Fail("ardia: DevTools can't inspect the frame at that point");
+      return Fail("arko: DevTools can't inspect the frame at that point");
     }
     if (target_ && *target_ != data.hit_backend_node_id &&
         !cli_hit_probe_internal::ReachableFramesInspectable(contents)) {
       return Fail(
-          "ardia: DevTools can't inspect every frame that node may be in");
+          "arko: DevTools can't inspect every frame that node may be in");
     }
     content::RenderFrameHost* owned =
         !data.owned_frame_id.empty()
@@ -256,12 +256,12 @@ base::expected<base::DictValue, std::string> BuildHitProbeDictFromMojo(
     bool owned_frame_is_cross_process) {
   if (!data.ok) {
     return base::unexpected(
-        data.error.empty() ? std::string("ardia: nothing is drawn at that point")
+        data.error.empty() ? std::string("arko: nothing is drawn at that point")
                            : data.error);
   }
   if (!hit_frame_inspectable) {
     return base::unexpected(
-        "ardia: DevTools can't inspect the frame at that point");
+        "arko: DevTools can't inspect the frame at that point");
   }
   base::DictValue out;
   out.Set("hit", base::DictValue()
@@ -325,7 +325,7 @@ base::ScopedClosureRunner StartMojoHitProbe(content::WebContents* contents,
         base::BindOnce(
             std::move(reply),
             base::unexpected(
-                std::string("ardia: too many hit tests are running"))));
+                std::string("arko: too many hit tests are running"))));
     return base::ScopedClosureRunner();
   }
   auto* runner = new MojoHitProbeRunner(contents, x, y, target,
@@ -379,7 +379,7 @@ base::ScopedClosureRunner StartHitProbeWithMojoFallback(
               base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
                   FROM_HERE,
                   base::BindOnce(std::move(cb),
-                                 base::unexpected("ardia: the tab closed")));
+                                 base::unexpected("arko: the tab closed")));
               return;
             }
             st->active.ReplaceClosure(base::OnceClosure());

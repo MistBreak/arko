@@ -67,7 +67,7 @@ class Engine:
         env = {key: value for key, value in os.environ.items() if not key.startswith(('ARDIA_', 'XDG_'))}
         env['HOME'] = profile
         if epoch is not None:
-            env['ARDIA_ENGINE_EPOCH'] = epoch
+            env['ARKO_ENGINE_EPOCH'] = epoch
         self.process = subprocess.Popen(
             [program, '--ardia-out-of-process-engine', f'--user-data-dir={profile}/Chromium', '--ozone-platform=headless',
              '--no-sandbox', '--disable-gpu', '--password-store=basic'],
