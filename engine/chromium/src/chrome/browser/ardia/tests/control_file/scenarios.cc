@@ -23,7 +23,7 @@
 namespace {
 
 constexpr uint64_t kLive = 7;
-constexpr char kName[] = "ArdiaControl.json";
+constexpr char kName[] = "ArkoControl.json";
 
 class Folder {
  public:
@@ -136,12 +136,12 @@ void TestALinkAtThePathIsReplacedNotFollowed() {
 
 void TestAnotherUsersFolderIsRefused() {
   if (geteuid() == 0) return;
-  CHECK(ardia::WriteControlFile(base::FilePath("/usr/ArdiaControl.json"), "token",
+  CHECK(ardia::WriteControlFile(base::FilePath("/usr/ArkoControl.json"), "token",
                                 kLive) == "/usr belongs to another user.");
 }
 
 void TestAMissingFolderIsRefused() {
-  CHECK(!ardia::WriteControlFile(base::FilePath("/nonexistent/ArdiaControl.json"),
+  CHECK(!ardia::WriteControlFile(base::FilePath("/nonexistent/ArkoControl.json"),
                                  "token", kLive)
              .empty());
   CHECK(!ardia::WriteControlFile(base::FilePath(), "token", kLive).empty());

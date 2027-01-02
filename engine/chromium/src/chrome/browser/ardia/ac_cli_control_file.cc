@@ -45,7 +45,7 @@
 namespace ardia {
 namespace {
 
-constexpr char kControlFileName[] = "ArdiaControl.json";
+constexpr char kControlFileName[] = "ArkoControl.json";
 
 base::Lock& PublishLock() {
   static base::NoDestructor<base::Lock> lock;
